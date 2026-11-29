@@ -1139,7 +1139,16 @@
   const amountDue = o => Math.max(0, Math.round(orderSell(o) - (o.paidAmount || 0)));
   const hasPayBlock = kind => kind === 'quote' || kind === 'new';
   const qrUrl = (inv, o) => inv.bin && inv.acc ? `https://img.vietqr.io/image/${inv.bin}-${encodeURIComponent(inv.acc)}-qr_only.png?amount=${amountDue(o)}&addInfo=${encodeURIComponent(payCode(o))}&accountName=${encodeURIComponent(inv.holder || '')}` : '';
+  // VIP like (gói theo tháng): không có "đã lên x/y" — mỗi bài MỚI trong thời hạn được tăng đủ số like; tiến độ = còn bao nhiêu ngày.
+  const isVipOrder = o => !!(o?.vipEnd || o?.termMonths) || /vip\s*(like|comment|cmt|bình luận)|theo tháng/i.test(`${o?.displayName || ''} ${o?.serviceName || ''}`);
+  const vipPerDay = o => (String(o?.serviceName || o?.displayName || '').match(/(\d+)\s*bài\s*\/\s*ngày/i) || [])[1];
+  const vipQty = o => { const n = qtyOf(o).toLocaleString('vi-VN'), d = vipPerDay(o), what = /comment|cmt|bình luận/i.test(`${o.displayName || ''} ${o.serviceName || ''}`) ? 'bình luận' : 'like';
+    return `${n} ${what} / bài mới` + (d ? ` · tối đa ${d} bài / ngày` : ''); };
+  const vipLeft = o => { if (!o.vipEnd) return ''; const d = Math.ceil((o.vipEnd - Date.now()) / 864e5);
+    return d > 0 ? `còn ${d} ngày (đến ${fmtTime(o.vipEnd)})` : `đã hết hạn ${fmtTime(o.vipEnd)}`; };
   const progressLine = o => { if (o.payCode && !o.providerOrderId) return o.paidAmount ? `Đã nhận ${money(o.paidAmount)} · còn thiếu ${money(amountDue(o))}` : 'Chờ thanh toán';
+    if (isVipOrder(o)) { const st = /pending/i.test(o.svcStatus || '') ? 'Chờ kích hoạt' : o.status === 'cancelled' ? statusVi(o.svcStatus) : o.vipEnd && o.vipEnd < Date.now() ? 'Hết hạn' : 'Đang chạy gói tháng';
+      return [st, o.status === 'cancelled' ? '' : vipLeft(o), 'tự tăng khi có bài mới'].filter(Boolean).join(' · '); }
     const st = statusVi(o.svcStatus), q = qtyOf(o);
     const done = o.startCount != null && o.remains != null ? ` · đã lên ${Math.max(0, q - Number(o.remains)).toLocaleString('vi-VN')}/${q.toLocaleString('vi-VN')}` : '';
     return st + done + (o.completedAt ? ` · xong lúc ${fmtTime(o.completedAt)}` : ''); };
@@ -1188,7 +1197,7 @@
     const q = qtyOf(o), name = o.displayName || o.items?.[0]?.name || 'Dịch vụ';
     const L = [`${kind === 'quote' && o.renewOf ? '🔔 GIA HẠN DỊCH VỤ' : KIND_TITLE[kind] || KIND_TITLE.new} ${docCode(o, kind)}`,
       ...(multi(o) ? multiText(o, kind)
-        : [`• Dịch vụ: ${name}`, o.link ? `• Link: ${o.link}` : null, `• Số lượng: ${q.toLocaleString('vi-VN')}`, kind === 'progress' ? null : `• Thành tiền: ${money(orderSell(o))}`])];
+        : [`• Dịch vụ: ${name}`, o.link ? `• Link: ${o.link}` : null, isVipOrder(o) ? `• Gói: ${vipQty(o)}` : `• Số lượng: ${q.toLocaleString('vi-VN')}`, kind === 'progress' ? null : `• Thành tiền: ${money(orderSell(o))}`])];
     if (kind === 'quote') {
       if (o.renewEnd) L.push(`• Gói hiện tại hết hạn: ${fmtTime(o.renewEnd)}`);
       if (o.termMonths) L.push(`• Thời hạn: ${o.termMonths} tháng`);
@@ -1328,7 +1337,7 @@
         : [same ? ['Dịch vụ', groups[0].pk, C.violet] : null, same ? ['Mỗi link', `${groups[0].what} · ${money(groups[0].sell)}`, C.orange] : null, ['Số link', `${groups.length} link`, C.orange],
           ...groups.slice(0, 3).map((g, i) => [`Link ${i + 1}`, shortLink(g.link) + (same ? '' : ` · ${g.what} · ${money(g.sell)}`), C.blue]),
           groups.length > 3 ? ['Còn lại', `${groups.length - 3} link khác (xem tin nhắn)`, C.gray] : null])(linkGroups(o))
-        : [['Dịch vụ', o.displayName || o.items?.[0]?.name || 'Dịch vụ', C.violet], o.link ? ['Link', o.link, C.blue] : null, ['Số lượng', q.toLocaleString('vi-VN'), C.orange]]),
+        : [['Dịch vụ', o.displayName || o.items?.[0]?.name || 'Dịch vụ', C.violet], o.link ? ['Link', o.link, C.blue] : null, isVipOrder(o) ? ['Gói', vipQty(o), C.orange] : ['Số lượng', q.toLocaleString('vi-VN'), C.orange]]),
       [kind === 'quote' ? 'Ngày báo giá' : 'Ngày tạo', fmtTime(o.at), C.gray],
       kind === 'quote' ? ['Hạn thanh toán', fmtTime(o.expiresAt), C.amber] : null,
       kind === 'quote' && o.renewEnd ? ['Gói hiện tại hết hạn', fmtTime(o.renewEnd), C.amber] : null, o.termMonths && kind === 'quote' ? ['Thời hạn', o.termMonths + ' tháng', C.teal] : null,
@@ -1799,8 +1808,8 @@
         const nd = { ...(o.nudged || {}) }, ref = o.payCode && o.groupSize > 1 ? 'pc:' + o.payCode : o.id, d = doneOf(next), q = qtyOf(o);
         if (o.customerKey && !o.warrantyFor) { // đơn bù bảo hành: không gợi ý từng bước (lượt bảo hành có tin "đã bảo hành xong" riêng)
           if (/in progress|processing/i.test(next.svcStatus || '') && !nd.start) { nd.start = Date.now(); nudgeQ.push([o.customerKey, 'start', ref]); }
-          if (d != null && q && d >= q / 2 && next.status !== 'done' && !nd.half) { nd.half = Date.now(); nudgeQ.push([o.customerKey, 'half', ref]); }
-          if (next.status === 'done' && /completed/i.test(next.svcStatus || '') && !nd.done) { nd.done = Date.now(); nd.half ||= 1; nudgeQ.push([o.customerKey, 'done', ref]); }
+          if (d != null && q && d >= q / 2 && next.status !== 'done' && !nd.half && !isVipOrder(o)) { nd.half = Date.now(); nudgeQ.push([o.customerKey, 'half', ref]); }
+          if (next.status === 'done' && /completed/i.test(next.svcStatus || '') && !nd.done && !isVipOrder(o)) { nd.done = Date.now(); nd.half ||= 1; nudgeQ.push([o.customerKey, 'done', ref]); }
           next.nudged = nd;
         }
         if (JSON.stringify(next) !== JSON.stringify(o)) { next.updatedAt = Date.now(); Object.assign(o, next); changed++; }
@@ -1950,6 +1959,7 @@
     return nudgeText1(n, o, group, q, name, link, withImage);
   }
   function nudgeText0(n, o, q, d, name, link, prog) {
+    if (n.kind === 'start' && isVipOrder(o)) return { text: `Dạ gói ${name} của mình đã kích hoạt rồi ạ 🚀${link}\n• Gói: ${vipQty(o)}${o.vipEnd ? `\n• Thời hạn: đến ${fmtTime(o.vipEnd)}` : ''}\nTừ giờ mình cứ đăng bài bình thường, bài mới sẽ tự lên ạ.` };
     if (n.kind === 'start') return { text: `Dạ đơn ${name} của mình đã bắt đầu chạy rồi ạ 🚀${link}\n• Số ban đầu: ${o.startCount != null ? num(o.startCount).toLocaleString('vi-VN') : '—'}\n• Số lượng tăng: ${q.toLocaleString('vi-VN')}\nEm sẽ báo mình khi đơn hoàn thành ạ.` };
     if (n.kind === 'half') return { text: `Dạ đơn ${name} của mình ${prog()} rồi ạ 💪 Hệ thống vẫn đang chạy tiếp, xong em báo mình liền ạ.` };
     if (n.kind === 'ask') return { text: o.status === 'done' ? `Dạ đơn ${name} của mình đã hoàn thành rồi ạ ✅ Mình kiểm tra lại giúp em nha.`
@@ -2750,7 +2760,7 @@
   async function dropGroups(key) {
     let list = []; try { list = await services(); } catch { return []; }
     const by = new Map();
-    for (const o of (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && !o.warrantyFor && o.status === 'done' && o.link && (!key || o.customerKey === key))) {
+    for (const o of (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && !o.warrantyFor && o.status === 'done' && !isVipOrder(o) && o.link && (!key || o.customerKey === key))) { // VIP: mỗi bài khác nhau, không đo tụt theo 1 link
       const m = metricOf(o.displayName || o.serviceName || ''), st = o.startCount != null ? num(o.startCount) : o.baseCount; if (!m || !Number.isFinite(st)) continue;
       const k = linkKey(o.link) + '|' + m; if (!by.has(k)) by.set(k, { link: o.link, metric: m, orders: [] }); by.get(k).orders.push(o); }
     return [...by.values()].map(g => { const sts = g.orders.map(o => warrState(o, list.find(x => x.id === String(o.serviceId))));
