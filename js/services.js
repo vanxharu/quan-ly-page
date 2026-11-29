@@ -120,7 +120,8 @@
   }
   const STATE = { active: ['Đang chạy', 'ok'], maintenance: ['Bảo trì', 'err'] };
   const stateOf = svc => !svc.web ? (svc.webChecked ? ['Không thấy trên web', 'pending'] : ['Chưa đọc web', 'pending'])
-    : STATE[String(svc.status).toLowerCase()] || (/active|on|1/i.test(svc.status) ? STATE.active : ['Bảo trì (' + (svc.status || '?') + ')', 'err']);
+    : !svc.status ? STATE.active // trang VIP / theo tháng không ghi trạng thái: web vẫn bán → coi là đang chạy
+    : STATE[String(svc.status).toLowerCase()] || (/active|on|1/i.test(svc.status) ? STATE.active : ['Bảo trì (' + svc.status + ')', 'err']);
 
   // Danh sách máy chủ: dùng bản đã lưu ngay (mở hộp tạo đơn không phải chờ); quá 1 ngày thì tải lại ngầm, lần mở sau có bản mới.
   let svcMemo = null, svcRefresh = null;
