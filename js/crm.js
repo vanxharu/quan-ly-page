@@ -65,7 +65,7 @@
     const datalist = h('datalist', { id: 'crmLabelList' }, ...(await crm.allLabels()).map(l => h('option', { value: l })));
     const btn = (k, text, title) => h('button', { type: 'button', className: 'btn btn-sm ' + (form === k ? 'btn-soft' : 'btn-ghost'), textContent: text, title,
       onclick: () => { form = form === k ? '' : k; rerender(); } });
-    const extra = orders.length + appts.length + (c.notes || []).length;
+    const extra = orders.filter(o => o.source !== 'service').length + appts.length + (c.notes || []).length;
 
     if (ctx.isCurrent && !ctx.isCurrent()) return;
     box.replaceChildren(
@@ -82,7 +82,11 @@
       form ? formEl() : null,
       // Hộp thư kiểu Teams, tab Đơn & dịch vụ: luôn mở chi tiết (đơn, nhắc hẹn, ghi chú).
       expanded || box.closest?.('[data-cview=crm]') ? h('div', { className: 'crm-detail' },
-        ...orders.slice(0, 5).map(o => h('div', {}, `🧾 ${fmtShort(o.at)} · ${(o.items || []).map(i => `${i.name} x${i.qty}`).join(', ')} · ${money(Pure.orderTotals(o).revenue)} · ${LOCAL_STATUS[o.status] || Pure.STATUS[o.status] || o.status}`)),
+        // Đơn bán tay (đơn dịch vụ có khung riêng bên dưới): đổi trạng thái ngay tại đây.
+        ...orders.filter(o => o.source !== 'service').slice(0, 10).map(o => h('div', { className: 'row', style: 'gap:6px;align-items:center;flex-wrap:wrap' }, `🧾 ${fmtShort(o.at)} · ${(o.items || []).map(i => `${i.name} x${i.qty}`).join(', ')} · ${money(Pure.orderTotals(o).revenue)}`,
+          h('select', { 'aria-label': 'Trạng thái đơn', style: 'width:auto', onchange: async e => { const all = await DB.get(ORDERS, []), x = all.find(y => y.id === o.id); if (!x) return;
+            x.status = e.target.value; x.updatedAt = Date.now(); if (x.status === 'done') x.completedAt ||= Date.now(); await DB.set(ORDERS, all); toast('Đã đổi trạng thái đơn.'); } },
+            ...Object.entries({ ...LOCAL_STATUS, cancelled: 'Đã huỷ' }).map(([v, t]) => h('option', { value: v, textContent: t, selected: v === o.status }))))),
         ...appts.map(a => h('div', {}, `⏰ ${fmtShort(a.at)} · ${a.text} `, h('button', { className: 'btn btn-sm btn-ghost', textContent: 'Xong', onclick: async () => {
           const all = await DB.get(APPT, []); const x = all.find(y => y.id === a.id); if (x) x.done = true; await DB.set(APPT, all); rerender();
         } }))),

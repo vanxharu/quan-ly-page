@@ -697,3 +697,12 @@ body.teams .ib-ai-opt{background:transparent;border-color:var(--tm-compose-line)
 .zn-row{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border,rgba(127,127,127,.2))}
 .zn-main{flex:1;min-width:0}.zn-main .hint{margin:2px 0 0;overflow-wrap:anywhere}
 .zn-qr{text-align:center;margin:10px 0}.zn-qr img{background:#fff;padding:8px;border-radius:8px}
+/* Hộp thư › Đơn & dịch vụ: đơn của khách */
+.svc-cust{margin-top:12px;padding-top:10px;border-top:1px solid var(--border);display:grid;gap:8px}
+.svc-cust-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.svc-cust-acts{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap}
+.svc-cust-list{display:grid;gap:6px}
+.svc-cust-row{display:flex;gap:6px;align-items:flex-start;padding:8px 10px;border:1px solid var(--border);border-radius:8px}
+.svc-cust-main{flex:1;min-width:0;display:grid;gap:2px}
+.svc-cust-main .hint{margin:0}
+.svc-cust-link{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}

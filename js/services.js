@@ -1839,6 +1839,39 @@
     return h('div', { className: 'svc-inbox' }, wBtn, qBox);
   }
 
+  // ── Hộp thư › tab Đơn & dịch vụ: quản lý mọi đơn dịch vụ của khách đang mở (trạng thái Baostar mới, tiến độ, báo khách, bảo hành) ──
+  function customerPanel(ctx) {
+    const box = h('div', { className: 'svc-cust' }), list = h('div', { className: 'svc-cust-list' }, h('div', { className: 'hint', textContent: 'Đang tải đơn…' }));
+    const act = (text, title, fn) => h('button', { type: 'button', className: 'btn btn-sm btn-ghost', textContent: text, title, onclick: fn });
+    const draw = async (live = false) => {
+      const rows = live ? await remote.customerOrders(ctx.key, 90).catch(e => { toast('Không cập nhật được: ' + e.message, 6000); return null; }) : null;
+      const orders = rows ? rows.map(r => r.o) : (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && o.customerKey === ctx.key && Date.now() - o.at < 90 * 864e5).sort((a, b) => b.at - a.at);
+      let svcs = []; try { svcs = await services(); } catch {}
+      const run = orders.filter(o => !['done', 'cancelled'].includes(o.status)).length;
+      head.firstChild.textContent = `📦 Đơn dịch vụ · ${orders.length} đơn` + (run ? ` · ${run} đang chạy` : '');
+      list.replaceChildren(...orders.map(o => {
+        const w = warrState(o, svcs.find(x => x.id === String(o.serviceId))), code = o.providerOrderId || payCode(o);
+        const icon = o.status === 'done' ? '✅' : o.status === 'cancelled' ? '⛔' : /error|lỗi|fail/i.test(o.svcStatus || '') ? '⚠️' : '⏳';
+        return h('div', { className: 'svc-cust-row' },
+          h('div', { className: 'svc-cust-main' },
+            h('div', {}, h('b', { textContent: `${icon} ${o.displayName || o.serviceName || 'Dịch vụ'}` }), ` · ${qtyOf(o).toLocaleString('vi-VN')}${o.warrantyFor ? ' · 🛡 bảo hành' : ''}`),
+            h('div', { className: 'hint' }, h('button', { type: 'button', className: 'svc-code', textContent: '#' + code, title: 'Chép mã đơn', onclick: () => navigator.clipboard.writeText(String(code)).then(() => toast('Đã chép mã ' + code)) }),
+              ` · ${fmtShort(o.at)} · ${progressLine(o)}` + (o.status === 'done' && !o.warrantyFor ? ` · ${w.ok ? '🛡 còn bảo hành' : w.text || ''}` : '')),
+            o.link ? h('a', { href: o.link, target: '_blank', rel: 'noopener', className: 'hint svc-cust-link', textContent: o.link }) : null),
+          o.status === 'done' && w.ok && o.providerOrderId ? act('🛡', 'Yêu cầu Baostar bảo hành đơn này (miễn phí)', () => requestRefill(o).then(() => draw())) : null);
+      }), ...(orders.length ? [] : [h('div', { className: 'hint', textContent: 'Khách chưa có đơn dịch vụ nào trong 90 ngày.' })]));
+    };
+    const head = h('div', { className: 'svc-cust-head' }, h('b', { textContent: '📦 Đơn dịch vụ' }),
+      h('span', { className: 'svc-cust-acts' },
+        act('🔄', 'Cập nhật trạng thái từ Baostar', async e => { e.target.disabled = true; await draw(true); e.target.disabled = false; }),
+        act('＋ Tạo đơn', 'Tạo đơn dịch vụ cho khách', () => bulkDialog({ page: ctx.page, key: ctx.key, name: ctx.name, messages: ctx.messages }, linksIn(ctx.messages).slice(0, 10))),
+        act('📨 Báo tiến độ', 'Đưa tin tiến độ các đơn đang chạy vào ô nhập', async () => { const ts = await remote.progressTexts(ctx.key).catch(() => []);
+          if (!ts.length) return toast('Khách chưa có đơn để báo tiến độ.'); App.inbox?.compose?.({ key: ctx.key, text: ts.join('\n\n'), autoSend: false }); }),
+        act('🛡 Bảo hành', 'Bảo hành theo link (miễn phí) + nhắn khách', () => warrantyDialog(ctx)),
+        act('🔎 Kiểm tra', 'Xem trạng thái thật, đo số, gửi hỗ trợ Baostar', () => checkDialog(ctx))));
+    box.append(head, list); draw(); return box;
+  }
+
   // ── Trạng thái đơn của từng khách (Hộp thư): báo giá chờ thanh toán / đã thu chưa tạo đơn / đơn đang chạy ──
   // Mỗi khách lấy việc cần làm gấp nhất: đã thu chưa tạo đơn > chờ thanh toán > đang chạy.
   // ── Gợi ý nhắn khách (bấm 1 lần): đơn bắt đầu chạy · đạt 50% · khách hỏi tiến độ · hoàn thành (+ ảnh phiếu, cảm ơn)
@@ -2872,5 +2905,5 @@
     }
   };
 
-  App.services = { dropScan, dropGroups, quickWarranty, checkDialog, topupDialog, parseTopup, remote, autoWarranty, autoNudgeList, autoNudgeFull, autoNudgeDone, aiContext, hesitation, salesInfo, dukTexts, dukFill, dukBonus, DUK, STAGE_NAME, warrantyDialog, complaintInfo, checkWarranty, splitLinks, bulkDialog, orderedLinks, linkKey, nudgeCard, askCheck, platBadge, linkPlatform: l => LINK_PLAT[platformOf(l)] || '', createDialog, closeDock, orderStates, orderBar, inboxBox, refreshStatus, linksIn, call, openWeb, mapStatus, catalogProgress, noteLines, speedOf, invoiceDialog, invoiceText, paymentDialog, confirmCreate, quotes, renewQuote, vipTick, termOf, requestRefill, refreshRefills };
+  App.services = { dropScan, dropGroups, quickWarranty, checkDialog, topupDialog, parseTopup, remote, autoWarranty, autoNudgeList, autoNudgeFull, autoNudgeDone, aiContext, hesitation, salesInfo, dukTexts, dukFill, dukBonus, DUK, STAGE_NAME, warrantyDialog, complaintInfo, checkWarranty, splitLinks, bulkDialog, orderedLinks, linkKey, nudgeCard, askCheck, platBadge, linkPlatform: l => LINK_PLAT[platformOf(l)] || '', createDialog, closeDock, orderStates, orderBar, inboxBox, customerPanel, refreshStatus, linksIn, call, openWeb, mapStatus, catalogProgress, noteLines, speedOf, invoiceDialog, invoiceText, paymentDialog, confirmCreate, quotes, renewQuote, vipTick, termOf, requestRefill, refreshRefills };
 })();
