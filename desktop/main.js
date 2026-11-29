@@ -506,7 +506,7 @@ app.whenReady().then(async () => {
       await new Promise(r => setTimeout(r, 3500));
       const at = w.webContents.getURL();
       if (/facebook\.com\/(login|checkpoint)/i.test(at)) return { error: 'Facebook trong app chưa đăng nhập / đang bắt xác minh.' };
-      const r = await require('./fb-posts').readPosts(w.webContents, Math.max(1, Math.min(50, Number(count) || 5)));
+      const r = await require('./fb-page-posts').readPosts(w.webContents, Math.max(1, Math.min(50, Number(count) || 5)));
       if (!r.posts.length) return { error: 'Không thấy bài nào (trang riêng tư, link là 1 bài chứ không phải trang, hoặc Facebook đổi giao diện).', url: r.url };
       return r;
     } catch (x) { return { error: String(x?.message || x).slice(0, 200) }; }
