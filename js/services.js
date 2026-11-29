@@ -1149,7 +1149,9 @@
   const progressLine = o => { if (o.payCode && !o.providerOrderId) return o.paidAmount ? `Đã nhận ${money(o.paidAmount)} · còn thiếu ${money(amountDue(o))}` : 'Chờ thanh toán';
     if (isVipOrder(o)) { const ex = (() => { try { return JSON.parse(o.svcExtra || '{}'); } catch { return {}; } })(), posts = ex.posts ?? ex.post ?? ex.count_post;
       const st0 = /pending/i.test(o.svcStatus || '') ? 'Chờ kích hoạt' : o.status === 'cancelled' ? statusVi(o.svcStatus) : o.vipEnd && o.vipEnd < Date.now() ? 'Hết hạn' : 'Đang chạy gói tháng', st = st0;
-      return [st, o.status === 'cancelled' ? '' : vipLeft(o), posts != null && posts !== '' ? `đã tăng ${posts} bài` : 'tự tăng khi có bài mới'].filter(Boolean).join(' · '); }
+      // Baostar (API + web) chỉ có "đã chạy x/y" chung cho cả gói, không có từng bài: chỉ hiện khi đã nhích khỏi 0.
+      const q = qtyOf(o), ran = o.remains != null && num(o.remains) < q ? q - num(o.remains) : 0;
+      return [st, o.status === 'cancelled' ? '' : vipLeft(o), posts != null && posts !== '' ? `đã tăng ${posts} bài` : ran ? `Baostar ghi đã chạy ${ran.toLocaleString('vi-VN')}/${q.toLocaleString('vi-VN')}` : 'tự tăng khi có bài mới'].filter(Boolean).join(' · '); }
     const st = statusVi(o.svcStatus), q = qtyOf(o);
     const done = o.startCount != null && o.remains != null ? ` · đã lên ${Math.max(0, q - Number(o.remains)).toLocaleString('vi-VN')}/${q.toLocaleString('vi-VN')}` : '';
     return st + done + (o.completedAt ? ` · xong lúc ${fmtTime(o.completedAt)}` : ''); };
@@ -1872,7 +1874,7 @@
             h('div', { className: 'hint' }, h('button', { type: 'button', className: 'svc-code', textContent: '#' + code, title: 'Chép mã đơn', onclick: () => navigator.clipboard.writeText(String(code)).then(() => toast('Đã chép mã ' + code)) }),
               ` · ${fmtShort(o.at)} · ${progressLine(o)}` + (o.status === 'done' && !o.warrantyFor ? ` · ${w.ok ? '🛡 còn bảo hành' : w.text || ''}` : '')),
             o.link ? h('a', { href: o.link, target: '_blank', rel: 'noopener', className: 'hint svc-cust-link', textContent: o.link }) : null,
-            isVipOrder(o) ? h('div', { className: 'hint', textContent: o.svcExtra ? 'Baostar trả về: ' + o.svcExtra : 'Baostar chưa trả thêm thông tin nào cho gói VIP (bấm 🔄 để hỏi lại).' }) : null),
+            isVipOrder(o) && o.svcExtra && /"(?!cancel"|refill")\w+"/.test(o.svcExtra) ? h('div', { className: 'hint', textContent: 'Baostar trả về: ' + o.svcExtra } ) : null),
           o.status === 'done' && w.ok && o.providerOrderId ? act('🛡', 'Yêu cầu Baostar bảo hành đơn này (miễn phí)', () => requestRefill(o).then(() => draw())) : null);
       }), ...(orders.length ? [] : [h('div', { className: 'hint', textContent: 'Khách chưa có đơn dịch vụ nào trong 90 ngày.' })]));
     };
