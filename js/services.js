@@ -73,11 +73,11 @@
   async function webCatalog(force = false) {
     const s = await settings(), origin = webOrigin(s);
     const c = await DB.get(WEBCAT, null);
-    if (!force && c?.origin === origin && c.list?.length) { if (Date.now() - c.at > 864e5) refreshServicesBg(); return c; } // cũ thì đọc lại web ngầm
+    if (!force && c?.origin === origin && c.list?.length && c.v === 2) { /* v2: có cả nhóm VIP (theo tháng) */ if (Date.now() - c.at > 864e5) refreshServicesBg(); return c; } // cũ thì đọc lại web ngầm
     if (!window.metaDesktop?.svcCatalog || !origin) return c?.origin === origin ? c : null;
     const r = await window.metaDesktop.svcCatalog({ origin });
     if (r?.error) throw Error(r.error);
-    const next = { at: Date.now(), origin, list: r.list || [] };
+    const next = { at: Date.now(), origin, list: r.list || [], v: 2 };
     await DB.set(WEBCAT, next);
     return next;
   }

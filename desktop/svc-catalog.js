@@ -22,8 +22,10 @@ function parseGroupPage(html, path, groupIndex = 0) {
   const key = slug.split('-')[0] || '';
   const platform = PLATFORMS[key] || (key ? key[0].toUpperCase() + key.slice(1) : '');
   const out = []; let pos = 0;
-  for (const m of html.matchAll(/<input\b[^>]*\bname="service"[^>]*>/gi)) {
+  // Ô chọn máy chủ: name="service" (trang thường) hoặc ô có data-rate (trang VIP / theo tháng có thể đặt tên khác).
+  for (const m of html.matchAll(/<input\b[^>]*>/gi)) {
     const a = attrs(m[0]);
+    if (!/^(service|server|service_id|server_id)$/i.test(a.name || '') && !('data-rate' in a && ('data-id' in a || a.value))) continue;
     const id = a['data-id'] || a.value; if (!id) continue;
     const time = v => (v && v !== '--' ? v : '');
     const base = {
@@ -50,6 +52,8 @@ async function readCatalog(origin, fetchText, { onProgress } = {}) {
   const home = await fetchText(origin + '/bang-gia');
   const paths = groupPaths(home);
   if (!paths.length) throw Error('Không thấy danh mục dịch vụ trên ' + origin + '/bang-gia');
+  // Bảng giá có thể thiếu nhóm (vd /dich-vu/facebook-vip-like): lấy thêm link nhóm ở menu trái của trang nhóm.
+  try { for (const p of groupPaths(await fetchText(origin + paths[0]))) if (!paths.includes(p)) paths.push(p); } catch {}
   const all = new Map(); let done = 0;
   const queue = [...paths];
   const workers = Array.from({ length: 3 }, async () => {
