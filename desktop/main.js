@@ -6,6 +6,9 @@ const { ElectronChromeExtensions } = require('electron-chrome-extensions');
 const { createMetaAuto } = require('./meta-auto');
 const { createZaloAuto } = require('./zalo-auto');
 const { createZaloApi } = require('./zalo-api');
+// Node chỉ tin bộ chứng chỉ gốc của riêng nó; máy có phần mềm diệt virus / tường lửa soi HTTPS (gắn chứng chỉ riêng vào Windows) thì
+// fetch/WebSocket của Node báo SELF_SIGNED_CERT_IN_CHAIN. Tin thêm chứng chỉ gốc của Windows — giống trình duyệt.
+try { const tls = require('tls'); tls.setDefaultCACertificates([...new Set([...tls.getCACertificates('default'), ...tls.getCACertificates('system')])]); } catch {}
 const { setupLock } = require('./app-lock');
 const { readCatalog } = require('./svc-catalog');
 const createFbPeople = require('./fb-people');
