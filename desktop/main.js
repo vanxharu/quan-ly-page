@@ -226,7 +226,15 @@ app.whenReady().then(async () => {
     fs.writeFileSync(zFile + '.tmp', safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(t) : Buffer.from(t, 'utf8')); fs.renameSync(zFile + '.tmp', zFile); } catch {} }, 500); };
   let zMode = 'web', zApiFailAt = 0; // zMode 'api' (mặc định): đọc / gửi Zalo qua API, KHÔNG mở Zalo Web ngầm (nhiều mạng chặn chat.zalo.me); 'web': khung Zalo Web ngầm như cũ
   const toPage = js => pageView.webContents.executeJavaScript(js).catch(() => {});
-  const zapi = createZaloApi({ Zalo: require('zca-js').Zalo, load: () => zCfg.db, save: db => { zCfg.db = db; saveZCfg(); },
+  // fetch của Node không qua proxy / VPN của Windows; lỗi mạng thì thử lại bằng mạng của Chromium (giống trình duyệt). Báo rõ máy chủ + mã lỗi.
+  const zNet = session.fromPartition('zalo-api'), zNetFetch = require('./zalo-net')(net, zNet);
+  const zFetch = async (url, opts = {}) => {
+    try { return await fetch(url, opts); }
+    catch (e) { if (!/fetch failed/i.test(e.message)) throw e;
+      try { return await zNetFetch(url, opts); }
+      catch (e2) { throw Error(`Không kết nối được ${new URL(url).hostname} (${e.cause?.code || e.cause?.message || e.message}; ${e2.message}). Mạng đang chặn Zalo: thử 4G / mạng khác.`); } }
+  };
+  const zapi = createZaloApi({ Zalo: require('zca-js').Zalo, polyfill: zFetch, load: () => zCfg.db, save: db => { zCfg.db = db; saveZCfg(); },
     imageSize: buf => { try { return nativeImage.createFromBuffer(buf).getSize(); } catch { return {}; } },
     onList: rows => toPage(`window.App?.inbox?.zaloList?.(${JSON.stringify(rows)})`),
     onThread: id => toPage(`window.App?.inbox?.bsChanged?.(${JSON.stringify('zalo:' + id)}, null)`),

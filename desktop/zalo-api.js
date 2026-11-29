@@ -72,7 +72,7 @@ function toMsg(m) {
 const keyOf = (acc, thread, group) => `${acc}_${group ? 'g' : ''}${thread}`;
 const splitKey = k => { const m = String(k || '').match(/^(\d+)_(g?)(\d+)$/); return m ? { acc: m[1], group: !!m[2], thread: m[3] } : null; };
 
-function createZaloApi({ Zalo, load = () => null, save = () => {}, onList = () => {}, onThread = () => {}, onEvent = () => {}, imageSize = () => ({}) }) {
+function createZaloApi({ Zalo, polyfill, load = () => null, save = () => {}, onList = () => {}, onThread = () => {}, onEvent = () => {}, imageSize = () => ({}) }) {
   let db = load() || {}, saveT = 0, listT = 0;
   if (db.v !== 2) db = { v: 2, accounts: [], convs: {}, msgs: {}, stickers: {} };
   const live = new Map(); // id nick → { api, state, err }
@@ -157,7 +157,7 @@ function createZaloApi({ Zalo, load = () => null, save = () => {}, onList = () =
   };
   // Đăng nhập một nick bằng phiên đã có (cookie + imei). Trả về id nick.
   const login = async (creds, { web = false } = {}) => {
-    const api = await new Zalo({ selfListen: true, logging: false, checkUpdate: false }).login(creds);
+    const api = await new Zalo({ selfListen: true, logging: false, checkUpdate: false, ...(polyfill ? { polyfill } : {}) }).login(creds);
     return use(api, creds, web);
   };
   const use = async (api, creds, web) => {
@@ -175,7 +175,7 @@ function createZaloApi({ Zalo, load = () => null, save = () => {}, onList = () =
   const addQR = async () => {
     if (qrBusy) return { error: 'Đang chờ quét một mã QR khác.' };
     let creds = null, expired = 0;
-    const z = new Zalo({ selfListen: true, logging: false, checkUpdate: false });
+    const z = new Zalo({ selfListen: true, logging: false, checkUpdate: false, ...(polyfill ? { polyfill } : {}) });
     qrBusy = z.loginQR({}, ev => {
       if (ev.type === 0) onEvent({ type: 'qr', image: 'data:image/png;base64,' + ev.data.image });
       else if (ev.type === 1) { if (++expired >= 3) { onEvent({ type: 'qr-dead' }); ev.actions?.abort?.(); } else { onEvent({ type: 'qr-expired' }); ev.actions?.retry?.(); } }
