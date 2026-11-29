@@ -14,7 +14,7 @@ module.exports = (net, ses) => async (url, opts = {}) => {
   return new Promise((resolve, reject) => {
     const req = net.request({ url, method: opts.method || 'GET', session: ses, redirect: 'manual', useSessionCookies: true });
     const hd = opts.headers instanceof Headers ? Object.fromEntries(opts.headers) : (opts.headers || {});
-    for (const [k, v] of Object.entries(hd)) if (v != null && !/^cookie$/i.test(k)) req.setHeader(k, String(v)); // cookie: phiên Chromium tự gửi
+    for (const [k, v] of Object.entries(hd)) if (v != null && !/^(cookie|referrer-policy|priority|content-length|host|connection)$/i.test(k)) try { req.setHeader(k, String(v)); } catch {} // Chromium cấm vài header: bỏ qua // cookie: phiên Chromium tự gửi
     if (ct && !Object.keys(hd).some(k => /^content-type$/i.test(k))) req.setHeader('content-type', ct);
     req.on('redirect', async (status, _m, _u, raw) => { req.abort(); resolve(new Response(null, { status, headers: await headersOf(raw) })); });
     req.on('response', res => { const parts = []; res.on('data', c => parts.push(c)); res.on('error', reject);

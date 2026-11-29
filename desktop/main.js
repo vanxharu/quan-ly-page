@@ -228,10 +228,12 @@ app.whenReady().then(async () => {
   const toPage = js => pageView.webContents.executeJavaScript(js).catch(() => {});
   // fetch của Node không qua proxy / VPN của Windows; lỗi mạng thì thử lại bằng mạng của Chromium (giống trình duyệt). Báo rõ máy chủ + mã lỗi.
   const zNet = session.fromPartition('zalo-api'), zNetFetch = require('./zalo-net')(net, zNet);
+  // Nhật ký 6 lần gọi gần nhất (đường đi, mã trả về, đầu nội dung) để báo lỗi đăng nhập QR cho rõ.
+  const zDiag = [], note = (url, via, r, err) => { zDiag.push({ u: new URL(url).pathname.slice(-40), via, st: r ? r.status + ' ' + String(r.headers.get('content-type') || '').split(';')[0] : '', err: err ? String(err.cause?.code || err.message).slice(0, 60) : '' }); zDiag.splice(0, zDiag.length - 6); };
   const zFetch = async (url, opts = {}) => {
-    try { return await fetch(url, opts); }
-    catch (e) { if (!/fetch failed/i.test(e.message)) throw e;
-      try { return await zNetFetch(url, opts); }
+    try { const r = await fetch(url, opts); note(url, 'node', r); return r; }
+    catch (e) { if (!/fetch failed/i.test(e.message)) throw e; note(url, 'node', null, e);
+      try { const r = await zNetFetch(url, opts); note(url, 'chromium', r); return r; }
       catch (e2) { throw Error(`Không kết nối được ${new URL(url).hostname} (${e.cause?.code || e.cause?.message || e.message}; ${e2.message}). Mạng đang chặn Zalo: thử 4G / mạng khác.`); } }
   };
   const zapi = createZaloApi({ Zalo: require('zca-js').Zalo, polyfill: zFetch, load: () => zCfg.db, save: db => { zCfg.db = db; saveZCfg(); },
@@ -760,6 +762,7 @@ app.whenReady().then(async () => {
   // Nhiều nick Zalo (API): danh sách, thêm bằng QR, gỡ, kéo lịch sử, nhãn Zalo.
   ipcMain.handle('zalo-nicks', async (e, { act, id, uid, text, on } = {}) => { if (!fromPage(e)) return { error: 'denied' };
     if (act === 'add') { if (zCfg.off) { zCfg.off = false; saveZCfg(); } const wasWeb = zMode !== 'api', r = await zapi.addQR();
+      if (r.error) r.error += ' · ' + zDiag.map(d => `${d.u} ${d.via}:${d.st || d.err}`).join(' | ');
       // Đang đọc nick khác qua Zalo Web ngầm: đăng nhập luôn nick đó qua API trước khi tắt khung ngầm (để không mất nick cũ).
       if (r.ok && wasWeb) { const c = await zaloCreds().catch(() => null); if (c) await zapi.login(c, { web: true }).catch(() => {}); }
       if (r.ok) apiOn(); return r; }
