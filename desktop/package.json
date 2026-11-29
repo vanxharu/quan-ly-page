@@ -1,6 +1,6 @@
 {
   "name": "meta-assistant",
-  "version": "1.0.196",
+  "version": "1.0.197",
   "description": "Meta Assistant cho Windows: quản lý Page Facebook + Studio AI",
   "main": "main.js",
   "scripts": {
@@ -38,6 +38,7 @@
       "zalo-auto.js",
       "zalo-api.js",
       "zalo-net.js",
+      "fb-posts.js",
       "svc-catalog.js",
       "fb-people.js",
       "fb-people-page.js",

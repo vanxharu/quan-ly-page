@@ -490,6 +490,28 @@ app.whenReady().then(async () => {
   // Ảnh thực tế của link khách (trang TikTok, bài Facebook…): mở ẩn kiểu điện thoại, chờ trang hiện số liệu rồi chụp phần đầu.
   // Facebook / Instagram dùng phiên Facebook trong app (xem được như bạn xem); trang khác dùng phiên riêng không đăng nhập.
   const snapCache = new Map();
+  // Quét bài trên trang / trang cá nhân Facebook của khách (bằng phiên Facebook của app, cùng kiểu trình duyệt máy tính): chỉ đọc.
+  let pagePostsBusy = false;
+  ipcMain.handle('svc-page-posts', async (e, { url, count = 5 } = {}) => {
+    if (!fromPage(e)) return { error: 'denied' };
+    let u; try { u = new URL(url); } catch { return { error: 'link không hợp lệ' }; }
+    if (!/^https?:$/.test(u.protocol) || !/(^|\.)(facebook\.com|fb\.me|fb\.com)$/i.test(u.hostname)) return { error: 'Chỉ quét được link trang / trang cá nhân Facebook.' };
+    if (pagePostsBusy) return { error: 'Đang quét một trang khác, chờ chút.' };
+    pagePostsBusy = true;
+    const w = new BrowserWindow({ show: false, width: 1100, height: 1600, webPreferences: { partition: META, offscreen: true, sandbox: true, contextIsolation: true, backgroundThrottling: false } });
+    try {
+      w.webContents.setAudioMuted(true); w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      await asChrome(w.webContents);
+      await Promise.race([w.loadURL(u.href), new Promise(r => setTimeout(r, 25e3))]).catch(() => {});
+      await new Promise(r => setTimeout(r, 3500));
+      const at = w.webContents.getURL();
+      if (/facebook\.com\/(login|checkpoint)/i.test(at)) return { error: 'Facebook trong app chưa đăng nhập / đang bắt xác minh.' };
+      const r = await require('./fb-posts').readPosts(w.webContents, Math.max(1, Math.min(50, Number(count) || 5)));
+      if (!r.posts.length) return { error: 'Không thấy bài nào (trang riêng tư, link là 1 bài chứ không phải trang, hoặc Facebook đổi giao diện).', url: r.url };
+      return r;
+    } catch (x) { return { error: String(x?.message || x).slice(0, 200) }; }
+    finally { pagePostsBusy = false; try { w.destroy(); } catch {} }
+  });
   ipcMain.handle('svc-snap', async (e, { url } = {}) => {
     if (!fromPage(e)) return { error: 'denied' };
     let u; try { u = new URL(url); } catch { return { error: 'link không hợp lệ' }; }

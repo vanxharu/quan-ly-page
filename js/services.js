@@ -716,7 +716,8 @@
           else { r.pkgId = v; r.svcId = ''; }
           r.sell = null; draw(); });
         if (!r.pkgId && r.svcId) { sel.querySelector('option[value=""]').selected = false; sel.prepend(h('option', { value: r.svcId ? '__keep' : '', selected: true, textContent: `⚙ Server ${r.svcId} · ${c.svc?.name || ''}`.slice(0, 70) })); }
-        return h('tr', { className: (r.on ? '' : 'off') + (r.on && c.error ? ' bad' : '') },
+        const same = i > 0 && linkKey(rows[i - 1].link) === linkKey(r.link);
+        return h('tr', { className: (r.on ? '' : 'off') + (r.on && c.error ? ' bad' : '') + (same ? ' svc-bulk-cont' : ' svc-bulk-first') },
           h('td', {}, h('input', { type: 'checkbox', checked: r.on, title: 'Tạo đơn cho link này', onchange: e => { r.on = e.target.checked; draw(); } })),
           h('td', { className: 'svc-bulk-link' }, ...(i > 0 && linkKey(rows[i - 1].link) === linkKey(r.link)
             ? [h('span', { className: 'hint svc-bulk-same', title: r.link, textContent: '↳ cùng link trên' })]
@@ -725,7 +726,7 @@
             rows[i + 1] && linkKey(rows[i + 1].link) === linkKey(r.link) ? null
               : h('button', { type: 'button', className: 'btn btn-ghost btn-sm svc-bulk-addsvc', title: 'Thêm 1 dịch vụ nữa cho link này (thêm 1 dòng, 1 đơn riêng)', textContent: '＋ Dịch vụ', onclick: () => { addService(r.link, i); draw(); } })),
           h('td', {}, h('div', { className: 'row svc-bulk-pick', style: 'gap:6px;flex-wrap:nowrap' }, sel,
-            c.pk ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '✎', title: 'Sửa gói này (tên, giá, kiểu, server gốc)', onclick: async () => {
+            c.pk ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '✎', 'aria-label': 'Sửa gói', title: 'Sửa gói này (tên, giá, kiểu, server gốc)', onclick: async () => {
                 const v = await pkgDialog(list, { pkg: c.pk }); if (v) { pkgs.splice(pkgs.findIndex(p => p.id === v.id), 1, v); for (const o of rows) if (o.pkgId === v.id) o.sell = null; draw(); } } })
             : c.svc && r.svcId ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '💾 Lưu thành gói', title: 'Lưu server này thành gói để lần sau chọn nhanh', onclick: async () => {
                 const u = c.qty ? Math.round(c.sell / c.qty * 100) / 100 : 0;
@@ -738,17 +739,18 @@
             onchange: e => { r.sell = e.target.value === '' ? null : Number(e.target.value); draw(); } })),
           h('td', { className: 'num', textContent: c.svc ? money(c.cost) : '—' }),
           h('td', { className: 'num' + (c.sell - c.cost < 0 ? ' neg' : ''), textContent: c.svc ? money(c.sell - c.cost) : '—' }),
-          h('td', { className: 'svc-bulk-st' }, r.on && c.error ? h('span', { className: 'status err', textContent: c.error }) : r.on ? h('span', { className: 'status ok', textContent: 'OK' }) : h('span', { className: 'hint', textContent: 'Bỏ qua' }),
+          h('td', { className: 'svc-bulk-st' }, r.on && c.error ? h('span', { className: 'status err', textContent: '⚠ ' + c.error }) : r.on ? h('span', { className: 'status ok', textContent: '✓ OK' }) : h('span', { className: 'hint', textContent: 'Bỏ qua' }),
             ...c.warns.map(w => h('div', { className: 'hint warn', textContent: '⚠ ' + w }))),
-          h('td', {}, h('button', { type: 'button', className: 'icon-btn', title: 'Xoá dòng', textContent: '×', onclick: () => { rows.splice(i, 1); draw(); } })));
+          h('td', {}, h('button', { type: 'button', className: 'icon-btn svc-bulk-del', title: 'Xoá dòng này', 'aria-label': 'Xoá dòng', textContent: '✕', onclick: () => { rows.splice(i, 1); draw(); } })));
       }));
       const on = rows.filter(r => r.on).map(r => [r, calc(r)]), good = on.filter(([, c]) => !c.error);
       const sell = good.reduce((t, [, c]) => t + c.sell, 0), cost = good.reduce((t, [, c]) => t + c.cost, 0);
       if (document.activeElement !== totalIn) totalIn.value = sell || '';
-      sum.replaceChildren(h('span', {}, h('strong', { textContent: `${good.length}/${rows.length}` }), ' dòng sẽ lên đơn'),
-        h('label', { className: 'svc-bulk-total' }, 'Tổng khách trả ', totalIn, 'đ'), h('span', {}, 'Gốc ≈ ', h('strong', { textContent: money(cost) })),
-        h('span', {}, 'Lãi ', h('strong', { className: sell - cost < 0 ? 'neg' : '', textContent: money(sell - cost) + pct(sell, cost) })),
-        on.length > good.length ? h('span', { className: 'neg', textContent: `${on.length - good.length} dòng cần sửa` }) : null);
+      const card = (label, val, cls = '') => h('div', { className: 'svc-sum-card ' + cls }, h('div', { className: 'hint', textContent: label }), val);
+      sum.replaceChildren(card('Số đơn sẽ tạo', h('b', { textContent: `${good.length}/${rows.length}` })),
+        card('💰 Tổng khách trả', h('label', { className: 'svc-bulk-total' }, totalIn, 'đ'), 'main'), card('Giá gốc ≈', h('b', { textContent: money(cost) })),
+        card('Lãi', h('b', { className: sell - cost < 0 ? 'neg' : 'pos', textContent: money(sell - cost) + pct(sell, cost) }), sell - cost < 0 ? 'bad' : 'good'),
+        on.length > good.length ? card('Cần sửa', h('b', { className: 'neg', textContent: `⚠ ${on.length - good.length} dòng` }), 'bad') : null);
       const nl = new Set(good.map(([r]) => linkKey(r.link))).size;
       go.disabled = !good.length; go.textContent = good.length ? `Tạo 1 báo giá chung (${nl} link${good.length > nl ? `, ${good.length} đơn` : ''}) & gửi →` : 'Tạo báo giá & gửi →';
       allBox.hidden = !rows.length; empty0.hidden = rows.length > 0;
@@ -774,10 +776,10 @@
     const allRxBox = h('span', { className: 'svc-bulk-allrx' });
     const drawAllRx = () => allRxBox.replaceChildren(rxChips(RX_ALL.map(k => [k, RX_NAME[k]]), allRx, allMode, (set, mode) => { allRx = set; allMode = mode; drawAllRx(); }, null, true));
     drawAllRx();
-    const allBox = h('div', { className: 'svc-bulk-all' }, h('strong', { textContent: 'Áp dụng cho tất cả' }),
+    const allBox = h('div', { className: 'svc-bulk-all' }, h('strong', { className: 'svc-step', textContent: '② Chọn dịch vụ cho mọi link' }),
       entryBox, h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '＋ Thêm dịch vụ', title: 'Mỗi link làm thêm 1 dịch vụ nữa (vd like + view): mỗi link thành nhiều dòng, mỗi dòng 1 đơn, giá riêng', onclick: () => addEntry() }),
       allSell, allRxBox,
-      h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Áp dụng cho các dòng đã tích', onclick: () => {
+      h('button', { type: 'button', className: 'btn btn-primary btn-sm', textContent: '✓ Áp dụng cho các link đã tích', onclick: () => {
         const n = Number(allQty.value) || 0, money1 = allSell.value === '' ? null : Number(allSell.value);
         const allPkg = entries[0].pkg, allSvc = entries[0].svc, multi = entries.filter(en => en.pkg || en.svc);
         if (multi.length > 1) { // nhiều dịch vụ: mỗi link đã tích có đúng các dòng theo thứ tự mục (dùng lại dòng có sẵn, thiếu thì thêm)
@@ -827,14 +829,16 @@
     } },
       h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: '🧾 Tạo đơn hàng loạt' + (ctx.name ? ' · ' + ctx.name : '') }),
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
-      h('p', { className: 'hint', style: 'margin:0', textContent: 'Mỗi dòng là 1 đơn Baostar (một link làm nhiều dịch vụ: bấm ＋ Dịch vụ ở link đó, hoặc ＋ Thêm dịch vụ ở Áp dụng cho tất cả). Tất cả gộp vào 1 báo giá chung (1 mã QR, tổng tiền); khách trả đủ thì bấm "Đã nhận tiền" để tạo lần lượt các đơn, đơn nào lỗi được giữ lại để thử lại.' }),
+      h('p', { className: 'hint', style: 'margin:0', textContent: 'Mỗi dòng = 1 đơn Baostar. Tất cả gộp 1 báo giá (1 mã QR); khách trả đủ → bấm "Đã nhận tiền" để tạo đơn.' }),
       guess ? h('div', { className: 'svc-hintline' }, '✨ Theo tin khách ', h('strong', { textContent: `“${guess.said}”` }), ` → ${guess.kind} · ${guess.qty.toLocaleString('vi-VN')} cho mỗi link. Kiểm tra lại từng dòng.`) : null,
-      h('div', { className: 'row', style: 'gap:8px;align-items:flex-end' }, h('label', { className: 'field', style: 'flex:1' }, 'Thêm link', paste),
-        h('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Thêm link', onclick: addPaste })),
+      h('div', { className: 'row', style: 'gap:8px;align-items:flex-end;flex-wrap:wrap' }, h('label', { className: 'field', style: 'flex:1;min-width:240px' }, h('span', { className: 'svc-step', textContent: '① Dán link khách gửi' }), paste),
+        h('button', { type: 'button', className: 'btn btn-soft', textContent: '＋ Thêm link', onclick: addPaste }),
+        window.metaDesktop?.svcPagePosts ? h('button', { type: 'button', className: 'btn btn-ghost', textContent: '🔍 Chọn bài từ trang khách', title: 'Quét các bài mới trên trang Facebook của khách, tích bài cần làm',
+          onclick: () => pageScanDialog(ctx, '', links => { paste.value = links.join('\n'); addPaste(); }) }) : null),
       allBox,
       h('div', { className: 'scroll svc-bulk-wrap' }, h('table', { className: 'svc-table svc-bulk-table' },
         h('thead', {}, h('tr', {}, ...['', 'Link', 'Gói / server', 'Số lượng', 'Khách trả', 'Gốc ≈', 'Lãi', 'Kiểm tra', ''].map(t => h('th', { textContent: t })))), body), empty0),
-      sum, err,
+      h('strong', { className: 'svc-step', textContent: '③ Kiểm tra & tạo báo giá' }), sum, err,
       h('div', { className: 'row svc-actions', style: 'gap:8px;justify-content:flex-end;flex-wrap:wrap' },
         h('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Huỷ', onclick: () => dlg.close() }), go));
     dlg.append(form); document.body.append(dlg); draw(); dlg.showModal();
@@ -1855,6 +1859,56 @@
     return h('div', { className: 'svc-inbox' }, wBtn, qBox);
   }
 
+  // ── Quét trang Facebook của khách: các bài mới nhất + số cảm xúc / bình luận / chia sẻ từng bài, chọn bài → tạo đơn ──
+  const POST_LINK = /\/(posts|videos|reel|photos?|permalink\.php|story\.php|watch)\b|[?&](story_fbid|fbid|v)=/i;
+  async function pageScanDialog(ctx = {}, url = '', onPick = null) {
+    if (!window.metaDesktop?.svcPagePosts) return toast('Quét trang chỉ có trong app Get Helps cho Windows.');
+    const mine = (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && o.customerKey === ctx.key);
+    const fbLinks = [...linksIn(ctx.messages || []), ...mine.map(o => o.link)].filter(l => /facebook\.com|fb\.me/i.test(l || ''));
+    url ||= fbLinks.find(l => !POST_LINK.test(l)) || fbLinks[0] || '';
+    const vip = mine.filter(o => isVipOrder(o) && o.status !== 'cancelled' && (!o.vipEnd || o.vipEnd > Date.now())).sort((a, b) => b.at - a.at)[0];
+    let step = 5; try { step = Math.max(1, Math.min(50, Number(localStorage.getItem('scanStep')) || 5)); } catch {}
+    let count = step, posts = [];
+    const pick = new Set();
+    const linkIn = h('input', { type: 'url', value: url, placeholder: 'Link trang / trang cá nhân Facebook của khách', style: 'flex:1;min-width:220px' });
+    const stepIn = h('input', { type: 'number', min: 1, max: 50, value: step, style: 'width:70px', title: 'Số bài mỗi lần tải', onchange: () => { step = Math.max(1, Math.min(50, Number(stepIn.value) || 5)); try { localStorage.setItem('scanStep', step); } catch {} } });
+    const msg = h('div', { className: 'hint' }), list = h('div', { className: 'svc-scan-list' });
+    const goBtn = h('button', { type: 'button', className: 'btn btn-primary', textContent: '🔍 Quét', onclick: () => { count = step; scan(); } });
+    const moreBtn = h('button', { type: 'button', className: 'btn btn-ghost', hidden: true, onclick: () => { count += step; scan(); } });
+    const orderBtn = h('button', { type: 'button', className: 'btn btn-primary', disabled: true, onclick: () => { const links = posts.filter(p => pick.has(p.link)).map(p => p.link); dlg.close(); onPick ? onPick(links) : bulkDialog(ctx, links); } });
+    const n = v => v == null ? '—' : Number(v).toLocaleString('vi-VN');
+    const vipNeed = vip ? qtyOf(vip) : 0;
+    const draw = () => {
+      orderBtn.textContent = pick.size ? `🛒 Tạo đơn cho ${pick.size} bài` : '🛒 Chọn bài để tạo đơn'; orderBtn.disabled = !pick.size;
+      moreBtn.textContent = `⬇ Tải thêm ${step} bài`; moreBtn.hidden = !posts.length;
+      list.replaceChildren(...posts.map((p, i) => h('label', { className: 'svc-scan-row' + (pick.has(p.link) ? ' on' : '') },
+        h('input', { type: 'checkbox', checked: pick.has(p.link), disabled: !p.link, onchange: e => { e.target.checked ? pick.add(p.link) : pick.delete(p.link); draw(); } }),
+        p.img ? h('img', { src: p.img, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' }) : h('div', { className: 'svc-scan-noimg', textContent: '📝' }),
+        h('div', { className: 'svc-scan-main' },
+          h('div', { className: 'svc-scan-text', textContent: p.text || '(bài không có chữ)' }),
+          h('div', { className: 'svc-scan-stats' }, h('b', { textContent: `👍 ${n(p.likes)}` }), ` · 💬 ${n(p.comments)} · ↗ ${n(p.shares)}`, p.time ? ` · ${p.time}` : '',
+            vipNeed && p.likes != null ? h('span', { className: 'svc-pill ' + (p.likes >= vipNeed ? 'ok' : 'pending'), textContent: p.likes >= vipNeed ? `đủ ${n(vipNeed)} của gói VIP` : `dưới ${n(vipNeed)} của gói VIP` }) : null),
+          p.link ? h('a', { href: p.link, target: '_blank', rel: 'noopener', className: 'hint svc-cust-link', textContent: p.link, onclick: e => e.stopPropagation() }) : h('span', { className: 'hint', textContent: 'Không lấy được link bài này' })))));
+    };
+    const scan = async () => {
+      const u = linkIn.value.trim(); if (!u) return toast('Nhập link trang của khách.');
+      goBtn.disabled = moreBtn.disabled = true; msg.textContent = `Đang mở trang và đọc ${count} bài… (10–40 giây)`;
+      const r = await window.metaDesktop.svcPagePosts({ url: u, count }).catch(e => ({ error: e.message }));
+      goBtn.disabled = moreBtn.disabled = false;
+      if (r?.error) { msg.textContent = '❌ ' + r.error; return; }
+      posts = r.posts || []; msg.textContent = `${r.title ? r.title + ' · ' : ''}${posts.length} bài mới nhất` + (posts.length < count ? ' (trang chỉ hiện được chừng này)' : '') + ' · số cảm xúc gồm cả like thật.';
+      draw();
+    };
+    const dlg = h('dialog', { className: 'svc-dialog svc-scan', onclose: () => dlg.remove() },
+      h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: '🔍 Quét bài trên trang của khách' }),
+        h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
+      vip ? h('div', { className: 'hint', textContent: `Gói VIP đang chạy: ${vipQty(vip)} · ${vipLeft(vip)}. Bài dưới mức gói là bài VIP chưa tăng đủ (hoặc đăng trước ngày mua).` }) : null,
+      h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, linkIn, h('label', { className: 'hint', style: 'display:flex;gap:6px;align-items:center;margin:0' }, 'Mỗi lần', stepIn, 'bài'), goBtn),
+      msg, list,
+      h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end;flex-wrap:wrap' }, moreBtn, orderBtn));
+    document.body.append(dlg); dlg.showModal(); draw(); if (url) scan();
+  }
+
   // ── Hộp thư › tab Đơn & dịch vụ: quản lý mọi đơn dịch vụ của khách đang mở (trạng thái Baostar mới, tiến độ, báo khách, bảo hành) ──
   function customerPanel(ctx) {
     const box = h('div', { className: 'svc-cust' }), list = h('div', { className: 'svc-cust-list' }, h('div', { className: 'hint', textContent: 'Đang tải đơn…' }));
@@ -1881,6 +1935,7 @@
     const head = h('div', { className: 'svc-cust-head' }, h('b', { textContent: '📦 Đơn dịch vụ' }),
       h('span', { className: 'svc-cust-acts' },
         act('🔄', 'Cập nhật trạng thái từ Baostar', async e => { e.target.disabled = true; await draw(true); e.target.disabled = false; }),
+        act('🔍 Quét trang', 'Xem các bài mới trên trang của khách + số like từng bài, chọn bài để tạo đơn', () => pageScanDialog(ctx)),
         act('＋ Tạo đơn', 'Tạo đơn dịch vụ cho khách', () => bulkDialog({ page: ctx.page, key: ctx.key, name: ctx.name, messages: ctx.messages }, linksIn(ctx.messages).slice(0, 10))),
         act('📨 Báo tiến độ', 'Đưa tin tiến độ các đơn đang chạy vào ô nhập', async () => { const ts = await remote.progressTexts(ctx.key).catch(() => []);
           if (!ts.length) return toast('Khách chưa có đơn để báo tiến độ.'); App.inbox?.compose?.({ key: ctx.key, text: ts.join('\n\n'), autoSend: false }); }),
@@ -2923,5 +2978,5 @@
     }
   };
 
-  App.services = { dropScan, dropGroups, quickWarranty, checkDialog, topupDialog, parseTopup, remote, autoWarranty, autoNudgeList, autoNudgeFull, autoNudgeDone, aiContext, hesitation, salesInfo, dukTexts, dukFill, dukBonus, DUK, STAGE_NAME, warrantyDialog, complaintInfo, checkWarranty, splitLinks, bulkDialog, orderedLinks, linkKey, nudgeCard, askCheck, platBadge, linkPlatform: l => LINK_PLAT[platformOf(l)] || '', createDialog, closeDock, orderStates, orderBar, inboxBox, customerPanel, refreshStatus, linksIn, call, openWeb, mapStatus, catalogProgress, noteLines, speedOf, invoiceDialog, invoiceText, paymentDialog, confirmCreate, quotes, renewQuote, vipTick, termOf, requestRefill, refreshRefills };
+  App.services = { dropScan, dropGroups, quickWarranty, checkDialog, topupDialog, parseTopup, remote, autoWarranty, autoNudgeList, autoNudgeFull, autoNudgeDone, aiContext, hesitation, salesInfo, dukTexts, dukFill, dukBonus, DUK, STAGE_NAME, warrantyDialog, complaintInfo, checkWarranty, splitLinks, bulkDialog, orderedLinks, linkKey, nudgeCard, askCheck, platBadge, linkPlatform: l => LINK_PLAT[platformOf(l)] || '', createDialog, closeDock, orderStates, orderBar, inboxBox, customerPanel, pageScanDialog, refreshStatus, linksIn, call, openWeb, mapStatus, catalogProgress, noteLines, speedOf, invoiceDialog, invoiceText, paymentDialog, confirmCreate, quotes, renewQuote, vipTick, termOf, requestRefill, refreshRefills };
 })();

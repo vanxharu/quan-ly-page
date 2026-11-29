@@ -706,3 +706,29 @@ body.teams .ib-ai-opt{background:transparent;border-color:var(--tm-compose-line)
 .svc-cust-main{flex:1;min-width:0;display:grid;gap:2px}
 .svc-cust-main .hint{margin:0}
 .svc-cust-link{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+/* Quét trang khách */
+.svc-scan{max-width:760px;width:calc(100vw - 32px)}
+.svc-scan-list{display:grid;gap:8px;max-height:58vh;overflow:auto;margin:10px 0}
+.svc-scan-row{display:flex;gap:10px;align-items:flex-start;padding:8px;border:1px solid var(--border);border-radius:10px;cursor:pointer}
+.svc-scan-row.on{border-color:var(--accent,#6366f1);background:color-mix(in srgb,var(--accent,#6366f1) 8%,transparent)}
+.svc-scan-row input{margin-top:4px}
+.svc-scan-row img,.svc-scan-noimg{width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none;display:grid;place-items:center;background:var(--surface-2,rgba(127,127,127,.12))}
+.svc-scan-main{flex:1;min-width:0;display:grid;gap:3px}
+.svc-scan-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.svc-scan-stats{display:flex;gap:4px;flex-wrap:wrap;align-items:center;font-size:13px}
+/* Tạo đơn hàng loạt: các bước, nhóm dòng cùng link, ô tổng tiền rõ ràng */
+.svc-step{display:block;font-weight:700;font-size:13px;color:var(--accent,#6366f1);margin-bottom:6px}
+.svc-bulk-table tr.svc-bulk-cont td{border-top:1px dashed var(--border-subtle)}
+.svc-bulk-table tr.svc-bulk-first td{border-top:2px solid var(--border)}
+.svc-bulk-table tr.svc-bulk-cont td:nth-child(2){padding-left:24px}
+.svc-bulk-del{opacity:.55}.svc-bulk-del:hover{opacity:1;background:color-mix(in srgb,var(--err-bg,#fee) 70%,transparent)}
+.svc-sum:has(.svc-sum-card){display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;align-items:stretch}
+.svc-sum-card{border:1px solid var(--border);border-radius:10px;padding:8px 10px;display:grid;gap:4px;align-content:start}
+.svc-sum-card .hint{margin:0;font-size:12px}
+.svc-sum-card b{font-size:16px}
+.svc-sum-card.main{border-color:var(--accent,#6366f1);background:color-mix(in srgb,var(--accent,#6366f1) 7%,transparent)}
+.svc-sum-card.main input{font-size:16px;font-weight:700;width:100%;min-width:0}
+.svc-sum-card.good b{color:var(--ok,#16a34a)}
+.svc-sum-card.bad{border-color:color-mix(in srgb,var(--err,#dc2626) 50%,transparent)}
+.svc-sum-card .svc-bulk-total{display:flex;gap:4px;align-items:center;margin:0}
+.svc-bulk-del{width:28px;height:28px;min-width:28px}.svc-bulk-table td:last-child{padding:6px 2px 6px 0}
