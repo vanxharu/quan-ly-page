@@ -1147,8 +1147,9 @@
   const vipLeft = o => { if (!o.vipEnd) return ''; const d = Math.ceil((o.vipEnd - Date.now()) / 864e5);
     return d > 0 ? `còn ${d} ngày (đến ${fmtTime(o.vipEnd)})` : `đã hết hạn ${fmtTime(o.vipEnd)}`; };
   const progressLine = o => { if (o.payCode && !o.providerOrderId) return o.paidAmount ? `Đã nhận ${money(o.paidAmount)} · còn thiếu ${money(amountDue(o))}` : 'Chờ thanh toán';
-    if (isVipOrder(o)) { const st = /pending/i.test(o.svcStatus || '') ? 'Chờ kích hoạt' : o.status === 'cancelled' ? statusVi(o.svcStatus) : o.vipEnd && o.vipEnd < Date.now() ? 'Hết hạn' : 'Đang chạy gói tháng';
-      return [st, o.status === 'cancelled' ? '' : vipLeft(o), 'tự tăng khi có bài mới'].filter(Boolean).join(' · '); }
+    if (isVipOrder(o)) { const ex = (() => { try { return JSON.parse(o.svcExtra || '{}'); } catch { return {}; } })(), posts = ex.posts ?? ex.post ?? ex.count_post;
+      const st0 = /pending/i.test(o.svcStatus || '') ? 'Chờ kích hoạt' : o.status === 'cancelled' ? statusVi(o.svcStatus) : o.vipEnd && o.vipEnd < Date.now() ? 'Hết hạn' : 'Đang chạy gói tháng', st = st0;
+      return [st, o.status === 'cancelled' ? '' : vipLeft(o), posts != null && posts !== '' ? `đã tăng ${posts} bài` : 'tự tăng khi có bài mới'].filter(Boolean).join(' · '); }
     const st = statusVi(o.svcStatus), q = qtyOf(o);
     const done = o.startCount != null && o.remains != null ? ` · đã lên ${Math.max(0, q - Number(o.remains)).toLocaleString('vi-VN')}/${q.toLocaleString('vi-VN')}` : '';
     return st + done + (o.completedAt ? ` · xong lúc ${fmtTime(o.completedAt)}` : ''); };
@@ -1792,6 +1793,9 @@
       for (const o of fresh) {
         const st = o.source === 'service' && r[o.providerOrderId]; if (!st || st.error) continue;
         const next = { ...o, svcStatus: st.status || o.svcStatus, startCount: st.start_count ?? o.startCount, remains: st.remains ?? o.remains };
+        // Gói VIP: giữ các trường Baostar trả thêm (số bài đã chạy, hạn…) để xem API có những gì.
+        if (isVipOrder(o)) { const extra = Object.fromEntries(Object.entries(st).filter(([k]) => !/^(status|start_count|remains|charge|currency)$/i.test(k)));
+          if (Object.keys(extra).length) next.svcExtra = JSON.stringify(extra).slice(0, 1500); }
         // Số tiền Baostar trừ thật: chỉ nhận khi hợp lý so với giá gốc ước tính (0,2×–5×), tránh lệch đơn vị (vd USD).
         const charge = num(st.charge), qty = o.items?.[0]?.qty || 0, est = (o.items?.[0]?.cost || 0) * qty;
         if (Number.isFinite(charge) && charge > 0 && qty) {
@@ -1867,7 +1871,8 @@
             h('div', {}, h('b', { textContent: `${icon} ${o.displayName || o.serviceName || 'Dịch vụ'}` }), ` · ${qtyOf(o).toLocaleString('vi-VN')}${o.warrantyFor ? ' · 🛡 bảo hành' : ''}`),
             h('div', { className: 'hint' }, h('button', { type: 'button', className: 'svc-code', textContent: '#' + code, title: 'Chép mã đơn', onclick: () => navigator.clipboard.writeText(String(code)).then(() => toast('Đã chép mã ' + code)) }),
               ` · ${fmtShort(o.at)} · ${progressLine(o)}` + (o.status === 'done' && !o.warrantyFor ? ` · ${w.ok ? '🛡 còn bảo hành' : w.text || ''}` : '')),
-            o.link ? h('a', { href: o.link, target: '_blank', rel: 'noopener', className: 'hint svc-cust-link', textContent: o.link }) : null),
+            o.link ? h('a', { href: o.link, target: '_blank', rel: 'noopener', className: 'hint svc-cust-link', textContent: o.link }) : null,
+            isVipOrder(o) ? h('div', { className: 'hint', textContent: o.svcExtra ? 'Baostar trả về: ' + o.svcExtra : 'Baostar chưa trả thêm thông tin nào cho gói VIP (bấm 🔄 để hỏi lại).' }) : null),
           o.status === 'done' && w.ok && o.providerOrderId ? act('🛡', 'Yêu cầu Baostar bảo hành đơn này (miễn phí)', () => requestRefill(o).then(() => draw())) : null);
       }), ...(orders.length ? [] : [h('div', { className: 'hint', textContent: 'Khách chưa có đơn dịch vụ nào trong 90 ngày.' })]));
     };
