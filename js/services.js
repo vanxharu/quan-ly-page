@@ -1412,6 +1412,17 @@
     const T = L.filter(l => l != null);
     return T.filter((l, i) => l !== '' || T[i - 1] !== '').join('\n').replace(/^\n+|\n+$/g, '');
   }
+  // Tin chữ ngắn đi kèm ảnh (ảnh đã có đủ bảng dịch vụ): lời chào, tổng, thông tin CK (để khách copy), hạn. Tiến độ / hoàn thành vẫn dùng bản đầy đủ.
+  function shortText(o, inv, kind) {
+    if (!['quote', 'new', 'paid'].includes(kind)) return invoiceText(o, inv, kind);
+    const w = o.customer?.name || 'bạn', due = kind === 'quote' && o.paidAmount;
+    const L = [kind === 'quote' ? `Chào ${w} 💚 shop gửi bạn ${o.renewOf ? 'giá gia hạn' : 'báo giá'} trong ảnh nha.` : kind === 'paid' ? `Shop nhận được tiền rồi nha ${w}, đơn đang chạy 🚀 chi tiết trong ảnh nè.` : `Đơn của ${w} lên rồi nè 💚 chi tiết trong ảnh nha.`,
+      kind === 'paid' ? `✅ Đã thanh toán: ${money(o.paidAmount || orderSell(o))}` : due ? `💰 Còn phải trả: ${money(amountDue(o))}` : `💰 Tổng: ${money(orderSell(o))}`];
+    if (hasPayBlock(kind) && inv.acc) L.push(`💳 ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)}`);
+    if (kind === 'quote') L.push(`⏰ Hạn: ${fmtTime(o.expiresAt)}`, 'Chuyển khoản xong nhắn shop nha!');
+    else L.push('Cảm ơn bạn đã ủng hộ shop 💚');
+    return L.join('\n');
+  }
   async function loadImg(url) {
     if (!url) return null;
     let src = url;
@@ -1626,8 +1637,10 @@
   async function invoiceDialog(o, kind = 'new') {
     const inv = (await settings()).invoice || {};
     const dlg = h('dialog', { className: 'svc-dialog svc-invoice', onclose: () => dlg.remove() });
-    const text = h('textarea', { rows: 11, value: invoiceText(o, inv, kind) }); text.dataset.orig = text.value;
-    const img = h('img', { alt: 'Ảnh hoá đơn', className: 'svc-inv-img' }), hint = h('div', { className: 'hint' }), withImg = h('input', { type: 'checkbox', checked: true });
+    const text = h('textarea', { rows: 11, value: shortText(o, inv, kind) }); text.dataset.orig = text.value;
+    // Kèm ảnh → chữ ngắn (ảnh đã đủ chi tiết); bỏ ảnh → chữ đầy đủ. Chỉ tự đổi khi chưa sửa tay.
+    const img = h('img', { alt: 'Ảnh hoá đơn', className: 'svc-inv-img' }), hint = h('div', { className: 'hint' }), withImg = h('input', { type: 'checkbox', checked: true,
+      onchange: () => { if (text.value === text.dataset.orig) { text.value = withImg.checked ? shortText(o, inv, kind) : invoiceText(o, inv, kind); text.dataset.orig = text.value; } } });
     let image = '';
     // Vẽ phiếu ngay; rồi chụp "ảnh thực tế" link khách (vài giây) và ghép vào nếu được.
     const snapNow = async () => { if (!window.metaDesktop?.svcSnap || !['quote', 'progress', 'done', 'paid', 'new'].includes(kind) || !(o.link || o.lines?.some(l => l.link))) return;
@@ -1636,11 +1649,11 @@
       if (r?.snapped) { image = r.dataUrl; img.src = image; hint.textContent = keep + (keep ? ' ' : '') + '📸 Đã ghép ảnh thực tế.';
         // Tin chữ chưa sửa tay → viết lại theo số thật trên trang (vd "đã lên 17/500", "Số thật trên trang: 63 follower").
         const o2 = ['paid', 'new', 'quote'].includes(kind) ? null : withReal(o, r.real);
-        if (r.real && !o2 && ['paid', 'new', 'quote'].includes(kind) && text.value === text.dataset.orig) {
+        if (r.real && !o2 && ['paid', 'new', 'quote'].includes(kind)) saveBase(o, r.real).catch(() => {}); // số gốc luôn lưu vào đơn; ảnh đã ghi số gốc nên chữ ngắn không thêm
+        if (r.real && !o2 && ['paid', 'new', 'quote'].includes(kind) && text.value === text.dataset.orig && !withImg.checked) {
           // Báo đã nhận tiền / xác nhận đơn: ghi SỐ GỐC (số trên trang trước khi chạy) để khách đối chiếu, lưu vào đơn.
           const line = `• Số gốc trước khi chạy (${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}): ${r.real.v.toLocaleString('vi-VN')} ${LABEL[r.real.key] || ''}`, t0 = text.value, cut = t0.indexOf('\n\n');
           text.value = cut > 0 ? t0.slice(0, cut) + '\n' + line + t0.slice(cut) : t0 + '\n' + line; text.dataset.orig = text.value; hint.textContent += ' Đã thêm số gốc.';
-          saveBase(o, r.real).catch(() => {});
         }
         if (o2 && text.value === text.dataset.orig) { const line = `• Số thật trên trang lúc ${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}: ${r.real.v.toLocaleString('vi-VN')} ${LABEL[r.real.key] || ''}`, t0 = invoiceText(o2, inv, kind), cut = t0.indexOf('\n\n');
           text.value = cut > 0 ? t0.slice(0, cut) + '\n' + line + t0.slice(cut) : t0 + '\n' + line; text.dataset.orig = text.value; hint.textContent += ' Tin chữ đã cập nhật theo số thật.'; } }
@@ -1654,7 +1667,7 @@
         let ok = await App.inbox.compose({ key: o.customerKey, text: text.value.trim(), image: withImg.checked ? image : '' });
         // Ảnh không vào được Business Suite (chưa gửi gì): hỏi gửi chữ trước, ảnh gửi tay bằng Copy ảnh.
         if (ok !== true && withImg.checked && /ảnh/i.test(String(ok)) && !/Chữ đã gửi/.test(String(ok)) && confirm(`${ok}\n\nGửi riêng phần chữ (không kèm ảnh) ngay bây giờ?`)) {
-          withImg.checked = false; ok = await App.inbox.compose({ key: o.customerKey, text: text.value.trim(), image: '' });
+          withImg.checked = false; withImg.onchange(); ok = await App.inbox.compose({ key: o.customerKey, text: text.value.trim(), image: '' });
           if (ok === true) toast('Đã gửi chữ. Ảnh: bấm Copy ảnh rồi dán vào hội thoại trong cột Meta.', 8000);
         }
         if (ok === true) { toast('Đã gửi đơn vào hội thoại.'); await markSent(o, kind); dlg.close(); }
@@ -3199,7 +3212,7 @@
     async cancel(id) { const q = (await quotes()).find(x => x.id === id); if (!q) return { error: 'Báo giá không còn.' };
       await dropQuote(q.id); orderedCache = null; if (q.customerKey) App.crm?.update?.(q.customerKey, { orderStatus: '' }).catch(() => {}); App.tabs.services?.refresh?.(); App.inbox?.orderChanged?.(); return { ok: true, q }; },
     preview: (ctx, links) => bulkDialog({ ...ctx, headless: true }, links),
-    async quoteMessage(q) { const s = await settings(), inv = s.invoice || {}; const img = await invoiceImage(q, inv, 'quote').catch(() => null); return { text: invoiceText(q, inv, 'quote'), image: img?.dataUrl || '' }; },
+    async quoteMessage(q) { const s = await settings(), inv = s.invoice || {}; const img = await invoiceImage(q, inv, 'quote').catch(() => null); return { text: img?.dataUrl ? shortText(q, inv, 'quote') : invoiceText(q, inv, 'quote'), image: img?.dataUrl || '' }; },
     async orders(days = 3) { return (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && Date.now() - o.at < days * 864e5).sort((a, b) => b.at - a.at); },
     async stats() {
       const os = (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && o.status !== 'cancelled' && !o.warrantyFor), d0 = new Date(); d0.setHours(0, 0, 0, 0);
