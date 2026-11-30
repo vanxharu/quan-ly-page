@@ -15,7 +15,7 @@
       h('button', { type: 'button', className: 'btn btn-sm btn-ghost', textContent: '⟲ Lịch sử', title: 'Kéo tin riêng cũ + tin 50 nhóm gần nhất', onclick: async e => {
         e.target.disabled = true; toast('Đang kéo lịch sử Zalo của ' + a.name + '… (có thể mất vài phút)');
         const x = await call({ act: 'history', id: a.id }); e.target.disabled = false;
-        toast(x.error ? x.error : `Xong: ${x.dm} tin riêng, ${x.groupMsgs} tin từ ${x.groups} nhóm.`, 6000); draw(); } }),
+        toast(x.error ? x.error : `Xong: ${x.dm} tin riêng, ${x.groupMsgs} tin từ ${x.groups} nhóm.` + (x.errors?.length ? ' ⚠ ' + x.errors.join(' · ') : ''), x.errors?.length ? 15000 : 6000); draw(); } }),
       h('button', { type: 'button', className: 'btn btn-sm btn-ghost', textContent: '🏷 Nhãn', title: 'Đọc nhãn Zalo của nick này vào nhãn CRM', onclick: async () => {
         const x = await call({ act: 'labels', id: a.id }); toast(x.error ? 'Nhãn Zalo: ' + x.error : `Đã đọc ${x.labels.length} nhãn Zalo: ` + x.labels.map(l => `${l.text} (${l.n})`).join(', '), 6000);
         window.metaDesktop.zaloList?.({}).then(z => z?.rows && App.inbox?.zaloList?.(z.rows)).catch(() => {}); } }),

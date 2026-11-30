@@ -117,27 +117,32 @@ function createZaloApi({ Zalo, polyfill, load = () => null, save = () => {}, onL
 
   // Lịch sử tin riêng: lật trang requestOldMessages tới khi Zalo hết tin / 50 trang (ZaloCRM pumpOldMessages).
   const pumpOld = (acc, api, type) => new Promise(resolve => {
-    const st = { pages: 0, added: 0 }, done = new Set(); let timer = 0, fin = false;
+    const st = { pages: 0, added: 0, replies: 0 }, done = new Set(); let timer = 0, fin = false;
     const finish = () => { if (fin) return; fin = true; try { api.listener.off('old_messages', onPage); } catch {} clearTimeout(timer); resolve(st); };
     const req = c => { c = String(c || '').trim(); if (c && done.has(c)) return false; if (c) done.add(c);
       try { api.listener.requestOldMessages(type, c || null); st.pages++; clearTimeout(timer); timer = setTimeout(finish, DM_PAGE_TIMEOUT); return true; } catch { return false; } };
-    const onPage = (msgs, t) => { if (fin || t !== type) return; if (!msgs?.length) return finish();
+    const onPage = (msgs, t) => { if (fin || t !== type) return; st.replies++; if (!msgs?.length) return finish();
       for (const m of msgs) if (add(acc, m, false)) st.added++;
       persist(); pushList();
       if (st.pages >= DM_MAX_PAGES || !pickNextCursors(msgs).some(req)) finish(); };
     api.listener.on('old_messages', onPage);
     if (!req(null)) finish();
   });
+  // Khoá giải mã của kết nối Zalo về SAU sự kiện 'connected': xin lịch sử trước lúc đó thì Zalo trả về mà không giải mã được → 0 tin.
+  const keyReady = api => api.listener.cipherKey ? Promise.resolve(true) : new Promise(ok => { const t = setTimeout(() => ok(false), 15e3); api.listener.once('cipher_key', () => { clearTimeout(t); ok(true); }); });
   const history = async acc => {
     const api = L(acc); if (!api) return { error: 'Nick chưa kết nối.' };
-    const r = { dm: 0, groups: 0, groupMsgs: 0 };
-    r.dm = (await pumpOld(acc, api, USER)).added;
-    try {
-      const all = Object.keys((await api.getAllGroups())?.gridVerMap || {}).slice(0, MAX_GROUPS);
-      for (const gid of all) {
-        try { const h = await api.getGroupChatHistory(gid, GROUP_MSGS); for (const m of h?.groupMsgs || []) if (add(acc, m, false)) r.groupMsgs++; r.groups++; } catch {}
-      }
-    } catch {}
+    const r = { dm: 0, groups: 0, groupMsgs: 0, errors: [] }, err = (k, e) => r.errors.push(`${k}: ${String(e?.message || e).slice(0, 120)}`);
+    if (!await keyReady(api)) err('Tin riêng', 'kết nối Zalo chưa sẵn sàng (chưa nhận khoá giải mã sau 15 giây)');
+    const dm = await pumpOld(acc, api, USER); r.dm = dm.added;
+    if (!dm.replies) err('Tin riêng', 'Zalo không trả lời yêu cầu lịch sử');
+    let all = [];
+    try { all = Object.keys((await api.getAllGroups())?.gridVerMap || {}).slice(0, MAX_GROUPS); } catch (e) { err('Danh sách nhóm', e); }
+    let gErr = 0;
+    for (const gid of all) {
+      try { const h = await api.getGroupChatHistory(gid, GROUP_MSGS); for (const m of h?.groupMsgs || []) if (add(acc, m, false)) r.groupMsgs++; r.groups++; } catch (e) { if (!gErr++) err('Tin nhóm', e); }
+    }
+    if (gErr > 1) r.errors.push(`(${gErr} nhóm lỗi)`);
     persist(); pushList(); return r;
   };
 
@@ -150,7 +155,7 @@ function createZaloApi({ Zalo, polyfill, load = () => null, save = () => {}, onL
       const e = Object.keys(EMO).find(k => EMO[k] === d.content?.rIcon); if (e) { t.re = [...(t.re || []).filter(z => z.mine !== !!r.isSelf), { e, mine: !!r.isSelf }]; persist(); onThread(key); } });
     // Lịch sử chỉ lấy được khi kết nối đã mở (gọi sớm hơn thì Zalo không trả gì): nick mới kéo cả nhóm, nick cũ chỉ tin lỡ khi app tắt.
     Lr.on('connected', () => { s.state = 'ready'; s.err = ''; if (s.pumped) return; s.pumped = true;
-      (s.first ? history(acc) : pumpOld(acc, api, USER)).catch(() => {}); });
+      (s.first ? history(acc) : keyReady(api).then(() => pumpOld(acc, api, USER))).catch(() => {}); });
     Lr.on('closed', code => { s.state = 'paused'; s.err = code === 3000 || code === 3003 ? 'Zalo Web của nick này đang mở ở nơi khác (cột Zalo / máy khác): tạm ngắt, đóng nơi đó là app nghe lại.' : 'Mất kết nối Zalo (' + code + ').'; });
     Lr.on('error', e => { s.err = String(e?.message || e).slice(0, 120); });
     Lr.start({ retryOnClose: true });

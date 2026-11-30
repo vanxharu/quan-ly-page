@@ -4,7 +4,7 @@ const assert = require('assert/strict'), { EventEmitter } = require('events');
 const { createZaloApi, detectContentType, pickNextCursors } = require('../zalo-api');
 const sent = [], reacts = [], L = {}; let labelStore = { labelData: [{ id: 1, text: 'VIP', conversations: ['111'] }], version: 3 };
 function fakeApi(own) {
-  const l = L[own] = Object.assign(new EventEmitter(), { start() { this.started = (this.started || 0) + 1; setImmediate(() => this.emit('connected')); }, stop() {},
+  const l = L[own] = Object.assign(new EventEmitter(), { start() { this.started = (this.started || 0) + 1; setImmediate(() => { this.emit('connected'); setTimeout(() => { this.cipherKey = 'k'; this.emit('cipher_key', 'k'); }, 5); }); }, stop() {},
     requestOldMessages(t, cur) { (this.reqs ||= []).push(cur); setImmediate(() => this.emit('old_messages', cur ? [] : [
       { type: 0, threadId: '222', isSelf: false, data: { msgId: 'o1', ts: '1600000000000', dName: 'Cũ', msgType: 'webchat', content: 'tin cũ' } }], 0)); } });
   return { listener: l, getOwnId: async () => own,
