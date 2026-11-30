@@ -1,6 +1,6 @@
 {
   "name": "meta-assistant",
-  "version": "1.0.205",
+  "version": "1.0.206",
   "description": "Meta Assistant cho Windows: quản lý Page Facebook + Studio AI",
   "main": "main.js",
   "scripts": {
@@ -79,6 +79,8 @@
     "electronLanguages": [
       "vi",
       "en-US"
-    ]
+    ],
+    "afterPack": "./build/after-pack.js",
+    "compression": "maximum"
   }
 }
