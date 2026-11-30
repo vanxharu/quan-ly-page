@@ -919,7 +919,7 @@
         const id = v.slice(2); pkgSel.value = ''; search.value = '';
         if (![...pick.options].some(o => o.value === id)) pick.append(h('option', { value: id, textContent: id }));
         pick.value = id; pick.onchange(); } });
-    const unitBox = h('label', { className: 'field', style: 'flex:1' }, 'Giá bán / 1 đơn vị', unit);
+    const unitBox = h('label', { className: 'field', style: 'flex:1;min-width:90px' }, 'Giá bán / đv', unit);
     const rememberBox = h('label', { className: 'row', style: 'gap:6px' }, remember, 'Lưu giá / đv này vào bảng giá của máy chủ');
     const pkg = () => pkgs.find(p => p.id === pkgSel.value);
     // Gói gắn 1 máy chủ gốc, nhưng cùng loại còn máy chủ khác (vd Tăng tim có 6487 và 6717): cho đổi máy chủ ngay đơn này, giữ giá bán của gói.
@@ -1001,7 +1001,8 @@
       if (cm) qty.value = commentLines(commentsIn.value).length;
       else if (p?.kind === 'fixed') qty.value = p.qty;
       else if (fam.length) qty.value = reactSum;
-      if (!touched(unit)) unit.value = p ? (p.kind === 'unit' ? p.unitPrice : '') : (svc ? s.prices[svc.id] ?? '' : '');
+      // Máy chủ chưa có giá bán: lấy giá gói đang dùng máy chủ đó, không có thì gốc + % lãi mặc định (như bảng giá).
+      if (!touched(unit)) unit.value = p ? (p.kind === 'unit' ? p.unitPrice : '') : (svc ? s.prices[svc.id] ?? pkgs.find(k => String(k.serviceId) === svc.id && k.kind === 'unit')?.unitPrice ?? autoUnitPrice(svc.unitCost, Number(s.markup ?? 600)) : '');
       if (!touched(shown)) shown.value = p ? p.name : svc ? (svc.category || '') : '';
       const n = Math.max(0, Number(qty.value) || 0);
       if (!touched(total)) total.value = p?.kind === 'fixed' ? p.price : unit.value === '' ? '' : Math.round(Number(unit.value) * n);
