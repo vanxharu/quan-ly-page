@@ -307,8 +307,13 @@
   DB.get(RCSAVE, null).then(v => { if (v) { RC.ref = { ...(v.ref || {}), ...(RC.ref || {}) }; RC.map = { ...(v.map || {}), ...RC.map }; } }).catch(() => {});
   const trimMap = () => { const ks = Object.keys(RC.map); if (ks.length > 400) ks.slice(0, ks.length - 400).forEach(k => delete RC.map[k]); const rs = Object.keys(RC.ref || {}); if (rs.length > 400) rs.slice(0, rs.length - 400).forEach(k => delete RC.ref[k]); rcSave(); };
   const say = (c, text, extra = {}) => tgApi('sendMessage', { chat_id: c.tg.chat, text: String(text).slice(0, 4000), ...(c.thread ? { message_thread_id: c.thread } : {}), ...extra }, c);
+  // Chặn gửi trùng: cùng khách + cùng nội dung trong 90 giây (bấm ✅ Gửi 2 lần, Telegram giao lại tin).
+  const sentRecent = new Map();
   async function tgSendToCustomer(c, key, text, image = '') {
     const A = App.inbox.auto, x = convOf(key); if (!x) return say(c, '✗ Không tìm thấy khách trong danh sách hội thoại (có thể đã cũ).');
+    const sig = key + '|' + String(text || '').trim() + '|' + String(image).length;
+    if (Date.now() - (sentRecent.get(sig) || 0) < 90e3) return say(c, '↩️ Tin này vừa gửi cho khách rồi, bỏ qua để không gửi trùng.');
+    sentRecent.set(sig, Date.now());
     try { await A.send(x, text, image); if (c.thread) { RC.top.last[key] = sigOf({ isCustomer: false, text, pic: '' }); topSave(); RC.seen[x.id] = null; } await log('reply', 'ok', `📱 Từ Telegram → ${x.other.name || 'Khách'}: ${text.slice(0, 120)}`); return say(c, `✓ Đã gửi cho ${nm(x)}`); }
     catch (e) { await log('reply', 'err', `📱 Từ Telegram → ${x.other.name || 'Khách'}: ${e.message}`); return say(c, '✗ Chưa gửi được: ' + e.message); }
   }
@@ -571,13 +576,17 @@
         const off = Number(local.get('tgOffset')) || 0;
         const r = await tgApi('getUpdates', { offset: off, timeout: 25, allowed_updates: ['message', 'callback_query'] }, c);
         if (!r?.ok) { if (/terminated by other|Conflict/i.test(r?.description || '')) await wait(30e3); else await wait(15e3); continue; }
+        // Xác nhận với Telegram ngay (trước khi làm lệnh) để tin không bị giao lại lần nữa.
+        if (r.result?.length) await tgApi('getUpdates', { offset: r.result.at(-1).update_id + 1, timeout: 0, limit: 1 }, c).catch(() => {});
         // Không chờ từng lệnh xong (AI soạn / gửi hàng loạt có thể mất vài phút): bấm nút khác vẫn được trả lời ngay.
         for (const u of r.result || []) { local.set('tgOffset', String(u.update_id + 1));
           tgHandle(u, c).catch(e => { log('sys', 'err', 'Telegram: ' + e.message); say(c, '✗ Lỗi: ' + e.message).catch(() => {}); }); }
       }
     } finally { tgLoop = false; }
   }
-  setInterval(async () => { const c = await getCfg().catch(() => null); if (!c?.tg.token || !c.tg.chat) return; if (c.tg.control) tgPoll(); if (c.tg.notify) { await App.inbox?.auto?.refresh().catch(() => {}); tgKick(); } }, 20e3);
+  // Chỉ app Windows nghe / chép Telegram: mở thêm bản web trên trình duyệt sẽ không làm lệnh, gửi tin hay tạo đơn 2 lần.
+  const tgHere = !!window.metaDesktop;
+  setInterval(async () => { if (!tgHere) return; const c = await getCfg().catch(() => null); if (!c?.tg.token || !c.tg.chat) return; if (c.tg.control) tgPoll(); if (c.tg.notify) { await App.inbox?.auto?.refresh().catch(() => {}); tgKick(); } }, 20e3);
 
   // ── Vòng chạy ──
   let running = false, status = '';
@@ -718,7 +727,7 @@
   App.tab('autoplan', { async refresh() { C = await getCfg(); draw(); } });
   // Hộp thư có tin mới → chép sang Telegram ngay (không chờ vòng 20 giây); chạy nối nhau, không chồng lên nhau (tránh gửi trùng).
   let kickT = 0, kickBusy = false, kickAgain = false;
-  const tgKick = () => { clearTimeout(kickT); kickT = setTimeout(async () => {
+  const tgKick = () => { if (!tgHere) return; clearTimeout(kickT); kickT = setTimeout(async () => {
     if (kickBusy) { kickAgain = true; return; } kickBusy = true;
     try { const c = await getCfg().catch(() => null); if (c?.tg.notify && c.tg.token && c.tg.chat) await tgNotify(c).catch(() => {}); }
     finally { kickBusy = false; if (kickAgain) { kickAgain = false; tgKick(); } } }, 600); };
