@@ -877,7 +877,11 @@
     const sumEl = h('div', { className: 'op-sum' }), err = h('div', { className: 'status err', hidden: true });
     const fail = m => { err.textContent = m; err.hidden = false; };
     // Máy chủ rẻ nhất đang chạy hợp loại khách hỏi + nền tảng của link.
-    const bestFor = g => list.filter(x => (!plat() || norm(x.platform) === norm(plat())) && g.match.test(norm(`${x.category} ${x.name}`)) && !x.parent).sort((a, b) => a.unitCost - b.unitCost)[0];
+    // Máy chủ đoán theo tin khách: đúng loại (ưu tiên khớp tên loại), bỏ livestream nếu khách không nói "live", bỏ máy chủ bảo trì, rồi rẻ nhất.
+    const bestFor = g => { const live = /live/i.test(g.said || '');
+      return list.filter(x => (!plat() || norm(x.platform) === norm(plat())) && g.match.test(norm(`${x.category} ${x.name}`)) && !x.parent
+        && live === /live/i.test(`${x.category} ${x.name}`) && stateOf(x)[1] !== 'err')
+        .sort((a, b) => (g.match.test(norm(a.category)) ? 0 : 1) - (g.match.test(norm(b.category)) ? 0 : 1) || a.unitCost - b.unitCost)[0]; };
     function addCard({ serviceId = '', qty = 1000, comments = '', link: lk = '' } = {}) {
       const c = { id: uid('c'), serviceId: String(serviceId || ''), qty, comments, link: lk };
       const qIn = h('input', { type: 'number', min: 1, step: 1, value: qty, oninput: () => { c.qty = Math.round(Number(qIn.value) || 0);
