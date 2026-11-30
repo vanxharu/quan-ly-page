@@ -2261,7 +2261,7 @@
           h('div', { className: 'toolbar' }, h('div', { className: 'chips grow', id: 'svStatus' }),
             h('input', { type: 'search', placeholder: '🔍 Khách, link, dịch vụ, mã đơn…', style: 'width:240px', oninput: e => { q = norm(e.target.value); this.refresh(); } })),
           h('div', { className: 'scroll', id: 'svOrders' })),
-        h('div', { className: 'card', id: 'svSettings', 'data-v': 'settings' }));
+        h('div', { id: 'svSettings', className: 'svc-settings' }));
     },
     async refresh() {
       if (!$('svOrders')) return;
@@ -2288,10 +2288,11 @@
       const waiting = qs.filter(x => x.state === 'quote' && !expired(x));
       drawQuotes(qs); drawVip(await DB.get(ORDERS, []), qs);
       const nBad = all.filter(o => o.status !== 'done' && (/error|fail|partial/i.test(o.svcStatus || '') || (o.status === 'cancelled' && (o.paidAmount || o.payCode)))).length;
-      const VIEWS = [['overview', '📊 Tổng quan', 0], ['quotes', '🧾 Báo giá', waiting.length + qs.filter(x => x.state === 'paid').length], ['orders', '📦 Đơn', nBad], ['settings', '⚙ Giá & cài đặt', 0]];
+      const VIEWS = [['overview', '📊 Tổng quan', 0], ['quotes', '🧾 Báo giá', waiting.length + qs.filter(x => x.state === 'paid').length], ['orders', '📦 Đơn', nBad], ['packages', '🛍 Gói bán', 0], ['prices', '💲 Bảng giá', 0], ['settings', '⚙ Cài đặt', 0]];
       $('svViews').replaceChildren(...VIEWS.map(([k, t, n]) => h('button', { type: 'button', role: 'tab', className: 'svc-view-btn', 'aria-selected': String(view === k),
         onclick: () => { view = k; try { localStorage.setItem('svView', k); } catch {} this.refresh(); } }, t, n ? h('span', { className: 'svc-view-n', textContent: String(n) }) : null)));
-      for (const el of document.querySelectorAll('[data-v]')) el.classList.toggle('svc-off', el.dataset.v !== view);
+      const applyView = () => { for (const el of document.querySelectorAll('[data-v]')) el.classList.toggle('svc-off', el.dataset.v !== view); };
+      applyView();
       // Thẻ số liệu có biểu tượng + màu; doanh thu / lời / số đơn so với kỳ trước cùng độ dài (▲ tăng xanh, ▼ giảm đỏ).
       const prevFrom = from ? from - (Date.now() - from) : 0;
       const prev = from ? (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && o.at >= prevFrom && o.at < from && o.status !== 'cancelled' && o.status !== 'returned') : null;
@@ -2337,7 +2338,7 @@
             h('button', { type: 'button', className: 'btn btn-ghost btn-sm', title: o.invoiceSentAt ? 'Đã gửi đơn lúc ' + fmtTime(o.invoiceSentAt) : 'Xuất đơn gửi khách', textContent: o.invoiceSentAt ? '📤 ✓' : '📤 Đơn', onclick: () => invoiceDialog(o, o.payCode ? 'paid' : 'new') }),
             (o.refillable || refillOk.has(String(o.serviceId))) && o.status !== 'cancelled' ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', title: 'Yêu cầu Baostar bảo hành (bù số lượng tụt)', textContent: '🛡', onclick: () => requestRefill(o) }) : null,
             h('button', { type: 'button', className: 'btn btn-ghost btn-sm', title: o.progressSentAt ? 'Đã báo tiến độ lúc ' + fmtTime(o.progressSentAt) : 'Báo tiến độ cho khách', textContent: '📊', onclick: async () => { await refreshStatus([o]).catch(() => {}); const f = (o.payCode && o.groupSize > 1 && await groupOf(o.payCode)) || (await DB.get(ORDERS, [])).find(y => y.id === o.id) || o; invoiceDialog(f, 'progress'); } })))); }))) : h('div', { className: 'empty', textContent: 'Chưa có đơn dịch vụ trong khoảng này. Tạo đơn từ Hộp thư (nút "＋ Tạo đơn dịch vụ") hoặc nút ＋ Tạo đơn.' }));
-      drawSettings(s, this);
+      drawSettings(s, this); applyView();
       if (s.apiKey) vndBalance().then(r => { const b = $('svBalance'); b.textContent = Number.isFinite(r.v) ? `💰 Số dư Baostar: ${r.approx ? '≈ ' : ''}${r.v.toLocaleString('vi-VN')}đ` : '⚠ ' + r.why; b.dataset.note = r.note || r.why || ''; })
         .catch(e => { const b = $('svBalance'); b.textContent = apiBad ? '⚠ API key lỗi' : '⚠ Số dư: ' + e.message; b.dataset.note = e.message; });
       else $('svBalance').textContent = '💰 Chưa nhập API key';
@@ -2520,7 +2521,9 @@
       try { const c = await webCatalog(true); catalogMsg = `Đã đọc ${c.list.length} dịch vụ từ web lúc ${fmtTime(c.at)}.`; } catch (e) { catalogMsg = e.message; }
       catMsg.textContent = catalogMsg; drawPrices();
     };
-    box.replaceChildren(
+    // Mỗi phần là 1 tab con riêng (Bảng giá / Gói bán / Cài đặt) thay vì nối dài 1 trang.
+    const sec = (v, ...kids) => h('div', { className: 'card', 'data-v': v }, ...kids);
+    box.replaceChildren(sec('settings',
       h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: 'Cài đặt dịch vụ' })),
       h('div', { className: 'form-grid' },
         h('label', { className: 'field' }, 'Trang chủ web dịch vụ', home),
@@ -2534,7 +2537,12 @@
         } }),
         h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Tải lại danh sách dịch vụ', onclick: async () => { try { await services(true); catMsg.textContent = catalogMsg; drawPrices(); toast('Đã tải danh sách dịch vụ.'); } catch (e) { toast(e.message, 6000); } } }),
         h('button', { className: 'btn btn-ghost btn-sm', textContent: '↻ Đọc lại web dịch vụ (ghi chú, bảo trì, giá)', title: 'Đọc trang web của URL API bằng phiên đăng nhập ở cột Dịch vụ', onclick: reloadWeb }), catMsg),
-      h('h4', { className: 'card-title', style: 'margin:16px 0 6px', textContent: 'Bảng giá bán (đ / 1 đơn vị: 1 like, 1 follow…)' }),
+      h('h4', { className: 'card-title', style: 'margin:22px 0 6px', textContent: 'Huy hiệu nền tảng' }),
+      h('p', { className: 'hint', textContent: 'Tải ảnh riêng cho từng nền tảng (PNG/JPG/SVG). App thu nhỏ còn 64×64 và dùng ở mọi bộ chọn. Chưa tải thì dùng huy hiệu có sẵn.' }),
+      iconBox,
+      h('h4', { className: 'card-title', style: 'margin:22px 0 6px', textContent: 'Hoá đơn gửi khách' }),
+      invBox), sec('prices',
+      h('h3', { className: 'card-title', style: 'margin:0 0 6px', textContent: 'Bảng giá máy chủ & giá bán (đ / 1 đơn vị: 1 like, 1 follow…)' }),
       h('p', { className: 'hint', textContent: `Giá gốc lấy từ API Baostar theo API key (đúng giá bị trừ khi đặt đơn); dịch vụ chỉ có trên web thì ghi (web). Bấm tên dịch vụ để xem ghi chú gốc.` }),
       h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;margin-bottom:8px' },
         h('input', { type: 'search', placeholder: 'Tìm tên, mã, ghi chú…', style: 'flex:1;min-width:200px', oninput: e => { filt.q = e.target.value; filt.limit = 100; drawPrices(); } }),
@@ -2543,15 +2551,10 @@
         h('span', { className: 'hint', textContent: 'Giá của tôi = gốc +' }), markup, h('span', { className: 'hint', textContent: '% (giá 1.000 đv làm tròn lên chục nghìn)' }),
         h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Điền cho dịch vụ chưa có giá', onclick: () => applyMarkup(true) }),
         h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Đặt lại tất cả đang lọc', onclick: () => { if (confirm(`Đặt lại giá của tôi cho ${shown.length} dịch vụ đang lọc = giá gốc + ${markup.value}%?`)) applyMarkup(false); } })),
-      priceBox,
-      h('h4', { className: 'card-title', style: 'margin:22px 0 6px', textContent: 'Gói bán của tôi' }),
+      priceBox), sec('packages',
+      h('h3', { className: 'card-title', style: 'margin:0 0 6px', textContent: 'Gói bán của tôi' }),
       h('p', { className: 'hint', textContent: 'Gói là tên + giá bạn bán cho khách, gắn với một máy chủ gốc. Đổi máy chủ gốc bất cứ lúc nào (vd máy chủ cũ bảo trì); khách chỉ thấy tên gói.' }),
-      pkgBox,
-      h('h4', { className: 'card-title', style: 'margin:22px 0 6px', textContent: 'Huy hiệu nền tảng' }),
-      h('p', { className: 'hint', textContent: 'Tải ảnh riêng cho từng nền tảng (PNG/JPG/SVG). App thu nhỏ còn 64×64 và dùng ở mọi bộ chọn. Chưa tải thì dùng huy hiệu chữ.' }),
-      iconBox,
-      h('h4', { className: 'card-title', style: 'margin:22px 0 6px', textContent: 'Hoá đơn gửi khách' }),
-      invBox);
+      pkgBox));
     if (s.apiKey) drawPrices(); else priceBox.replaceChildren(h('p', { className: 'hint', textContent: 'Nhập API key rồi Lưu để tải danh sách dịch vụ.' }));
     drawPkgs(); drawInvoiceSettings(s); drawIcons();
   }
