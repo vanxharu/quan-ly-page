@@ -461,7 +461,7 @@
       setPlat: p => { if (items.some(i => i.platform === p) && p !== pf) { pf = p; if (tf && !items.some(i => i.platform === pf && typeOf(i) === tf)) tf = ''; draw(); } } };
   }
   const serverItem = x => { const [st, cls] = stateOf(x);
-    return { value: x.id, label: x.name, sub: `MC ${x.id} · ${Number(x.min).toLocaleString('vi-VN')}–${Number(x.max).toLocaleString('vi-VN')} · gốc ${m2(x.unitCost)}/đv (${money(Math.round((x.unitCost || 0) * 1000))}/1000)`, platform: x.platform || '', group: [x.platform, x.category].filter(Boolean).join(' › '),
+    return { value: x.id, label: x.name, sub: `MC ${x.id} · ${Number(x.min).toLocaleString('vi-VN')}–${Number(x.max).toLocaleString('vi-VN')} · ${money(Math.round((x.unitCost || 0) * 1000))}/1000`, platform: x.platform || '', group: [x.platform, x.category].filter(Boolean).join(' › '),
       tags: tagsOf(x.name), price: `${m2(x.unitCost)}/đv`, warn: cls === 'err' ? st : '' }; };
   // Máy chủ cha + cảm xúc / số tháng gộp 1 thẻ (chọn bằng nút nhỏ trong thẻ).
   const serverItems = arr => { const sorted = sortWeb(arr), ids = new Set(sorted.map(x => x.id));
