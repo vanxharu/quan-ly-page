@@ -748,3 +748,9 @@ body.teams .ib-ai-opt{background:transparent;border-color:var(--tm-compose-line)
 .svc-views-row{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--border);margin:4px 0 12px}
 .svc-views-row .svc-views{border-bottom:0;margin:0}
 .svc-views-row #svPeriod{padding-bottom:6px}
+.svc-alt{display:grid;gap:6px;margin:6px 0}
+.svc-alt-list{display:grid;gap:6px}
+.svc-alt-item{display:grid;gap:2px;text-align:left;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:none;color:inherit;font:inherit;cursor:pointer}
+.svc-alt-item.on{border-color:var(--accent,#6366f1);background:color-mix(in srgb,var(--accent,#6366f1) 10%,transparent)}
+.svc-alt-item .hint{margin:0}
+.svc-alt-list{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}

@@ -907,7 +907,19 @@
     const unitBox = h('label', { className: 'field', style: 'flex:1' }, 'Giá bán / 1 đơn vị', unit);
     const rememberBox = h('label', { className: 'row', style: 'gap:6px' }, remember, 'Lưu giá / đv này vào bảng giá của máy chủ');
     const pkg = () => pkgs.find(p => p.id === pkgSel.value);
-    const chosen = () => { const p = pkg(); return list.find(x => x.id === (p ? String(p.serviceId) : pick.value)); };
+    // Gói gắn 1 máy chủ gốc, nhưng cùng loại còn máy chủ khác (vd Tăng tim có 6487 và 6717): cho đổi máy chủ ngay đơn này, giữ giá bán của gói.
+    let alt = { pkg: '', id: '' };
+    const chosen = () => { const p = pkg(); return list.find(x => x.id === (p ? (alt.pkg === p.id && alt.id) || String(p.serviceId) : pick.value)); };
+    const altBox = h('div', { className: 'svc-alt', hidden: true });
+    const drawAlt = () => { const p = pkg(), base = p && list.find(x => x.id === String(p.serviceId)), cur = chosen();
+      const sibs = base ? list.filter(x => !x.parent && x.platform === base.platform && x.category === base.category && stateOf(x)[1] !== 'err' && x.unitCost > 0).sort((a, b) => a.unitCost - b.unitCost) : [];
+      altBox.hidden = sibs.length < 2; if (altBox.hidden) return;
+      altBox.replaceChildren(h('div', { className: 'hint', textContent: `Máy chủ cho đơn này (${sibs.length} máy chủ ${base.category}) · giá bán vẫn theo gói:` }),
+        h('div', { className: 'svc-alt-list' }, ...sibs.map(x => { const sp = speedOf(x), on = cur?.id === x.id;
+          return h('button', { type: 'button', className: 'svc-alt-item' + (on ? ' on' : ''), 'aria-pressed': String(on),
+            onclick: () => { alt = { pkg: p.id, id: x.id === String(p.serviceId) ? '' : x.id }; dirty = true; reset(costIn, termIn); recalc(); } },
+            h('b', { textContent: `${on ? '✓ ' : ''}MC ${x.id}` }), h('span', { textContent: x.name }),
+            h('span', { className: 'hint', textContent: `gốc ${m2(x.unitCost)}/đv${x.id === String(p.serviceId) ? ' · gốc của gói' : ''}${sp.text ? ' · ⚡ ' + sp.text : ''}` })); }))); };
     const touched = el => el.dataset.touched === '1';
     const draw = () => {
       const q = norm(search.value), plat = platformOf(linkIn.value);
@@ -920,7 +932,7 @@
       recalc();
     };
     const recalc = () => {
-      const p = pkg(), svc = chosen();
+      const p = pkg(), svc = chosen(); drawAlt();
       svcBox.hidden = !!p; rememberBox.hidden = !!p; unitBox.hidden = p?.kind === 'fixed';
       const cm = needsComments(svc), fam = cm ? [] : reactionFamily(list, svc);
       commentsBox.hidden = !cm;
@@ -1106,7 +1118,7 @@
       cartBox,
       step(2, 'Dịch vụ'),
       pkgs.length ? h('div', { className: 'field' }, pkgSel, pkgPick.el) : h('p', { className: 'hint', style: 'margin:0' }, pkgSel, 'Chưa có gói bán: chọn máy chủ trực tiếp bên dưới (tạo gói ở tab Dịch vụ › Gói bán của tôi).'),
-      svcBox, noteBox, reactBox, commentsBox,
+      svcBox, altBox, noteBox, reactBox, commentsBox,
       step(3, 'Số lượng & giá'),
       h('div', { className: 'row', style: 'gap:10px;flex-wrap:wrap;align-items:flex-end' }, h('label', { className: 'field', style: 'flex:1;min-width:110px' }, 'Số lượng', qty), unitBox,
         h('label', { className: 'field', style: 'flex:1;min-width:120px' }, 'Khách trả', total)),
