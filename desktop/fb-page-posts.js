@@ -37,7 +37,7 @@ const SCRAPE = `(() => {
       reactions: lab || (reactEl?.innerText || '') || stat(/^\\d[\\d.,]*\\s*(K|N|Tr|M)?$/i), comments: stat(/^\\d[\\d.,]*\\s*(K|N|Tr|M)?\\s*(bình luận|comments?)$/i),
       shares: stat(/^\\d[\\d.,]*\\s*(K|N|Tr|M)?\\s*(lượt chia sẻ|chia sẻ|shares?)$/i), img: img?.src || '' });
   }
-  return { posts: out, title: (document.querySelector('h1')?.innerText || document.title || '').trim().slice(0, 120), url: location.href };
+  return { posts: out, title: (document.title || '').replace(/^\\(\\d+\\)\\s*/, '').replace(/\\s*[|·-]\\s*Facebook\\s*$/i, '').trim().slice(0, 120), url: location.href };
 })()`;
 
 const toPost = p => ({ ...p, likes: fbNum(String(p.reactions || '').replace(/^(Tất cả cảm xúc|All reactions):?/i, '')), comments: fbNum(p.comments), shares: fbNum(p.shares) });

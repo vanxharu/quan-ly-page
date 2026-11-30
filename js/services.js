@@ -1894,6 +1894,17 @@
     const orderBtn = h('button', { type: 'button', className: 'btn btn-primary', disabled: true, onclick: () => { const links = posts.filter(p => pick.has(p.link)).map(p => p.link); dlg.close(); onPick ? onPick(links) : bulkDialog(ctx, links); } });
     const n = v => v == null ? '—' : Number(v).toLocaleString('vi-VN');
     const vipNeed = vip ? qtyOf(vip) : 0;
+    // Giờ đăng Facebook hay bị trộn chữ chống đọc ("t o S r e p s d o n…"): chỉ hiện khi trông như giờ thật.
+    const goodTime = t => !!t && !/(\S\s){4,}/.test(t) && /\d|giờ|phút|ngày|tháng|hôm qua|vừa xong|tuần|năm|\b(h|m|d|w|y)\b|yesterday|just now/i.test(t);
+    // Số đọc ở dòng thời gian hay thiếu / sai (reel, bài chia sẻ): mở từng bài đo số thật (như nút Đo số thật khi bảo hành), lần lượt.
+    let measureRun = 0;
+    const measure = async () => { const run = ++measureRun;
+      for (const p of posts) { if (run !== measureRun) return; if (!p.link || p.measured) continue;
+        p.measuring = true; draw();
+        const r = await window.metaDesktop.svcSnap?.({ url: p.link }).catch(() => null), m = r?.metrics || {};
+        p.measuring = false; if (run !== measureRun) return;
+        if (m.likes != null || m.comments != null || m.views != null) { p.measured = true; for (const k of ['likes', 'comments', 'shares', 'views']) if (m[k] != null) p[k] = m[k]; }
+        draw(); } };
     const draw = () => {
       orderBtn.textContent = pick.size ? `🛒 Tạo đơn cho ${pick.size} bài` : '🛒 Chọn bài để tạo đơn'; orderBtn.disabled = !pick.size;
       moreBtn.textContent = `⬇ Tải thêm ${step} bài`; moreBtn.hidden = !posts.length;
@@ -1902,8 +1913,10 @@
         p.img ? h('img', { src: p.img, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' }) : h('div', { className: 'svc-scan-noimg', textContent: '📝' }),
         h('div', { className: 'svc-scan-main' },
           h('div', { className: 'svc-scan-text', textContent: p.text || '(bài không có chữ)' }),
-          h('div', { className: 'svc-scan-stats' }, h('b', { textContent: `👍 ${n(p.likes)}` }), ` · 💬 ${n(p.comments)} · ↗ ${n(p.shares)}`, p.time ? ` · ${p.time}` : '',
-            vipNeed && p.likes != null ? h('span', { className: 'svc-pill ' + (p.likes >= vipNeed ? 'ok' : 'pending'), textContent: p.likes >= vipNeed ? `đủ ${n(vipNeed)} của gói VIP` : `dưới ${n(vipNeed)} của gói VIP` }) : null),
+          h('div', { className: 'svc-scan-stats' }, p.measuring ? h('span', { className: 'hint', textContent: '⏳ đang đo số thật…' }) : null,
+            h('b', { textContent: `👍 ${n(p.likes)}` }), ` · 💬 ${n(p.comments)} · ↗ ${n(p.shares)}`, p.views != null ? ` · 👁 ${n(p.views)}` : '', goodTime(p.time) ? ` · ${p.time}` : '',
+            p.measured ? h('span', { className: 'hint', textContent: '✓ số thật' }) : null,
+            vipNeed && p.likes != null && p.measured ? h('span', { className: 'svc-pill ' + (p.likes >= vipNeed ? 'ok' : 'pending'), textContent: p.likes >= vipNeed ? `đủ ${n(vipNeed)} của gói VIP` : `dưới ${n(vipNeed)} của gói VIP` }) : null),
           p.link ? h('a', { href: p.link, target: '_blank', rel: 'noopener', className: 'hint svc-cust-link', textContent: p.link, onclick: e => e.stopPropagation() }) : h('span', { className: 'hint', textContent: 'Không lấy được link bài này' })))));
     };
     const scan = async () => {
@@ -1912,16 +1925,17 @@
       const r = await window.metaDesktop.svcPagePosts({ url: u, count }).catch(e => ({ error: e.message }));
       goBtn.disabled = moreBtn.disabled = false;
       if (r?.error) { msg.textContent = '❌ ' + r.error; return; }
-      posts = r.posts || []; msg.textContent = `${r.title ? r.title + ' · ' : ''}${posts.length} bài mới nhất` + (posts.length < count ? ' (trang chỉ hiện được chừng này)' : '') + ' · số cảm xúc gồm cả like thật.';
-      draw();
+      const old = new Map(posts.filter(p => p.measured).map(p => [p.link, p])); posts = (r.posts || []).map(p => old.get(p.link) || p);
+      msg.textContent = `${r.title ? r.title + ' · ' : ''}${posts.length} bài mới nhất` + (posts.length < count ? ' (trang chỉ hiện được chừng này)' : '') + ' · app đang mở từng bài để đo số thật (cảm xúc gồm cả like tự nhiên).';
+      draw(); if (window.metaDesktop.svcSnap) measure();
     };
-    const dlg = h('dialog', { className: 'svc-dialog svc-scan', onclose: () => dlg.remove() },
+    const dlg = h('dialog', { className: 'svc-dialog svc-scan', onclose: () => { measureRun++; dlg.remove(); } },
       h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: '🔍 Quét bài trên trang của khách' }),
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
       vip ? h('div', { className: 'hint', textContent: `Gói VIP đang chạy: ${vipQty(vip)} · ${vipLeft(vip)}. Bài dưới mức gói là bài VIP chưa tăng đủ (hoặc đăng trước ngày mua).` }) : null,
       h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center' }, linkIn, h('label', { className: 'hint', style: 'display:flex;gap:6px;align-items:center;margin:0' }, 'Mỗi lần', stepIn, 'bài'), goBtn),
       msg, list,
-      h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end;flex-wrap:wrap' }, moreBtn, orderBtn));
+      h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end;flex-wrap:wrap' }, vip ? h('button', { type: 'button', className: 'btn btn-ghost', textContent: '☑ Chọn bài chưa đủ gói VIP', title: 'Tích các bài đã đo số thật mà cảm xúc còn dưới mức gói', onclick: () => { for (const p of posts) if (p.link && p.measured && p.likes < vipNeed) pick.add(p.link); draw(); } }) : null, moreBtn, orderBtn));
     document.body.append(dlg); dlg.showModal(); draw(); if (url) scan();
   }
 
