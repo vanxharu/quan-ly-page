@@ -1015,6 +1015,7 @@
     document.body.append(dlg); drawChips();
     const hp = ctx.hint?.pkgId && (s.packages || []).find(p => p.id === String(ctx.hint.pkgId));
     if (hp) addCard({ serviceId: hp.serviceId, qty: Number(ctx.hint.qty) || 1000 }); else if (guess) fillGuess(guess.all); else addCard({});
+    dlg.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); dlg.close(); } }); // khung không chặn (show) không tự đóng bằng Esc
     dlg.show(); if (!links().length) linkIn.focus();
   }
   async function createDialog(ctx = {}, link = '') {
