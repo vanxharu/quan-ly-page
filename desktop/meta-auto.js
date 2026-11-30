@@ -959,7 +959,9 @@ function lsIngest(pageId, raw) {
     const acked = lsStore(args.pageId).reqAck > t1;
     sendCore.how = 'thang: ' + (acked ? 'Meta đã nhận gói nhưng chưa thấy tin' : 'Meta không trả lời gói');
     // Meta đã nhận gói → tin có thể đang đi: chờ thêm 3 giây trước khi gửi lại bằng nút (tránh gửi 2 lần).
-    if (acked) { for (let i = 0; i < 30 && !echoed(); i++) await sleep(100); if (echoed()) return done(); }
+    // Gốc lỗi gửi 2 lần: Meta đã nhận gói nhưng tin hiện lại chậm (hay gặp ở hội thoại vừa giành lại từ AI của Meta) → app tưởng chưa gửi, bấm nút gửi lại.
+    // Meta đã nhận gói = coi như đã gửi: chờ thêm tới ~10 giây cho tin hiện lại, không gửi lại bằng nút nữa.
+    if (acked) { for (let i = 0; i < 70 && !echoed(); i++) await sleep(100); sendCore.how = 'thang: Meta đã nhận gói' + (echoed() ? '' : ', tin hiện lại chậm'); return done(); }
     return null;
   }
   // Khung đã sẵn sàng gửi thẳng: đã tải xong Hộp thư của Page và bám được kết nối Lightspeed.
@@ -1006,6 +1008,10 @@ function lsIngest(pageId, raw) {
     const myPics = r => (r?.messages || []).filter(m => m.mine && m.pic).length;
     const allPics = r => (r?.messages || []).filter(m => m.pic).length;
     const r0 = await read(), picsBefore = myPics(r0), allBefore = allPics(r0);
+    // Vừa thử gửi thẳng không xác nhận được: mở hội thoại thấy tin cuối của Page đã là đúng nội dung này → tin đã đi, không gõ gửi lại.
+    if (args.directTried && text) { const nn = t => String(t || '').normalize('NFC').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase(), want = nn(text).slice(0, 40);
+      const lastMine = [...(r0?.messages || [])].filter(m => m.text || m.pic).at(-1); // tin cuối cùng của cả hội thoại phải là của Page
+      if (want && lastMine?.mine && nn(lastMine.text).includes(want)) { sendCore.how = 'thang: tin đã tới (thấy khi mở hội thoại), không gửi lại'; return { done: true, ...r0 }; } }
     const attached = image ? primed || await attachImage(wc, image) : true;
     if (image) mark('dinh-anh');
     if (!attached) {

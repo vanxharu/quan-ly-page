@@ -1855,11 +1855,11 @@
   async function send() {
     const c = S.conv, text = $('ibText').value.trim();
     if (S.sending || !S.draftReady || !c?.other.id || (!text && !S.image)) return;
-    if (c.bs) return sendBs(c, text);
     const image = S.image, tpl = S.tpl;
     // Cùng nội dung vừa gửi cho khách này < 60 giây: gõ tay thì hỏi lại, tự động thì bỏ qua (chặn gửi 2 lần).
     const sig = c.key + '|' + text + '|' + String(image || '').length;
     if (S.lastSent?.sig === sig && Date.now() - S.lastSent.at < 60e3 && (S.autoSending || !confirm('Tin này vừa gửi cho khách xong. Gửi thêm lần nữa?'))) { if (S.autoSending) { $('ibText').value = ''; S.image = ''; drawAttach(); } return; }
+    if (c.bs) { S.lastSent = { sig, at: Date.now() }; return sendBs(c, text); }
     S.sending = true; updateSendState();
     try {
       const sent = await App.sendMessage(c.page, c.other.id, text, image, { humanAgent: !S.autoSending, lastCustomerAt: c.lastCustomerAt });
