@@ -917,7 +917,8 @@
       c.draw = () => { const x = byId(c.serviceId), cm = needsComments(x); cmBox.hidden = !cm; qIn.readOnly = cm;
         c.fam = cm ? [] : reactionFamily(list, x); if (!(reBox.contains(document.activeElement) && document.activeElement.tagName === "INPUT")) c.drawReacts(c.fam);
         meta.replaceChildren(...(x ? [h('span', { className: 'hint', textContent: `${Number(x.min).toLocaleString('vi-VN')}–${Number(x.max).toLocaleString('vi-VN')} · gốc ${money(Math.round(estCost(x, c.qty)))} · gợi ý bán ${money(Math.round(suggest(x) * c.qty))}` }),
-          c.qty && (c.qty < x.min || c.qty > x.max) ? h('span', { className: 'neg', textContent: ` · số lượng phải ${x.min}–${x.max}` }) : null] : [h('span', { className: 'hint', textContent: 'Chọn máy chủ ở trên' })])); };
+          c.reacts?.size ? ([...c.reacts.values()].some(k => k && (k < x.min || k > x.max)) ? h('span', { className: 'neg', textContent: ` · mỗi cảm xúc ${x.min}–${x.max}` }) : null)
+            : c.qty && (c.qty < x.min || c.qty > x.max) ? h('span', { className: 'neg', textContent: ` · số lượng phải ${x.min}–${x.max}` }) : null] : [h('span', { className: 'hint', textContent: 'Chọn máy chủ ở trên' })])); };
       cards.push(c); list0.append(c.el); recalc(); return c;
     }
     // Các đơn sẽ tạo: mỗi thẻ × mỗi link (thẻ có link riêng thì chỉ link đó) × mỗi cảm xúc.
@@ -929,19 +930,36 @@
     function recalc() {
       cards.forEach((c, i) => { c.el.querySelector('.op-no').textContent = `Dịch vụ ${i + 1}`; c.draw(); });
       recalcSum(); }
+    // Giá bán từng dịch vụ: điền ở biên lai bước ③ (để trống = tự chia). Tổng khách trả = giá đã điền + phần còn lại chia theo giá gợi ý.
+    const fixed = new Map(), keyOf = p => `${p.c.id}|${p.link}|${p.x.id}`, wOf = p => suggest(p.x) * p.qty || estCost(p.x, p.qty) || 1;
+    const autoTotal = ps => ps.reduce((t, p) => t + (fixed.get(keyOf(p)) ?? 0), 0) + Math.ceil(ps.filter(p => !fixed.has(keyOf(p))).reduce((t, p) => t + suggest(p.x) * p.qty, 0) / 1000) * 1000;
+    function split(ps, sell) {
+      const free = ps.filter(p => !fixed.has(keyOf(p))), W = free.reduce((t, p) => t + wOf(p), 0);
+      let rest = sell - ps.reduce((t, p) => t + (fixed.get(keyOf(p)) ?? 0), 0); const left = rest;
+      return ps.map(p => { if (fixed.has(keyOf(p))) return fixed.get(keyOf(p));
+        const part = p === free.at(-1) ? rest : Math.round(left * wOf(p) / W / 1000) * 1000; rest -= part; return part; }); // chia tròn nghìn, dòng tự chia cuối nhận phần còn lại
+    }
     function recalcSum() {
       const ps = parts(), cost = ps.reduce((t, p) => t + estCost(p.x, p.qty), 0), sug = ps.reduce((t, p) => t + suggest(p.x) * p.qty, 0), ok = ps;
-      if (!totalTouched) totalIn.value = sug ? Math.ceil(sug / 1000) * 1000 : '';
-      const sell = Number(totalIn.value) || 0;
-      // Biên lai nhỏ: mỗi đơn Baostar · số lượng · phần tiền (chia tổng chốt theo giá gợi ý, như lúc tạo báo giá).
-      const W = ps.reduce((t, p) => t + (suggest(p.x) * p.qty || estCost(p.x, p.qty) || 1), 0); let rest = sell;
-      rcpt.replaceChildren(...ps.slice(0, 6).map((p, i) => { const w = suggest(p.x) * p.qty || estCost(p.x, p.qty) || 1, part = i === ps.length - 1 ? rest : Math.round(sell * w / W / 1000) * 1000; rest -= part;
-        return h('div', { className: 'op-rcpt-row' }, h('span', { className: 'op-rcpt-name', textContent: `${p.x.child ? p.x.category + ' (' + p.x.child + ')' : p.x.category || p.x.name}${links().length > 1 || p.c.link ? ' · ' + shortLink(p.link).slice(-18) : ''}` }),
-          h('span', { className: 'op-rcpt-q', textContent: '× ' + p.qty.toLocaleString('vi-VN') }), h('b', { textContent: sell ? money(part) : '—' })); }),
-        ps.length > 6 ? h('div', { className: 'hint', textContent: `… và ${ps.length - 6} đơn khác` }) : '');
+      for (const k of [...fixed.keys()]) if (!ps.some(p => keyOf(p) === k)) fixed.delete(k);
+      if (!totalTouched) totalIn.value = ps.length ? autoTotal(ps) || '' : '';
+      const sell = Number(totalIn.value) || 0, sh = split(ps, sell);
+      // Biên lai: mỗi đơn Baostar · số lượng · giá bán (ô sửa được). Giữ con trỏ ở ô đang gõ khi vẽ lại.
+      const ae = document.activeElement, fk = rcpt.contains(ae) ? ae.dataset.k : '', pos = fk ? ae.selectionStart : 0;
+      rcpt.replaceChildren(ps.length ? h('div', { className: 'op-rcpt-head' }, h('span', { textContent: 'Đơn' }), h('span', { textContent: 'Giá bán khách (để trống = tự chia)' })) : '',
+        ...ps.map((p, i) => { const k = keyOf(p), fx = fixed.has(k);
+          const inp = h('input', { type: 'text', inputMode: 'numeric', className: 'op-rcpt-in' + (fx ? ' fixed' : ''), value: fx ? fixed.get(k).toLocaleString('vi-VN') : '', placeholder: sell ? Math.round(sh[i]).toLocaleString('vi-VN') : '—',
+            title: fx ? 'Giá bạn điền (xoá trống để tự chia)' : 'Đang tự chia từ tổng; gõ để đặt giá riêng', 'data-k': k,
+            oninput: e => { const v = Number(String(e.target.value).replace(/\D/g, '')); if (String(e.target.value).trim() === '' ) fixed.delete(k); else fixed.set(k, v); totalTouched = false; recalcSum(); } });
+          return h('div', { className: 'op-rcpt-row' }, h('span', { className: 'op-rcpt-name', textContent: `${p.x.child ? p.x.category + ' (' + p.x.child + ')' : p.x.category || p.x.name}${links().length > 1 || p.c.link ? ' · ' + shortLink(p.link).slice(-18) : ''}` }),
+            h('span', { className: 'op-rcpt-q', textContent: '× ' + p.qty.toLocaleString('vi-VN') }), inp, h('span', { className: 'op-rcpt-d', textContent: 'đ' })); }));
+      if (fk) { const el = rcpt.querySelector(`[data-k="${CSS.escape(fk)}"]`); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch {} } }
+      const over = sh.some(v => v < 0);
       sumEl.replaceChildren(h('span', {}, `${ok.length} đơn Baostar${links().length > 1 ? ` (${links().length} link)` : ''} · gốc `, h('b', { textContent: money(Math.round(cost)) })),
         h('span', {}, 'Lãi ', h('b', { className: sell - cost < 0 ? 'neg' : 'pos', textContent: money(Math.round(sell - cost)) + pct(sell, cost) })),
-        totalTouched && sug ? h('button', { type: 'button', className: 'linkish', textContent: `↺ về giá gợi ý ${money(Math.ceil(sug / 1000) * 1000)}`, onclick: () => { totalTouched = false; recalc(); } }) : null);
+        over ? h('span', { className: 'neg', textContent: 'Tổng nhỏ hơn các giá đã điền' }) : null,
+        totalTouched && sug ? h('button', { type: 'button', className: 'linkish', textContent: `↺ về giá tự tính ${money(autoTotal(ps))}`, onclick: () => { totalTouched = false; recalc(); } }) : null,
+        fixed.size ? h('button', { type: 'button', className: 'linkish', textContent: '↺ bỏ giá đã điền', onclick: () => { fixed.clear(); totalTouched = false; recalc(); } }) : null);
     }
     // Tổng chốt → chia cho từng dòng theo giá gợi ý (không có thì theo giá gốc).
     function linesOut() {
@@ -954,9 +972,11 @@
       const ps = parts();
       for (const p of ps) if (p.qty < p.x.min || p.qty > p.x.max) return { error: `Dịch vụ ${cards.indexOf(p.c) + 1}${p.x.child ? ' (' + p.x.child + ')' : ''}: số lượng phải từ ${p.x.min} đến ${p.x.max}.` };
       if (!ps.length) return { error: 'Chưa có đơn nào (kiểm tra số lượng).' };
-      const rows = ps.map(p => ({ ...p, c: { ...p.c, qty: p.qty, link: p.link }, w: suggest(p.x) * p.qty || estCost(p.x, p.qty) || 1 }));
-      const W = rows.reduce((t, r) => t + r.w, 0); let rest = sell;
-      return { lines: rows.map(({ x, c, w }, i) => { const part = i === rows.length - 1 ? rest : Math.round(sell * w / W / 1000) * 1000; rest -= part; // chia tròn nghìn, dòng cuối nhận phần còn lại
+      const sh = split(ps, sell);
+      if (sh.some(v => v < 0)) return { error: 'Tổng khách trả nhỏ hơn các giá đã điền riêng: sửa tổng hoặc bấm "↺ bỏ giá đã điền".' };
+      if (ps.every(p => fixed.has(keyOf(p))) && sh.reduce((t, v) => t + v, 0) !== sell) return { error: `Tổng các giá đã điền là ${money(sh.reduce((t, v) => t + v, 0))}, khác tổng khách trả: bấm "↺ về giá tự tính".` };
+      const rows = ps.map(p => ({ ...p, c: { ...p.c, qty: p.qty, link: p.link } }));
+      return { lines: rows.map(({ x, c }, i) => { const part = sh[i];
         return { id: uid('ln'), link: c.link, serviceId: x.id, serviceName: x.name, displayName: [x.platform, x.child ? `${x.category} (${x.child})` : x.category].filter(Boolean).join(' · ') || 'Dịch vụ',
           qty: c.qty, sell: part, cost: Math.round(estCost(x, c.qty)), listPrice: Math.round(suggest(x) * c.qty), packageId: '', termMonths: termOf(x, null) || 0,
           comments: needsComments(x) ? commentLines(c.comments).join('\n') : '', costManual: false }; }) };
