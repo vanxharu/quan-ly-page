@@ -2236,19 +2236,22 @@
   App.tab('services', {
     mount(el) {
       el.append(
-        h('div', { className: 'toolbar' },
-          h('div', { className: 'chips', id: 'svPeriod' }), h('span', { className: 'grow' }),
-          h('button', { type: 'button', className: 'svc-balance', id: 'svBalance', title: 'Bấm để xem nguyên văn API Baostar trả về', textContent: '💰 Số dư: …',
-            onclick: () => balanceCheck() }),
-          h('button', { className: 'btn btn-soft', textContent: '💳 Nạp tiền (QR)', title: 'Nạp tiền vào tài khoản Baostar bằng mã QR ngân hàng', onclick: () => topupDialog() }),
-          h('button', { className: 'btn btn-ghost', textContent: '↻ Cập nhật trạng thái', onclick: async () => { try { const n = await refreshStatus(), r = await refreshRefills(); toast(`Đã cập nhật ${n} đơn${r ? `, ${r} yêu cầu bảo hành` : ''}.`); this.refresh(); } catch (e) { toast(e.message, 6000); } } }),
-          h('button', { className: 'btn btn-ghost', textContent: '＋ Thêm đơn theo mã', title: 'Đơn đã tạo thẳng trên web dịch vụ: nhập mã đơn để app theo dõi giá gốc, trạng thái', onclick: () => importById() }),
-          h('button', { className: 'btn btn-ghost', textContent: 'Mở web dịch vụ ↗', onclick: () => openWeb() }),
-          h('button', { className: 'btn btn-soft', textContent: '＋ Báo giá hàng loạt', title: 'Nhiều link → 1 báo giá chung (mỗi link 1 đơn)', onclick: () => bulkDialog() }),
-          h('button', { className: 'btn btn-primary', textContent: '＋ Báo giá', onclick: () => createDialog() })),
+        // Đầu tab: hàng 1 = số dư + nạp tiền | 2 nút tạo chính; hàng 2 = tab con + kỳ; việc phụ gom vào "⋯ Khác".
+        h('div', { className: 'svc-head' },
+          h('div', { className: 'svc-head-money' },
+            h('button', { type: 'button', className: 'svc-balance', id: 'svBalance', title: 'Bấm để xem nguyên văn API Baostar trả về', textContent: '💰 Số dư: …', onclick: () => balanceCheck() }),
+            h('button', { className: 'btn btn-soft btn-sm', textContent: '💳 Nạp tiền', title: 'Nạp tiền vào tài khoản Baostar bằng mã QR ngân hàng', onclick: () => topupDialog() }),
+            h('button', { className: 'btn btn-ghost btn-sm', textContent: '↻ Cập nhật', title: 'Cập nhật trạng thái đơn + bảo hành từ Baostar', onclick: async e => { e.target.disabled = true; try { const n = await refreshStatus(), r = await refreshRefills(); toast(`Đã cập nhật ${n} đơn${r ? `, ${r} yêu cầu bảo hành` : ''}.`); this.refresh(); } catch (x) { toast(x.message, 6000); } e.target.disabled = false; } }),
+            h('details', { className: 'svc-more' }, h('summary', { className: 'btn btn-ghost btn-sm', textContent: '⋯ Khác' }),
+              h('div', { className: 'svc-more-menu' },
+                h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '＋ Thêm đơn theo mã', title: 'Đơn đã tạo thẳng trên web dịch vụ: nhập mã đơn để app theo dõi', onclick: e => { e.target.closest('details').open = false; importById(); } }),
+                h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Mở web dịch vụ ↗', onclick: e => { e.target.closest('details').open = false; openWeb(); } })))),
+          h('div', { className: 'svc-head-new' },
+            h('button', { className: 'btn btn-soft', textContent: '＋ Báo giá nhiều link', title: 'Nhiều link → 1 báo giá chung (mỗi link 1 đơn)', onclick: () => bulkDialog() }),
+            h('button', { className: 'btn btn-primary', textContent: '＋ Báo giá', onclick: () => createDialog() }))),
         h('div', { id: 'svApiAlert', className: 'svc-api-alert', hidden: true }),
         // Chia tab con cho dễ theo dõi: mỗi lúc chỉ hiện 1 phần; số trên nút = việc cần làm.
-        h('div', { className: 'svc-views', id: 'svViews', role: 'tablist' }),
+        h('div', { className: 'svc-views-row' }, h('div', { className: 'svc-views', id: 'svViews', role: 'tablist' }), h('div', { className: 'chips', id: 'svPeriod' })),
         h('div', { className: 'kpis', id: 'svKpis', 'data-v': 'overview' }),
         h('div', { id: 'svPriceAlerts', 'data-v': 'overview' }),
         h('div', { id: 'svDrops', 'data-v': 'overview' }),
@@ -2301,11 +2304,12 @@
         { l: 'Đơn', v: String(all.length), i: '🧾', tone: 'violet', d: delta(live.length, prev?.length || 0) },
         { l: 'Đang chạy', v: String(running), i: '🚀', tone: 'blue' },
         { l: 'Doanh thu (đã thu)', v: money(sum.revenue), i: '💵', tone: 'teal', d: delta(sum.revenue, pRev) },
-        { l: 'Giá gốc', v: money(sum.cost), i: '📦', tone: 'muted' },
-        { l: 'Lời', v: money(sum.profit), i: sum.profit >= 0 ? '📈' : '📉', tone: sum.profit >= 0 ? 'green' : 'red', sub: sum.revenue ? `biên lời ${margin}%` : '', d: delta(sum.profit, pRev - pCost), big: true },
+        { l: 'Lời', v: money(sum.profit), i: sum.profit >= 0 ? '📈' : '📉', tone: sum.profit >= 0 ? 'green' : 'red', sub: sum.revenue ? `gốc ${money(sum.cost)} · biên ${margin}%` : '', d: delta(sum.profit, pRev - pCost), big: true },
         { l: 'So với giá gói', v: (vs > 0 ? '+' : '') + money(vs), i: vs >= 0 ? '🏷️' : '🔻', tone: vs > 0 ? 'green' : vs < 0 ? 'orange' : 'muted', sub: vs < 0 ? 'bán rẻ hơn giá gói' : vs > 0 ? 'bán cao hơn giá gói' : '' }];
       const per = { '7d': '7 ngày trước', '30d': '30 ngày trước', month: 'tháng trước' }[period] || '';
-      $('svKpis').replaceChildren(...K.map(k => h('div', { className: `kpi svc-kpi tone-${k.tone}${k.big ? ' big' : ''}` },
+      // Gọn: thẻ "việc cần làm" (chờ thanh toán / đã thu chưa tạo đơn) và "so với giá gói" chỉ hiện khi khác 0.
+      const KS = K.filter(k => !(k.tone === 'muted' && /^(Chờ thanh toán|Đã thu, chưa tạo đơn|So với giá gói)$/.test(k.l)));
+      $('svKpis').replaceChildren(...KS.map(k => h('div', { className: `kpi svc-kpi tone-${k.tone}${k.big ? ' big' : ''}` },
         h('div', { className: 'svc-kpi-top' }, h('span', { className: 'svc-kpi-ico', textContent: k.i }), h('div', { className: 'label', textContent: k.l })),
         h('div', { className: 'value', textContent: k.v }),
         h('div', { className: 'svc-kpi-foot' }, k.d ? h('span', { className: 'svc-delta ' + (k.d.up ? 'up' : 'down'), title: 'So với ' + per, textContent: (k.d.up ? '▲ ' : '▼ ') + k.d.txt }) : null,
