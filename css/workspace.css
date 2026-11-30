@@ -780,3 +780,7 @@ dialog:has(.svc-uni){overflow-x:hidden}
 .op-total{width:160px;font-size:18px;font-weight:700;text-align:right}
 .op-sum{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;align-items:center}
 .linkish{background:none;border:0;padding:0;color:var(--primary);cursor:pointer;font:inherit;font-size:12.5px}
+.op-reacts{display:grid;gap:6px}
+.op-react-chips{display:flex;flex-wrap:wrap;gap:6px}
+.op-react-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}
+.op-panel textarea{resize:vertical}
