@@ -823,4 +823,4 @@ body :is(.op-panel,.svc-invoice,.svc-bulk) .btn-primary:hover{background:var(--p
 .op-rcpt-in::placeholder{color:var(--text-secondary);font-weight:600;opacity:.9}
 .op-rcpt-d{color:var(--text-secondary);font-size:12px}
 /* App Windows: khung Tạo đơn nằm dưới hàng nút cửa sổ (—, ☐, ✕) để nút × đóng khung không bị che. */
-.desktop-app .svc-dialog.op-panel{top:max(56px,calc(env(titlebar-area-height,0px) + 10px))}
+body .svc-dialog.op-panel{top:56px!important}

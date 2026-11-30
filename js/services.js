@@ -882,7 +882,8 @@
     const bestFor = g => { const live = /live/i.test(g.said || '');
       return list.filter(x => (!plat() || norm(x.platform) === norm(plat())) && g.match.test(norm(`${x.category} ${x.name}`)) && !x.parent
         && live === /live/i.test(`${x.category} ${x.name}`) && stateOf(x)[1] !== 'err')
-        .sort((a, b) => (g.match.test(norm(a.category)) ? 0 : 1) - (g.match.test(norm(b.category)) ? 0 : 1) || a.unitCost - b.unitCost)[0]; };
+        .sort((a, b) => (g.match.test(norm(a.category)) ? 0 : 1) - (g.match.test(norm(b.category)) ? 0 : 1)
+          || (plat() ? 0 : (norm(a.platform) === 'facebook' ? 0 : 1) - (norm(b.platform) === 'facebook' ? 0 : 1)) || a.unitCost - b.unitCost)[0]; }; // chưa có link: ưu tiên Facebook (khách nhắn qua Page)
     function addCard({ serviceId = '', qty = 1000, comments = '', link: lk = '' } = {}) {
       const c = { id: uid('c'), serviceId: String(serviceId || ''), qty, comments, link: lk };
       const qIn = h('input', { type: 'number', min: 1, step: 1, value: qty, oninput: () => { c.qty = Math.round(Number(qIn.value) || 0);
