@@ -487,15 +487,18 @@
     const fam = [root, ...list.filter(x => x.parent === root.id)]; return fam.length > 1 && fam.every(x => REACTION.test(x.child || '')) ? fam : []; };
   const pkgCost = (pkg, list) => { const svc = list.find(x => x.id === String(pkg.serviceId)); return svc ? svc.unitCost : 0; };
   // Đoán dịch vụ + số lượng từ lời khách ("1k like", "500 follow", "2 nghìn view"): tin mới nhất trước.
-  const GUESS = [['like', /^(like|lượt thích|thích|tim|thả tim)$/i, /like|thích|cảm xúc|reaction/],
+  const GUESS = [['like', /^(like|lượt thích|thích|tim|thả tim)$/i, /like|thích|cảm xúc|reaction|\btim\b/],
     ['follow', /^(follow|fl|theo dõi|sub|subscriber|member|thành viên)$/i, /follow|theo dõi|sub|thành viên|member/],
     ['view', /^(view|lượt xem|mắt|xem)$/i, /view|xem|mắt/], ['share', /^(share|chia sẻ)$/i, /share|chia sẻ/],
     ['comment', /^(comment|cmt|bình luận)$/i, /comment|bình luận|cmt/]];
   function guessOrder(messages) {
-    const said = (messages || []).filter(m => (m.isCustomer || m.mine === false) && m.text).map(m => String(m.text)).reverse().slice(0, 10);
-    for (const t of said) for (const m of t.matchAll(/(\d+(?:[.,]\d+)?)\s*(k|nghìn|ngàn)?\s*(like|lượt thích|thích|thả tim|tim|follow|fl|theo dõi|subscriber|sub|member|thành viên|view|lượt xem|mắt|share|chia sẻ|comment|cmt|bình luận)/gi)) {
-      const qty = Math.round(Number(m[1].replace(',', '.')) * (m[2] ? 1000 : 1)), g = GUESS.find(([, re]) => re.test(m[3]));
-      if (qty > 0 && g) return { kind: g[0], match: g[2], qty, said: m[0].trim() };
+    // Tin khách gần nhất có số lượng (xét 30 tin): lấy HẾT các dịch vụ trong tin đó ("2000 tim ; 3000 view" → 2 dòng).
+    const said = (messages || []).filter(m => (m.isCustomer || m.mine === false) && m.text).map(m => String(m.text)).reverse().slice(0, 30);
+    for (const t of said) { const all = [];
+      for (const m of t.matchAll(/(\d+(?:[.,]\d+)?)\s*(k|nghìn|ngàn)?\s*(like|lượt thích|thích|thả tim|tim|follow|fl|theo dõi|subscriber|sub|member|thành viên|view|lượt xem|mắt|share|chia sẻ|comment|cmt|bình luận)/gi)) {
+        const qty = Math.round(Number(m[1].replace(',', '.')) * (m[2] ? 1000 : 1)), g = GUESS.find(([, re]) => re.test(m[3]));
+        if (qty > 0 && g && !all.some(x => x.kind === g[0])) all.push({ kind: g[0], match: g[2], qty, said: m[0].trim() }); }
+      if (all.length) return { ...all[0], all };
     }
     return null;
   }
@@ -942,7 +945,7 @@
       const keep = pick.value;
       pick.replaceChildren(...rows.slice(0, 300).map(x => { const [st] = stateOf(x);
         return h('option', { value: x.id, textContent: `#${x.id} · ${x.name} · gốc ${m2(x.unitCost)}/đv · ${x.min}–${x.max}${x.web ? ' · ' + st : ''}`, selected: x.id === keep }); }));
-      if (!pkg() && !list.some(x => x.id === pick.value) && rows[0]) { pick.value = rows[0].id; unit.dataset.touched = ''; } // máy chủ hợp link nhất được chọn sẵn
+      if (!pkg() && !list.some(x => x.id === pick.value) && rows[0] && q) { /* chỉ chọn sẵn khi đang tìm (vd theo lời khách); không thì để bạn tự chọn */ pick.value = rows[0].id; unit.dataset.touched = ''; } // máy chủ hợp link nhất được chọn sẵn
       svcPick.set(pick.value); uni.set(pkg() ? 'p:' + pkg().id : pick.value ? 's:' + pick.value : '');
       recalc();
     };
@@ -1019,7 +1022,11 @@
             h('span', { className: 'svc-pill', textContent: `Gốc ${m2(svc.unitCost)}/đv` })),
           svc.notes ? h('details', { className: 'svc-note-fold' }, h('summary', { textContent: 'Ghi chú gốc của máy chủ' }), safeNotes(svc.notes)) : null); }
       else noteBox.replaceChildren(p ? h('div', { className: 'neg', textContent: 'Máy chủ gốc của gói không còn trong danh sách. Đổi máy chủ gốc ở Cài đặt dịch vụ › Gói bán của tôi.' }) : '');
-      info.replaceChildren(
+      // Đã có dòng trong đơn mà ô soạn chưa sửa gì: chân hộp hiện tổng cả đơn (không phải dòng đang soạn).
+      if (cart.length && !dirty) { const cs = sumOf(cart, 'sell'), cc = sumOf(cart, 'cost');
+        info.replaceChildren(h('span', {}, `Cả đơn ${cart.length} dịch vụ · `), h('span', {}, 'Khách trả ', h('strong', { textContent: money(cs) })), h('span', {}, 'Gốc ', h('strong', { textContent: money(cc) + ' ≈' })),
+          h('span', {}, 'Lãi ', h('strong', { className: cs - cc < 0 ? 'neg' : '', textContent: money(cs - cc) + pct(cs, cc) }))); }
+      else info.replaceChildren(
         h('span', {}, 'Giá gốc ', h('strong', { textContent: money(cost) + (touched(costIn) ? '' : ' ≈') })), h('span', {}, 'Khách trả ', h('strong', { textContent: money(sell) })),
         h('span', {}, 'Lãi ', h('strong', { className: sell - cost < 0 ? 'neg' : '', textContent: money(sell - cost) + pct(sell, cost) })),
         listPrice ? h('span', {}, 'So với giá gói ', h('strong', { className: sell - listPrice < 0 ? 'neg' : '', textContent: (sell - listPrice > 0 ? '+' : '') + money(sell - listPrice) })) : null,
@@ -1080,11 +1087,11 @@
       onclick: () => { if (qty.readOnly) return; qty.value = n; qty.oninput(); } })));
     // Gợi ý từ lời khách + lặp lại đơn trước (đầu khung).
     const quick = h('div', { className: 'svc-quick' });
-    const guess = guessOrder(ctx.messages);
+    const guess0 = guessOrder(ctx.messages), guess = guess0;
     // Tự chọn sẵn loại dịch vụ theo lời khách gần đây (vd "tăng follow" → loại Follow); bạn vẫn đổi được.
     { const said = (ctx.messages || []).filter(m => m.isCustomer).slice(-6).map(m => m.text || '').join(' \n ');
       if (said) setTimeout(() => { try { pkgPick.setType(said); svcPick.setType(said); uni.setType(said); } catch {} }, 0); }
-    const applyGuess = () => {
+    const applyGuess = (guess = guess0) => {
       if (!guess) return false;
       const plat = linkPlat(), cands = pkgs.filter(pk => guess.match.test(norm(pk.name)) && (!plat || !pkgItems.find(i => i.value === pk.id)?.platform || norm(pkgItems.find(i => i.value === pk.id).platform) === norm(plat)));
       const pk = cands.find(x => x.kind === 'fixed' && Number(x.qty) === guess.qty) || cands.find(x => x.kind !== 'fixed') || null;
@@ -1094,7 +1101,10 @@
       return true;
     };
     quick.replaceChildren(
-      guess ? h('div', { className: 'svc-hintline' }, '✨ Theo tin khách ', h('strong', { textContent: `“${guess.said}”` }), ` → điền sẵn ${guess.kind} · ${guess.qty.toLocaleString('vi-VN')}. Kiểm tra lại gói trước khi tạo.`) : '',
+      guess ? h('div', { className: 'svc-hintline' }, '✨ Khách hỏi: ', ...guess.all.map(g => h('button', { type: 'button', className: 'svc-chip', title: 'Điền dịch vụ này vào ô soạn', textContent: g.said, onclick: () => applyGuess(g) })),
+        guess.all.length > 1 ? h('button', { type: 'button', className: 'btn btn-primary btn-sm', textContent: `＋ Điền cả ${guess.all.length} dịch vụ`, onclick: () => {
+          for (const g of guess.all) { applyGuess(g); const r = editorLines(); if (r.error) return fail(`${g.said}: ${r.error}`); cart.push(...r.lines); resetEditor(); }
+          drawCart(); toast(`Đã thêm ${guess.all.length} dịch vụ theo tin khách. Kiểm tra giá rồi bấm Tạo báo giá & gửi.`, 4000); } }) : null) : '',
       last?.lines?.length ? h('button', { type: 'button', className: 'btn btn-soft btn-sm svc-repeat', title: 'Tạo báo giá giống lần trước (link, dịch vụ, số lượng, giá)',
         textContent: `↻ Lặp lại đơn trước: ${[...new Set(last.lines.map(l => l.displayName))].join(', ').slice(0, 60)} · ${money(sumOf(last.lines, 'sell'))}`,
         onclick: () => { cart.splice(0, cart.length, ...last.lines.map(l => ({ ...l, id: uid('ln') }))); if (last.link) linkIn.value = last.link; drawChips(); dirty = false; drawCart(); toast('Đã chép đơn trước vào đơn. Kiểm tra rồi bấm Tạo báo giá & gửi.', 4000); } }) : '');
@@ -1102,6 +1112,7 @@
     const addBtn = h('button', { type: 'button', className: 'btn btn-soft', textContent: '＋ Thêm dịch vụ khác', title: 'Thêm dòng đang soạn vào đơn rồi chọn dịch vụ tiếp theo',
       onclick: async () => { err.hidden = true; const r = editorLines(); if (r.error) return fail(r.error); await rememberPrice(); cart.push(...r.lines); resetEditor(); toast(`Đã thêm ${r.lines.length} dòng. Chọn dịch vụ tiếp theo hoặc bấm Tạo báo giá.`, 3500); } });
     function drawCart() {
+      setTimeout(recalc, 0); // chân hộp: tổng cả đơn
       if (!cart.length) { cartBox.hidden = true; return; }
       const sell = sumOf(cart, 'sell'), cost = sumOf(cart, 'cost');
       cartBox.hidden = false;
