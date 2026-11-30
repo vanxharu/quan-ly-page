@@ -874,7 +874,8 @@
       onclick: () => { const ls = links(); linkIn.value = (on ? ls.filter(x => x !== l) : [...ls, l]).join('\n'); linkIn.oninput(); } }); }));
     const list0 = h('div', { className: 'op-cards' });
     const totalIn = h('input', { type: 'number', min: 0, step: 1000, className: 'op-total', oninput: () => { totalTouched = totalIn.value !== ''; recalc(); } });
-    const sumEl = h('div', { className: 'op-sum' }), err = h('div', { className: 'status err', hidden: true });
+    const sumEl = h('div', { className: 'op-sum' }), err = h('div', { className: 'status err', hidden: true }), rcpt = h('div', { className: 'op-rcpt' });
+    const step = (n, t, extra) => h('div', { className: 'op-step' }, h('span', { className: 'op-step-n', textContent: n }), h('b', { textContent: t }), extra || null);
     const fail = m => { err.textContent = m; err.hidden = false; };
     // Máy chủ rẻ nhất đang chạy hợp loại khách hỏi + nền tảng của link.
     // Máy chủ đoán theo tin khách: đúng loại (ưu tiên khớp tên loại), bỏ livestream nếu khách không nói "live", bỏ máy chủ bảo trì, rồi rẻ nhất.
@@ -932,6 +933,12 @@
       const ps = parts(), cost = ps.reduce((t, p) => t + estCost(p.x, p.qty), 0), sug = ps.reduce((t, p) => t + suggest(p.x) * p.qty, 0), ok = ps;
       if (!totalTouched) totalIn.value = sug ? Math.ceil(sug / 1000) * 1000 : '';
       const sell = Number(totalIn.value) || 0;
+      // Biên lai nhỏ: mỗi đơn Baostar · số lượng · phần tiền (chia tổng chốt theo giá gợi ý, như lúc tạo báo giá).
+      const W = ps.reduce((t, p) => t + (suggest(p.x) * p.qty || estCost(p.x, p.qty) || 1), 0); let rest = sell;
+      rcpt.replaceChildren(...ps.slice(0, 6).map((p, i) => { const w = suggest(p.x) * p.qty || estCost(p.x, p.qty) || 1, part = i === ps.length - 1 ? rest : Math.round(sell * w / W / 1000) * 1000; rest -= part;
+        return h('div', { className: 'op-rcpt-row' }, h('span', { className: 'op-rcpt-name', textContent: `${p.x.child ? p.x.category + ' (' + p.x.child + ')' : p.x.category || p.x.name}${links().length > 1 || p.c.link ? ' · ' + shortLink(p.link).slice(-18) : ''}` }),
+          h('span', { className: 'op-rcpt-q', textContent: '× ' + p.qty.toLocaleString('vi-VN') }), h('b', { textContent: sell ? money(part) : '—' })); }),
+        ps.length > 6 ? h('div', { className: 'hint', textContent: `… và ${ps.length - 6} đơn khác` }) : '');
       sumEl.replaceChildren(h('span', {}, `${ok.length} đơn Baostar${links().length > 1 ? ` (${links().length} link)` : ''} · gốc `, h('b', { textContent: money(Math.round(cost)) })),
         h('span', {}, 'Lãi ', h('b', { className: sell - cost < 0 ? 'neg' : 'pos', textContent: money(Math.round(sell - cost)) + pct(sell, cost) })),
         totalTouched && sug ? h('button', { type: 'button', className: 'linkish', textContent: `↺ về giá gợi ý ${money(Math.ceil(sug / 1000) * 1000)}`, onclick: () => { totalTouched = false; recalc(); } }) : null);
@@ -975,12 +982,12 @@
       h('div', { className: 'op-head' }, h('h3', { className: 'card-title', textContent: '🧾 Tạo đơn' + (ctx.name ? ' · ' + ctx.name : '') }),
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
       h('div', { className: 'op-body' }, quick,
-        h('label', { className: 'field' }, h('b', { textContent: 'Link cần làm' }), linkIn), chips,
+        step('1', 'Link cần làm', h('span', { className: 'hint', textContent: 'mỗi dòng 1 link' })), linkIn, chips,
         window.metaDesktop?.svcPagePosts ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'justify-self:start', textContent: '🔍 Chọn bài từ trang khách', onclick: () => pageScanDialog(ctx, '', ls => { linkIn.value = [...new Set([...links(), ...ls])].join('\n'); linkIn.oninput(); }) }) : null,
-        list0,
+        step('2', 'Dịch vụ & máy chủ'), list0,
         h('button', { type: 'button', className: 'btn btn-ghost op-add', textContent: '＋ Thêm dịch vụ', onclick: () => { const c = addCard({}); c.el.scrollIntoView({ block: 'nearest' }); } })),
-      h('div', { className: 'op-foot' },
-        h('label', { className: 'op-total-row' }, h('b', { textContent: '💰 Chốt tổng khách trả' }), h('span', { className: 'op-total-in' }, totalIn, 'đ')),
+      h('div', { className: 'op-foot' }, step('3', 'Chốt tiền'), rcpt,
+        h('label', { className: 'op-total-row' }, h('b', { textContent: 'Tổng khách trả' }), h('span', { className: 'op-total-in' }, totalIn, 'đ')),
         sumEl, err,
         h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end' },
           h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Web dịch vụ ↗', onclick: () => { if (linkIn.value) navigator.clipboard?.writeText(linkIn.value).catch(() => {}); openWeb(); } }),
@@ -1341,7 +1348,11 @@
     const st = statusVi(o.svcStatus), q = qtyOf(o);
     const done = o.startCount != null && o.remains != null ? ` · đã lên ${Math.max(0, q - Number(o.remains)).toLocaleString('vi-VN')}/${q.toLocaleString('vi-VN')}` : '';
     return st + done + (o.completedAt ? ` · xong lúc ${fmtTime(o.completedAt)}` : ''); };
-  const KIND_TITLE = { quote: '🧾 BÁO GIÁ', paid: '✅ ĐÃ NHẬN THANH TOÁN · ĐƠN ĐANG CHẠY', progress: '📊 CẬP NHẬT ĐƠN', new: '✅ XÁC NHẬN ĐƠN HÀNG' };
+  const KIND_TITLE = { quote: '🧾 BÁO GIÁ', paid: '✅ ĐÃ NHẬN TIỀN', progress: '📊 CẬP NHẬT ĐƠN', new: '✅ XÁC NHẬN ĐƠN' };
+  // Lời chào thân thiện đầu tin nhắn (giọng shop nói chuyện với khách).
+  const HELLO = (o, kind) => { const w = o.customer?.name || 'bạn';
+    return kind === 'quote' ? (o.renewOf ? `Chào ${w} 💚 gói của bạn sắp hết hạn, shop gửi giá gia hạn nè:` : `Chào ${w} 💚 shop gửi bạn báo giá nè:`)
+      : kind === 'paid' ? `Shop nhận được tiền rồi nha ${w}, đơn đang chạy 🚀` : kind === 'new' ? `Đơn của ${w} lên rồi nè 💚` : kind === 'progress' ? `${w} ơi, đơn đang chạy tới đây rồi nè:` : ''; };
   const KIND_HEAD = { done: 'HOÀN THÀNH ĐƠN HÀNG ✓', quote: 'BÁO GIÁ · CHỜ THANH TOÁN', paid: 'ĐÃ NHẬN THANH TOÁN · ĐƠN ĐANG CHẠY', progress: 'CẬP NHẬT TIẾN ĐỘ ĐƠN HÀNG', new: 'XÁC NHẬN ĐƠN HÀNG' };
   // Đơn nhiều dịch vụ: từng dòng (tên · số lượng · tiền), link riêng nếu khác link chung, đơn đã tạo thì kèm tiến độ.
   const multi = o => (o.lines?.length || 0) > 1;
@@ -1384,18 +1395,19 @@
   }
   function invoiceText(o, inv, kind) {
     const q = qtyOf(o), name = o.displayName || o.items?.[0]?.name || 'Dịch vụ';
-    const L = [`${kind === 'quote' && o.renewOf ? '🔔 GIA HẠN DỊCH VỤ' : KIND_TITLE[kind] || KIND_TITLE.new} ${docCode(o, kind)}`,
+    const L = [`${kind === 'quote' && o.renewOf ? '🔔 GIA HẠN DỊCH VỤ' : KIND_TITLE[kind] || KIND_TITLE.new} ${docCode(o, kind)}`, HELLO(o, kind) || null,
       ...(multi(o) ? multiText(o, kind)
         : [`• Dịch vụ: ${name}`, o.link ? `• Link: ${o.link}` : null, isVipOrder(o) ? `• Gói: ${vipQty(o)}` : `• Số lượng: ${q.toLocaleString('vi-VN')}`, kind === 'progress' ? null : `• Thành tiền: ${money(orderSell(o))}`])];
     if (kind === 'quote') {
       if (o.renewEnd) L.push(`• Gói hiện tại hết hạn: ${fmtTime(o.renewEnd)}`);
       if (o.termMonths) L.push(`• Thời hạn: ${o.termMonths} tháng`);
       if (o.paidAmount) L.push(`• Đã nhận: ${money(o.paidAmount)} · Còn thiếu: ${money(amountDue(o))}`);
-      L.push(`• Hạn thanh toán: ${fmtTime(o.expiresAt)}`);
+      L.push(`⏰ Bạn thanh toán trước ${fmtTime(o.expiresAt)} giúp shop nha`);
     } else if (kind === 'paid') L.push(`• Đã thanh toán: ${money(o.paidAmount || orderSell(o))}`, `• Lên đơn lúc: ${fmtTime(o.at)}`, o.vipEnd ? `• Hạn sử dụng đến: ${fmtTime(o.vipEnd)}` : null, multi(o) ? null : `• Trạng thái: ${progressLine(o)}`);
     else L.push(`• Tạo lúc: ${fmtTime(o.at)}`, multi(o) ? null : `• Trạng thái: ${progressLine(o)}`);
-    if (hasPayBlock(kind) && inv.acc) L.push('', `💳 Chuyển khoản ${money(amountDue(o))}: ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)}`);
-    if (kind === 'quote') L.push('', '⏳ Shop lên đơn ngay khi nhận được thanh toán.');
+    if (hasPayBlock(kind) && inv.acc) L.push('', `💳 Chuyển khoản ${money(amountDue(o))} vào: ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)} (ghi đúng giúp shop để lên đơn nhanh nha)`);
+    if (kind === 'quote') L.push('', '👉 Chuyển khoản xong nhắn shop một tiếng, shop lên đơn liền nha!');
+    else if (kind === 'paid' || kind === 'new') L.push('', '💚 Cảm ơn bạn đã ủng hộ shop! Có gì cần cứ nhắn shop nha.');
     if (inv.note) L.push('', '📌 Lưu ý: ' + inv.note.trim());
     const T = L.filter(l => l != null);
     return T.filter((l, i) => l !== '' || T[i - 1] !== '').join('\n').replace(/^\n+|\n+$/g, '');
@@ -1510,90 +1522,103 @@
   }
   async function invoiceImage0(o, inv, kind) {
     if (kind === 'progress' || kind === 'done') return progressImage(o, inv, kind);
-    const page = App.pageById(o.pageKey), shop = page?.name || o.pageName || inv.shop || 'Cửa hàng';
+    // Biên lai gọn: đầu (shop · loại phiếu · mã), lời chào, bảng dịch vụ (theo link), tổng, QR + thông tin CK cạnh nhau, hạn / ghi chú, lời cảm ơn.
+    const page = App.pageById(o.pageKey), shop = page?.name || o.pageName || inv.shop || 'Cửa hàng', who = o.customer?.name || 'bạn';
     const [logo, qr] = await Promise.all([loadImg(App.pageAvatarUrl(page) || o.pageAvatar), hasPayBlock(kind) ? loadImg(qrUrl(inv, o)) : null]);
-    const W = 760, P = 28, c = document.createElement('canvas'); let x = c.getContext('2d');
+    const W = 760, P = 30, c = document.createElement('canvas'); let x = c.getContext('2d');
+    const T = { main: '#0F9D7A', dark: '#0B6E56', soft: '#E6F6F1', line: '#CDEDE3', ink: '#111827', gray: '#6b7280', red: '#dc2626', amber: '#b45309' };
     const font = (w, sz) => `${w} ${sz}px "Plus Jakarta Sans","Inter","Segoe UI",Arial,sans-serif`;
+    const fit = (t, maxW, f) => { x.font = f; t = String(t ?? ''); if (x.measureText(t).width <= maxW) return t; while (t.length > 1 && x.measureText(t + '…').width > maxW) t = t.slice(0, -1); return t + '…'; };
     const wrap = (text, maxW, f) => { x.font = f; const out = []; for (const para of String(text).split('\n')) { let line = '';
       for (const w of para.split(/(\s+)/)) { const t = line + w; if (x.measureText(t).width > maxW && line.trim()) { out.push(line.trim()); line = w.trimStart(); } else line = t; }
       out.push(line.trim()); } return out; };
-    const C = { violet: '#0F9D7A', blue: '#0B6E56', orange: '#ea580c', amber: '#b45309', red: '#dc2626', green: '#059669', teal: '#0d9488', pink: '#db2777', gray: '#6b7280', ink: '#111827' };
-    const q = qtyOf(o), hasPay = hasPayBlock(kind) && inv.acc;
-    // [nhãn, giá trị, màu]
-    const rows = [[kind === 'quote' ? 'Mã thanh toán' : 'Mã đơn', docCode(o, kind), C.red], o.customer?.name ? ['Khách hàng', o.customer.name, C.pink] : null,
-      // Ảnh: chỉ tóm tắt (gói, mỗi link, số link) + 3 link đầu; danh sách đủ nằm trong tin nhắn chữ.
-      ...(multi(o) ? (({ groups, same }) => groups.length === 1 ? [['Dịch vụ', groups[0].pk, C.violet], ['Link', shortLink(groups[0].link), C.blue], ['Số lượng', groups[0].what, C.orange]]
-        : [same ? ['Dịch vụ', groups[0].pk, C.violet] : null, same ? ['Mỗi link', `${groups[0].what} · ${money(groups[0].sell)}`, C.orange] : null, ['Số link', `${groups.length} link`, C.orange],
-          ...groups.slice(0, 3).map((g, i) => [`Link ${i + 1}`, shortLink(g.link) + (same ? '' : ` · ${g.what} · ${money(g.sell)}`), C.blue]),
-          groups.length > 3 ? ['Còn lại', `${groups.length - 3} link khác (xem tin nhắn)`, C.gray] : null])(linkGroups(o))
-        : [['Dịch vụ', o.displayName || o.items?.[0]?.name || 'Dịch vụ', C.violet], o.link ? ['Link', o.link, C.blue] : null, isVipOrder(o) ? ['Gói', vipQty(o), C.orange] : ['Số lượng', q.toLocaleString('vi-VN'), C.orange]]),
-      [kind === 'quote' ? 'Ngày báo giá' : 'Ngày tạo', fmtTime(o.at), C.gray],
-      kind === 'quote' ? ['Hạn thanh toán', fmtTime(o.expiresAt), C.amber] : null,
-      kind === 'quote' && o.renewEnd ? ['Gói hiện tại hết hạn', fmtTime(o.renewEnd), C.amber] : null, o.termMonths && kind === 'quote' ? ['Thời hạn', o.termMonths + ' tháng', C.teal] : null,
-      kind === 'paid' ? ['Đã thanh toán', money(o.paidAmount || orderSell(o)), C.green] : null, kind !== 'quote' && o.vipEnd ? ['Hạn sử dụng đến', fmtTime(o.vipEnd), C.amber] : null,
-      multi(o) && o.group ? null : ['Trạng thái', progressLine(o), C.teal]].filter(Boolean);
-    const due = kind === 'quote' && o.paidAmount, amount = money(due ? amountDue(o) : kind === 'paid' ? (o.paidAmount || orderSell(o)) : orderSell(o));
-    const amountLabel = due ? 'CÒN PHẢI TRẢ' : kind === 'paid' ? 'ĐÃ THANH TOÁN' : hasPay ? 'SỐ TIỀN CẦN CHUYỂN' : 'THÀNH TIỀN';
-    const QR = 470;
-    // Vẽ 2 lượt: lượt 1 chỉ đo chiều cao, lượt 2 vẽ thật.
+    const hasPay = hasPayBlock(kind) && inv.acc, due = kind === 'quote' && o.paidAmount;
+    const total = kind === 'paid' ? (o.paidAmount || orderSell(o)) : orderSell(o);
+    const TAG = kind === 'quote' ? (o.renewOf ? 'GIA HẠN' : 'BÁO GIÁ') : kind === 'paid' ? 'ĐÃ THANH TOÁN' : 'XÁC NHẬN ĐƠN';
+    const HELLO = kind === 'quote' ? (o.renewOf ? `Chào ${who} 💚 gói của bạn sắp hết hạn, shop gửi giá gia hạn nè!` : `Chào ${who} 💚 shop gửi bạn báo giá nè!`)
+      : kind === 'paid' ? `Shop nhận được tiền rồi nha ${who}, đơn đang chạy 🚀` : `Đơn của ${who} lên rồi nè 💚`;
+    // Bảng: gom theo link (mỗi link 1 dòng 🔗, dưới là các dịch vụ); tối đa 12 dòng dịch vụ.
+    const ls = linesOf(o), byLink = new Map();
+    for (const l of ls) { const k = l.link || o.link || ''; if (!byLink.has(k)) byLink.set(k, []); byLink.get(k).push(l); }
+    const MAXR = 12; let shownR = 0;
+    const info = [kind === 'quote' ? ['⏰', 'Hạn thanh toán', fmtTime(o.expiresAt), T.amber] : ['🕒', 'Lên đơn lúc', fmtTime(o.at), T.gray],
+      kind === 'quote' && o.renewEnd ? ['📅', 'Gói hiện tại hết hạn', fmtTime(o.renewEnd), T.amber] : null,
+      o.termMonths && kind === 'quote' ? ['📅', 'Thời hạn', o.termMonths + ' tháng', T.dark] : null,
+      kind !== 'quote' && o.vipEnd ? ['📅', 'Dùng đến', fmtTime(o.vipEnd), T.amber] : null].filter(Boolean);
     const render = draw => {
-      const fill = (col, f) => { x.fillStyle = col; if (f) x.font = f; };
-      const text = (t, tx, ty, col, f, align = 'left') => { if (!draw) return; fill(col, f); x.textAlign = align; x.fillText(t, tx, ty); x.textAlign = 'left'; };
-      const box = (bx, by, bw, bh, r, col) => { if (!draw) return; x.fillStyle = col; x.beginPath(); x.roundRect(bx, by, bw, bh, r); x.fill(); };
+      const text = (t, tx, ty, col, f, align = 'left') => { if (!draw) return; x.fillStyle = col; x.font = f; x.textAlign = align; x.fillText(t, tx, ty); x.textAlign = 'left'; };
+      const box = (bx, by, bw, bh, r, col, stroke) => { if (!draw) return; x.beginPath(); x.roundRect(bx, by, bw, bh, r); if (col) { x.fillStyle = col; x.fill(); } if (stroke) { x.strokeStyle = stroke; x.lineWidth = 1.5; x.stroke(); } };
+      const hr = (yy, dash) => { if (!draw) return; x.save(); x.strokeStyle = T.line; x.lineWidth = 1.5; if (dash) x.setLineDash([6, 6]); x.beginPath(); x.moveTo(P, yy); x.lineTo(W - P, yy); x.stroke(); x.restore(); };
       let y = P / 2;
-      // Đầu: dải màu + ảnh Page + tên + loại phiếu
-      if (draw) { const g = x.createLinearGradient(P / 2, 0, W - P / 2, 0); g.addColorStop(0, '#0F9D7A'); g.addColorStop(1, '#0B6E56'); x.fillStyle = g; x.beginPath(); x.roundRect(P / 2, y, W - P, 84, [18, 18, 0, 0]); x.fill();
-        if (logo) { x.save(); x.beginPath(); x.arc(P + 28, y + 42, 28, 0, Math.PI * 2); x.clip(); x.drawImage(logo, P, y + 14, 56, 56); x.restore(); } }
+      // ── Đầu phiếu ──
+      if (draw) { const g = x.createLinearGradient(P / 2, 0, W - P / 2, 0); g.addColorStop(0, T.main); g.addColorStop(1, T.dark); x.fillStyle = g; x.beginPath(); x.roundRect(P / 2, y, W - P, 96, [18, 18, 0, 0]); x.fill();
+        if (logo) { x.save(); x.beginPath(); x.arc(P + 28, y + 48, 28, 0, Math.PI * 2); x.clip(); x.drawImage(logo, P, y + 20, 56, 56); x.restore(); } }
       const tx0 = logo ? P + 70 : P + 4;
-      text(shop.length > 36 ? shop.slice(0, 35) + '…' : shop, tx0, y + 38, '#fff', font(800, 22));
-      text(kind === 'quote' && o.renewOf ? 'GIA HẠN DỊCH VỤ · CHỜ THANH TOÁN' : KIND_HEAD[kind] || KIND_HEAD.new, tx0, y + 64, '#ecfdf5', font(700, 14));
-      y += 84 + 22;
-      // Số tiền nổi bật
-      text(amountLabel, W / 2, y + 4, C.gray, font(800, 14), 'center');
-      text(amount, W / 2, y + 46, kind === 'paid' ? C.green : C.violet, font(900, 40), 'center');
-      y += hasPay ? 80 : 66;
+      x.font = font(900, 13); const tagW = x.measureText(TAG).width + 28;
+      text(fit(shop, W - tx0 - tagW - P - 16, font(800, 22)), tx0, y + 44, '#fff', font(800, 22));
+      text(`${docCode(o, kind)} · ${fmtTime(kind === 'quote' ? o.at : o.at)}`, tx0, y + 70, '#D1FAE5', font(600, 13));
+      box(W - P - tagW, y + 30, tagW, 34, 17, '#fff'); text(TAG, W - P - tagW / 2, y + 52, T.dark, font(900, 13), 'center');
+      y += 96 + 34;
+      // ── Lời chào ──
+      for (const l of wrap(HELLO, W - P * 2, font(800, 18))) { text(l, P, y, T.ink, font(800, 18)); y += 26; }
+      y += 10;
+      // ── Bảng dịch vụ ──
+      const cQty = W - P - 170, cMoney = W - P - 14;
+      box(P, y, W - P * 2, 34, 10, T.soft);
+      text('Dịch vụ', P + 14, y + 22, T.dark, font(800, 12)); text('Số lượng', cQty, y + 22, T.dark, font(800, 12), 'right'); text('Thành tiền', cMoney, y + 22, T.dark, font(800, 12), 'right');
+      y += 34 + 8; shownR = 0;
+      for (const [lk, rows] of byLink) {
+        if (shownR >= MAXR) break;
+        if (lk) { y += 18; text(fit('🔗 ' + shortLink(lk), W - P * 2 - 28, font(700, 13)), P + 14, y, T.main, font(700, 13)); y += 8; }
+        for (const l of rows) {
+          if (shownR >= MAXR) break; shownR++;
+          const vip = isVipOrder(l.order || (multi(o) ? l : o)), name = String(l.displayName || 'Dịch vụ');
+          y += 26; text(fit(name, cQty - P - 110, font(700, 15)), P + 14, y, T.ink, font(700, 15));
+          text(vip ? 'gói tháng' : Number(l.qty || 0).toLocaleString('vi-VN'), cQty, y, T.ink, font(700, 15), 'right');
+          text(Number(l.sell) ? money(l.sell) : '—', cMoney, y, T.ink, font(800, 15), 'right');
+          const sub = [vip ? vipQty(l.order || o) : '', kind !== 'quote' ? progressLine(l.order || (multi(o) ? l : o)) : ''].filter(Boolean).join(' · ');
+          if (sub) { y += 19; text(fit(sub, W - P * 2 - 28, font(600, 12)), P + 14, y, T.gray, font(600, 12)); }
+        }
+      }
+      if (ls.length > shownR) { y += 24; text(`… và ${ls.length - shownR} dịch vụ khác (xem trong tin nhắn nha)`, P + 14, y, T.gray, font(600, 13)); }
+      y += 20; hr(y, true); y += 14;
+      // ── Tổng ──
+      if (due) { y += 18; text('Tổng đơn', P + 14, y, T.gray, font(700, 14)); text(money(orderSell(o)), cMoney, y, T.gray, font(700, 14), 'right');
+        y += 24; text('Đã nhận', P + 14, y, T.gray, font(700, 14)); text('− ' + money(o.paidAmount), cMoney, y, T.gray, font(700, 14), 'right'); y += 10; }
+      y += 34; text(due ? 'CÒN PHẢI TRẢ' : kind === 'paid' ? 'ĐÃ THANH TOÁN' : 'TỔNG CỘNG', P + 14, y - 4, T.ink, font(900, 16));
+      text(money(due ? amountDue(o) : total), cMoney, y, T.main, font(900, 32), 'right');
+      y += 22;
+      // ── QR + chuyển khoản ──
       if (hasPay) {
-        // Mã QR to ở giữa, viền màu
-        const qx = (W - QR) / 2;
-        if (draw) { const g = x.createLinearGradient(qx, y, qx + QR, y + QR); g.addColorStop(0, '#0F9D7A'); g.addColorStop(1, '#0B6E56'); x.fillStyle = g; x.beginPath(); x.roundRect(qx - 10, y - 10, QR + 20, QR + 20, 22); x.fill(); }
-        box(qx - 4, y - 4, QR + 8, QR + 8, 16, '#fff');
-        if (draw && qr) x.drawImage(qr, qx + 6, y + 6, QR - 12, QR - 12);
-        if (!qr) text('Không tải được mã QR — chuyển khoản theo thông tin bên dưới', W / 2, y + QR / 2, C.red, font(700, 15), 'center');
-        y += QR + 26;
-        text('📱 Mở app ngân hàng › Quét mã QR', W / 2, y, C.gray, font(700, 14), 'center'); y += 22;
-        // Nội dung chuyển khoản: thẻ đỏ to
-        const code = 'Nội dung CK: ' + payCode(o); x.font = font(900, 22); const cw = x.measureText(code).width + 40;
-        box((W - cw) / 2, y, cw, 42, 21, '#fee2e2'); text(code, W / 2, y + 29, C.red, font(900, 22), 'center'); y += 58;
-        // Ngân hàng · STK · chủ TK: 3 ô màu
-        const cells = [['Ngân hàng', bankName(inv.bin) || inv.bin, C.blue, '#eff6ff'], ['Số tài khoản', inv.acc, C.ink, '#f3f4f6'], inv.holder ? ['Chủ tài khoản', inv.holder, C.green, '#ecfdf5'] : null].filter(Boolean);
-        const gap = 10, cw2 = (W - P * 2 - gap * (cells.length - 1)) / cells.length;
-        cells.forEach(([k, v, col, bg], i) => { const bx = P + i * (cw2 + gap); box(bx, y, cw2, 62, 12, bg); text(k, bx + 12, y + 22, C.gray, font(700, 12));
-          x.font = font(800, 16); let t = String(v); while (t.length > 3 && x.measureText(t).width > cw2 - 24) t = t.slice(0, -2) + '…'; text(t, bx + 12, y + 46, col, font(800, 16)); });
-        y += 62 + 22;
+        const QR = 220, bh = QR + 32; y += 6;
+        box(P, y, W - P * 2, bh, 16, '#F6FBF9', T.line);
+        box(P + 16, y + 16, QR, QR, 14, '#fff', T.main);
+        if (draw && qr) x.drawImage(qr, P + 24, y + 24, QR - 16, QR - 16);
+        if (!qr) { const m = wrap('Không tải được mã QR, chuyển khoản theo thông tin bên cạnh nha', QR - 30, font(700, 13)); m.forEach((l, i) => text(l, P + 16 + QR / 2, y + QR / 2 + i * 18, T.red, font(700, 13), 'center')); }
+        const rx = P + QR + 40, rw = W - P - 16 - rx; let ry = y + 34;
+        text('📱 Quét mã để chuyển khoản nha', rx, ry, T.dark, font(800, 15)); ry += 30;
+        for (const [k, v, col] of [['Ngân hàng', bankName(inv.bin) || inv.bin, T.ink], ['Số tài khoản', inv.acc, T.ink], inv.holder ? ['Chủ tài khoản', inv.holder, T.ink] : null, ['Số tiền', money(amountDue(o)), T.main]].filter(Boolean)) {
+          text(k, rx, ry, T.gray, font(600, 12)); text(fit(v, rw - 110, font(800, 15)), rx + 110, ry, col, font(800, 15)); ry += 26; }
+        ry += 2; const code = 'Nội dung CK: ' + payCode(o); x.font = font(900, 15); const cw = Math.min(rw, x.measureText(code).width + 28);
+        box(rx, ry - 4, cw, 34, 17, '#fee2e2'); text(fit(code, cw - 24, font(900, 15)), rx + 14, ry + 18, T.red, font(900, 15));
+        y += bh + 14;
       }
-      // Chi tiết đơn: nhãn màu (chấm + chữ), giá trị đậm
-      const valW = W - P * 2 - 160;
-      if (draw) { x.strokeStyle = '#e5e7eb'; x.beginPath(); x.moveTo(P + 4, y - 8); x.lineTo(W - P - 4, y - 8); x.stroke(); }
-      y += 14;
-      for (const [k, v, col] of rows) {
-        const lines = wrap(v, valW, font(700, 15));
-        if (draw) { x.fillStyle = col; x.beginPath(); x.arc(P + 10, y - 5, 4, 0, Math.PI * 2); x.fill(); }
-        text(k, P + 22, y, col, font(800, 13));
-        lines.forEach((l, j) => text(l, P + 160, y + j * 22, k === 'Link' || k === 'Link chung' ? C.blue : C.ink, font(700, 15)));
-        y += lines.length * 22 + 10;
-      }
+      // ── Hạn / thời gian ──
+      for (const [ic, k, v, col] of info) { y += 22; text(`${ic} ${k}:`, P + 4, y, T.gray, font(700, 14)); x.font = font(700, 14); const kw = draw ? x.measureText(`${ic} ${k}: `).width : 0; text(v, P + 4 + kw, y, col, font(800, 14)); }
       if (inv.note) {
-        const nl = wrap(inv.note.trim(), W - P * 2 - 28, font(500, 13)); y += 6;
+        const nl = wrap(inv.note.trim(), W - P * 2 - 28, font(500, 13)); y += 16;
         box(P, y, W - P * 2, nl.length * 19 + 34, 12, '#fff7e6');
         text('📌 Lưu ý', P + 14, y + 22, '#8a5a00', font(800, 13)); nl.forEach((l, i) => text(l, P + 14, y + 42 + i * 19, '#8a5a00', font(500, 13)));
-        y += nl.length * 19 + 46;
+        y += nl.length * 19 + 34;
       }
-      y += 8; text(kind === 'quote' ? '⏳ Shop lên đơn ngay khi nhận được thanh toán · Cảm ơn quý khách!' : 'Cảm ơn quý khách! ' + shop, W / 2, y + 10, C.violet, font(700, 13), 'center');
-      return y + 30;
+      // ── Lời cảm ơn ──
+      y += 22; hr(y); y += 30;
+      text(kind === 'quote' ? 'Chuyển khoản xong nhắn shop một tiếng, shop lên đơn liền nha 💚' : `Cảm ơn ${who} đã ủng hộ ${shop.length > 28 ? 'shop' : shop} 💚`, W / 2, y, T.dark, font(700, 14), 'center');
+      return y + 22;
     };
     const H = Math.ceil(render(false) + P / 2);
     c.width = W * 2; c.height = H * 2; x = c.getContext('2d'); x.scale(2, 2);
-    x.fillStyle = '#E6F6F1'; x.fillRect(0, 0, W, H);
+    x.fillStyle = T.soft; x.fillRect(0, 0, W, H);
     x.fillStyle = '#fff'; x.beginPath(); x.roundRect(P / 2, P / 2, W - P, H - P, 18); x.fill();
     render(true);
     return { dataUrl: c.toDataURL('image/png'), qrMissing: hasPay && !qr };
@@ -1623,7 +1648,7 @@
     const render = async () => { hint.textContent = 'Đang vẽ ảnh hoá đơn…'; const r = await invoiceImage(o, inv, kind, { snap: false }); image = r.dataUrl; img.src = image; setTimeout(() => snapNow(), 0);
       hint.textContent = [r.qrMissing ? 'Không tải được mã QR (kiểm tra mạng hoặc số tài khoản); đơn vẫn có thông tin chuyển khoản.' : '', !inv.acc && hasPayBlock(kind) ? 'Chưa có thông tin thanh toán: thêm ở Dịch vụ › Cài đặt › Hoá đơn gửi khách.' : ''].filter(Boolean).join(' '); };
     const openKey = App.inbox?.openKey?.() || '', canSend = o.customerKey && openKey === o.customerKey;
-    const sendBtn = h('button', { type: 'button', className: 'btn btn-primary', textContent: '📨 Gửi vào hội thoại', disabled: !canSend,
+    const sendBtn = h('button', { type: 'button', className: 'btn btn-primary', textContent: '📨 Gửi cho khách', disabled: !canSend,
       title: canSend ? 'Gửi chữ + ảnh vào hội thoại đang mở' : 'Mở hội thoại của khách này trong Hộp thư để gửi thẳng; hoặc Copy / Tải ảnh',
       onclick: async () => { sendBtn.disabled = true; sendBtn.textContent = 'Đang gửi…';
         let ok = await App.inbox.compose({ key: o.customerKey, text: text.value.trim(), image: withImg.checked ? image : '' });
@@ -1633,16 +1658,25 @@
           if (ok === true) toast('Đã gửi chữ. Ảnh: bấm Copy ảnh rồi dán vào hội thoại trong cột Meta.', 8000);
         }
         if (ok === true) { toast('Đã gửi đơn vào hội thoại.'); await markSent(o, kind); dlg.close(); }
-        else { sendBtn.disabled = false; sendBtn.textContent = '📨 Gửi vào hội thoại'; toast(`Chưa gửi được: ${typeof ok === 'string' ? ok : 'hội thoại của khách không còn mở trong Hộp thư.'}`, 8000); } } });
-    dlg.append(h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: ({ quote: 'Gửi báo giá', paid: 'Báo khách đã nhận tiền', progress: 'Báo tiến độ' }[kind] || 'Gửi đơn cho khách') + ` · #${payCode(o)}` }),
+        else { sendBtn.disabled = false; sendBtn.textContent = '📨 Gửi cho khách'; toast(`Chưa gửi được: ${typeof ok === 'string' ? ok : 'hội thoại của khách không còn mở trong Hộp thư.'}`, 8000); } } });
+    const TITLE = { quote: o.renewOf ? 'Gửi giá gia hạn' : 'Gửi báo giá', paid: 'Báo khách đã nhận tiền', progress: 'Báo tiến độ', done: 'Báo hoàn thành' }[kind] || 'Gửi xác nhận đơn';
+    const BADGE = { quote: '🧾 Báo giá', paid: '✅ Đã nhận tiền', progress: '📊 Tiến độ', done: '🏁 Hoàn thành' }[kind] || '✅ Xác nhận đơn';
+    const ghost = (t, fn) => h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: t, onclick: fn });
+    dlg.append(
+      h('div', { className: 'inv-head' },
+        h('span', { className: 'inv-badge', textContent: BADGE }),
+        h('div', { className: 'inv-title' }, h('b', { textContent: TITLE + (o.customer?.name ? ' cho ' + o.customer.name : '') }),
+          h('span', { className: 'hint', textContent: `${docCode(o, kind)} · ${money(kind === 'quote' ? amountDue(o) : orderSell(o))}` })),
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
       h('div', { className: 'svc-inv-grid' },
-        h('div', { className: 'field' }, 'Tin nhắn (sửa được)', text, h('label', { className: 'row', style: 'gap:6px;font-weight:500' }, withImg, 'Gửi kèm ảnh hoá đơn')),
-        h('div', {}, img, hint)),
-      h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end;flex-wrap:wrap' },
-        h('button', { type: 'button', className: 'btn btn-ghost', textContent: '📋 Copy chữ', onclick: () => navigator.clipboard.writeText(text.value).then(() => toast('Đã copy tin nhắn.')) }),
-        h('button', { type: 'button', className: 'btn btn-ghost', textContent: '🖼 Copy ảnh', onclick: async () => { try { const b = await (await fetch(image)).blob(); await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]); toast('Đã copy ảnh.'); } catch { toast('Không copy được ảnh, dùng Tải ảnh.', 5000); } } }),
-        h('button', { type: 'button', className: 'btn btn-ghost', textContent: '⬇ Tải ảnh', onclick: () => { const a = h('a', { href: image, download: `don-${payCode(o)}.png` }); a.click(); } }),
+        h('div', { className: 'inv-preview' }, img, hint),
+        h('div', { className: 'inv-msg' }, h('b', { textContent: '💬 Tin nhắn gửi khách' }), h('span', { className: 'hint', textContent: 'Sửa thoải mái trước khi gửi' }), text,
+          h('label', { className: 'inv-check' }, withImg, 'Gửi kèm ảnh hoá đơn'))),
+      h('div', { className: 'inv-foot' },
+        h('div', { className: 'inv-tools' },
+          ghost('📋 Copy chữ', () => navigator.clipboard.writeText(text.value).then(() => toast('Đã copy tin nhắn.'))),
+          ghost('🖼 Copy ảnh', async () => { try { const b = await (await fetch(image)).blob(); await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]); toast('Đã copy ảnh.'); } catch { toast('Không copy được ảnh, dùng Tải ảnh.', 5000); } }),
+          ghost('⬇ Tải ảnh', () => { const a = h('a', { href: image, download: `don-${payCode(o)}.png` }); a.click(); })),
         sendBtn));
     document.body.append(dlg); dlg.showModal(); render();
   }
@@ -2822,7 +2856,7 @@
     const withImg = h('input', { type: 'checkbox', checked: true }); let pic = image;
     if (makeImage) { hint.textContent = '📸 Đang chụp ảnh thực tế các link…'; makeImage().then(r => { if (r?.dataUrl) { pic = r.dataUrl; img.src = pic; img.hidden = false; hint.textContent = ''; } else hint.textContent = '📸 Không chụp được ảnh thực tế, gửi chữ thôi.'; }).catch(() => { hint.textContent = '📸 Không chụp được ảnh.'; }); }
     const canSend = key && App.inbox?.openKey?.() === key;
-    const send = h('button', { type: 'button', className: 'btn btn-primary', textContent: '📨 Gửi vào hội thoại', disabled: !canSend, title: canSend ? '' : 'Mở hội thoại của khách này trong Hộp thư để gửi thẳng',
+    const send = h('button', { type: 'button', className: 'btn btn-primary', textContent: '📨 Gửi cho khách', disabled: !canSend, title: canSend ? '' : 'Mở hội thoại của khách này trong Hộp thư để gửi thẳng',
       onclick: async () => { send.disabled = true; const ok = await App.inbox.compose({ key, text: ta.value.trim(), image: withImg.checked ? pic : '' });
         if (ok === true) { toast('Đã gửi vào hội thoại.'); dlg.close(); } else { send.disabled = false; toast('Chưa gửi được: ' + (typeof ok === 'string' ? ok : 'hội thoại không còn mở.'), 7000); } } });
     dlg.append(h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: title }), h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),

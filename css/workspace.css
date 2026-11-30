@@ -793,3 +793,25 @@ dialog:has(.svc-uni){overflow-x:hidden}
 body :is(.op-panel,.svc-invoice,.svc-bulk) .btn-primary{background:var(--primary);border-color:var(--primary);color:#fff}
 body :is(.op-panel,.svc-invoice,.svc-bulk) .btn-primary:hover{background:var(--primary-hover)}
 :is(.op-panel,.svc-invoice,.svc-bulk) input[type=checkbox]{accent-color:var(--primary)}
+/* Hộp gửi báo giá / hoá đơn */
+.svc-dialog.svc-invoice{width:min(1000px,calc(100vw - 32px));padding:0;overflow:hidden;display:flex;flex-direction:column;max-height:calc(100dvh - 32px)}
+.inv-head{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border)}
+.inv-badge{flex:none;padding:5px 12px;border-radius:999px;background:var(--primary-soft);color:var(--primary);font-weight:800;font-size:12px}
+.inv-title{flex:1;display:grid;line-height:1.35}.inv-title b{font-size:15px}
+.svc-invoice .svc-inv-grid{grid-template-columns:1.05fr 1fr;gap:0;margin:0;flex:1;min-height:0;align-items:stretch}
+.inv-preview{background:var(--primary-soft);padding:16px;overflow:auto;display:grid;gap:8px;align-content:start;border-right:1px solid var(--border)}
+.svc-invoice .svc-inv-img{max-height:none;border:0;box-shadow:0 6px 24px #0b6e5620;background:#fff}
+.inv-msg{display:flex;flex-direction:column;gap:6px;padding:16px 18px;min-height:0}
+.inv-msg textarea{flex:1;min-height:280px;font-size:13px;line-height:1.6}
+.inv-check{display:flex;align-items:center;gap:8px;font-weight:600;font-size:12.5px}
+.inv-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 18px;border-top:1px solid var(--border);background:var(--bg-card)}
+.inv-tools{display:flex;gap:6px;flex-wrap:wrap}
+.inv-foot .btn-primary{min-height:42px;padding:10px 22px;font-size:14px}
+@media (max-width:760px){.svc-invoice .svc-inv-grid{grid-template-columns:1fr;overflow:auto}.inv-preview{border-right:0;border-bottom:1px solid var(--border)}}
+.op-step{display:flex;align-items:center;gap:8px;font-size:13px;margin-top:4px}.op-step .hint{margin-left:auto}
+.op-step-n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--primary);color:#fff;font-size:12px;font-weight:800;flex:none}
+.op-head .card-title{font-size:16px}
+.op-rcpt{display:grid;gap:2px;font-size:12.5px;border:1px dashed var(--primary-border);border-radius:10px;padding:8px 10px;background:var(--primary-soft)}.op-rcpt:empty{display:none}
+.op-rcpt-row{display:flex;gap:8px;align-items:baseline}.op-rcpt-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.op-rcpt-q{color:var(--text-secondary)}
+.op-total{color:var(--primary)}
+.op-foot .btn-primary{min-height:40px;padding:9px 20px;font-size:14px}
