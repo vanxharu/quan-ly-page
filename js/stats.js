@@ -36,8 +36,11 @@
     const order = Object.keys(METRICS).filter(m => cols.includes(m));
     const days = Object.keys(rows).sort();
     const total = m => days.reduce((s, d) => s + (rows[d][m] || 0), 0);
+    // page_follows là TỔNG người theo dõi mỗi ngày (không phải số mới trong ngày): cộng dồn 28 ngày là sai → lấy chênh lệch ngày cuối − ngày đầu.
+    const has = days.filter(d => rows[d].page_follows != null), change = has.length > 1 ? rows[has[has.length - 1]].page_follows - rows[has[0]].page_follows : 0;
+    const kpi = m => m === 'page_follows' ? [`Người theo dõi ${change >= 0 ? 'tăng' : 'giảm'} (28 ngày)`, (change > 0 ? '+' : '') + num(change)] : [METRICS[m] + ' (28 ngày)', num(total(m))];
     $('stKpis').replaceChildren(h('div', { className: 'kpi' }, h('div', { className: 'label', textContent: `Người theo dõi (${pages.length} Page)` }), h('div', { className: 'value', textContent: num(followers) })),
-      ...order.map(m => h('div', { className: 'kpi' }, h('div', { className: 'label', textContent: METRICS[m] + ' (28 ngày)' }), h('div', { className: 'value', textContent: num(total(m)) }))));
+      ...order.map(m => h('div', { className: 'kpi' }, h('div', { className: 'label', textContent: kpi(m)[0] }), h('div', { className: 'value', textContent: kpi(m)[1] }))));
     const main = order[0], peak = Math.max(1, ...days.map(d => rows[d][main] || 0));
     $('stBars').replaceChildren(...(main ? days.map(d => h('div', { className: 'b', style: `height:${Math.max(2, (rows[d][main] || 0) / peak * 100)}%`, dataset: { tip: `${d.slice(8)}/${d.slice(5, 7)}: ${num(rows[d][main] || 0)} ${METRICS[main].toLowerCase()}` } })) : []));
     $('stTable').replaceChildren(h('table', {},
