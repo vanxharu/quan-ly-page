@@ -851,7 +851,107 @@
     dlg.append(form); document.body.append(dlg); draw(); dlg.showModal();
     if (!rows.length) paste.focus();
   }
+  // ══ Tạo đơn (khung bên phải): chỉ chọn máy chủ Baostar, mỗi dịch vụ 1 thẻ sửa ngay, chốt 1 tổng tiền cả đơn ══
+  async function orderPanel(ctx = {}, link = '') {
+    const s = await settings(); closeDock();
+    let list = []; try { list = (await services()).filter(x => stateOf(x)[1] !== 'err'); } catch (e) { return toast(e.message, 7000); }
+    const markup = Number(s.markup ?? 600), chatLinks = linksIn(ctx.messages);
+    if (!link && chatLinks[0]) link = chatLinks[0];
+    const byId = id => list.find(x => x.id === String(id));
+    const suggest = x => x ? (s.prices[x.id] ?? autoUnitPrice(x.unitCost, markup)) : 0; // giá bán gợi ý / đv
+    const cards = []; let totalTouched = false;
+    const linkIn = h('input', { type: 'text', inputMode: 'url', value: link, placeholder: 'Link cần làm (bài viết, video, trang…)', oninput: () => { drawChips(); for (const c of cards) c.picker.setPlat(plat()); recalc(); } });
+    const plat = () => LINK_PLAT[platformOf(linkIn.value)] || '';
+    const chips = h('div', { className: 'svc-linkchips' });
+    const drawChips = () => chips.replaceChildren(...chatLinks.slice(0, 6).map(l => h('button', { type: 'button', className: 'svc-chip' + (l === linkIn.value.trim() ? ' on' : ''), title: l, textContent: shortLink(l), onclick: () => { linkIn.value = l; linkIn.oninput(); } })));
+    const list0 = h('div', { className: 'op-cards' });
+    const totalIn = h('input', { type: 'number', min: 0, step: 1000, className: 'op-total', oninput: () => { totalTouched = totalIn.value !== ''; recalc(); } });
+    const sumEl = h('div', { className: 'op-sum' }), err = h('div', { className: 'status err', hidden: true });
+    const fail = m => { err.textContent = m; err.hidden = false; };
+    // Máy chủ rẻ nhất đang chạy hợp loại khách hỏi + nền tảng của link.
+    const bestFor = g => list.filter(x => (!plat() || norm(x.platform) === norm(plat())) && g.match.test(norm(`${x.category} ${x.name}`)) && !x.parent).sort((a, b) => a.unitCost - b.unitCost)[0];
+    function addCard({ serviceId = '', qty = 1000, comments = '', link: lk = '' } = {}) {
+      const c = { id: uid('c'), serviceId: String(serviceId || ''), qty, comments, link: lk };
+      const qIn = h('input', { type: 'number', min: 1, step: 1, value: qty, oninput: () => { c.qty = Math.round(Number(qIn.value) || 0); recalc(); } });
+      const cmIn = h('textarea', { rows: 3, placeholder: 'Mỗi dòng 1 bình luận', value: comments, oninput: () => { c.comments = cmIn.value; c.qty = commentLines(cmIn.value).length; qIn.value = c.qty; recalc(); } });
+      const lkIn = h('input', { type: 'text', inputMode: 'url', value: lk, placeholder: 'Để trống = dùng link chung', oninput: () => { c.link = lkIn.value.trim(); } });
+      c.picker = cardPicker({ items: serverItems(list), value: c.serviceId, plat: plat(), height: 260, collapsible: true, placeholder: 'Tìm máy chủ (vd: tim, follow tây, view, MC 6717)…',
+        onPick: v => { c.serviceId = v; const x = byId(v); if (x && (qIn.value === '' || Number(qIn.value) < x.min)) { qIn.value = x.min; c.qty = x.min; } recalc(); } });
+      const meta = h('div', { className: 'op-meta' }), cmBox = h('label', { className: 'field', hidden: true }, 'Nội dung bình luận', cmIn);
+      c.el = h('div', { className: 'op-card' },
+        h('div', { className: 'op-card-head' }, h('b', { className: 'op-no' }), h('span', { style: 'flex:1' }),
+          h('button', { type: 'button', className: 'icon-btn', title: 'Bỏ dịch vụ này', 'aria-label': 'Bỏ dịch vụ', textContent: '✕', onclick: () => { cards.splice(cards.indexOf(c), 1); c.el.remove(); recalc(); } })),
+        c.picker.el,
+        h('div', { className: 'op-row' }, h('label', { className: 'field' }, 'Số lượng', qIn), meta),
+        cmBox,
+        h('details', { className: 'op-more' }, h('summary', { textContent: 'Link riêng cho dịch vụ này' }), lkIn));
+      c.draw = () => { const x = byId(c.serviceId), cm = needsComments(x); cmBox.hidden = !cm; qIn.readOnly = cm;
+        meta.replaceChildren(...(x ? [h('span', { className: 'hint', textContent: `${Number(x.min).toLocaleString('vi-VN')}–${Number(x.max).toLocaleString('vi-VN')} · gốc ${money(Math.round(estCost(x, c.qty)))} · gợi ý bán ${money(Math.round(suggest(x) * c.qty))}` }),
+          c.qty && (c.qty < x.min || c.qty > x.max) ? h('span', { className: 'neg', textContent: ` · số lượng phải ${x.min}–${x.max}` }) : null] : [h('span', { className: 'hint', textContent: 'Chọn máy chủ ở trên' })])); };
+      cards.push(c); list0.append(c.el); recalc(); return c;
+    }
+    function recalc() {
+      cards.forEach((c, i) => { c.el.querySelector('.op-no').textContent = `Dịch vụ ${i + 1}`; c.draw(); });
+      const ok = cards.filter(c => byId(c.serviceId) && c.qty > 0), cost = ok.reduce((t, c) => t + estCost(byId(c.serviceId), c.qty), 0), sug = ok.reduce((t, c) => t + suggest(byId(c.serviceId)) * c.qty, 0);
+      if (!totalTouched) totalIn.value = sug ? Math.ceil(sug / 1000) * 1000 : '';
+      const sell = Number(totalIn.value) || 0;
+      sumEl.replaceChildren(h('span', {}, `${ok.length} dịch vụ · gốc `, h('b', { textContent: money(Math.round(cost)) })),
+        h('span', {}, 'Lãi ', h('b', { className: sell - cost < 0 ? 'neg' : 'pos', textContent: money(Math.round(sell - cost)) + pct(sell, cost) })),
+        totalTouched && sug ? h('button', { type: 'button', className: 'linkish', textContent: `↺ về giá gợi ý ${money(Math.ceil(sug / 1000) * 1000)}`, onclick: () => { totalTouched = false; recalc(); } }) : null);
+    }
+    // Tổng chốt → chia cho từng dòng theo giá gợi ý (không có thì theo giá gốc).
+    function linesOut() {
+      const main = linkIn.value.trim(); if (!/^https?:\/\//i.test(main) && cards.some(c => !c.link)) return { error: 'Nhập link cần làm (bắt đầu bằng http).' };
+      if (!cards.length) return { error: 'Thêm ít nhất 1 dịch vụ.' };
+      const sell = Math.round(Number(totalIn.value) || 0); if (!(sell > 0)) return { error: 'Nhập tổng tiền khách trả.' };
+      const rows = [];
+      for (const [i, c] of cards.entries()) { const x = byId(c.serviceId);
+        if (!x) return { error: `Dịch vụ ${i + 1}: chọn máy chủ.` };
+        if (needsComments(x) && !commentLines(c.comments).length) return { error: `Dịch vụ ${i + 1}: máy chủ cần nội dung bình luận.` };
+        if (c.qty < x.min || c.qty > x.max) return { error: `Dịch vụ ${i + 1}: số lượng phải từ ${x.min} đến ${x.max}.` };
+        rows.push({ x, c, w: suggest(x) * c.qty || estCost(x, c.qty) || 1 }); }
+      const W = rows.reduce((t, r) => t + r.w, 0); let rest = sell;
+      return { lines: rows.map(({ x, c, w }, i) => { const part = i === rows.length - 1 ? rest : Math.round(sell * w / W / 1000) * 1000; rest -= part; // chia tròn nghìn, dòng cuối nhận phần còn lại
+        return { id: uid('ln'), link: c.link || main, serviceId: x.id, serviceName: x.name, displayName: [x.platform, x.child ? `${x.category} (${x.child})` : x.category].filter(Boolean).join(' · ') || 'Dịch vụ',
+          qty: c.qty, sell: part, cost: Math.round(estCost(x, c.qty)), listPrice: Math.round(suggest(x) * c.qty), packageId: '', termMonths: termOf(x, null) || 0,
+          comments: needsComments(x) ? commentLines(c.comments).join('\n') : '', costManual: false }; }) };
+    }
+    const dayAgo = Date.now() - 864e5, recent = new Map(), nl = l => String(l || '').trim().replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase();
+    for (const o of await DB.get(ORDERS, []).catch(() => [])) if (o.source === 'service' && o.at > dayAgo) recent.set(nl(o.link) + '|' + String(o.serviceId), `đơn #${o.providerOrderId || o.payCode || ''} lúc ${fmtTime(o.at)}`);
+    const submit = async () => { err.hidden = true; const r = linesOut(); if (r.error) return fail(r.error);
+      const dups = r.lines.map(l => recent.get(nl(l.link) + '|' + l.serviceId) && `• ${l.displayName}: đã có ${recent.get(nl(l.link) + '|' + l.serviceId)}`).filter(Boolean);
+      const wrong = r.lines.map(l => { const x = byId(l.serviceId), lp = LINK_PLAT[platformOf(l.link)] || ''; return x?.platform && lp && norm(x.platform) !== norm(lp) ? `• ${l.displayName}: link ${lp}` : ''; }).filter(Boolean);
+      if ((dups.length || wrong.length) && !confirm(['Kiểm tra trước khi tạo:', ...dups, ...wrong, '', 'Vẫn tạo báo giá?'].join('\n'))) return;
+      const q = await makeQuote(ctx, r.lines, linkIn.value.trim() || r.lines[0].link);
+      dlg.close(); toast(`Đã tạo báo giá ${q.payCode} (${r.lines.length} dịch vụ).`, 5000); invoiceDialog(q, 'quote'); };
+    // Gợi ý đầu khung: khách hỏi gì (mỗi dịch vụ 1 thẻ) + lặp lại đơn trước.
+    const guess = guessOrder(ctx.messages), last = await lastOrderOf(ctx.key);
+    const fillGuess = gs => { cards.splice(0).forEach(c => c.el.remove()); for (const g of gs) addCard({ serviceId: bestFor(g)?.id || '', qty: g.qty }); totalTouched = false; recalc(); };
+    const quick = h('div', { className: 'op-quick' },
+      guess ? h('div', { className: 'svc-hintline' }, '✨ Khách hỏi: ', h('b', { textContent: guess.all.map(g => g.said).join(' · ') }), ' ',
+        h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Điền lại theo tin khách', onclick: () => fillGuess(guess.all) })) : null,
+      last?.lines?.length ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: `↻ Lặp lại đơn trước (${money(sumOf(last.lines, 'sell'))})`, title: last.lines.map(l => `${l.displayName} · ${l.qty}`).join('\n'),
+        onclick: () => { cards.splice(0).forEach(c => c.el.remove()); if (last.link) linkIn.value = last.link; for (const l of last.lines) addCard({ serviceId: l.serviceId, qty: l.qty, comments: l.comments || '', link: l.link !== last.link ? l.link : '' });
+          totalIn.value = sumOf(last.lines, 'sell'); totalTouched = true; drawChips(); recalc(); } }) : null);
+    const dlg = h('dialog', { className: 'svc-dialog svc-dock op-panel', onclose: () => dlg.remove() },
+      h('div', { className: 'op-head' }, h('h3', { className: 'card-title', textContent: '🧾 Tạo đơn' + (ctx.name ? ' · ' + ctx.name : '') }),
+        h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
+      h('div', { className: 'op-body' }, quick,
+        h('label', { className: 'field' }, h('b', { textContent: 'Link cần làm' }), linkIn), chips,
+        list0,
+        h('button', { type: 'button', className: 'btn btn-ghost op-add', textContent: '＋ Thêm dịch vụ', onclick: () => { const c = addCard({}); c.el.scrollIntoView({ block: 'nearest' }); } })),
+      h('div', { className: 'op-foot' },
+        h('label', { className: 'op-total-row' }, h('b', { textContent: '💰 Chốt tổng khách trả' }), h('span', { className: 'op-total-in' }, totalIn, 'đ')),
+        sumEl, err,
+        h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end' },
+          h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Web dịch vụ ↗', onclick: () => { if (linkIn.value) navigator.clipboard?.writeText(linkIn.value).catch(() => {}); openWeb(); } }),
+          h('button', { type: 'button', className: 'btn btn-primary', textContent: 'Tạo báo giá & gửi →', onclick: submit }))));
+    document.body.append(dlg); drawChips();
+    if (guess) fillGuess(guess.all); else addCard({});
+    dlg.show(); (link ? dlg.querySelector('.op-card input[type=search]') : linkIn)?.focus?.();
+  }
   async function createDialog(ctx = {}, link = '') {
+    if (ctx.useOld !== true) return orderPanel(ctx, link); // giao diện mới: khung phải, chỉ máy chủ Baostar
     const s = await settings();
     const dock = !!ctx.dock; if (dock) closeDock();
     let list = [];
