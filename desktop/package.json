@@ -1,6 +1,6 @@
 {
   "name": "meta-assistant",
-  "version": "1.0.204",
+  "version": "1.0.205",
   "description": "Meta Assistant cho Windows: quản lý Page Facebook + Studio AI",
   "main": "main.js",
   "scripts": {
@@ -47,7 +47,9 @@
       "img-match.js",
       "icon.png",
       "package.json",
-      "node_modules/**/*"
+      "node_modules/**/*",
+      "!node_modules/**/{test,tests,__tests__,docs,doc,example,examples,.github}/**",
+      "!node_modules/**/*.{md,markdown,map,ts,tsbuildinfo}"
     ],
     "extraResources": [
       {
@@ -73,6 +75,10 @@
       "owner": "vanxharu",
       "repo": "quan-ly-page",
       "releaseType": "draft"
-    }
+    },
+    "electronLanguages": [
+      "vi",
+      "en-US"
+    ]
   }
 }
