@@ -357,8 +357,17 @@ async function sendOwned(page, psid, text, imageData, tag) {
     if (e.sub !== 2018300 || e.partialTextSent) throw e;
     try { await api(`/${page.id}/take_thread_control`, { recipient: { id: psid }, metadata: 'mabot' }, 'POST', page.access_token); }
     catch { throw Object.assign(new Error('Hội thoại này đang do một ứng dụng chatbot khác giữ (Fchat, AhaChat, ManyChat…). Vào Cài đặt Page › Nhắn tin nâng cao / Định tuyến cuộc trò chuyện, đặt ứng dụng này làm ứng dụng chính hoặc gỡ ứng dụng kia.'), { code: e.code, sub: e.sub }); }
+    // Hội thoại do AI của Meta / app khác giữ: có lúc Meta vẫn giao tin dù báo lỗi → xem tin đã tới chưa rồi mới gửi lại (tránh gửi 2 lần).
+    if (text && !imageData && await alreadySent(page, psid, text)) return;
     return sendRaw(page, psid, text, imageData, tag);
   }
+}
+async function alreadySent(page, psid, text) {
+  try {
+    const r = await api(`/${page.id}/conversations`, { user_id: psid, fields: 'messages.limit(5){message,from,created_time}' }, 'GET', page.access_token);
+    const msgs = r.data?.[0]?.messages?.data || [];
+    return msgs.some(m => String(m.from?.id) === String(page.id) && String(m.message || '').trim() === String(text).trim() && Date.now() - new Date(m.created_time) < 120e3);
+  } catch { return false; }
 }
 async function sendRaw(page, psid, text, imageData, tag = '') {
   const type = tag ? { messaging_type: 'MESSAGE_TAG', tag } : { messaging_type: 'RESPONSE' };

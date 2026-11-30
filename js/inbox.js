@@ -1857,9 +1857,13 @@
     if (S.sending || !S.draftReady || !c?.other.id || (!text && !S.image)) return;
     if (c.bs) return sendBs(c, text);
     const image = S.image, tpl = S.tpl;
+    // Cùng nội dung vừa gửi cho khách này < 60 giây: gõ tay thì hỏi lại, tự động thì bỏ qua (chặn gửi 2 lần).
+    const sig = c.key + '|' + text + '|' + String(image || '').length;
+    if (S.lastSent?.sig === sig && Date.now() - S.lastSent.at < 60e3 && (S.autoSending || !confirm('Tin này vừa gửi cho khách xong. Gửi thêm lần nữa?'))) { if (S.autoSending) { $('ibText').value = ''; S.image = ''; drawAttach(); } return; }
     S.sending = true; updateSendState();
     try {
       const sent = await App.sendMessage(c.page, c.other.id, text, image, { humanAgent: !S.autoSending, lastCustomerAt: c.lastCustomerAt });
+      S.lastSent = { sig, at: Date.now() };
       if (sent?.humanAgent) toast('Đã gửi kèm thẻ Nhân viên trả lời (khách nhắn đã quá 24 giờ).', 5000);
       // Chỉ xoá đúng bản nháp vừa gửi, không xoá nội dung mới hoặc hội thoại khác.
       const current = S.conv && draftKey(S.conv) === draftKey(c);
