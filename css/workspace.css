@@ -754,3 +754,10 @@ body.teams .ib-ai-opt{background:transparent;border-color:var(--tm-compose-line)
 .svc-alt-item.on{border-color:var(--accent,#6366f1);background:color-mix(in srgb,var(--accent,#6366f1) 10%,transparent)}
 .svc-alt-item .hint{margin:0}
 .svc-alt-list{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
+/* Tạo đơn: 1 bộ chọn chung, chip xuống dòng (không cuộn ngang), chân cố định có tổng tiền + nút */
+.svc-uni .cp-chips{flex-wrap:wrap;overflow:visible}
+.svc-uni .cp-card{align-items:flex-start}
+.svc-uni .cp-title{white-space:normal}
+.svc-foot{position:sticky;bottom:-1px;z-index:5;margin:8px -4px -4px;padding:10px 4px 6px;background:var(--surface,var(--bg,#fff));border-top:1px solid var(--border);display:grid;gap:8px}
+.svc-foot .svc-sum{margin:0}
+dialog:has(.svc-uni){overflow-x:hidden}

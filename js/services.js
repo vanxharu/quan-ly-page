@@ -903,7 +903,22 @@
     const pkgPick = cardPicker({ items: pkgItems, value: '', plat: linkPlat(), height: 240, collapsible: true, placeholder: 'Tìm gói…', onPick: v => { pkgSel.value = v; pkgSel.onchange(); } });
     const svcPick = cardPicker({ items: serverItems(list.filter(x => stateOf(x)[1] !== 'err')), value: '', plat: linkPlat(), height: 260, collapsible: true, placeholder: 'Tìm máy chủ (vd: follow, like page, view tiktok, MC 6560)…',
       onPick: v => { pick.value = v; pick.onchange(); } });
-    const svcBox = h('div', { className: 'field' }, 'Máy chủ', search, pick, svcPick.el);
+    const svcBox = h('div', { className: 'field', hidden: true }, 'Máy chủ', search, pick, svcPick.el);
+    // Một bộ chọn duy nhất: Nền tảng → Loại → (gói của bạn ở trên, máy chủ Baostar bên dưới). Mỗi thẻ ghi rõ giá bán / giá gốc.
+    const uniItems = (() => { const out = [], svcs = list.filter(x => stateOf(x)[1] !== 'err');
+      for (const it of pkgItems) if (!it.always) { const pk = pkgs.find(p => p.id === it.value), svc = list.find(x => x.id === String(pk?.serviceId));
+        out.push({ ...it, value: 'p:' + it.value, label: '🛍 ' + it.label, type: svc?.category || it.type, group: [svc?.platform || it.platform, svc?.category || it.type].filter(Boolean).join(' › '),
+          sub: svc ? `Gói của bạn · máy chủ MC ${svc.id} · gốc ${m2(svc.unitCost)}/đv` : 'Gói của bạn · chưa gắn máy chủ', pkgFirst: 0 }); }
+      for (const it of serverItems(svcs)) { const sell = s.prices[it.value];
+        out.push({ ...it, value: 's:' + it.value, kids: it.kids?.map(k => ({ ...k, value: 's:' + k.value })), type: list.find(x => x.id === it.value)?.category || '',
+          price: sell != null ? `bán ${m2(sell)}/đv` : `gốc ${it.price}`, pkgFirst: 1 }); }
+      const gi = new Map(); out.forEach((i, n) => { if (!gi.has(i.group)) gi.set(i.group, n); });
+      return out.sort((a, b) => gi.get(a.group) - gi.get(b.group) || a.pkgFirst - b.pkgFirst); })();
+    const uni = cardPicker({ items: uniItems, value: '', plat: linkPlat(), height: 300, collapsible: true, placeholder: 'Tìm gói / máy chủ (vd: tim, follow tây, view, MC 6717)…',
+      onPick: v => { if (v.startsWith('p:')) { pkgSel.value = v.slice(2); pkgSel.onchange(); return; }
+        const id = v.slice(2); pkgSel.value = ''; search.value = '';
+        if (![...pick.options].some(o => o.value === id)) pick.append(h('option', { value: id, textContent: id }));
+        pick.value = id; pick.onchange(); } });
     const unitBox = h('label', { className: 'field', style: 'flex:1' }, 'Giá bán / 1 đơn vị', unit);
     const rememberBox = h('label', { className: 'row', style: 'gap:6px' }, remember, 'Lưu giá / đv này vào bảng giá của máy chủ');
     const pkg = () => pkgs.find(p => p.id === pkgSel.value);
@@ -928,12 +943,12 @@
       pick.replaceChildren(...rows.slice(0, 300).map(x => { const [st] = stateOf(x);
         return h('option', { value: x.id, textContent: `#${x.id} · ${x.name} · gốc ${m2(x.unitCost)}/đv · ${x.min}–${x.max}${x.web ? ' · ' + st : ''}`, selected: x.id === keep }); }));
       if (!pkg() && !list.some(x => x.id === pick.value) && rows[0]) { pick.value = rows[0].id; unit.dataset.touched = ''; } // máy chủ hợp link nhất được chọn sẵn
-      svcPick.set(pick.value);
+      svcPick.set(pick.value); uni.set(pkg() ? 'p:' + pkg().id : pick.value ? 's:' + pick.value : '');
       recalc();
     };
     const recalc = () => {
       const p = pkg(), svc = chosen(); drawAlt();
-      svcBox.hidden = !!p; rememberBox.hidden = !!p; unitBox.hidden = p?.kind === 'fixed';
+      svcBox.hidden = true; rememberBox.hidden = !!p; unitBox.hidden = p?.kind === 'fixed';
       const cm = needsComments(svc), fam = cm ? [] : reactionFamily(list, svc);
       commentsBox.hidden = !cm;
       // Cảm xúc: ô số lượng từng cảm xúc; tổng = số lượng.
@@ -1017,8 +1032,8 @@
       drawCart();
     };
     const reset = (...els) => els.forEach(el => { el.dataset.touched = ''; });
-    pkgSel.onchange = () => { dirty = true; reset(unit, total, costIn, shown, termIn); recalc(); };
-    search.oninput = draw; pick.onchange = () => { dirty = true; reset(unit, total, costIn, shown, termIn); recalc(); }; linkIn.oninput = () => { drawChips(); draw(); pkgPick.setPlat(linkPlat()); svcPick.setPlat(linkPlat()); };
+    pkgSel.onchange = () => { dirty = true; reset(unit, total, costIn, shown, termIn); uni.set(pkg() ? 'p:' + pkg().id : pick.value ? 's:' + pick.value : ''); recalc(); };
+    search.oninput = draw; pick.onchange = () => { dirty = true; reset(unit, total, costIn, shown, termIn); recalc(); }; linkIn.oninput = () => { drawChips(); draw(); pkgPick.setPlat(linkPlat()); svcPick.setPlat(linkPlat()); uni.setPlat(linkPlat()); };
     qty.oninput = () => { dirty = true; reset(total, costIn); recalc(); };
     unit.oninput = () => { dirty = true; unit.dataset.touched = '1'; reset(total); recalc(); };
     commentsIn.oninput = () => { dirty = true; reset(total, costIn); recalc(); };
@@ -1067,7 +1082,7 @@
     const guess = guessOrder(ctx.messages);
     // Tự chọn sẵn loại dịch vụ theo lời khách gần đây (vd "tăng follow" → loại Follow); bạn vẫn đổi được.
     { const said = (ctx.messages || []).filter(m => m.isCustomer).slice(-6).map(m => m.text || '').join(' \n ');
-      if (said) setTimeout(() => { try { pkgPick.setType(said); svcPick.setType(said); } catch {} }, 0); }
+      if (said) setTimeout(() => { try { pkgPick.setType(said); svcPick.setType(said); uni.setType(said); } catch {} }, 0); }
     const applyGuess = () => {
       if (!guess) return false;
       const plat = linkPlat(), cands = pkgs.filter(pk => guess.match.test(norm(pk.name)) && (!plat || !pkgItems.find(i => i.value === pk.id)?.platform || norm(pkgItems.find(i => i.value === pk.id).platform) === norm(plat)));
@@ -1117,8 +1132,7 @@
       step(1, 'Link cần làm'), linkIn, linkChips,
       cartBox,
       step(2, 'Dịch vụ'),
-      pkgs.length ? h('div', { className: 'field' }, pkgSel, pkgPick.el) : h('p', { className: 'hint', style: 'margin:0' }, pkgSel, 'Chưa có gói bán: chọn máy chủ trực tiếp bên dưới (tạo gói ở tab Dịch vụ › Gói bán của tôi).'),
-      svcBox, altBox, noteBox, reactBox, commentsBox,
+      h('div', { className: 'field svc-uni' }, pkgSel, uni.el), svcBox, altBox, noteBox, reactBox, commentsBox,
       step(3, 'Số lượng & giá'),
       h('div', { className: 'row', style: 'gap:10px;flex-wrap:wrap;align-items:flex-end' }, h('label', { className: 'field', style: 'flex:1;min-width:110px' }, 'Số lượng', qty), unitBox,
         h('label', { className: 'field', style: 'flex:1;min-width:120px' }, 'Khách trả', total)),
@@ -1129,10 +1143,10 @@
           h('label', { className: 'field', style: 'flex:1' }, 'Nhắc gia hạn (tháng)', termIn)),
         h('label', { className: 'field' }, 'Tên dịch vụ khách thấy trên đơn', shown),
         lineLinkBox, rememberBox),
-      info, warnBox, err,
-      h('div', { className: 'row svc-actions', style: 'gap:8px;justify-content:flex-end;flex-wrap:wrap' },
+      warnBox, err,
+      h('div', { className: 'svc-foot' }, info, h('div', { className: 'row svc-actions', style: 'gap:8px;justify-content:flex-end;flex-wrap:wrap' },
         h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Web dịch vụ ↗', title: 'Copy link rồi mở web dịch vụ', onclick: () => { if (linkIn.value) navigator.clipboard?.writeText(linkIn.value).catch(() => {}); openWeb(); } }),
-        addBtn, h('button', { type: 'submit', className: 'btn btn-primary', textContent: 'Tạo báo giá & gửi →' })));
+        addBtn, h('button', { type: 'submit', className: 'btn btn-primary', textContent: 'Tạo báo giá & gửi →' }))));
     // Khung neo: phủ đúng cột danh sách khách của Hộp thư (hội thoại bên phải vẫn đọc được); không có thì neo mép phải.
     const place = () => { const host = document.querySelector('[data-panel=inbox]:not([hidden]) .split>.card'), r = host?.getBoundingClientRect();
       if (r?.width > 250) { const top = Math.max(12, Math.min(r.top, innerHeight - 520)); Object.assign(dlg.style, { left: r.left + 'px', top: top + 'px', width: Math.max(r.width, 360) + 'px', height: Math.max(420, innerHeight - top - 12) + 'px', right: 'auto' }); }
