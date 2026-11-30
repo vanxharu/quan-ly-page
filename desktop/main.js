@@ -852,7 +852,10 @@ app.whenReady().then(async () => {
     if (!updater) {
       updater = require('electron-updater').autoUpdater;
       // Không tự cài lúc thoát app: tắt máy giữa lúc cài làm hỏng app (file app.asar còn 0 byte, mất app). Chỉ cài khi bấm Cập nhật.
-      updater.autoDownload = true; updater.autoInstallOnAppQuit = false; updater.disableDifferentialDownload = true;
+      updater.autoDownload = true; updater.autoInstallOnAppQuit = false;
+      // Tải phần khác biệt (blockmap): bản mới thường chỉ đổi vài MB mã → không phải tải lại cả bộ cài ~117MB mỗi lần (gốc của việc cập nhật lâu).
+      // Tải phần khác biệt lỗi thì electron-updater tự chuyển sang tải cả bộ cài.
+      updater.disableDifferentialDownload = false;
       updater.on('update-downloaded', info => { downloaded = info.version; });
       updater.on('error', () => {}); // lỗi trả về qua lượt kiểm tra, không để văng thông báo lỗi của Electron
     }
