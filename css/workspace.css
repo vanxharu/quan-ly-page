@@ -785,3 +785,11 @@ dialog:has(.svc-uni){overflow-x:hidden}
 .op-react-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}
 .op-panel textarea{resize:vertical}
 .cp-cost{flex:none;padding:1px 7px;border-radius:7px;background:var(--primary);color:#fff;font-weight:700;font-size:11px;white-space:nowrap}
+/* Tạo đơn / báo giá / hoá đơn: màu xanh ngọc lục riêng (không dùng xanh tím của app). */
+.op-panel,.svc-invoice,.svc-bulk{--primary:#0F9D7A;--primary-hover:#0B6E56;--primary-soft:#E6F6F1;--primary-border:#A7DFCC;--primary-glow:rgba(15,157,122,.24)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) :is(.op-panel,.svc-invoice,.svc-bulk){--primary:#14A884;--primary-hover:#4FD3AF;--primary-soft:rgba(43,195,155,.16);--primary-border:rgba(43,195,155,.4);--primary-glow:rgba(43,195,155,.3)}}
+:root[data-theme="dark"] :is(.op-panel,.svc-invoice,.svc-bulk){--primary:#14A884;--primary-hover:#4FD3AF;--primary-soft:rgba(43,195,155,.16);--primary-border:rgba(43,195,155,.4);--primary-glow:rgba(43,195,155,.3)}
+.op-panel,.svc-invoice,.svc-bulk{--action-bg:var(--primary);--brand-gradient:var(--primary)}
+body :is(.op-panel,.svc-invoice,.svc-bulk) .btn-primary{background:var(--primary);border-color:var(--primary);color:#fff}
+body :is(.op-panel,.svc-invoice,.svc-bulk) .btn-primary:hover{background:var(--primary-hover)}
+:is(.op-panel,.svc-invoice,.svc-bulk) input[type=checkbox]{accent-color:var(--primary)}
