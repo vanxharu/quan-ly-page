@@ -140,14 +140,18 @@
     let list = c?.list;
     if (force || !list?.length) list = await fetchServices();
     else if (Date.now() - c.at > 864e5) refreshServicesBg();
-    // Gộp thông tin web theo mã dịch vụ. Giá gốc = giá web (đ/1 đơn vị, đúng cấp tài khoản đang đăng nhập);
-    // không có web thì lấy giá API (giá cho 1000 đơn vị) chia 1000.
+    // Gộp thông tin web theo mã dịch vụ. Giá gốc = giá API (đúng giá Baostar trừ tiền theo API key; cho 1000 đơn vị → chia 1000);
+    // dịch vụ API không có giá thì mới dùng giá web.
     let cat = null; try { cat = await webCatalog(force); } catch (e) { catalogMsg = e.message; }
     const byId = new Map((cat?.list || []).map(w => [w.id, w]));
+    // Giá API theo USD hay VND: so với giá web (tỉ lệ ~ tỉ giá → USD); không có web thì giá /1000 phần lớn < 100 → USD.
+    const usd = Number((await settings()).usdRate) || 27000, med = a => a.sort((x, y) => x - y)[a.length >> 1];
+    const ratios = list.filter(x => x.rate && byId.get(x.id)?.rate).map(x => byId.get(x.id).rate / (x.rate / 1000));
+    const apiMul = (ratios.length ? med(ratios) > 1000 : med(list.map(x => x.rate).filter(Boolean)) < 100) ? usd : 1;
     const merged = list.map(x => { const w = byId.get(x.id);
       return { ...x, web: !!w, webChecked: !!cat, name: w?.name || x.name, category: w?.group || x.category, platform: w?.platform || '',
         notes: w?.notes || '', status: w?.status || '', avgTime: w?.avgTime || '', startTime: w?.startTime || '', refill: w ? w.refill : x.refill,
-        min: w?.min || x.min, max: w?.max || x.max, unitCost: w?.rate || (x.rate ? x.rate / 1000 : 0), costFromWeb: !!w?.rate,
+        min: w?.min || x.min, max: w?.max || x.max, unitCost: x.rate ? x.rate / 1000 * apiMul : w?.rate || 0, costFromWeb: !x.rate && !!w?.rate,
         groupIndex: w?.groupIndex ?? 999, pos: w?.pos ?? 0, parent: w?.parent || '', child: w?.child || '', labels: w?.labels || '', type: w?.type || x.type || '' }; });
     // Dịch vụ chỉ có trên web (API chưa liệt kê) vẫn hiện để xem ghi chú, giá.
     const ids = new Set(list.map(x => x.id));
@@ -159,7 +163,7 @@
     return merged;
   }
   // ── Báo giá gốc thay đổi: máy chủ đang dùng trong gói bán / bảng giá của bạn đổi giá (hoặc bị gỡ) → báo + ghi lại để kiểm tra giá bán ──
-  const SNAP = 'svcCostSnapV1', ALERTS = 'svcPriceAlertsV1'; // SNAP { id: giá gốc/đv } · ALERTS [{ id, name, old, now, at, pkgs, gone }]
+  const SNAP = 'svcCostSnapV2', ALERTS = 'svcPriceAlertsV1'; // SNAP { id: giá gốc/đv } · ALERTS [{ id, name, old, now, at, pkgs, gone }]
   async function checkPrices(list) {
     const s = await settings(), watch = new Set([...(s.packages || []).map(p => String(p.serviceId)), ...Object.keys(s.prices || {})].filter(Boolean));
     if (!watch.size || !list.length) return;
@@ -2122,7 +2126,8 @@
 
   // ── Tab Dịch vụ ──
   const PERIODS = [['7d', '7 ngày'], ['30d', '30 ngày'], ['month', 'Tháng này'], ['all', 'Tất cả']];
-  let period = '30d', q = '', refillOk = new Set();
+  let period = '30d', q = '', refillOk = new Set(), stF = 'all';
+  let view = (() => { try { return localStorage.getItem('svView') || 'orders'; } catch { return 'orders'; } })(); // Tổng quan / Báo giá / Đơn / Giá & cài đặt
   const since = () => { const d = new Date(); if (period === '7d') return Date.now() - 7 * 864e5; if (period === '30d') return Date.now() - 30 * 864e5; if (period === 'month') return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); return 0; };
   const quoteState = q => q.state === 'paid' ? ['Đã thu, chưa tạo đơn', 'err'] : expired(q) ? ['Hết hạn', 'pending'] : q.paidAmount ? ['Thiếu ' + money(amountDue(q)), 'pending'] : ['Chờ thanh toán', 'pending'];
   const quoteActions = q => h('div', { className: 'row', style: 'gap:4px;flex-wrap:wrap' },
@@ -2242,16 +2247,18 @@
           h('button', { className: 'btn btn-soft', textContent: '＋ Báo giá hàng loạt', title: 'Nhiều link → 1 báo giá chung (mỗi link 1 đơn)', onclick: () => bulkDialog() }),
           h('button', { className: 'btn btn-primary', textContent: '＋ Báo giá', onclick: () => createDialog() })),
         h('div', { id: 'svApiAlert', className: 'svc-api-alert', hidden: true }),
-        h('div', { id: 'svPriceAlerts' }),
-        h('div', { id: 'svDrops' }),
-        h('div', { className: 'kpis', id: 'svKpis' }),
-        h('div', { className: 'card', id: 'svVip', hidden: true }),
-        h('div', { className: 'card', id: 'svQuotes' }),
-        h('div', { className: 'card' },
-          h('div', { className: 'toolbar' }, h('h3', { className: 'card-title grow', textContent: 'Đơn dịch vụ' }),
+        // Chia tab con cho dễ theo dõi: mỗi lúc chỉ hiện 1 phần; số trên nút = việc cần làm.
+        h('div', { className: 'svc-views', id: 'svViews', role: 'tablist' }),
+        h('div', { className: 'kpis', id: 'svKpis', 'data-v': 'overview' }),
+        h('div', { id: 'svPriceAlerts', 'data-v': 'overview' }),
+        h('div', { id: 'svDrops', 'data-v': 'overview' }),
+        h('div', { className: 'card', id: 'svVip', hidden: true, 'data-v': 'overview' }),
+        h('div', { className: 'card', id: 'svQuotes', 'data-v': 'quotes' }),
+        h('div', { className: 'card', 'data-v': 'orders' },
+          h('div', { className: 'toolbar' }, h('div', { className: 'chips grow', id: 'svStatus' }),
             h('input', { type: 'search', placeholder: '🔍 Khách, link, dịch vụ, mã đơn…', style: 'width:240px', oninput: e => { q = norm(e.target.value); this.refresh(); } })),
           h('div', { className: 'scroll', id: 'svOrders' })),
-        h('div', { className: 'card', id: 'svSettings' }));
+        h('div', { className: 'card', id: 'svSettings', 'data-v': 'settings' }));
     },
     async refresh() {
       if (!$('svOrders')) return;
@@ -2261,7 +2268,12 @@
       $('svPeriod').replaceChildren(...PERIODS.map(([k, t]) => h('button', { type: 'button', className: 'chip', 'aria-pressed': String(period === k), textContent: t, onclick: () => { period = k; this.refresh(); } })));
       const all = (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && o.at >= from);
       refillOk = new Set(); if (s.apiKey) try { for (const x of await services()) if (x.refill || warrantyName(x.name)) refillOk.add(x.id); } catch {}
-      const list = all.filter(o => !q || norm([o.customer?.name, o.link, o.serviceName, o.displayName, '#' + o.providerOrderId, o.payCode, App.pageById(o.pageKey)?.name].join(' ')).includes(q.replace(/^#/, '')) || norm('#' + o.providerOrderId).includes(q)).sort((a, b) => b.at - a.at);
+      const found = all.filter(o => !q || norm([o.customer?.name, o.link, o.serviceName, o.displayName, '#' + o.providerOrderId, o.payCode, App.pageById(o.pageKey)?.name].join(' ')).includes(q.replace(/^#/, '')) || norm('#' + o.providerOrderId).includes(q)).sort((a, b) => b.at - a.at);
+      const bad = o => o.status !== 'done' && (/error|fail|partial/i.test(o.svcStatus || '') || (o.status === 'cancelled' && (o.paidAmount || o.payCode)));
+      const ST = [['all', 'Tất cả', () => true], ['run', '🚀 Đang chạy', o => ['new', 'shipping'].includes(o.status) && !bad(o)], ['bad', '⚠ Cần xử lý', bad], ['done', '✅ Xong', o => o.status === 'done'], ['cancel', '⛔ Huỷ', o => o.status === 'cancelled']];
+      const list = found.filter((ST.find(x => x[0] === stF) || ST[0])[2]);
+      $('svStatus').replaceChildren(...ST.map(([k, t, f]) => { const n = found.filter(f).length;
+        return h('button', { type: 'button', className: 'chip' + (k === 'bad' && n ? ' warn' : ''), 'aria-pressed': String(stF === k), textContent: `${t} ${n}`, onclick: () => { stF = k; this.refresh(); } }); }));
       // Dịch vụ thu tiền TRƯỚC khi tạo đơn → tính doanh thu / giá gốc / lời ngay khi có đơn (trừ đơn bị huỷ), không chờ hoàn thành.
       const live = all.filter(o => o.status !== 'cancelled' && o.status !== 'returned');
       const revenue = live.reduce((t, o) => t + orderSell(o), 0), costSum = live.reduce((t, o) => t + orderOf(o).cost, 0);
@@ -2272,6 +2284,11 @@
       if (stale.length) { qs = qs.filter(x => !stale.includes(x)); await DB.set(QUOTES, qs); }
       const waiting = qs.filter(x => x.state === 'quote' && !expired(x));
       drawQuotes(qs); drawVip(await DB.get(ORDERS, []), qs);
+      const nBad = all.filter(o => o.status !== 'done' && (/error|fail|partial/i.test(o.svcStatus || '') || (o.status === 'cancelled' && (o.paidAmount || o.payCode)))).length;
+      const VIEWS = [['overview', '📊 Tổng quan', 0], ['quotes', '🧾 Báo giá', waiting.length + qs.filter(x => x.state === 'paid').length], ['orders', '📦 Đơn', nBad], ['settings', '⚙ Giá & cài đặt', 0]];
+      $('svViews').replaceChildren(...VIEWS.map(([k, t, n]) => h('button', { type: 'button', role: 'tab', className: 'svc-view-btn', 'aria-selected': String(view === k),
+        onclick: () => { view = k; try { localStorage.setItem('svView', k); } catch {} this.refresh(); } }, t, n ? h('span', { className: 'svc-view-n', textContent: String(n) }) : null)));
+      for (const el of document.querySelectorAll('[data-v]')) el.classList.toggle('svc-off', el.dataset.v !== view);
       // Thẻ số liệu có biểu tượng + màu; doanh thu / lời / số đơn so với kỳ trước cùng độ dài (▲ tăng xanh, ▼ giảm đỏ).
       const prevFrom = from ? from - (Date.now() - from) : 0;
       const prev = from ? (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && o.at >= prevFrom && o.at < from && o.status !== 'cancelled' && o.status !== 'returned') : null;
@@ -2294,25 +2311,24 @@
         h('div', { className: 'svc-kpi-foot' }, k.d ? h('span', { className: 'svc-delta ' + (k.d.up ? 'up' : 'down'), title: 'So với ' + per, textContent: (k.d.up ? '▲ ' : '▼ ') + k.d.txt }) : null,
           k.d && per ? h('span', { className: 'hint', textContent: ' kỳ trước' }) : null, k.sub ? h('span', { className: 'hint', textContent: (k.d ? ' · ' : '') + k.sub }) : null))));
       $('svOrders').replaceChildren(list.length ? h('table', {},
-        h('thead', {}, h('tr', {}, ...['Mã đơn', 'Tạo lúc', 'Khách / Page', 'Dịch vụ', 'Link', 'SL', 'Giá bán', 'So với giá gói', 'Giá gốc', 'Lời', 'Trạng thái', 'Hoàn thành', 'Gửi khách'].map(t => h('th', { textContent: t })))),
+        h('thead', {}, h('tr', {}, ...['Mã đơn', 'Khách', 'Dịch vụ', 'SL', 'Tiền (bán · gốc · lời)', 'Trạng thái', 'Gửi khách'].map(t => h('th', { textContent: t })))),
         h('tbody', {}, ...list.map(o => { const { sell, cost } = orderOf(o); return h('tr', {},
           h('td', {}, h('button', { type: 'button', className: 'svc-code', title: 'Mã đơn Baostar · bấm để chép', textContent: o.providerOrderId ? '#' + o.providerOrderId : '—',
             onclick: () => o.providerOrderId && navigator.clipboard.writeText(String(o.providerOrderId)).then(() => toast('Đã chép mã đơn ' + o.providerOrderId)) }),
             o.payCode ? h('div', { className: 'hint', textContent: 'báo giá ' + o.payCode }) : null),
-          h('td', { textContent: fmtTime(o.at) }),
-          h('td', {}, o.customer?.name || '—', h('div', { className: 'hint', textContent: App.pageById(o.pageKey)?.name || '' })),
-          h('td', {}, h('span', { className: 'svc-name-cell' }, platOfOrder(o) ? platBadge(platOfOrder(o), 18) : null, h('span', { textContent: o.displayName || o.serviceName || '' })), h('div', { className: 'hint', textContent: o.serviceId ? 'MC ' + o.serviceId : '' })),
-          h('td', {}, o.link ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', title: o.link, textContent: '📋 Copy', onclick: () => navigator.clipboard.writeText(o.link).then(() => toast('Đã copy link.')) }) : ''),
+          h('td', {}, h('b', { textContent: o.customer?.name || '—' }), h('div', { className: 'hint', textContent: `${fmtTime(o.at)} · ${App.pageById(o.pageKey)?.name || ''}` })),
+          h('td', {}, h('span', { className: 'svc-name-cell' }, platOfOrder(o) ? platBadge(platOfOrder(o), 18) : null, h('span', { textContent: o.displayName || o.serviceName || '' })),
+            h('div', { className: 'hint' }, o.serviceId ? 'MC ' + o.serviceId + ' · ' : '', o.link ? h('button', { type: 'button', className: 'svc-linkbtn', title: o.link, textContent: '📋 ' + shortLink(o.link), onclick: () => navigator.clipboard.writeText(o.link).then(() => toast('Đã copy link.')) }) : '')),
           h('td', { textContent: (o.items?.[0]?.qty || 0).toLocaleString('vi-VN') }),
-          h('td', { textContent: money(sell) }), vsCell(o), h('td', { textContent: money(cost) + (o.charge ? '' : ' ≈') }),
-          h('td', { className: sell - cost < 0 ? 'neg' : '', textContent: money(sell - cost) }),
+          h('td', {}, h('b', { textContent: money(sell) }), h('div', { className: 'hint', textContent: `gốc ${money(cost)}${o.charge ? '' : ' ≈'}` }),
+            h('div', { className: sell - cost < 0 ? 'neg' : 'pos', textContent: `lời ${money(sell - cost)}` }),
+            (d => d ? h('div', { className: 'hint ' + (d < 0 ? 'neg' : 'pos'), title: 'So với giá gói / bảng giá ' + money(o.listPrice), textContent: `${d > 0 ? '+' : ''}${money(d)} so với giá gói` }) : null)(vsList(o))),
           h('td', {}, h('span', { className: 'status ' + (o.status === 'done' ? 'ok' : o.status === 'cancelled' ? 'err' : 'pending'), textContent: statusVi(o.svcStatus) }),
             o.vipEnd ? h('div', { className: 'hint' + (!o.renewedBy && o.vipEnd - Date.now() < 864e5 ? ' neg' : ''), textContent: o.renewedBy ? '🔁 đã gia hạn' : '🔔 hạn ' + fmtTime(o.vipEnd) }) : null,
             o.status === 'cancelled' && (o.paidAmount || o.payCode) ? h('div', { className: 'neg hint', textContent: `⚠ Đã thu ${money(o.paidAmount || orderSell(o))}: tạo lại hoặc hoàn tiền khách` }) : null,
             /^partial$/i.test(o.svcStatus) ? h('div', { className: 'neg hint', textContent: `⚠ Chạy thiếu ${num(o.remains).toLocaleString('vi-VN')}` }) : null,
             o.refills?.length ? (r => h('div', { className: 'hint' + (/rejected/i.test(r.status) ? ' neg' : ''), title: `Mã bảo hành ${r.id} · gửi lúc ${fmtTime(r.at)}`, textContent: `🛡 Bảo hành: ${refillVi(r.status)}${o.refills.length > 1 ? ` (lần ${o.refills.length})` : ''}` }))(o.refills[o.refills.length - 1]) : null,
             o.chargeOdd ? h('div', { className: 'neg hint', title: 'Số tiền Baostar trả về lệch quá nhiều so với giá gốc ước tính (có thể khác đơn vị tiền). App giữ giá gốc ước tính.', textContent: `⚠ Baostar báo trừ ${o.chargeOdd} (lệch đơn vị?)` }) : null),
-          h('td', { textContent: o.completedAt ? fmtTime(o.completedAt) : '' }),
           h('td', {}, h('div', { className: 'row', style: 'gap:4px;flex-wrap:nowrap' },
             h('button', { type: 'button', className: 'btn btn-ghost btn-sm', title: o.invoiceSentAt ? 'Đã gửi đơn lúc ' + fmtTime(o.invoiceSentAt) : 'Xuất đơn gửi khách', textContent: o.invoiceSentAt ? '📤 ✓' : '📤 Đơn', onclick: () => invoiceDialog(o, o.payCode ? 'paid' : 'new') }),
             (o.refillable || refillOk.has(String(o.serviceId))) && o.status !== 'cancelled' ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', title: 'Yêu cầu Baostar bảo hành (bù số lượng tụt)', textContent: '🛡', onclick: () => requestRefill(o) }) : null,
@@ -2382,7 +2398,7 @@
           h('div', { className: 'svc-name-in' }, toggle, h('span', { className: 'svc-title', textContent: x.parent ? `( ${x.child} )` : x.name }),
             x.labels ? h('span', { className: 'svc-pill', textContent: x.labels }) : null,
             !x.parent && x.notes ? h('span', { className: 'hint', textContent: 'ghi chú ▾' }) : null)),
-        h('td', { className: 'num' }, h('span', { className: 'svc-price', textContent: m2(x.unitCost).replace('đ', '') + ' VND' + (x.costFromWeb || !x.unitCost ? '' : ' ≈'), title: x.costFromWeb ? 'Giá trên web (đ / 1 đơn vị)' : 'Giá API ÷ 1000' })),
+        h('td', { className: 'num' }, h('span', { className: 'svc-price', textContent: m2(x.unitCost).replace('đ', '') + ' VND' + (x.costFromWeb ? ' (web)' : ''), title: x.costFromWeb ? 'API không có giá: lấy giá trên web (đ / 1 đơn vị)' : 'Giá API Baostar (đ / 1 đơn vị)' })),
         h('td', {}, input), profit,
         h('td', {}, h('span', { className: 'status svc-pill ' + cls, textContent: st })),
         h('td', {}, sp.text && !x.parent ? h('span', { className: 'svc-pill svc-speed ' + sp.kind, title: sp.text, textContent: sp.text.length > 40 ? sp.text.slice(0, 38) + '…' : sp.text }) : null,
@@ -2515,7 +2531,7 @@
         h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Tải lại danh sách dịch vụ', onclick: async () => { try { await services(true); catMsg.textContent = catalogMsg; drawPrices(); toast('Đã tải danh sách dịch vụ.'); } catch (e) { toast(e.message, 6000); } } }),
         h('button', { className: 'btn btn-ghost btn-sm', textContent: '↻ Đọc lại web dịch vụ (ghi chú, bảo trì, giá)', title: 'Đọc trang web của URL API bằng phiên đăng nhập ở cột Dịch vụ', onclick: reloadWeb }), catMsg),
       h('h4', { className: 'card-title', style: 'margin:16px 0 6px', textContent: 'Bảng giá bán (đ / 1 đơn vị: 1 like, 1 follow…)' }),
-      h('p', { className: 'hint', textContent: `Giá gốc lấy từ web ${webOrigin(s) || 'dịch vụ'} theo tài khoản đang đăng nhập ở cột Dịch vụ (Mở web dịch vụ ↗). Chưa đăng nhập thì là giá cấp Khách hàng. Bấm tên dịch vụ để xem ghi chú gốc.` }),
+      h('p', { className: 'hint', textContent: `Giá gốc lấy từ API Baostar theo API key (đúng giá bị trừ khi đặt đơn); dịch vụ chỉ có trên web thì ghi (web). Bấm tên dịch vụ để xem ghi chú gốc.` }),
       h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;margin-bottom:8px' },
         h('input', { type: 'search', placeholder: 'Tìm tên, mã, ghi chú…', style: 'flex:1;min-width:200px', oninput: e => { filt.q = e.target.value; filt.limit = 100; drawPrices(); } }),
         platSel, typeSel, stateSel),
