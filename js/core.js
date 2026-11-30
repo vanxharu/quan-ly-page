@@ -1007,7 +1007,11 @@ if (window.metaDesktop?.version) (async () => {
     if (btn.dataset.ready) { btn.disabled = true; btn.textContent = 'Đang lấy bản mới nhất…'; return window.metaDesktop.installUpdate(); }
     btn.disabled = true; tag.textContent = 'Đang kiểm tra…';
     try {
-      const r = await window.metaDesktop.checkUpdate();
+      let r = await window.metaDesktop.checkUpdate();
+      // Bản mới đang tải ngầm: hiện % trên nhãn phiên bản, hỏi lại mỗi 3 giây tới khi tải xong (tối đa 15 phút), không đứng ở "Đang kiểm tra…".
+      if (r.state === 'downloading') toast(`Có bản ${r.version}, đang tải về… (bạn cứ dùng app bình thường)`, 5000);
+      for (let i = 0; r.state === 'downloading' && i < 300; i++) { tag.textContent = `Tải ${r.version} · ${r.percent || 0}%`; await new Promise(ok => setTimeout(ok, 3000)); r = await window.metaDesktop.checkUpdate(); }
+      if (r.state === 'downloading') throw new Error(`tải bản ${r.version} quá lâu (mạng chậm hoặc bị chặn). Tải bộ cài ở github.com/vanxharu/quan-ly-page/releases`);
       if (r.state === 'ready') { btn.dataset.ready = '1'; btn.hidden = false; btn.classList.add('btn-primary'); btn.textContent = `Cập nhật ${r.version}`; toast(`Đã tải bản ${r.version}. Bấm "Cập nhật ${r.version}": app tự cập nhật và mở lại, không cần cài đặt.`, 7000); }
       else { toast(r.state === 'latest' ? `Đang dùng bản mới nhất (${v}).` : 'Bản chạy thử không tự cập nhật.'); }
     } catch (e) { toast('Không kiểm tra được bản mới: ' + e.message, 6000); }

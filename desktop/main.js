@@ -858,17 +858,28 @@ app.whenReady().then(async () => {
     }
     return updater;
   };
+  // Tải bản mới chạy NGẦM (không bắt lượt kiểm tra chờ tải xong): trước đây kiểm tra chờ tải hết bộ cài, mạng chậm / bị chặn là
+  // nút "Kiểm tra cập nhật" đứng mãi ở "Đang kiểm tra…". Giờ kiểm tra trả lời ngay (tối đa 30 giây), kèm % đang tải.
+  const dl = { version: '', percent: 0, running: false, error: '', at: 0 };
+  const timeout = (p, ms, msg) => Promise.race([p, new Promise((_, bad) => setTimeout(() => bad(new Error(msg)), ms))]);
   const checkOnce = async () => {
-    const u = getUpdater(), r = await u.checkForUpdates();
+    const u = getUpdater();
+    if (!u._ghProgress) { u._ghProgress = true; u.on('download-progress', p => { dl.percent = Math.round(p.percent || 0); dl.at = Date.now(); }); }
+    // Đang tải dở và vẫn chạy (có tiến triển trong 3 phút) → báo tiến độ, không hỏi lại.
+    if (dl.running && Date.now() - dl.at < 180e3) return { state: 'downloading', version: dl.version, percent: dl.percent };
+    const r = await timeout(u.checkForUpdates(), 30e3, 'GitHub không trả lời (quá 30 giây).');
     if (!r?.isUpdateAvailable) return { state: 'latest' };
-    await (r.downloadPromise || new Promise((ok, bad) => { u.once('update-downloaded', ok); u.once('error', bad); }));
-    downloaded = r.updateInfo.version; // luôn là bản mới nhất vừa kiểm tra (không giữ bản tải từ lần trước)
-    return { state: 'ready', version: downloaded };
+    const v = r.updateInfo.version;
+    if (downloaded === v) return { state: 'ready', version: v };
+    Object.assign(dl, { version: v, percent: 0, running: true, error: '', at: Date.now() });
+    Promise.resolve(r.downloadPromise || new Promise((ok, bad) => { u.once('update-downloaded', ok); u.once('error', bad); }))
+      .then(() => { downloaded = v; }).catch(e => { dl.error = String(e?.message || e).slice(0, 160); }).finally(() => { dl.running = false; });
+    return { state: 'downloading', version: v, percent: 0 };
   };
   const checkUpdate = () => checking ||= (async () => {
     try {
-      // Luôn hỏi lại GitHub: đã tải sẵn bản cũ hơn mà có bản mới hơn thì tải bản mới (bản đã tải thì electron-updater dùng lại ngay).
-      try { return await checkOnce(); } catch { await sleep(5000); try { return await checkOnce(); } catch (e) { if (downloaded) return { state: 'ready', version: downloaded }; throw e; } }
+      if (!dl.running && dl.error && !downloaded) { const e = dl.error; dl.error = ''; try { return await checkOnce(); } catch { throw new Error('Tải bản mới lỗi: ' + e); } }
+      try { return await checkOnce(); } catch { await sleep(3000); try { return await checkOnce(); } catch (e) { if (downloaded) return { state: 'ready', version: downloaded }; throw e; } }
     } finally { checking = null; }
   })();
   ipcMain.handle('app-version', () => app.getVersion());
@@ -883,6 +894,7 @@ app.whenReady().then(async () => {
     if (!fromPage(e)) return;
     // Ngay trước khi cài: kiểm tra lại một lần để luôn lên bản mới nhất (có thể vừa phát hành thêm bản sau lúc tải sẵn).
     await checkUpdate().catch(() => {});
+    for (let i = 0; i < 600 && dl.running; i++) await sleep(1000);
     if (!downloaded) return;
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.destroy();
     getUpdater().quitAndInstall(true, true);
