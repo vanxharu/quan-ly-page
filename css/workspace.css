@@ -784,3 +784,4 @@ dialog:has(.svc-uni){overflow-x:hidden}
 .op-react-chips{display:flex;flex-wrap:wrap;gap:6px}
 .op-react-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}
 .op-panel textarea{resize:vertical}
+.cp-cost{flex:none;padding:1px 7px;border-radius:7px;background:var(--primary);color:#fff;font-weight:700;font-size:11px;white-space:nowrap}

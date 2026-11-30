@@ -443,11 +443,12 @@
           onclick: () => choose(i.value), onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(i.value); } } },
           i.always ? h('span', { className: 'plat-badge any', textContent: '⚙' }) : platBadge(i.platform, 22),
           h('span', { className: 'cp-main' },
-            h('span', { className: 'cp-line' }, h('span', { className: 'cp-title', textContent: i.label }), useEl(i), ...tagEls(i)),
+            h('span', { className: 'cp-line' }, h('span', { className: 'cp-title', textContent: i.label }), useEl(i), ...tagEls(i),
+              i.price ? h('span', { className: 'cp-cost', title: 'Giá gốc Baostar', textContent: 'gốc ' + ((on && find(cur)[1]?.price) || i.price) }) : null),
             i.sub ? h('span', { className: 'cp-sub', textContent: i.sub }) : null,
             i.kids?.length ? h('span', { className: 'cp-kids' }, ...[{ value: i.value, label: i.kidLabel || 'mặc định', price: i.price }, ...i.kids].map(k =>
               h('button', { type: 'button', className: 'cp-kid' + (k.value === cur ? ' on' : ''), title: k.price || '', textContent: k.label, onclick: e => { e.stopPropagation(); choose(k.value); } }))) : null),
-          i.price ? h('span', { className: 'cp-price', textContent: (on && find(cur)[1]?.price) || i.price }) : null));
+          null));
       }
       list.replaceChildren(...(out.length ? out : [h('div', { className: 'hint', style: 'padding:12px', textContent: 'Không có mục nào khớp.' })]));
       list.querySelector('.cp-card.on')?.scrollIntoView?.({ block: 'nearest' });
