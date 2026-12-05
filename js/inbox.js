@@ -679,7 +679,7 @@
       let msgs = (S.messages || []).filter(m => m.text);
       if (!msgs.length) { const cached = bsMsgCache.get(c.id) || await DB.get('bsMsg:' + c.id, null).catch(() => null); msgs = bsMsgs(cached?.messages).filter(m => m.text); }
       if (!msgs.length) throw Error('Chưa đọc được tin nhắn của hội thoại này. Đợi tin tải xong (hết dòng "Đang cập nhật tin mới…") rồi bấm ✨ lại.');
-      const ask = fresh => App.gptAsk({ fresh, prompt: aiPrompt({ shop, cx, tpls, msgs, name: c.other.name, bank: cx.bank, pts }) });
+      const ask = fresh => App.gptAsk({ fresh, onStep: t => S.conv === c && App.inbox.aiStep?.(t), prompt: aiPrompt({ shop, cx, tpls, msgs, name: c.other.name, bank: cx.bank, pts }) });
       let r = await ask(false);
       // Lỗi hoặc trả sai dạng: tự mở phiên ChatGPT mới và hỏi lại 1 lần.
       if (r?.error !== 'login' && (r?.error || !aiParse(r?.text).replies.length) && S.conv === c) { App.inbox.aiStep('↻ Lỗi, đang thử lại…'); r = await ask(true); }

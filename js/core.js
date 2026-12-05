@@ -810,11 +810,17 @@ App.deepseekAsk = async (prompt, prov) => { const d = await dsGet(), p = prov ||
 App.gptAsk = async args => {
   const d = await dsGet(), use = args?.use || d.use || 'chatgpt', D = window.metaDesktop || {};
   const chat = () => !D.gptAsk ? { error: 'Không có ChatGPT trong app' }
-    : Promise.race([D.gptAsk(args), new Promise(ok => setTimeout(() => ok({ error: 'ChatGPT trả lời quá 2 phút' }), 120e3))]).catch(e => ({ error: e.message }));
+    : Promise.race([D.gptAsk((({ onStep, use, ...x }) => x)(args || {})), new Promise(ok => setTimeout(() => ok({ error: 'ChatGPT trả lời quá 2 phút' }), 120e3))]).catch(e => ({ error: e.message }));
   const firstApi = Object.keys(App.AI_PROV).find(k => d.keys[k]);
   const order = use === 'chatgpt' || !use.includes('|') ? [chat, firstApi && (() => App.deepseekAsk(args?.prompt, firstApi))] : [() => App.callAiApi(...use.split('|'), args?.prompt), chat];
+  // Báo từng bước cho người dùng (args.onStep): đang hỏi AI nào, AI chính lỗi gì → đang chuyển sang AI nào.
+  const step = t => { try { args?.onStep?.(t); } catch {} }, nameOf = u => u === 'chatgpt' || !u.includes('|') ? 'ChatGPT' : (App.AI_PROV[u.split('|')[0]]?.name || u);
+  const names = use === 'chatgpt' || !use.includes('|') ? ['ChatGPT', firstApi && App.AI_PROV[firstApi].name] : [nameOf(use), 'ChatGPT'];
   let first = null;
-  for (const run of order.filter(Boolean)) { const r = await run(); if (String(r?.text || '').trim()) return r; first ||= r; }
+  for (const [i, run] of order.entries()) { if (!run) continue;
+    if (i === 0 && names[0] !== 'ChatGPT') step(`🧠 Đang hỏi ${names[0]}…`);
+    const r = await run(); if (String(r?.text || '').trim()) return r; first ||= r;
+    if (order[i + 1]) { const er = String(r?.error === 'login' ? 'chưa đăng nhập' : r?.error || 'không trả lời'); step(`⚠ ${er.startsWith(names[i]) ? '' : names[i] + ': '}${er.slice(0, 140)} → đang thử ${names[i + 1]}…`); } }
   return first || { error: 'Chưa có AI: đăng nhập ChatGPT trong app hoặc nhập API key' };
 };
 App.avatar = (name, url, size = 36, onError) => {
