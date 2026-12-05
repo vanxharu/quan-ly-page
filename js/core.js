@@ -414,23 +414,33 @@ const ICON = { wait: '○', run: '⏳', ok: '✓', fail: '✗', manual: '✋' },
 const progressBox = () => {
   let box = $('composeProgress');
   if (!box) {
-    box = h('div', { id: 'composeProgress', className: 'card', role: 'status', 'aria-live': 'polite', style: 'position:fixed;right:16px;bottom:16px;z-index:60;width:min(360px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;padding:14px 16px;box-shadow:var(--shadow-lg,0 8px 30px rgba(0,0,0,.18))' },
-      h('div', { className: 'row', style: 'justify-content:space-between;gap:8px' }, h('strong', { id: 'cpTitle', style: 'font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }),
-        h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Ẩn bảng tiến độ', textContent: '✕', style: 'width:26px;height:26px;flex:none', onclick: () => box.remove() })),
+    box = h('div', { id: 'composeProgress', className: 'cp-box', role: 'status', 'aria-live': 'polite' },
+      h('div', { className: 'cp-head' }, h('span', { className: 'cp-head-ico', textContent: '📅' }), h('strong', { id: 'cpTitle' }),
+        h('button', { type: 'button', className: 'icon-btn cp-x', 'aria-label': 'Ẩn bảng tiến độ', textContent: '✕', onclick: () => box.remove() })),
       h('div', { id: 'cpBatch' }), h('div', { id: 'cpSteps' }));
     document.body.append(box);
   }
   clearTimeout(box._hide);
   return box;
 };
-const bar = (id, pct, color) => h('div', { style: 'height:6px;border-radius:6px;background:var(--surface-2,#E5E7EB);margin:8px 0;overflow:hidden' }, h('div', { id, style: `height:100%;width:${pct}%;background:${color || 'var(--brand,#6D28D9)'};transition:width .3s` }));
+const bar = (id, pct, color) => h('div', { className: 'cp-track' }, h('div', { id, className: 'cp-fill', style: `width:${pct}%;${color ? 'background:' + color : ''}` }));
+const BADGE = { wait: 'Chờ', run: 'Đang đăng', ok: 'Đã hẹn', fail: 'Lỗi', manual: 'Làm tay' };
 const paintRow = (li, state, note) => {
-  const icon = li.querySelector('.cp-icon'); icon.textContent = ICON[state] || '○'; icon.style.color = TONE[state] || '';
-  li.dataset.state = state; li.style.fontWeight = state === 'run' ? '600' : '';
+  const icon = li.querySelector('.cp-icon'); icon.textContent = ICON[state] || '○';
+  li.dataset.state = state;
+  const b = li.querySelector('.cp-badge'); if (b) b.textContent = BADGE[state] || '';
   if (note != null) li.querySelector('.cp-note').textContent = note;
 };
-const row = (attrs, label) => h('li', { ...attrs, className: 'row', style: 'gap:8px;align-items:flex-start' },
-  h('span', { className: 'cp-icon', textContent: '○', style: 'width:16px;text-align:center;flex:none' }), h('span', { style: 'flex:1;min-width:0' }, label, h('span', { className: 'cp-note hint', style: 'display:block' })));
+const row = (attrs, label) => h('li', { ...attrs, className: 'cpg-step' },
+  h('span', { className: 'cp-icon', textContent: '○' }), h('span', { className: 'cpg-step-txt' }, label, h('span', { className: 'cp-note' })));
+// Một bài trong lượt: logo Page + tên Page + giờ hẹn + nhãn trạng thái.
+const postRow = it => { const pg = it.page || {}, d = it.at ? new Date(it.at) : null;
+  return h('li', { className: 'cp-post', dataset: { item: it.id, state: 'wait' } },
+    App.avatar(pg.name || it.label, App.pageAvatarUrl(pg), 32),
+    h('div', { className: 'cp-post-main' }, h('b', { className: 'cp-post-name', textContent: pg.name || it.label, title: pg.name || it.label }),
+      h('span', { className: 'cp-post-time', textContent: d ? `🕒 ${d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} · ${d.toLocaleDateString('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit' })}` : 'Chưa có giờ' }),
+      h('span', { className: 'cp-note' })),
+    h('span', { className: 'cp-badge' }, h('span', { className: 'cp-icon', textContent: '○' }), h('span', { className: 'cp-badge-txt', textContent: BADGE.wait }))); };
 
 // Lượt lên lịch nhiều bài: tổng tiến độ + danh sách từng bài (chờ / đang làm / xong / lỗi).
 App.batchProgress = {
@@ -438,21 +448,22 @@ App.batchProgress = {
     const box = progressBox();
     $('cpTitle').textContent = `Lên lịch ${items.length} bài`;
     $('cpSteps').replaceChildren();
-    $('cpBatch').replaceChildren(h('div', { id: 'cpBatchSum', className: 'hint', style: 'margin-top:6px' }), bar('cpBatchBar', 0),
-      h('ol', { id: 'cpBatchList', style: 'list-style:none;margin:0 0 6px;padding:0;display:grid;gap:5px;font-size:12.5px;max-height:220px;overflow:auto' },
-        ...items.map(it => row({ dataset: { item: it.id } }, it.label))));
+    $('cpBatch').replaceChildren(h('div', { className: 'cp-sum' }, h('span', { id: 'cpBatchSum' }), h('span', { id: 'cpBatchPct', className: 'cp-pct' })), bar('cpBatchBar', 0),
+      h('ol', { id: 'cpBatchList', className: 'cp-posts' }, ...items.map(postRow)));
     box._batch = items.length; this.sum();
   },
   set(id, state, note = '') {
     const li = $('cpBatchList')?.querySelector(`[data-item="${CSS.escape(String(id))}"]`); if (!li) return;
-    paintRow(li, state, note);
+    li.dataset.state = state; li.querySelector('.cp-icon').textContent = ICON[state] || '○'; li.querySelector('.cp-badge-txt').textContent = BADGE[state] || '';
+    li.querySelector('.cp-note').textContent = note;
     if (state === 'run') li.scrollIntoView({ block: 'nearest' });
     this.sum();
   },
   sum() {
     const all = [...($('cpBatchList')?.children || [])], n = s => all.filter(li => li.dataset.state === s).length, done = n('ok') + n('fail');
     $('cpBatchSum').textContent = `Đã xong ${done}/${all.length}` + (n('ok') ? ` · ✓ ${n('ok')} đã hẹn` : '') + (n('fail') ? ` · ✗ ${n('fail')} lỗi` : '');
-    $('cpBatchBar').style.width = `${all.length ? Math.round(done / all.length * 100) : 0}%`;
+    const pct = all.length ? Math.round(done / all.length * 100) : 0; $('cpBatchPct').textContent = pct + '%';
+    $('cpBatchBar').style.width = `${pct}%`;
     $('cpBatchBar').style.background = n('fail') ? 'var(--amber,#D97706)' : done === all.length ? 'var(--green,#059669)' : '';
   },
   end() { const box = $('composeProgress'); if (!box) return; box._batch = 0; $('cpSteps').replaceChildren(); $('cpTitle').textContent += ' · xong'; },
@@ -462,11 +473,12 @@ App.composeSteps = (page, { image, text, when }) => {
   const steps = [['open', 'Mở trình soạn Business Suite'], image && ['image', 'Đưa ảnh vào bài'], text && ['text', 'Điền nội dung'],
     ['button', 'Chọn Nút › Gửi tin nhắn'], when && ['schedule', `Đặt giờ ${fmtTime(when * 1000)}`], ['publish', when ? 'Bấm Lên lịch' : 'Bấm Đăng']].filter(Boolean);
   const box = progressBox();
-  if (!box._batch) { $('cpTitle').textContent = `Đăng qua Business Suite · ${page.name}`; $('cpBatch').replaceChildren(); }
-  $('cpSteps').replaceChildren(
-    box._batch ? h('div', { className: 'hint', style: 'margin-top:8px;border-top:1px solid var(--border,#E5E7EB);padding-top:8px', textContent: `Bài đang đăng · ${page.name}` }) : null,
+  if (!box._batch) { $('cpTitle').textContent = when ? 'Hẹn giờ đăng bài' : 'Đăng bài'; $('cpBatch').replaceChildren(); }
+  $('cpSteps').replaceChildren(h('div', { className: 'cp-now' },
+    h('div', { className: 'cp-now-head' }, App.avatar(page.name, App.pageAvatarUrl(page), 22),
+      h('span', { className: 'cp-now-txt' }, h('small', { textContent: box._batch ? 'Bài đang đăng' : 'Qua Business Suite' }), h('b', { textContent: page.name, title: page.name }))),
     bar('cpBar', 0),
-    h('ol', { id: 'cpList', style: 'list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:13px' }, ...steps.map(([id, label]) => row({ dataset: { step: id } }, label))));
+    h('ol', { id: 'cpList', className: 'cp-steps' }, ...steps.map(([id, label]) => row({ dataset: { step: id, state: 'wait' } }, label)))));
 };
 App.composeProgress = ({ id, state, note = '' }) => {
   const box = $('composeProgress'); if (!box || !$('cpList')) return;

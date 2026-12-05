@@ -409,7 +409,7 @@
     }
     if ($('plGo')) $('plGo').disabled = true;
     let ok = 0, dup = 0;
-    App.batchProgress?.start(list.map(i => ({ id: i.id, label: `${(pageOf(i)?.name || i.pageName || 'Page').slice(0, 40)} · ${i.at ? fmtTime(i.at) : 'chưa có giờ'}` })));
+    App.batchProgress?.start(list.map(i => ({ id: i.id, page: pageOf(i) || { name: i.pageName || 'Page' }, at: i.at, label: `${(pageOf(i)?.name || i.pageName || 'Page').slice(0, 40)} · ${i.at ? fmtTime(i.at) : 'chưa có giờ'}` })));
     for (const i of list) {
       App.batchProgress?.set(i.id, 'run');
       const done = await scheduleOne(i); if (done === true) ok++; else if (done === 'dup') dup++;
