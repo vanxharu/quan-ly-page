@@ -656,6 +656,13 @@ app.whenReady().then(async () => {
   ipcMain.handle('deepseek-ask', async (e, { key, body } = {}) => { if (!fromPage(e)) return { error: 'denied' };
     try { const r = await fetch('https://api.deepseek.com/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + String(key || '') },
       body: JSON.stringify(body || {}), signal: AbortSignal.timeout(90e3) }); return await r.json(); } catch (x) { return { error: { message: String(x?.message || x).slice(0, 200) } }; } });
+  // AI API dự phòng (Gemini / Groq / OpenRouter / DeepSeek, kiểu OpenAI): chỉ gọi tới đúng các máy chủ này; key do trang app gửi theo từng lần.
+  const AI_HOSTS = ['generativelanguage.googleapis.com', 'api.groq.com', 'openrouter.ai', 'api.deepseek.com'];
+  ipcMain.handle('ai-api', async (e, { url, key, body } = {}) => { if (!fromPage(e)) return { error: 'denied' };
+    let u; try { u = new URL(url); } catch { return { error: { message: 'url' } }; }
+    if (u.protocol !== 'https:' || !AI_HOSTS.includes(u.hostname)) return { error: { message: 'Máy chủ AI không được phép' } };
+    try { const r = await fetch(u.href, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + String(key || '') },
+      body: JSON.stringify(body || {}), signal: AbortSignal.timeout(90e3) }); return await r.json(); } catch (x) { return { error: { message: String(x?.message || x).slice(0, 200) } }; } });
   ipcMain.handle('gpt-ask', async (e, args) => { if (!fromPage(e)) return { error: 'denied' };
     try { return { text: await gpt.ask(String(args?.prompt || ''), { fresh: !!args?.fresh, onStep: t => pageView.webContents.executeJavaScript(`window.App?.inbox?.aiStep?.(${JSON.stringify(t)})`).catch(() => {}) }) }; }
     catch (err) { return { error: err.message }; } });

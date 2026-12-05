@@ -709,14 +709,20 @@
         row(chk(C.reply, 'away', 'Trong giờ làm việc, nếu tôi rời máy quá'), inp(C.reply, 'awayMin', 'number', 56), h('span', {}, 'phút thì AI vẫn trả lời')),
         row(h('span', {}, 'Chờ khách '), inp(C.reply, 'waitMin', 'number', 56), h('span', {}, ' phút sau tin cuối rồi mới trả lời · tối đa '), inp(C.reply, 'perHour', 'number', 56), h('span', {}, ' tin/giờ')),
         h('div', { className: 'hint', textContent: 'AI dùng bảng giá, đơn cũ của khách, thông tin shop và mẫu bảng giá trong ⚙ Thông tin shop cho AI (Hộp thư › ✨). Chỉ trả lời khách nhắn trong 24 giờ.' }),
-        // DeepSeek dự phòng: ChatGPT trong app lỗi / chưa đăng nhập / quá 2 phút thì dùng DeepSeek (áp dụng cho mọi việc AI: trả lời khách, viết bài, soạn tin).
-        row(h('span', {}, '🧠 DeepSeek dự phòng · API key '),
-          h('input', { type: 'password', autocomplete: 'off', value: App._ds?.key || '', placeholder: 'sk-… (platform.deepseek.com)', style: 'width:240px', onchange: e => App.setDeepseek({ key: e.target.value.trim() }) }),
-          h('select', { onchange: e => App.setDeepseek({ model: e.target.value }) }, ...[['deepseek-chat', 'deepseek-chat (nhanh)'], ['deepseek-reasoner', 'deepseek-reasoner (suy nghĩ kỹ, chậm)']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (App._ds?.model || 'deepseek-chat') === v }))),
-          h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Thử', onclick: async e => { e.target.disabled = true;
-            const r = await App.deepseekAsk('Trả lời đúng 1 câu tiếng Việt: Xin chào, bạn là ai?'); e.target.disabled = false;
-            toast(r.text ? '✓ DeepSeek trả lời: ' + r.text.slice(0, 120) : '✗ ' + r.error, 7000); } })),
-        h('div', { className: 'hint', textContent: 'Khi ChatGPT trong app lỗi, chưa đăng nhập hoặc trả lời quá 2 phút, AI tự chuyển sang DeepSeek. DeepSeek tính phí theo lượt dùng trên tài khoản của bạn; key chỉ lưu trên máy này.' })),
+        // AI dự phòng: ChatGPT trong app lỗi / chưa đăng nhập / quá 2 phút thì dùng AI API (mọi việc AI: trả lời khách, viết bài, soạn tin).
+        (() => { const ds = App._ds || {}, prov = ds.prov || (ds.key ? 'deepseek' : 'gemini'), P = App.AI_PROV[prov];
+          const model = h('input', { type: 'text', value: ds.model || P.model, title: 'Tên mô hình (để mặc định nếu không rõ)', style: 'width:220px', onchange: e => App.setDeepseek({ model: e.target.value.trim() }) });
+          return h('div', {}, row(h('span', {}, '🧠 AI dự phòng '),
+            h('select', { onchange: async e => { const np = App.AI_PROV[e.target.value]; await App.setDeepseek({ prov: e.target.value, model: np.model, key: '' }); draw(); } },
+              ...Object.entries(App.AI_PROV).map(([k, v]) => h('option', { value: k, textContent: v.name, selected: k === prov }))),
+            h('input', { type: 'password', autocomplete: 'off', value: ds.prov === prov || (!ds.prov && prov === 'deepseek') ? ds.key || '' : '', placeholder: 'API key', style: 'width:220px', onchange: e => App.setDeepseek({ prov, key: e.target.value.trim() }) }),
+            model,
+            h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Thử', onclick: async e => { e.target.disabled = true;
+              const r = await App.deepseekAsk('Trả lời đúng 1 câu tiếng Việt: Xin chào, bạn là ai?'); e.target.disabled = false;
+              toast(r.text ? '✓ AI dự phòng trả lời: ' + r.text.slice(0, 120) : '✗ ' + r.error, 8000); } })),
+            h('div', { className: 'hint' }, 'Khi ChatGPT trong app lỗi, chưa đăng nhập hoặc quá 2 phút, AI tự chuyển sang nhà này. Lấy key miễn phí: ',
+              h('a', { href: P.keyUrl, target: '_blank', rel: 'noopener', textContent: P.keyUrl.replace(/^https:\/\//, '') }),
+              prov === 'deepseek' ? ' (DeepSeek tính phí theo lượt).' : ' (miễn phí có giới hạn số lượt mỗi ngày).', ' Key chỉ lưu trên máy này.')); })()),
       card('📣 Remarketing theo lịch',
         row(h('span', {}, 'Không nhắn lại cùng khách trong '), inp(C.remarket, 'gapDays', 'number', 56), h('span', {}, ' ngày · tối đa '), inp(C.remarket, 'pageLimit', 'number', 60), h('span', {}, ' tin/Page/ngày (tính chung với Nhắn hàng loạt)')),
         ...C.remarket.rules.map(r => ruleCard(r, pages, labels)),
