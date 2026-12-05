@@ -770,40 +770,52 @@ App.pageChecks = (selected = []) => h('div', { className: 'pages' }, ...App.page
 // ── Ảnh đại diện ───────────────────────────────────────────
 App.pageAvatarUrl = p => p?.picture?.data?.url || '';
 // Ảnh tròn; chưa có ảnh (hoặc ảnh lỗi) thì hiện chữ cái đầu trên nền gradient.
-// AI dùng chung: ChatGPT đăng nhập trong app trước; lỗi / chưa đăng nhập / quá lâu / không có app → AI API dự phòng (nếu đã nhập key).
-// Nhà cung cấp kiểu OpenAI: Gemini / Groq / OpenRouter có gói miễn phí (giới hạn số lượt), DeepSeek tính phí. Key chỉ lưu trên máy này (aiDeepseekV1).
+// AI dùng chung. "AI chính" chọn được: ChatGPT đăng nhập trong app, hoặc một mô hình của AI API (Gemini / Groq / OpenRouter miễn phí, DeepSeek tính phí).
+// AI chính lỗi / chưa đăng nhập / quá 2 phút → tự thử AI còn lại. Key từng nhà chỉ lưu trên máy này (aiDeepseekV1.keys).
 const DS_KEY = 'aiDeepseekV1';
 App.AI_PROV = {
-  gemini: { name: 'Google Gemini · miễn phí', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model: 'gemini-flash-latest', keyUrl: 'https://aistudio.google.com/apikey' },
-  groq: { name: 'Groq · miễn phí', url: 'https://api.groq.com/openai/v1/chat/completions', model: 'llama-3.3-70b-versatile', keyUrl: 'https://console.groq.com/keys' },
-  openrouter: { name: 'OpenRouter (mô hình :free) · miễn phí', url: 'https://openrouter.ai/api/v1/chat/completions', model: 'meta-llama/llama-3.3-70b-instruct:free', keyUrl: 'https://openrouter.ai/keys' },
-  deepseek: { name: 'DeepSeek · tính phí', url: 'https://api.deepseek.com/chat/completions', model: 'deepseek-chat', keyUrl: 'https://platform.deepseek.com/api_keys' },
+  gemini: { name: 'Google Gemini', free: true, url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', models: ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-pro-latest'], keyUrl: 'https://aistudio.google.com/apikey' },
+  groq: { name: 'Groq', free: true, url: 'https://api.groq.com/openai/v1/chat/completions', models: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant'], keyUrl: 'https://console.groq.com/keys' },
+  openrouter: { name: 'OpenRouter', free: true, url: 'https://openrouter.ai/api/v1/chat/completions', models: ['meta-llama/llama-3.3-70b-instruct:free', 'openai/gpt-oss-120b:free'], keyUrl: 'https://openrouter.ai/keys' },
+  deepseek: { name: 'DeepSeek', free: false, url: 'https://api.deepseek.com/chat/completions', models: ['deepseek-chat', 'deepseek-reasoner'], keyUrl: 'https://platform.deepseek.com/api_keys' },
 };
-App._ds = null; DB.get(DS_KEY, {}).then(v => { App._ds = v; }).catch(() => {});
-App.hasAI = () => !!(window.metaDesktop?.gptAsk || App._ds?.key);
-App.setDeepseek = async v => { App._ds = { ...(App._ds || {}), ...v }; await DB.set(DS_KEY, App._ds); };
-App.aiProv = (ds = App._ds || {}) => App.AI_PROV[ds.prov || (ds.key ? 'deepseek' : 'gemini')] || App.AI_PROV.gemini; // key cũ (trước khi có nhiều nhà) là DeepSeek
-App.deepseekAsk = async (prompt, ds = App._ds || {}) => {
-  if (!ds.key) return { error: 'Chưa nhập API key cho AI dự phòng' };
-  const P = App.aiProv(ds), body = { model: ds.model || P.model, messages: [{ role: 'user', content: String(prompt) }], temperature: 0.7, stream: false };
+const dsFix = v => { v = { ...(v || {}) }; v.keys = { ...(v.keys || {}) }; if (v.key && !Object.values(v.keys).some(Boolean)) v.keys[v.prov || 'deepseek'] = v.key; delete v.key; v.use ||= 'chatgpt'; return v; }; // key cũ = DeepSeek
+App._ds = null; DB.get(DS_KEY, {}).then(v => { App._ds = dsFix(v); }).catch(() => {});
+const dsGet = async () => (App._ds ||= dsFix(await DB.get(DS_KEY, {}).catch(() => ({}))));
+App.setDeepseek = async v => { App._ds = dsFix({ ...(await dsGet()), ...v }); await DB.set(DS_KEY, App._ds); };
+App.setAiKey = async (prov, key) => { const d = await dsGet(); await App.setDeepseek({ keys: { ...d.keys, [prov]: String(key || '').trim() } }); };
+App.hasAI = () => !!(window.metaDesktop?.gptAsk || Object.values(App._ds?.keys || {}).some(Boolean));
+// Lựa chọn AI: 'chatgpt' và 'nhà|mô hình' cho mỗi nhà đã có key.
+App.aiChoices = () => [...(window.metaDesktop?.gptAsk ? [['chatgpt', '💬 ChatGPT (trong app)']] : []),
+  ...Object.entries(App.AI_PROV).filter(([k]) => App._ds?.keys?.[k]).flatMap(([k, P]) => P.models.map(m => [k + '|' + m, `🧠 ${P.name} · ${m}${P.free ? '' : ' (tính phí)'}`]))];
+App.aiPicker = (onChange = () => {}) => { const cur = App._ds?.use || 'chatgpt', ch = App.aiChoices();
+  if (!ch.some(([v]) => v === cur)) ch.unshift([cur, cur === 'chatgpt' ? '💬 ChatGPT (trong app)' : '🧠 ' + cur.replace('|', ' · ')]);
+  return h('select', { className: 'ai-picker', title: 'AI soạn tin', 'aria-label': 'Chọn AI soạn tin', onchange: async e => { await App.setDeepseek({ use: e.target.value }); onChange(e.target.value); } },
+    ...ch.map(([v, t]) => h('option', { value: v, textContent: t, selected: v === cur }))); };
+App.callAiApi = async (prov, model, prompt) => {
+  const P = App.AI_PROV[prov], key = (await dsGet()).keys[prov];
+  if (!P || !key) return { error: `Chưa nhập API key ${P?.name || prov || ''}`.trim() };
+  const body = { model: model || P.models[0], messages: [{ role: 'user', content: String(prompt) }], temperature: 0.7, stream: false };
   try {
     const D = window.metaDesktop || {};
-    const j = D.aiApi ? await D.aiApi({ url: P.url, key: ds.key, body }) : D.deepseekAsk && P === App.AI_PROV.deepseek ? await D.deepseekAsk({ key: ds.key, body })
-      : await (await fetch(P.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + ds.key }, body: JSON.stringify(body), signal: AbortSignal.timeout(90e3) })).json();
+    const j = D.aiApi ? await D.aiApi({ url: P.url, key, body }) : D.deepseekAsk && prov === 'deepseek' ? await D.deepseekAsk({ key, body })
+      : await (await fetch(P.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }, body: JSON.stringify(body), signal: AbortSignal.timeout(90e3) })).json();
     const r = Array.isArray(j) ? j[0] : j, text = r?.choices?.[0]?.message?.content || '';
-    return text.trim() ? { text, via: ds.prov || 'deepseek' } : { error: P.name.split(' ·')[0] + ': ' + (r?.error?.message || r?.error || 'không trả lời') };
-  } catch (e) { return { error: P.name.split(' ·')[0] + ': ' + e.message }; }
+    return text.trim() ? { text, via: prov + '|' + body.model } : { error: P.name + ': ' + (r?.error?.message || r?.error || 'không trả lời') };
+  } catch (e) { return { error: P.name + ': ' + e.message }; }
 };
+// Gọi 1 nhà API (Thử key / dự phòng): mô hình đang chọn của nhà đó, không thì mô hình đầu.
+App.deepseekAsk = async (prompt, prov) => { const d = await dsGet(), p = prov || Object.keys(App.AI_PROV).find(k => d.keys[k]); if (!p) return { error: 'Chưa nhập API key nào' };
+  return App.callAiApi(p, d.use?.startsWith(p + '|') ? d.use.split('|')[1] : '', prompt); };
 App.gptAsk = async args => {
-  let r = null;
-  if (window.metaDesktop?.gptAsk) {
-    r = await Promise.race([window.metaDesktop.gptAsk(args), new Promise(ok => setTimeout(() => ok({ error: 'ChatGPT trả lời quá 2 phút' }), 120e3))]).catch(e => ({ error: e.message }));
-    if (String(r?.text || '').trim()) return r;
-  }
-  if (!App._ds) App._ds = await DB.get(DS_KEY, {}).catch(() => ({}));
-  if (!App._ds?.key) return r || { error: 'Chưa có AI: đăng nhập ChatGPT trong app hoặc nhập DeepSeek API key' };
-  const d = await App.deepseekAsk(args?.prompt);
-  return d.text ? d : (r?.error === 'login' ? r : { error: [r?.error, d.error].filter(Boolean).join(' · ') });
+  const d = await dsGet(), use = args?.use || d.use || 'chatgpt', D = window.metaDesktop || {};
+  const chat = () => !D.gptAsk ? { error: 'Không có ChatGPT trong app' }
+    : Promise.race([D.gptAsk(args), new Promise(ok => setTimeout(() => ok({ error: 'ChatGPT trả lời quá 2 phút' }), 120e3))]).catch(e => ({ error: e.message }));
+  const firstApi = Object.keys(App.AI_PROV).find(k => d.keys[k]);
+  const order = use === 'chatgpt' || !use.includes('|') ? [chat, firstApi && (() => App.deepseekAsk(args?.prompt, firstApi))] : [() => App.callAiApi(...use.split('|'), args?.prompt), chat];
+  let first = null;
+  for (const run of order.filter(Boolean)) { const r = await run(); if (String(r?.text || '').trim()) return r; first ||= r; }
+  return first || { error: 'Chưa có AI: đăng nhập ChatGPT trong app hoặc nhập API key' };
 };
 App.avatar = (name, url, size = 36, onError) => {
   const el = h('span', { className: 'avatar', style: `width:${size}px;height:${size}px;font-size:${Math.round(size * .36)}px`, textContent: initials(name) });

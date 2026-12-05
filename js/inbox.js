@@ -667,7 +667,9 @@
     if (!App.hasAI()) return toast('Gợi ý AI cần app Get Helps trên Windows (dùng ChatGPT đăng nhập trong app). Cập nhật app nếu chưa có.', 7000);
     if (S.aiBusy) return;
     S.aiBusy = true; S.aiFor = c.id; box.hidden = false;
-    const head = (...x) => h('div', { className: 'ib-ai-head' }, h('strong', {}, '✨ Gợi ý AI'), ...x,
+    // Chọn AI ngay khi soạn (ChatGPT trong app / Gemini / Groq…): đổi là soạn lại bằng AI mới, lần sau nhớ lựa chọn.
+    const pick = App.aiPicker(() => { S.aiBusy = false; aiSuggest(); });
+    const head = (...x) => h('div', { className: 'ib-ai-head' }, h('strong', {}, '✨ Gợi ý AI'), pick, ...x,
       h('button', { type: 'button', className: 'icon-btn', title: 'Thông tin shop cho AI', 'aria-label': 'Thông tin shop cho AI', textContent: '⚙', onclick: () => aiShopDialog() }),
       h('button', { type: 'button', className: 'icon-btn', title: 'Đóng', 'aria-label': 'Đóng gợi ý', textContent: '×', onclick: () => { box.hidden = true; } }));
     box.replaceChildren(head(h('span', { className: 'hint', id: 'ibAiStep', textContent: 'Đang chuẩn bị…' })));
@@ -680,20 +682,20 @@
       const ask = fresh => App.gptAsk({ fresh, prompt: aiPrompt({ shop, cx, tpls, msgs, name: c.other.name, bank: cx.bank, pts }) });
       let r = await ask(false);
       // Lỗi hoặc trả sai dạng: tự mở phiên ChatGPT mới và hỏi lại 1 lần.
-      if (r?.error !== 'login' && (r?.error || !aiParse(r?.text).replies.length) && S.conv === c) { App.inbox.aiStep('↻ Lỗi, đang mở phiên ChatGPT mới để thử lại…'); r = await ask(true); }
+      if (r?.error !== 'login' && (r?.error || !aiParse(r?.text).replies.length) && S.conv === c) { App.inbox.aiStep('↻ Lỗi, đang thử lại…'); r = await ask(true); }
       if (S.conv !== c) return;
       if (r?.error === 'login') { box.replaceChildren(head(), h('div', { className: 'status pending' }, 'Chưa đăng nhập ChatGPT trong app. ',
         h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Mở Studio AI để đăng nhập', onclick: () => window.metaDesktop.gptLogin?.() }), ' Đăng nhập xong bấm ✨ lại.')); return; }
       if (r?.error) throw Error(r.error);
       const { replies, order, price } = aiParse(r?.text);
       let pt = pts.find(p => p.code === price) || null;
-      if (!replies.length) throw Error('ChatGPT không trả lời đúng dạng, bấm ✨ thử lại.');
+      if (!replies.length) throw Error('AI không trả lời đúng dạng, bấm ✨ thử lại hoặc chọn AI khác.');
       const use = t => { const m = withPrice(t, pt, c); $('ibText').value = m.text; S.image = m.image; S.tpl = pt?.t || null; drawAttach(); saveDraft(); updateSendState(); $('ibText').focus(); };
       const ptNote = pt ? h('div', { className: 'ib-ai-ptnote' }, `📎 Kèm bảng giá: ${pt.t.title || 'mẫu'}${pt.t.imageData ? ' (có ảnh)' : ''} `, h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Bỏ', onclick: e => { pt = null; e.target.parentNode.remove(); } })) : null;
       const orderBtn = order && App.services?.bulkDialog ? h('button', { type: 'button', className: 'btn btn-primary btn-sm', textContent: `🧾 Tạo báo giá${order.qty ? ' · ' + Number(order.qty).toLocaleString('vi-VN') : ''}`,
         title: 'Mở hộp tạo đơn, chọn sẵn gói + số lượng AI đọc được (bạn kiểm tra lại)',
         onclick: () => { const links = (order.links || []).filter(l => /^https?:\/\/|\.(com|vn|me)\//i.test(l)); App.services.bulkDialog({ page: c.page, key: c.key, name: c.other.name || '', messages: S.messages, hint: { pkgId: String(order.package_id), qty: order.qty, links } }, links); } }) : null;
-      box.replaceChildren(head(h('span', { className: 'hint', textContent: 'Bấm một câu để đưa vào ô nhập, sửa rồi gửi' }), h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '↻ Soạn lại', onclick: () => aiSuggest() })),
+      box.replaceChildren(head(h('span', { className: 'hint', textContent: (r.via ? '🧠 ' + r.via.replace('|', ' · ') + ' · ' : '') + 'Bấm một câu để đưa vào ô nhập, sửa rồi gửi' }), h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '↻ Soạn lại', onclick: () => aiSuggest() })),
         ptNote, ...replies.map(t => h('button', { type: 'button', className: 'ib-ai-opt', textContent: t, onclick: () => use(t) })), orderBtn ? h('div', { className: 'ib-ai-order' }, orderBtn) : null);
     } catch (e) {
       if (S.conv === c) box.replaceChildren(head(), h('div', { className: 'status err' }, 'Chưa gợi ý được: ' + e.message));

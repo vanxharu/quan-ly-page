@@ -856,3 +856,4 @@ body .svc-dialog.op-panel{top:56px!important}
 .cpg-step-txt{flex:1;min-width:0}
 .cpg-step[data-state=run]{color:var(--text-primary);font-weight:700}.cpg-step[data-state=ok]{color:var(--text-primary)}
 .cpg-step[data-state=ok] .cp-icon{color:var(--ok-text,#059669)}.cpg-step[data-state=fail] .cp-icon{color:var(--err-text,#DC2626)}.cpg-step[data-state=run] .cp-icon{color:var(--primary)}
+.ap-ai .ai-picker,.ib-ai-head .ai-picker{width:auto!important;max-width:320px!important;flex:0 1 auto}
