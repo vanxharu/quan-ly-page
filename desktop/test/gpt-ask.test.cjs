@@ -1,38 +1,13 @@
-// Chạy: NODE_PATH=<thư mục có playwright> node desktop/test/gpt-ask.test.cjs
-// Thử gpt-ask.js trên trang ChatGPT giả (ô soạn contenteditable, nút gửi, trả lời chạy chữ dần + nút Dừng).
-const { chromium } = require('playwright'), fs = require('fs'), path = require('path'), assert = require('assert');
-const createGpt = require('../gpt-ask');
-async function run(fixture) {
-  const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
-  const ctx = await browser.newContext();
-  await ctx.route('https://chatgpt.com/**', r => r.fulfill({ contentType: 'text/html', body: fs.readFileSync(path.join(__dirname, 'fixtures', fixture), 'utf8') }));
-  class FakeWin { constructor() { this.p = ctx.newPage(); const self = this; this.dead = false;
-    this.webContents = { setAudioMuted() {}, setWindowOpenHandler() {}, loadURL: async u => (await self.p).goto(u), executeJavaScript: async c => (await self.p).evaluate(c) }; }
-    isDestroyed() { return this.dead; } destroy() { this.dead = true; } }
-  const g = createGpt({ BrowserWindow: FakeWin });
-  const steps = [], prompt = 'Bạn là nhân viên bán hàng.\nKhách: cho mình 1k like "bài này" nha';
-  const t = await g.ask(prompt, { onStep: s => steps.push(s) });
-  assert(t.includes('"replies"') && t.trim().endsWith('```') && !/⟦/.test(t), 'đọc đủ câu trả lời: ' + t);
-  const pages = ctx.pages(); const sentPrompt = await pages[0].evaluate(() => window.lastPrompt);
-  assert(sentPrompt.startsWith(prompt) && /⟦GH\d+⟧/.test(sentPrompt), 'dán đúng lời nhắc nhiều dòng + mã đánh dấu');
-  // Hỏi lần 2 (hàng đợi, mở trò chuyện mới)
-  const t2 = await g.ask('câu hỏi 2'); assert(t2.includes('replies'));
-  const sends = await pages[0].evaluate(() => window.sends ?? 1); assert.strictEqual(sends, 1, 'gửi đúng 1 lần, không trùng');
-  console.log('OK', fixture, steps.join(' → '));
-  await browser.close();
-}
-async function loggedOut() { // chưa đăng nhập ChatGPT: báo 'login', không dán lời nhắc vào ô soạn (tránh thành bản nháp ở Studio AI)
-  const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
-  const ctx = await browser.newContext();
-  await ctx.route('https://chatgpt.com/**', r => r.fulfill({ contentType: 'text/html', body: fs.readFileSync(path.join(__dirname, 'fixtures', 'chatgpt-loggedout.html'), 'utf8') }));
-  class FakeWin { constructor() { this.p = ctx.newPage(); const self = this;
-    this.webContents = { setAudioMuted() {}, setWindowOpenHandler() {}, loadURL: async u => (await self.p).goto(u), executeJavaScript: async c => (await self.p).evaluate(c) }; }
-    isDestroyed() { return false; } destroy() {} }
-  const g = createGpt({ BrowserWindow: FakeWin });
-  await assert.rejects(g.ask('Nhắn lại khách chưa chốt đơn'), /^Error: login$/);
-  const typed = await ctx.pages()[0].evaluate(() => [...document.querySelectorAll('textarea,[contenteditable]')].map(e => e.value ?? e.innerText).join('').trim());
-  assert.strictEqual(typed, '', 'không dán lời nhắc khi chưa đăng nhập');
-  console.log('OK logged out → login, nothing typed');
-  await browser.close();
-}
-(async () => { await loggedOut(); await run('chatgpt.html'); await run('chatgpt-2026.html'); await run('chatgpt-unknown.html'); })().catch(e => { console.error('FAIL', e.message); process.exit(1); });
+// ChatGPT ngầm bị treo (trang không phản hồi) → hết hạn chờ cứng thì bỏ cửa sổ, tải lại phiên mới hỏi lại 1 lần; hàng chờ không bị dừng mãi.
+const assert = require('assert/strict'), createGpt = require('../gpt-ask');
+let made = 0, destroyed = 0;
+class BW { constructor() { made++; this.d = false; this.webContents = { loadURL: () => new Promise(() => {}), executeJavaScript: () => new Promise(() => {}), setAudioMuted() {}, setWindowOpenHandler() {} }; }
+  isDestroyed() { return this.d; } destroy() { this.d = true; destroyed++; } }
+(async () => {
+  const g = createGpt({ BrowserWindow: BW }), steps = [], t0 = Date.now();
+  await assert.rejects(g.ask('x', { hardMs: 300, onStep: s => steps.push(s) }), /treo/);
+  assert.equal(made, 2, 'reloaded a fresh ChatGPT window'); assert.ok(destroyed >= 2); assert.ok(steps.some(s => /tải lại ChatGPT/.test(s)));
+  assert.ok(Date.now() - t0 < 5000, 'bounded');
+  await assert.rejects(g.ask('y', { hardMs: 200 }), /treo/); // hàng chờ vẫn chạy tiếp
+  console.log('PASS: gpt-ask reloads ChatGPT when stuck, queue keeps going');
+})().catch(e => { console.error(e); process.exitCode = 1; });

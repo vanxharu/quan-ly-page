@@ -34,7 +34,7 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
     const id = String(1000 + Math.floor(Math.random() * 9000)), A = `⟦GH${id}⟧`, B = `⟦/GH${id}⟧`;
     prompt = `${prompt}\n\nQUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là ${A} và dòng cuối cùng phải đúng là ${B}.`;
     step('Đang mở ChatGPT…');
-    await w.webContents.loadURL(url).catch(() => {});
+    await Promise.race([w.webContents.loadURL(url).catch(() => {}), new Promise(r => setTimeout(r, 30e3))]); // trang kẹt tải không giữ hàng chờ mãi
     const ready = await waitFor(w, `!!${EDITOR}`, 35e3);
     if (!ready) {
       const login = await js(w, `!!document.querySelector('[data-testid="login-button"],a[href*="/auth/login"]') || /log in|sign up|đăng nhập/i.test((document.body?.innerText || '').slice(0, 3000))`).catch(() => false);
@@ -105,7 +105,15 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
     throw Error('ChatGPT trả lời quá lâu, thử lại sau. (' + why + ')');
   }
   return {
-    ask(prompt, opts) { const r = queue.then(() => run(prompt, opts)); queue = r.catch(() => {}); return r; },
+    // Lỗi / treo (kể cả kẹt không trả lời) → bỏ cửa sổ ChatGPT, tải lại phiên mới và hỏi lại 1 lần. Mỗi lượt có hạn chờ cứng để hàng chờ không bị dừng mãi.
+    ask(prompt, opts = {}) {
+      const kill = () => { if (win && !win.isDestroyed()) win.destroy(); win = null; };
+      const safe = o => { let t; const hard = o.hardMs ?? (o.timeout || 150e3) + 60e3;
+        return Promise.race([run(prompt, o), new Promise((_, bad) => { t = setTimeout(() => { kill(); bad(Error('ChatGPT bị treo')); }, hard); })]).finally(() => clearTimeout(t)); };
+      const r = queue.then(async () => { try { return await safe(opts); } catch (e) { if (e.message === 'login') throw e;
+        try { opts.onStep?.('↻ ChatGPT lỗi (' + String(e.message).slice(0, 60) + '), đang tải lại ChatGPT…'); } catch {}
+        kill(); return safe({ ...opts, fresh: true }); } });
+      queue = r.catch(() => {}); return r; },
     close() { if (win && !win.isDestroyed()) win.destroy(); win = null; }
   };
 };

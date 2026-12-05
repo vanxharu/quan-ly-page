@@ -813,7 +813,7 @@ App.deepseekAsk = async (prompt, prov) => { const d = await dsGet(), p = prov ||
 App.gptAsk = async args => {
   const d = await dsGet(), use = args?.use || d.use || 'chatgpt', D = window.metaDesktop || {};
   const chat = () => !D.gptAsk ? { error: 'Không có ChatGPT trong app' }
-    : Promise.race([D.gptAsk((({ onStep, use, ...x }) => x)(args || {})), new Promise(ok => setTimeout(() => ok({ error: 'ChatGPT trả lời quá 2 phút' }), 120e3))]).catch(e => ({ error: e.message }));
+    : Promise.race([D.gptAsk((({ onStep, use, wait, ...x }) => x)(args || {})), new Promise(ok => setTimeout(() => ok({ error: `ChatGPT trả lời quá ${Math.round((args?.wait || 120e3) / 60e3)} phút` }), args?.wait || 120e3))]).catch(e => ({ error: e.message }));
   const firstApi = Object.keys(App.AI_PROV).find(k => d.keys[k]);
   const order = use === 'chatgpt' || !use.includes('|') ? [chat, firstApi && (() => App.deepseekAsk(args?.prompt, firstApi))] : [() => App.callAiApi(...use.split('|'), args?.prompt), chat];
   // Báo từng bước cho người dùng (args.onStep): đang hỏi AI nào, AI chính lỗi gì → đang chuyển sang AI nào.
