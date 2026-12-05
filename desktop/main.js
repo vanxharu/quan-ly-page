@@ -661,8 +661,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('ai-api', async (e, { url, key, body } = {}) => { if (!fromPage(e)) return { error: 'denied' };
     let u; try { u = new URL(url); } catch { return { error: { message: 'url' } }; }
     if (u.protocol !== 'https:' || !AI_HOSTS.includes(u.hostname)) return { error: { message: 'Máy chủ AI không được phép' } };
-    try { const r = await fetch(u.href, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + String(key || '') },
-      body: JSON.stringify(body || {}), signal: AbortSignal.timeout(90e3) }); return await r.json(); } catch (x) { return { error: { message: String(x?.message || x).slice(0, 200) } }; } });
+    // net.fetch (mạng của Chromium: proxy + chứng chỉ Windows) thay cho fetch của Node — fetch của Node bỏ qua proxy hệ thống nên có máy treo mãi.
+    try { const r = await net.fetch(u.href, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + String(key || '') },
+      body: JSON.stringify(body || {}), signal: AbortSignal.timeout(60e3) }); const t = await r.text();
+      try { return JSON.parse(t); } catch { return { error: { message: `HTTP ${r.status}: ${t.slice(0, 160)}` } }; } }
+    catch (x) { return { error: { message: /abort|timeout/i.test(String(x?.name || x)) ? 'quá 60 giây không trả lời' : String(x?.message || x).slice(0, 200) } }; } });
   ipcMain.handle('gpt-ask', async (e, args) => { if (!fromPage(e)) return { error: 'denied' };
     try { return { text: await gpt.ask(String(args?.prompt || ''), { fresh: !!args?.fresh, onStep: t => pageView.webContents.executeJavaScript(`window.App?.inbox?.aiStep?.(${JSON.stringify(t)})`).catch(() => {}) }) }; }
     catch (err) { return { error: err.message }; } });

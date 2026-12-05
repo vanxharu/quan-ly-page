@@ -798,8 +798,11 @@ App.callAiApi = async (prov, model, prompt) => {
   const body = { model: model || P.models[0], messages: [{ role: 'user', content: String(prompt) }], temperature: 0.7, stream: false };
   try {
     const D = window.metaDesktop || {};
-    const j = D.aiApi ? await D.aiApi({ url: P.url, key, body }) : D.deepseekAsk && prov === 'deepseek' ? await D.deepseekAsk({ key, body })
-      : await (await fetch(P.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }, body: JSON.stringify(body), signal: AbortSignal.timeout(90e3) })).json();
+    const web = async () => (await fetch(P.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }, body: JSON.stringify(body), signal: AbortSignal.timeout(60e3) })).json();
+    const late = ms => new Promise(ok => setTimeout(() => ok({ error: { message: 'quá ' + ms / 1000 + ' giây không trả lời' } }), ms));
+    // Qua app (tiến trình chính) trước; app treo / lỗi mạng thì gọi thẳng từ trang. Luôn có hạn chờ, không treo mãi.
+    let j = D.aiApi ? await Promise.race([D.aiApi({ url: P.url, key, body }), late(65e3)]).catch(e => ({ error: { message: e.message } })) : null;
+    if (!j || (!j.choices && /giây|fetch|network|net::|ERR_|cert/i.test(String(j?.error?.message || '')))) j = await Promise.race([web(), late(65e3)]).catch(e => j || { error: { message: e.message } });
     const r = Array.isArray(j) ? j[0] : j, text = r?.choices?.[0]?.message?.content || '';
     return text.trim() ? { text, via: prov + '|' + body.model } : { error: P.name + ': ' + (r?.error?.message || r?.error || 'không trả lời') };
   } catch (e) { return { error: P.name + ': ' + e.message }; }
