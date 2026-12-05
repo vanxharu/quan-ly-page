@@ -909,7 +909,8 @@
   const findPeople = c => window.metaDesktop?.fbFindPeople ? window.metaDesktop.fbFindPeople({ name: c.other.name || '', avatar: S.pics.get(pictureKey(c)) || '' }).catch(e => ({ error: e.message })) : Promise.resolve({ error: 'Cần app bản mới nhất.' });
   async function findPostAuto(c, msgs) { // cho Kế hoạch: { link, score } hoặc null
     const nl = needLink(msgs); if (!nl || !window.metaDesktop?.fbFindPosts) return { need: !!nl };
-    let url = profileOf(c), r = url ? await window.metaDesktop.fbFindPosts({ url, pics: nl.pics, name: c.other.name || '' }).catch(() => null) : null;
+    let url = profileOf(c), r = url ? await window.metaDesktop.fbFindPosts({ url, pics: nl.pics, name: c.other.name || '', auto: true }).catch(() => null) : null;
+    if (r?.safe) return { need: true }; // chế độ an toàn Facebook: không tự mở trang cá nhân khách
     if (!r?.posts?.length || r.nameMatch === false) { // chưa có / sai trang: tìm theo tên, chỉ dùng khi ảnh đại diện khớp chắc chắn
       const p = await findPeople(c); if (!(p?.best >= 0)) return { need: true };
       url = p.people[p.best].link; r = await window.metaDesktop.fbFindPosts({ url, pics: nl.pics, name: c.other.name || '' }).catch(() => null);

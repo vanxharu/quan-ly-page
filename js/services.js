@@ -3121,7 +3121,7 @@
     try {
       const todo = (await dropGroups(key)).filter(g => g.ok && (force || Date.now() - g.checkedAt > DROP_EVERY)).sort((a, b) => a.checkedAt - b.checkedAt).slice(0, max);
       for (const g of todo) {
-        const r = await window.metaDesktop.svcSnap({ url: g.link }).catch(() => null), v = r?.metrics?.[g.metric];
+        const r = await window.metaDesktop.svcSnap({ url: g.link, auto: !force }).catch(() => null), v = r?.metrics?.[g.metric];
         const qty = g.orders.reduce((t, o) => t + qtyOf(o), 0), lost = Number.isFinite(v) ? g.expected - v : 0;
         const drop = Number.isFinite(v) && lost >= Math.max(10, qty * 0.1) ? { at: Date.now(), now: v, expected: g.expected, lost, metric: g.metric } : null;
         const all = await DB.get(ORDERS, []), ids = new Set(g.orders.map(o => o.id));

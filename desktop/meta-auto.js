@@ -197,7 +197,7 @@ async function putImage(dbg, objectId, image, base) {
   return r?.result?.value === 1;
 }
 
-function createMetaAuto({ worker, makeWorker = null, composer, metaView, showMeta = () => () => {}, metaShown = () => true, notify = () => {}, progress = () => {}, threadChanged = () => {}, listChanged = () => {}, receiptChanged = () => {}, threadRead = () => {}, isAway = () => false }) {
+function createMetaAuto({ worker, makeWorker = null, composer, metaView, showMeta = () => () => {}, metaShown = () => true, notify = () => {}, progress = () => {}, threadChanged = () => {}, listChanged = () => {}, receiptChanged = () => {}, threadRead = () => {}, isAway = () => false, isSafe = () => false }) {
   // Hội thoại đang mở trong khung ẩn có tin mới/đổi → báo ngay cho Hộp thư (không phải chờ chu kỳ đọc lại).
   // Trang ẩn theo dõi khung tin bằng MutationObserver và in một dấu hiệu ra console; ở đây bắt dấu hiệu đó.
   const watchThread = wc => wc.executeJavaScript(`(() => { try { window.__gaObs?.disconnect(); } catch {}
@@ -1371,6 +1371,10 @@ function lsIngest(pageId, raw) {
     }
     return { ok: true, messages: lsMessages(pid, uid), source: 'ls' };
   }
-  return { primeImage, react, lookupProfile, listThreads, readThread: args => readThread(args).then(r => withRcpt(args, r)), sendThread: args => sendThread(args).then(r => withRcpt(args, r)), composePost, hiddenStatus };
+  // Chế độ an toàn Facebook: gửi tin lần lượt, cách nhau ≥10 giây (≤6 tin/phút) — gửi dồn dập là dấu hiệu bot.
+  let sendChain = Promise.resolve(), lastSend = 0;
+  const sendGate = () => !isSafe() ? Promise.resolve() : (sendChain = sendChain.then(async () => {
+    const wait = lastSend + 10e3 - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); lastSend = Date.now(); }));
+  return { primeImage, react, lookupProfile, listThreads, readThread: args => readThread(args).then(r => withRcpt(args, r)), sendThread: args => sendGate().then(() => sendThread(args)).then(r => withRcpt(args, r)), composePost, hiddenStatus };
 }
 module.exports = { readThreads, createMetaAuto, extractProfile, findTarget };

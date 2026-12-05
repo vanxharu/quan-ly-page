@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('metaDesktop', {
   svcPagePosts: args => ipcRenderer.invoke('svc-page-posts', args || {}),
   svcImg: args => ipcRenderer.invoke('svc-img', args),
   svcSnap: args => ipcRenderer.invoke('svc-snap', args),
+  fbSafe: args => ipcRenderer.invoke('fb-safe', args || {}),
   fbPostPeople: args => ipcRenderer.invoke('fb-post-people', args),
   fbFindPosts: args => ipcRenderer.invoke('fb-find-posts', args),
   fbFindPeople: args => ipcRenderer.invoke('fb-find-people', args),

@@ -112,12 +112,17 @@
   more.onclick = async e => { e.stopPropagation(); if (!menu.hidden) { menu.hidden = true; return; }
     const dark = document.body.classList.contains('dark-mode'), st = $('bgStatus'), tag = document.querySelector('.pro-tag');
     const fr = window.metaDesktop?.uiFrame ? await window.metaDesktop.uiFrame(null).catch(() => null) : null;
+    const safe = window.metaDesktop?.fbSafe ? await window.metaDesktop.fbSafe().catch(() => null) : null;
     menu.replaceChildren(
       item(dark ? '☀' : '☾', dark ? 'Giao diện sáng' : 'Giao diện tối', () => $('btnDark').click()),
       st && !st.hidden ? item('●', 'Khung ngầm', () => setTimeout(() => st.click(), 0), st.textContent.trim()) : null,
       tag?.textContent?.trim() ? item('↻', 'Kiểm tra cập nhật', () => tag.click(), 'Phiên bản ' + tag.textContent.trim()) : null,
       fr?.canToggle ? item('▭', fr.frameless ? 'Dùng thanh tiêu đề Windows' : 'Dùng thanh trên kiểu Teams', () => {
         if (confirm(fr.frameless ? 'Dùng lại thanh tiêu đề của Windows (nếu không kéo được cửa sổ)? App sẽ mở lại.' : 'Dùng thanh trên kiểu Teams? App sẽ mở lại.')) window.metaDesktop.uiFrame(fr.frameless); }) : null,
+      safe ? item('🛡', 'An toàn Facebook: ' + (safe.on ? 'Bật' : 'Tắt'), async () => {
+        if (safe.on && !confirm('Tắt chế độ an toàn Facebook?\n\nApp sẽ lại tự tìm trang cá nhân khách, đếm người tương tác, mở bài liên tục và gửi tin không giãn cách → tài khoản Facebook dễ bị checkpoint hơn.')) return;
+        await window.metaDesktop.fbSafe({ set: !safe.on }); toast(safe.on ? 'Đã tắt chế độ an toàn Facebook.' : 'Đã bật chế độ an toàn Facebook.'); },
+        safe.on ? 'Giảm thao tác tự động để bớt checkpoint' : '⚠ Đang tắt: dễ bị checkpoint hơn') : null,
       window.metaDesktop?.zaloNicks ? item('💬', 'Nick Zalo', () => App.zaloNicks?.open(), 'Thêm nick bằng QR, lịch sử, nhãn') : null,
       item('📜', 'Giới thiệu & giấy phép', () => App.about?.(), 'Mã nguồn mở AGPL-3.0, ghi công'),
       item('🌐', window.I18N?.lang === 'en' ? 'Tiếng Việt' : 'English', () => window.I18N.set(window.I18N.lang === 'en' ? 'vi' : 'en'), 'Language / Ngôn ngữ'),

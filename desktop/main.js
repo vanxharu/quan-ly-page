@@ -495,6 +495,17 @@ app.whenReady().then(async () => {
   // Ảnh thực tế của link khách (trang TikTok, bài Facebook…): mở ẩn kiểu điện thoại, chờ trang hiện số liệu rồi chụp phần đầu.
   // Facebook / Instagram dùng phiên Facebook trong app (xem được như bạn xem); trang khác dùng phiên riêng không đăng nhập.
   const snapCache = new Map();
+  // ── Chế độ an toàn Facebook (bật sẵn): giảm thao tác tự động bằng tài khoản Facebook cá nhân để bớt bị checkpoint.
+  // Tắt tự tìm trang cá nhân / đếm người tương tác; quét trang ≤5 bài; mở bài Facebook cách nhau 8–15 giây; không tự đo bài nền; gửi tin ≤6 tin/phút.
+  const safeFile = path.join(app.getPath('userData'), 'fb-safe.json');
+  let fbSafe = true; try { fbSafe = !JSON.parse(require('fs').readFileSync(safeFile, 'utf8')).off; } catch {}
+  const SAFE = { error: 'Chế độ an toàn Facebook đang bật: app không tự tìm trang cá nhân / đếm người tương tác để tránh checkpoint. Cần thì tắt ở ⋯ › An toàn Facebook.', safe: true };
+  ipcMain.handle('fb-safe', (e, { set } = {}) => { if (!fromPage(e)) return { error: 'denied' };
+    if (typeof set === 'boolean') { fbSafe = set; try { require('fs').writeFileSync(safeFile, JSON.stringify({ off: !set })); } catch {} }
+    return { on: fbSafe }; });
+  let fbGapChain = Promise.resolve(), fbLastOpen = 0;
+  const fbGap = () => (fbGapChain = fbGapChain.then(async () => { // mở bài Facebook lần lượt, cách nhau 8–15 giây ngẫu nhiên
+    const wait = fbLastOpen + 8e3 + Math.random() * 7e3 - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); fbLastOpen = Date.now(); }));
   // Quét bài trên trang / trang cá nhân Facebook của khách (bằng phiên Facebook của app, cùng kiểu trình duyệt máy tính): chỉ đọc.
   let pagePostsBusy = false;
   ipcMain.handle('svc-page-posts', async (e, { url, count = 5 } = {}) => {
@@ -511,13 +522,13 @@ app.whenReady().then(async () => {
       await new Promise(r => setTimeout(r, 3500));
       const at = w.webContents.getURL();
       if (/facebook\.com\/(login|checkpoint)/i.test(at)) return { error: 'Facebook trong app chưa đăng nhập / đang bắt xác minh.' };
-      const r = await require('./fb-page-posts').readPosts(w.webContents, Math.max(1, Math.min(50, Number(count) || 5)));
+      const r = await require('./fb-page-posts').readPosts(w.webContents, Math.max(1, Math.min(fbSafe ? 5 : 50, Number(count) || 5)));
       if (!r.posts.length) return { error: 'Không thấy bài nào (trang riêng tư, link là 1 bài chứ không phải trang, hoặc Facebook đổi giao diện).', url: r.url };
       return r;
     } catch (x) { return { error: String(x?.message || x).slice(0, 200) }; }
     finally { pagePostsBusy = false; try { w.destroy(); } catch {} }
   });
-  ipcMain.handle('svc-snap', async (e, { url } = {}) => {
+  ipcMain.handle('svc-snap', async (e, { url, auto } = {}) => {
     if (!fromPage(e)) return { error: 'denied' };
     let u; try { u = new URL(url); } catch { return { error: 'link không hợp lệ' }; }
     if (!/^https?:$/.test(u.protocol)) return { error: 'link không hợp lệ' };
@@ -532,6 +543,8 @@ app.whenReady().then(async () => {
       const MOBILE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
       const load = async href => { await Promise.race([w.loadURL(href), new Promise(r => setTimeout(r, 20e3))]).catch(() => {}); };
       const isFeed = href => { try { const x = new URL(href); return /facebook\.com$/i.test(x.hostname) && (/^\/(home\.php)?$/.test(x.pathname) || /^\/(login|checkpoint)/.test(x.pathname)); } catch { return false; } };
+      if (fbLike && fbSafe && auto) return { ...SAFE, error: 'Chế độ an toàn Facebook: không tự mở bài Facebook chạy nền.' };
+      if (fbLike && fbSafe) await fbGap();
       if (fbLike) await asChrome(w.webContents); // cùng kiểu trình duyệt với cột Meta và các khung ngầm
       else w.webContents.setUserAgent(MOBILE);
       await load(u.href); // link chia sẻ (/share/…, fb.me…) tự chuyển tới bài thật
@@ -618,7 +631,7 @@ app.whenReady().then(async () => {
     w.ready = asChrome(w.webContents); // giả Chrome xong mới cho tải Business Suite
     return w;
   };
-  const auto = createMetaAuto({ worker, makeWorker, composer, metaView, showMeta: showMetaTemp, metaShown: () => side === 'meta',
+  const auto = createMetaAuto({ worker, makeWorker, composer, metaView, showMeta: showMetaTemp, metaShown: () => side === 'meta', isSafe: () => fbSafe,
     isAway: () => { try { return !!appLock?.isLocked?.(); } catch { return false; } }, // app đang khoá (màn che mật khẩu)
     progress: data => pageView.webContents.executeJavaScript(`window.App?.composeProgress?.(${JSON.stringify(data)})`).catch(() => {}),
     notify: msg => pageView.webContents.executeJavaScript(`typeof toast === 'function' && toast(${JSON.stringify(msg)}, 30000)`).catch(() => {}),
@@ -634,7 +647,7 @@ app.whenReady().then(async () => {
     // Downloads/GetHelps-debug/nguoi-tuong-tac.json: cấu trúc trang bài lần quét gần nhất (để chẩn đoán khi đọc thiếu).
     saveDebug: d => { try { const dir = path.join(app.getPath('downloads'), 'GetHelps-debug'); require('fs').mkdirSync(dir, { recursive: true });
       require('fs').writeFileSync(path.join(dir, 'nguoi-tuong-tac.json'), JSON.stringify({ app: app.getVersion(), at: new Date().toISOString(), ...d }, null, 1)); } catch {} } });
-  ipcMain.handle('fb-post-people', (e, args) => !fromPage(e) ? { error: 'denied' } : fbPeople.postPeople(args || {},
+  ipcMain.handle('fb-post-people', (e, args) => !fromPage(e) ? { error: 'denied' } : fbSafe ? SAFE : fbPeople.postPeople(args || {},
     p => pageView.webContents.executeJavaScript(`window.App?.scannerProgress?.(${JSON.stringify(p)})`).catch(() => {})));
   // Hộp thư › ✨ Gợi ý AI: hỏi ChatGPT ngầm bằng tài khoản ChatGPT đã đăng nhập (phiên mặc định, chung Studio AI).
   const gpt = createGpt({ BrowserWindow, session: session.defaultSession, saveDebug: d => { try { const dir = path.join(app.getPath('downloads'), 'GetHelps-debug');
@@ -690,9 +703,9 @@ app.whenReady().then(async () => {
   const fbPosts = createFbPosts({ BrowserWindow, partition: META, asChrome, ses: metaSes, nativeImage,
     saveDebug: (step, d) => { try { const dir = path.join(app.getPath('downloads'), 'GetHelps-debug'), f = path.join(dir, 'tim-bai.json'); require('fs').mkdirSync(dir, { recursive: true });
       let all = {}; try { all = JSON.parse(require('fs').readFileSync(f, 'utf8')); } catch {} all[step] = { app: app.getVersion(), at: new Date().toISOString(), ...d }; require('fs').writeFileSync(f, JSON.stringify(all, null, 1)); } catch {} } });
-  ipcMain.handle('fb-find-posts', (e, args) => !fromPage(e) ? { error: 'denied' } : fbPosts.findPosts(args || {}));
-  ipcMain.handle('fb-find-people', (e, args) => !fromPage(e) ? { error: 'denied' } : fbPosts.findPeople(args || {}));
-  ipcMain.handle('fb-profile-counts', (e, args) => !fromPage(e) ? { error: 'denied' } : fbPeople.profileCounts(args || {}));
+  ipcMain.handle('fb-find-posts', (e, args) => !fromPage(e) ? { error: 'denied' } : fbSafe && args?.auto ? SAFE : fbPosts.findPosts(args || {}));
+  ipcMain.handle('fb-find-people', (e, args) => !fromPage(e) ? { error: 'denied' } : fbSafe ? SAFE : fbPosts.findPeople(args || {}));
+  ipcMain.handle('fb-profile-counts', (e, args) => !fromPage(e) ? { error: 'denied' } : fbSafe ? SAFE : fbPeople.profileCounts(args || {}));
   ipcMain.handle('meta-lookup', (e, args) => fromPage(e) ? auto.lookupProfile(args || {}) : { error: 'denied' });
   // Lệnh trình duyệt (CDP) cho khung ngầm Zalo: bấm chuột / phím / chèn chữ thật như khung Business Suite.
   const zaloCdp = async (method, params) => { const d = ZW().debugger; if (!d.isAttached()) d.attach('1.3'); return d.sendCommand(method, params || {}); };
