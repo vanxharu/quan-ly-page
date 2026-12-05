@@ -23,7 +23,7 @@
     remarket: { gapDays: 7, pageLimit: 50, rules: [] },
     orders: { nudges: true, kinds: NUDGE_KINDS.map(([k]) => k), warranty: true },
     post: { schedule: false, scheduleAt: '07:30', pages: [], ai: false, aiAt: '06:30', aiPages: [], aiPer: 1, aiTopic: '', aiApprove: true, approveVia: 'tg', scan: false, scanAt: '21:00', scanDays: 3, scanPages: [] },
-    tg: { token: '', chat: '', errors: true, daily: true, dailyAt: '21:30', notify: true, control: true }
+    tg: { token: '', chat: '', errors: true, actions: true, daily: true, dailyAt: '21:30', notify: true, control: true }
   });
   const merge = (a, b) => { for (const k of Object.keys(b || {})) a[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? merge({ ...a[k] }, b[k]) : b[k]; return a; };
   const getCfg = async () => merge(defaults(), await DB.get(CFG, {}));
@@ -46,10 +46,22 @@
     if (D.tgSend) return D.tgSend(args);
     try { const r = await fetch(`https://api.telegram.org/bot${args.token}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: args.chat, text, disable_web_page_preview: true }) });
       const j = await r.json(); return j.ok ? { ok: true } : { error: j.description }; } catch (e) { return { error: e.message }; } }
-  async function log(task, kind, msg) {
+  // Báo Telegram mọi việc app tự làm (tg.actions): gom các việc trong ~15 giây thành 1 tin để không dội tin.
+  let actBuf = [], actT = 0;
+  const flushActs = async () => { actT = 0; const list = actBuf.splice(0); if (!list.length) return; const c = await getCfg();
+    const hhmm = t => new Date(t).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }), groups = new Map();
+    for (const a of list) { if (!groups.has(a.task)) groups.set(a.task, []); groups.get(a.task).push(a); }
+    // Mỗi nhóm việc một khối: tiêu đề (số việc) + từng dòng "giờ · nội dung" thụt vào.
+    const blocks = [...groups].map(([t, xs]) => [`${TASK[t] || t} (${xs.length})`, ...xs.map(a => `   ${hhmm(a.at)} · ${a.msg.replace(/\s+/g, ' ').slice(0, 300)}`)].join('\n'));
+    let text = `🤖 TỰ ĐỘNG · ${hhmm(Date.now())} · ${list.length} việc\n━━━━━━━━━━━━\n`;
+    for (const b of blocks) { if ((text + b).length > 3800) { await tg(text, c).catch(() => {}); text = ''; } text += b + '\n\n'; }
+    if (text.trim()) await tg(text.trim() + '\n\n⚙ Đổi thông báo: /thongbao', c).catch(() => {}); };
+  async function log(task, kind, msg, noTg = false) {
     const all = await DB.get(LOG, []); all.push({ at: Date.now(), task, kind, msg: String(msg).slice(0, 600) }); await DB.set(LOG, all.slice(-1500));
     if (App.current() === 'autoplan') drawLog();
-    if (kind === 'err') { const c = await getCfg(); if (c.tg.errors && Date.now() - (lastErr[task] || 0) > 20 * 60e3) { lastErr[task] = Date.now(); tg(`⚠️ Get Helps · ${TASK[task] || task}\n${msg}`, c).catch(() => {}); } }
+    if (kind !== 'err' && !noTg && task !== 'report') { const c = await getCfg(); if (c.on && c.tg.actions !== false && !(c.tg.mute || []).includes(task) && c.tg.token && c.tg.chat) {
+      actBuf.push({ at: Date.now(), task, msg: String(msg).slice(0, 500) }); actT ||= setTimeout(() => flushActs().catch(() => {}), 15e3); } }
+    if (kind === 'err') { const c = await getCfg(); if (c.tg.errors && Date.now() - (lastErr[task] || 0) > 20 * 60e3) { lastErr[task] = Date.now(); tg(`⚠️ LỖI · ${TASK[task] || task} · ${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}\n━━━━━━━━━━━━\n${msg}\n\n⚙ Đổi thông báo: /thongbao`, c).catch(() => {}); } }
   }
   const TASK = { reply: '💬 AI trả lời', remarket: '📣 Remarketing', orders: '📦 Đơn hàng', warranty: '🛡 Bảo hành', post: '📝 Đăng bài', scan: '🔎 Quét bài', report: '🔔 Báo cáo', sys: '⚙ Hệ thống' };
   const getState = async () => { const s = await DB.get(STATE, {}); if (s.day !== today()) { s.day = today(); s.ran = {}; } s.replied ||= {}; s.failed ||= {}; s.remarketed ||= {}; s.warrSeen ||= {}; s.hour ||= []; return s; };
@@ -197,7 +209,7 @@
       if (!posts.length) { await log('post', 'err', `${p.name}: AI chưa viết được bài.`); continue; }
       await App.planner.addItems(posts.map(text => ({ pageKey: p.id, pageName: p.name, status: c.post.aiApprove ? 'approved' : 'draft', text, source: 'auto-ai' })));
       made.push(`${p.name}: ${posts.length}`);
-      await log('post', 'ok', `✨ AI viết ${posts.length} bài cho ${p.name}${c.post.aiApprove ? '' : ' (chờ bạn duyệt trong Lịch đăng)'}: ${posts[0].slice(0, 100)}…`);
+      await log('post', 'ok', `✨ AI viết ${posts.length} bài cho ${p.name}${c.post.aiApprove ? '' : ' (chờ bạn duyệt trong Lịch đăng)'}: ${posts[0].slice(0, 100)}…`, true); // đã báo Telegram riêng
     }
     if (c.post.aiApprove && made.length) {
       const r = await App.planner.scheduleAll(pages.map(p => p.id)); await log('post', 'ok', 'Lên lịch bài AI vừa viết: ' + (r || 'xong'));
@@ -334,7 +346,7 @@
       `24 giờ: 💬 ${n('reply')} · 📣 ${n('remarket')} · 📦 ${n('orders')} · 🛡 ${n('warranty')} · ⚠️ ${L.filter(l => l.kind === 'err').length} lỗi`, st.hour?.length ? `AI đã trả lời ${st.hour.length} tin trong 1 giờ qua` : ''].filter(Boolean).join('\n'));
   }
   const HELP = ['📱 Điều khiển Get Helps', '/menu – bảng nút điều khiển', '/cho – khách đang chờ', '/baogia – báo giá chờ tiền', '/don – đơn gần đây', '/solieu – doanh thu, số dư Baostar',
-    '/bai – bài chờ duyệt', '/vietbai – AI viết bài mới', '/nhan – nhắn hàng loạt', '/lich – lịch remarketing', '/trangthai, /bat, /tat, /aibat, /aitat, /tomtat', '',
+    '/bai – bài chờ duyệt', '/vietbai – AI viết bài mới', '/nhan – nhắn hàng loạt', '/lich – lịch remarketing', '/trangthai, /bat, /tat, /aibat, /aitat, /tomtat', '/thongbao – bật/tắt từng loại thông báo', '',
     '↩️ Trả lời (reply) tin báo của khách = nhắn lại khách (gửi được cả ảnh).', '🧾 Gửi link + số lượng (vd "1k like https://…") = tạo báo giá; reply tin báo khách bằng "báo giá 1k like https://…" = báo giá cho khách đó.',
     '🖼 Gửi ảnh (kèm chữ) = đăng bài lên Page.', '💬 Hoặc nói tự nhiên: "doanh thu hôm nay", "viết bài cho Page X về ưu đãi"…', '', 'Việc tốn tiền / không hoàn tác được luôn hỏi lại bằng nút ✅ Xác nhận.'].join('\n');
   const rid = () => Math.random().toString(36).slice(2, 9);
@@ -343,7 +355,7 @@
   // Hỏi lại trước việc tốn tiền / không hoàn tác: nút ✅ Xác nhận mới chạy.
   const confirmAsk = (c, text, run) => { const id = rid(); RC.pend[id] = run; return say(c, text, { reply_markup: kb([[B('✅ Xác nhận', 'ok|' + id), B('✖ Huỷ', 'no|' + id)]]) }); };
   const MENU = kb([[B('💬 Khách chờ', 'm|cho'), B('🧾 Báo giá chờ tiền', 'm|q')], [B('📦 Đơn gần đây', 'm|od'), B('💰 Số liệu', 'm|st')],
-    [B('📝 Bài chờ duyệt', 'm|pd'), B('✨ AI viết bài', 'm|pa')], [B('📣 Nhắn hàng loạt', 'm|mb'), B('🗓 Lịch remarketing', 'm|rl')], [B('⚙ Kế hoạch', 'm|pl')]]);
+    [B('📝 Bài chờ duyệt', 'm|pd'), B('✨ AI viết bài', 'm|pa')], [B('📣 Nhắn hàng loạt', 'm|mb'), B('🗓 Lịch remarketing', 'm|rl')], [B('⚙ Kế hoạch', 'm|pl'), B('🔔 Thông báo', 'm|nt')]]);
   const S_ = () => App.services?.remote;
   const QUEUE_KEY = 'fbScheduleQueueV1';
   const pageBy = id => App.pages.find(p => String(p.id) === String(id));
@@ -406,7 +418,16 @@
   }
   const tgPlan = async c => { const cfg = await getCfg(); return say(c, `⚙ Kế hoạch: ${cfg.on ? 'BẬT' : 'TẮT'} · AI trả lời: ${cfg.reply.on ? 'bật' : 'tắt'} · AI viết bài: ${cfg.post.ai ? 'bật' : 'tắt'}`,
     { reply_markup: kb([[B(cfg.on ? '⏸ Tắt kế hoạch' : '▶ Bật kế hoạch', 'pl|on'), B(cfg.reply.on ? '💬 Tắt AI trả lời' : '💬 Bật AI trả lời', 'pl|ai')], [B('📊 Trạng thái', 'm|ts')]]) }); };
+  // 🔔 Cài đặt thông báo ngay trên Telegram: bấm nút để bật/tắt, bảng tự cập nhật tại chỗ.
+  const NT_MAIN = [['errors', '⚠️ Báo lỗi'], ['actions', '🤖 Việc app tự làm'], ['notify', '💬 Tin nhắn khách mới'], ['daily', '🌙 Tóm tắt mỗi ngày']];
+  const NT_TASK = ['reply', 'remarket', 'orders', 'warranty', 'post', 'scan'];
+  const ntKb = cfg => kb([...NT_MAIN.map(([k, t]) => [B(`${cfg.tg[k] !== false ? '✅' : '⬜'} ${t}`, 'nt|' + k)]),
+    ...[0, 2, 4].map(i => NT_TASK.slice(i, i + 2).map(t => B(`${(cfg.tg.mute || []).includes(t) ? '🔕' : '🔔'} ${TASK[t]}`, 'nt|t:' + t))),
+    [B('✖ Đóng', 'nt|x')]]);
+  const ntText = cfg => `🔔 CÀI ĐẶT THÔNG BÁO\n━━━━━━━━━━━━\nBấm để bật / tắt. Hàng 🔔/🔕 chọn loại việc tự động muốn nghe.\nTóm tắt mỗi ngày lúc ${cfg.tg.dailyAt}${cfg.on ? '' : '\n⚠ Kế hoạch tự động đang TẮT: chưa có việc tự làm để báo.'}`;
+  const tgNotifySettings = async c => { const cfg = await getCfg(); return say(c, ntText(cfg), { reply_markup: ntKb(cfg) }); };
   async function menuAct(c, k) {
+    if (k === 'nt') return tgNotifySettings(c);
     if (k === 'cho') return tgWaiting(c); if (k === 'q') return tgQuotes(c); if (k === 'od') return tgOrders(c); if (k === 'st') return tgStats(c);
     if (k === 'pd') return tgDrafts(c); if (k === 'pa') return say(c, '✨ AI viết bài cho Page nào?', { reply_markup: pagesKb('pw') });
     if (k === 'mb') return say(c, '📣 Nhắn hàng loạt cho nhóm nào?', { reply_markup: kb([[B('Chưa chốt', 'mb|open'), B('Đã chốt (khách cũ)', 'mb|done'), B('Tất cả', 'mb|all')]]) });
@@ -505,6 +526,12 @@
       if (act === 'rr' || act === 'rt') { const cfg = await getCfg(), r = cfg.remarket.rules.find(x => x.id === k); if (!r) return say(c, 'Lịch không còn.');
         if (act === 'rt') { r.on = !r.on; await setCfg(cfg); if (C) { C = cfg; draw(); } return say(c, `🗓 ${r.name}: ${r.on ? 'BẬT' : 'TẮT'}`); }
         return confirmAsk(c, `▶ Chạy ngay lịch "${r.name}" (gửi tối đa ${r.limit} tin)?`, async () => { const st = await getState(); delete st.ran['rm:' + r.id]; const res = await runRule(r, cfg, st, App.inbox.auto); return `🗓 ${r.name}: đã gửi ${res.sent} tin${res.stop ? ' (dừng giữa chừng, xem Nhật ký)' : ''}.`; }); }
+      if (act === 'nt') { const cfg = await getCfg(), mid = q.message?.message_id;
+        if (k === 'x') return tgApi('deleteMessage', { chat_id: c.tg.chat, message_id: mid }, c).catch(() => {});
+        if (k.startsWith('t:')) { const t = k.slice(2), m = new Set(cfg.tg.mute || []); m.has(t) ? m.delete(t) : m.add(t); cfg.tg.mute = [...m]; }
+        else if (NT_MAIN.some(([x]) => x === k)) cfg.tg[k] = cfg.tg[k] === false;
+        await setCfg(cfg); if (C) { C = cfg; draw(); }
+        return tgApi('editMessageText', { chat_id: c.tg.chat, message_id: mid, text: ntText(cfg), reply_markup: ntKb(cfg) }, c).catch(() => tgNotifySettings(c)); }
       if (act === 'pl') { const cfg = await getCfg(); if (k === 'on') cfg.on = !cfg.on; else cfg.reply.on = !cfg.reply.on; await setCfg(cfg); if (C) { C = cfg; draw(); } return tgPlan(c); }
       // Nút trên tin báo khách
       const key = RC.ref?.[k] || (c.thread && RC.top.byThread[c.thread]); if (!key) return say(c, 'Tin báo này đã cũ, gõ /cho để xem lại khách đang chờ.'); // nút trong chủ đề khách: khách của chủ đề
@@ -560,7 +587,7 @@
     RC.wait = null;
     if (cmd === '/start' || cmd === '/help' || cmd === '/trogiup') return say(c, HELP, { reply_markup: MENU });
     if (cmd === '/menu' || /^menu$/i.test(text)) return say(c, '📱 Bảng điều khiển Get Helps', { reply_markup: MENU });
-    const short = { '/cho': 'cho', '/baogia': 'q', '/don': 'od', '/solieu': 'st', '/bai': 'pd', '/vietbai': 'pa', '/nhan': 'mb', '/lich': 'rl', '/trangthai': 'ts' };
+    const short = { '/thongbao': 'nt', '/cho': 'cho', '/baogia': 'q', '/don': 'od', '/solieu': 'st', '/bai': 'pd', '/vietbai': 'pa', '/nhan': 'mb', '/lich': 'rl', '/trangthai': 'ts' };
     if (short[cmd]) return menuAct(c, short[cmd]);
     if (cmd === '/bat' || cmd === '/tat') { c.on = cmd === '/bat'; await setCfg(c); if (C) { C.on = c.on; draw(); } await log('sys', 'info', `📱 Telegram: ${c.on ? 'bật' : 'tắt'} kế hoạch.`); return say(c, c.on ? '▶ Đã BẬT kế hoạch tự động.' : '⏸ Đã TẮT kế hoạch tự động.'); }
     if (cmd === '/aibat' || cmd === '/aitat') { c.reply.on = cmd === '/aibat'; await setCfg(c); if (C) { C.reply.on = c.reply.on; draw(); } return say(c, `💬 AI tự trả lời: ${c.reply.on ? 'BẬT' : 'TẮT'}${c.on ? '' : ' (kế hoạch đang tắt: gõ /bat để chạy)'}`); }
@@ -572,7 +599,7 @@
   async function tgPoll() {
     if (tgLoop) return; tgLoop = true;
     try {
-      const c0 = await getCfg(); tgApi('setMyCommands', { commands: [['menu', 'Bảng nút điều khiển'], ['cho', 'Khách đang chờ trả lời'], ['baogia', 'Báo giá chờ tiền'], ['don', 'Đơn gần đây'], ['solieu', 'Doanh thu, số dư'], ['bai', 'Bài chờ duyệt'], ['vietbai', 'AI viết bài'], ['nhan', 'Nhắn hàng loạt'], ['lich', 'Lịch remarketing'], ['trangthai', 'Tình hình hôm nay'], ['bat', 'Bật kế hoạch tự động'], ['tat', 'Tắt kế hoạch tự động'], ['aibat', 'Bật AI tự trả lời'], ['aitat', 'Tắt AI tự trả lời'], ['tomtat', 'Tóm tắt 24 giờ'], ['help', 'Hướng dẫn']].map(([command, description]) => ({ command, description })) }, c0).catch(() => {});
+      const c0 = await getCfg(); tgApi('setMyCommands', { commands: [['menu', 'Bảng nút điều khiển'], ['cho', 'Khách đang chờ trả lời'], ['baogia', 'Báo giá chờ tiền'], ['don', 'Đơn gần đây'], ['solieu', 'Doanh thu, số dư'], ['bai', 'Bài chờ duyệt'], ['vietbai', 'AI viết bài'], ['nhan', 'Nhắn hàng loạt'], ['lich', 'Lịch remarketing'], ['trangthai', 'Tình hình hôm nay'], ['thongbao', 'Cài đặt thông báo'], ['bat', 'Bật kế hoạch tự động'], ['tat', 'Tắt kế hoạch tự động'], ['aibat', 'Bật AI tự trả lời'], ['aitat', 'Tắt AI tự trả lời'], ['tomtat', 'Tóm tắt 24 giờ'], ['help', 'Hướng dẫn']].map(([command, description]) => ({ command, description })) }, c0).catch(() => {});
       while (true) {
         const c = await getCfg(); if (!c.tg.control || !c.tg.token || !c.tg.chat) break;
         const off = Number(local.get('tgOffset')) || 0;
@@ -739,7 +766,7 @@
       card('🔔 Báo cáo Telegram',
         row(h('label', {}, 'Bot token ', inp(C.tg, 'token', 'password', 260)), h('label', {}, 'Chat ID ', inp(C.tg, 'chat', 'text', 140)),
           h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Gửi thử', onclick: async () => { const r = await tg('✅ Get Helps: kết nối Telegram thành công.', C); toast(r?.ok ? 'Đã gửi tin thử về Telegram.' : 'Chưa gửi được: ' + (r?.error || ''), 6000); } })),
-        row(chk(C.tg, 'errors', 'Báo ngay khi có lỗi'), chk(C.tg, 'daily', 'Tóm tắt mỗi ngày lúc'), inp(C.tg, 'dailyAt', 'time')),
+        row(chk(C.tg, 'errors', 'Báo ngay khi có lỗi'), chk(C.tg, 'actions', 'Báo mọi việc app tự làm', 'Trả lời khách, nhắn khách, cập nhật đơn, bảo hành, đăng bài… (gom 15 giây / 1 tin)'), chk(C.tg, 'daily', 'Tóm tắt mỗi ngày lúc'), inp(C.tg, 'dailyAt', 'time')),
         row(chk(C.tg, 'notify', '📱 Báo tin nhắn mới của khách'), chk(C.tg, 'control', '📱 Điều khiển & trả lời khách từ Telegram')),
         h('div', { className: 'hint', textContent: 'Trên Telegram: trả lời (reply) vào tin báo của khách = nhắn lại khách đó; nút ✨ AI soạn → ✅ Gửi. Lệnh: /cho (khách đang chờ), /trangthai, /bat, /tat, /aibat, /aitat, /tomtat, /help. Bot chỉ nghe đúng Chat ID của bạn. Chạy được cả khi kế hoạch đang tắt, miễn là app đang mở.' }),
         h('div', { className: 'hint', textContent: '💡 Nhắn như trên app: tạo 1 nhóm Telegram (chỉ mình bạn), bật "Chủ đề" (Topics) trong cài đặt nhóm, thêm bot vào nhóm và cho làm Quản trị (quyền Quản lý chủ đề). Gõ /id trong nhóm để lấy Chat ID của nhóm, dán vào ô Chat ID. Từ đó mỗi khách có 1 chủ đề riêng: tin 2 chiều (cả ảnh) hiện đầy đủ, gõ trong chủ đề là gửi thẳng cho khách, thẻ khách ghim đầu chủ đề có nút Đơn & tiến độ, Báo tiến độ, Báo giá, Bảo hành, AI soạn.' }),
