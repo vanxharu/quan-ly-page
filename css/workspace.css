@@ -857,3 +857,10 @@ body .svc-dialog.op-panel{top:56px!important}
 .cpg-step[data-state=run]{color:var(--text-primary);font-weight:700}.cpg-step[data-state=ok]{color:var(--text-primary)}
 .cpg-step[data-state=ok] .cp-icon{color:var(--ok-text,#059669)}.cpg-step[data-state=fail] .cp-icon{color:var(--err-text,#DC2626)}.cpg-step[data-state=run] .cp-icon{color:var(--primary)}
 .ap-ai .ai-picker,.ib-ai-head .ai-picker{width:auto!important;max-width:320px!important;flex:0 1 auto}
+.ap-on247{border-color:#05966966!important;box-shadow:0 0 0 1px #05966933}
+.ap-247.on{display:inline-flex;align-items:center;gap:8px;color:var(--ok-text,#059669);border-color:#05966966;font-weight:700}
+.ap-dot{width:9px;height:9px;border-radius:50%;background:#10b981;box-shadow:0 0 0 0 #10b98199;animation:apPulse 1.8s infinite}
+@keyframes apPulse{70%{box-shadow:0 0 0 8px #10b98100}100%{box-shadow:0 0 0 0 #10b98100}}
+.ap-247-sum{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
+.ap-chip{padding:4px 10px;border-radius:999px;font-size:12px;background:var(--bg-hover);color:var(--text-secondary)}
+.ap-chip.ok{background:#05966922;color:var(--ok-text,#059669);font-weight:600}
