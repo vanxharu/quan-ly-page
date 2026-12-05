@@ -22,7 +22,7 @@
     reply: { on: true, from: '08:00', to: '22:00', away: true, awayMin: 10, waitMin: 3, perHour: 30 },
     remarket: { gapDays: 7, pageLimit: 50, rules: [] },
     orders: { nudges: true, kinds: NUDGE_KINDS.map(([k]) => k), warranty: true },
-    post: { schedule: false, scheduleAt: '07:30', pages: [], ai: false, aiAt: '06:30', aiPages: [], aiPer: 1, aiTopic: '', aiApprove: true, scan: false, scanAt: '21:00', scanDays: 3, scanPages: [] },
+    post: { schedule: false, scheduleAt: '07:30', pages: [], ai: false, aiAt: '06:30', aiPages: [], aiPer: 1, aiTopic: '', aiApprove: true, approveVia: 'tg', scan: false, scanAt: '21:00', scanDays: 3, scanPages: [] },
     tg: { token: '', chat: '', errors: true, daily: true, dailyAt: '21:30', notify: true, control: true }
   });
   const merge = (a, b) => { for (const k of Object.keys(b || {})) a[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? merge({ ...a[k] }, b[k]) : b[k]; return a; };
@@ -202,7 +202,9 @@
     if (c.post.aiApprove && made.length) {
       const r = await App.planner.scheduleAll(pages.map(p => p.id)); await log('post', 'ok', 'Lên lịch bài AI vừa viết: ' + (r || 'xong'));
       tg(`📝 AI đã viết và lên lịch bài mới: ${made.join(' · ')}`, c).catch(() => {});
-    } else if (made.length) tg(`📝 AI đã viết bài mới (chờ duyệt trong Lịch đăng): ${made.join(' · ')}`, c).catch(() => {});
+    } else if (made.length) { // chờ duyệt: gửi từng bài lên Telegram (✅ Duyệt / 🗑 Xoá) hoặc chỉ báo để duyệt trong app
+      if (c.post.approveVia === 'tg' && c.tg.token && c.tg.chat) { await tg(`📝 AI đã viết bài mới cho ${made.join(' · ')} — duyệt bên dưới:`, c).catch(() => {}); await tgDrafts(c).catch(() => {}); }
+      else tg(`📝 AI đã viết bài mới (chờ duyệt trong Lịch đăng): ${made.join(' · ')}`, c).catch(() => {}); }
   }
   const PHONE = /(?:\+?84|0)(?:[\s.-]?\d){9}\b/g;
   async function scanComments(c) {
@@ -685,8 +687,20 @@
     const labels = [...new Set(convs.flatMap(c => A.labels(c)))].sort((a, b) => a.localeCompare(b, 'vi'));
     const master = h('label', { className: 'ap-master' }, h('input', { type: 'checkbox', checked: C.on, onchange: async e => { C.on = e.target.checked; await save(); log('sys', 'info', C.on ? 'Bật kế hoạch tự động.' : 'Tắt kế hoạch tự động.'); draw(); } }),
       h('span', { textContent: C.on ? '▶ Kế hoạch đang BẬT' : '⏸ Kế hoạch đang TẮT' }));
+    // Một nút bật trực 24/7: AI trả lời khi bạn không trả lời (cả ngày đêm), chăm khách mỗi ngày, AI viết + lên lịch bài, quét bình luận, máy không ngủ.
+    const preset = h('button', { type: 'button', className: 'btn btn-primary ap-247', textContent: '⚡ Bật trực 24/7', title: 'Bật nhanh các việc chăm sóc Page + khách chạy cả ngày đêm', onclick: async () => {
+      if (!confirm('Bật trực 24/7?\n\n• 💬 AI trả lời khách cả ngày đêm khi bạn không trả lời (khách chờ ≥5 phút, bạn rời máy ≥5 phút)\n• 📣 Mỗi ngày: nhắn khách chưa chốt (im 1–3 ngày) lúc 9:30, hỏi thăm khách cũ (im 7–30 ngày) lúc 10:00 — mỗi khách tối đa 1 lần / 7 ngày\n• 📝 6:30 AI viết bài cho mọi Page (' + (C.post.aiApprove ? 'tự lên lịch' : C.post.approveVia === 'tg' ? 'gửi Telegram chờ duyệt' : 'chờ duyệt trong Lịch đăng') + '), 7:30 lên lịch bài đã duyệt, 21:00 quét bình luận\n• ⚙ Tự mở cùng Windows, máy không ngủ, tự tải lại khi treo\n\nĐơn & bảo hành giữ nguyên cài đặt hiện tại. Sửa chi tiết từng mục bên dưới.')) return;
+      C.on = true; Object.assign(C.sys, { openAtLogin: true, keepAwake: true, watchdog: true });
+      Object.assign(C.reply, { on: true, from: '00:00', to: '23:59', away: true, awayMin: 5, waitMin: 5 });
+      C.remarket.gapDays = Math.max(7, Number(C.remarket.gapDays) || 7);
+      const all = [0, 1, 2, 3, 4, 5, 6], has = name => C.remarket.rules.some(r => r.name === name);
+      if (!has('Nhắn khách chưa chốt')) C.remarket.rules.push({ id: uid('rm'), on: true, name: 'Nhắn khách chưa chốt', at: '09:30', days: all, group: 'open', page: '', label: '', min: 1, max: 3, limit: 30, mode: 'ai', text: '' });
+      if (!has('Hỏi thăm khách cũ')) C.remarket.rules.push({ id: uid('rm'), on: true, name: 'Hỏi thăm khách cũ', at: '10:00', days: all, group: 'done', page: '', label: '', min: 7, max: 30, limit: 20, mode: 'ai', text: '' });
+      Object.assign(C.post, { ai: true, aiAt: '06:30', schedule: true, scheduleAt: '07:30', scan: true, scanAt: '21:00' });
+      await save(); log('sys', 'info', 'Bật trực 24/7.'); draw();
+      toast(C.tg.token && C.tg.chat ? 'Đã bật trực 24/7. Để app mở, đăng nhập ChatGPT trong app để AI viết được.' : 'Đã bật trực 24/7. Nên nhập Telegram ở cuối trang để nhận báo lỗi / duyệt bài khi vắng máy.', 8000); } });
     panel.replaceChildren(
-      h('div', { className: 'card ap-head' }, master, h('div', { id: 'apStatus' }),
+      h('div', { className: 'card ap-head' }, h('div', { className: 'row', style: 'justify-content:space-between;gap:10px;flex-wrap:wrap' }, master, preset), h('div', { id: 'apStatus' }),
         D.autoSys ? h('div', {}, row(chk(C.sys, 'openAtLogin', 'Tự mở cùng Windows (thu nhỏ)'), chk(C.sys, 'keepAwake', 'Giữ máy không ngủ khi kế hoạch bật', 'Màn hình vẫn tắt được; máy không vào chế độ ngủ'), chk(C.sys, 'watchdog', 'Tự tải lại khi app treo / lỗi')), h('div', { className: 'hint', id: 'apSys' }))
           : h('div', { className: 'status pending', textContent: 'Kế hoạch chỉ chạy trong app Get Helps trên Windows (máy phải bật và mở app).' }),
         h('div', { className: 'hint', textContent: 'Việc cần mở hội thoại để gửi tin chỉ chạy khi bạn không dùng máy ≥ 90 giây, để không giành chuột / ô nhập với bạn. Khách gắn nhãn "Không AI" sẽ được bỏ qua.' })),
@@ -707,7 +721,9 @@
       card('📝 Đăng bài & quét bài',
         row(chk(C.post, 'ai', 'Mỗi ngày lúc'), inp(C.post, 'aiAt', 'time'), h('span', {}, '✨ AI viết'), inp(C.post, 'aiPer', 'number', 52), h('span', {}, 'bài mới cho mỗi Page:'), pagePick(C.post, 'aiPages')),
         row(h('span', { className: 'hint' }, 'Chủ đề / ý chính:'), h('textarea', { rows: 2, value: C.post.aiTopic || '', placeholder: 'Để trống = AI tự chọn chủ đề hữu ích. VD: ưu đãi tăng like cuối tuần, mẹo làm video TikTok lên xu hướng…', style: 'flex:1;min-width:260px', onchange: e => { C.post.aiTopic = e.target.value; save(); } }),
-          chk(C.post, 'aiApprove', 'Tự duyệt & lên lịch luôn', 'Bỏ tích: bài nằm ở Lịch đăng chờ bạn duyệt')),
+          h('label', {}, 'Bài AI viết: ', h('select', { onchange: async e => { const v = e.target.value; C.post.aiApprove = v === 'auto'; if (v !== 'auto') C.post.approveVia = v; await save(); } },
+            ...[['auto', 'Tự duyệt & lên lịch luôn'], ['tg', 'Gửi Telegram chờ tôi duyệt'], ['app', 'Chờ tôi duyệt trong Lịch đăng']].map(([v, t]) =>
+              h('option', { value: v, textContent: t, selected: (C.post.aiApprove ? 'auto' : C.post.approveVia || 'app') === v }))))),
         row(chk(C.post, 'schedule', 'Mỗi ngày lúc'), inp(C.post, 'scheduleAt', 'time'), h('span', {}, 'tự lên lịch các bài đã duyệt trong Lịch đăng (Facebook tự đăng đúng giờ):'), pagePick(C.post, 'pages')),
         row(chk(C.post, 'scan', 'Mỗi ngày lúc'), inp(C.post, 'scanAt', 'time'), h('span', {}, 'quét bình luận bài '), inp(C.post, 'scanDays', 'number', 52), h('span', {}, ' ngày gần đây: bình luận chưa trả lời + SĐT khách để lại (báo Telegram):'), pagePick(C.post, 'scanPages'))),
       card('🔔 Báo cáo Telegram',
