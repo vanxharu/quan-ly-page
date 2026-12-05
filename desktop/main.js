@@ -561,12 +561,15 @@ app.whenReady().then(async () => {
       if (fbLike) {
         const box = await w.webContents.executeJavaScript(`(() => {
           const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-          const LAB = /^(Tất cả cảm xúc|All reactions|Xem ai đã bày tỏ cảm xúc|See who reacted)/i;
+          const LAB = /^(Tất cả cảm xúc|All reactions|Xem ai đã bày tỏ cảm xúc|See who reacted)|^[\d][\d.,]*\s*(K|N|Tr|M)?\s*(cảm xúc|reactions?)$|^(Thích|Like|Yêu thích|Love)\s*:\s*[\d]/i;
           const TXT = /^(Tất cả cảm xúc:?\\s*)?[\\d][\\d.,]*\\s*(K|N|Tr|M)?\\s*(bình luận|comments?|lượt chia sẻ|chia sẻ|shares?|lượt xem|views?)$/i;
           const cands = [...document.querySelectorAll('[aria-label]')].filter(el => LAB.test(el.getAttribute('aria-label') || '') && vis(el))
             .concat([...document.querySelectorAll('span, div')].filter(el => el.childElementCount <= 1 && TXT.test((el.innerText || '').trim()) && vis(el)));
-          if (!cands.length) return null;
-          const el = cands.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
+          // Không thấy dòng số liệu (giao diện mới / bài mở dạng hộp nổi): bám theo nút "Thích" dưới bài — dòng số liệu nằm ngay trên nút này.
+          if (!cands.length) { const likeBtn = [...document.querySelectorAll('[role="button"][aria-label],div[aria-label]')].filter(el => /^(Thích|Like|Bày tỏ cảm xúc|React)$/i.test(el.getAttribute('aria-label') || '') && vis(el))
+              .sort((a, b) => (b.closest('[role="dialog"]') ? 1 : 0) - (a.closest('[role="dialog"]') ? 1 : 0) || a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0]; // bài mở dạng hộp nổi: lấy nút trong hộp
+            if (!likeBtn) return null; cands.push(likeBtn); }
+          const el = cands.sort((a, b) => (b.closest('[role="dialog"]') ? 1 : 0) - (a.closest('[role="dialog"]') ? 1 : 0) || a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
           el.scrollIntoView({ block: 'center' });
           const art = el.closest('[role="article"]') || el.closest('[role="dialog"]') || el.closest('[role="main"]');
           const mr = el.getBoundingClientRect(), ar = art ? art.getBoundingClientRect() : null;
