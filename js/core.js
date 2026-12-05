@@ -770,6 +770,33 @@ App.pageChecks = (selected = []) => h('div', { className: 'pages' }, ...App.page
 // ── Ảnh đại diện ───────────────────────────────────────────
 App.pageAvatarUrl = p => p?.picture?.data?.url || '';
 // Ảnh tròn; chưa có ảnh (hoặc ảnh lỗi) thì hiện chữ cái đầu trên nền gradient.
+// AI dùng chung: ChatGPT đăng nhập trong app trước; lỗi / chưa đăng nhập / quá lâu / không có app → DeepSeek API (dự phòng, nếu đã nhập key).
+// Key DeepSeek do bạn nhập ở Kế hoạch › AI trả lời, chỉ lưu trên máy này (aiDeepseekV1).
+const DS_KEY = 'aiDeepseekV1';
+App._ds = null; DB.get(DS_KEY, {}).then(v => { App._ds = v; }).catch(() => {});
+App.hasAI = () => !!(window.metaDesktop?.gptAsk || App._ds?.key);
+App.setDeepseek = async v => { App._ds = { ...(App._ds || {}), ...v }; await DB.set(DS_KEY, App._ds); };
+App.deepseekAsk = async (prompt, ds = App._ds || {}) => {
+  if (!ds.key) return { error: 'Chưa nhập DeepSeek API key' };
+  const body = { model: ds.model || 'deepseek-chat', messages: [{ role: 'user', content: String(prompt) }], temperature: 0.7, stream: false };
+  try {
+    const j = window.metaDesktop?.deepseekAsk ? await window.metaDesktop.deepseekAsk({ key: ds.key, body })
+      : await (await fetch('https://api.deepseek.com/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + ds.key }, body: JSON.stringify(body), signal: AbortSignal.timeout(90e3) })).json();
+    const text = j?.choices?.[0]?.message?.content || '';
+    return text.trim() ? { text, via: 'deepseek' } : { error: 'DeepSeek: ' + (j?.error?.message || j?.error || 'không trả lời') };
+  } catch (e) { return { error: 'DeepSeek: ' + e.message }; }
+};
+App.gptAsk = async args => {
+  let r = null;
+  if (window.metaDesktop?.gptAsk) {
+    r = await Promise.race([window.metaDesktop.gptAsk(args), new Promise(ok => setTimeout(() => ok({ error: 'ChatGPT trả lời quá 2 phút' }), 120e3))]).catch(e => ({ error: e.message }));
+    if (String(r?.text || '').trim()) return r;
+  }
+  if (!App._ds) App._ds = await DB.get(DS_KEY, {}).catch(() => ({}));
+  if (!App._ds?.key) return r || { error: 'Chưa có AI: đăng nhập ChatGPT trong app hoặc nhập DeepSeek API key' };
+  const d = await App.deepseekAsk(args?.prompt);
+  return d.text ? d : (r?.error === 'login' ? r : { error: [r?.error, d.error].filter(Boolean).join(' · ') });
+};
 App.avatar = (name, url, size = 36, onError) => {
   const el = h('span', { className: 'avatar', style: `width:${size}px;height:${size}px;font-size:${Math.round(size * .36)}px`, textContent: initials(name) });
   if (url) { const img = h('img', { src: url, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', onerror: () => { img.remove(); onError?.(url); } }); el.append(img); }

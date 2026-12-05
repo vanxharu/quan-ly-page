@@ -178,7 +178,7 @@
   }
   // AI viết bài mới cho từng Page đã chọn → hàng chờ Lịch đăng; "tự duyệt" thì lên lịch luôn (Facebook đăng vào giờ trống của Page).
   async function aiPosts(c) {
-    if (!D.gptAsk) throw Error('Cần app Get Helps trên Windows (ChatGPT trong app).');
+    if (!App.hasAI()) throw Error('Cần app Get Helps trên Windows (ChatGPT trong app).');
     const pages = App.pages.filter(p => !c.post.aiPages?.length || c.post.aiPages.includes(String(p.id))), per = Math.max(1, Math.min(5, Number(c.post.aiPer) || 1));
     const shop = { ...(await DB.get('aiShopV1', {})) }, made = [];
     for (const p of pages) {
@@ -191,7 +191,7 @@
         `Chỉ trả về MỘT khối JSON: {"posts":["bài 1"${per > 1 ? ',"bài 2"' : ''}]}`].filter(Boolean).join('\n');
       let posts = [];
       for (let k = 0; k < 3 && !posts.length; k++) {
-        const r = await D.gptAsk({ prompt, fresh: k > 0 }); if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
+        const r = await App.gptAsk({ prompt, fresh: k > 0 }); if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
         try { const t = String(r?.text || '').replace(/```(?:json)?/gi, ''), j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); posts = (j.posts || []).map(x => String(x).trim()).filter(x => x.length > 20).slice(0, per); } catch {}
       }
       if (!posts.length) { await log('post', 'err', `${p.name}: AI chưa viết được bài.`); continue; }
@@ -380,7 +380,7 @@
     const prompt = [`Viết 1 bài đăng Facebook MỚI cho Fanpage "${page.name}"${shop.name ? ' của shop ' + shop.name : ''} (dịch vụ tăng tương tác mạng xã hội).`, 'Tiếng Việt tự nhiên, 3–8 câu, emoji vừa phải, kêu gọi nhắn tin cho Page, 2–4 hashtag cuối bài. Không bịa giá cụ thể.',
       topic ? 'Chủ đề / ý chính: ' + topic : 'Chủ đề: tự chọn góc nhìn hữu ích.', image ? 'Bài có kèm 1 ảnh (bạn không thấy ảnh): viết chữ hợp chủ đề, không tả chi tiết ảnh.' : '',
       shop.policy ? 'Chính sách shop: ' + shop.policy : '', recent.length ? 'Không lặp ý các bài gần đây:\n' + recent.map(t => '- ' + t).join('\n') : '', 'Chỉ trả về MỘT khối JSON: {"post":"nội dung bài"}'].filter(Boolean).join('\n');
-    for (let k = 0; k < 3; k++) { const r = await D.gptAsk({ prompt, fresh: k > 0 }); if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
+    for (let k = 0; k < 3; k++) { const r = await App.gptAsk({ prompt, fresh: k > 0 }); if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
       try { const t = String(r?.text || '').replace(/```(?:json)?/gi, ''), j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); if (String(j.post || '').trim().length > 20) return String(j.post).trim(); } catch {} }
     throw Error('AI chưa viết được bài');
   }
@@ -425,12 +425,12 @@
   }
   // Nói tự nhiên: AI đọc câu lệnh → việc cần làm.
   async function tgNatural(c, text) {
-    if (!D.gptAsk) return say(c, 'Không hiểu lệnh này.\n\n' + HELP);
+    if (!App.hasAI()) return say(c, 'Không hiểu lệnh này.\n\n' + HELP);
     say(c, '🤔 Đang hiểu lệnh…');
     const prompt = ['Bạn là bộ điều khiển app bán dịch vụ tăng tương tác. Đọc lệnh của chủ shop và trả về MỘT khối JSON {"intent":"...","page":"","topic":"","group":""}.',
       'intent là một trong: waiting (khách đang chờ), quotes (báo giá chờ tiền), orders (đơn gần đây), stats (doanh thu / số dư / số liệu), drafts (bài chờ duyệt), write_post (viết bài: page = tên Page, topic = chủ đề), mass (nhắn hàng loạt: group = open | done | all), rules (lịch remarketing), plan_on, plan_off, ai_on, ai_off, summary, help, unknown.',
       'Các Page: ' + App.pages.map(p => p.name).join(', '), 'Lệnh: ' + text].join('\n');
-    let j = null; try { const r = await D.gptAsk({ prompt }); const t = String(r?.text || '').replace(/```(?:json)?/gi, ''); j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch {}
+    let j = null; try { const r = await App.gptAsk({ prompt }); const t = String(r?.text || '').replace(/```(?:json)?/gi, ''); j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch {}
     const it = j?.intent || 'unknown', map = { waiting: 'cho', quotes: 'q', orders: 'od', stats: 'st', drafts: 'pd', rules: 'rl' };
     if (map[it]) return menuAct(c, map[it]);
     if (it === 'write_post') { const p = pageByName(j.page); if (!p) return say(c, '✨ Viết bài cho Page nào?', { reply_markup: pagesKb('pw') });
@@ -457,7 +457,7 @@
   // Chủ đề khách: khách nhắn xong (im 10 giây) → AI soạn sẵn ngầm, bấm ✨ AI soạn là có ngay; mỗi lần 1 khách.
   const draftT = {}; let draftBusy = Promise.resolve();
   function draftSoon(c, x) {
-    if (c.tg.autoDraft === false || !window.metaDesktop?.gptAsk) return;
+    if (c.tg.autoDraft === false || !App.hasAI()) return;
     clearTimeout(draftT[x.key]); delete RC.ready[x.key];
     draftT[x.key] = setTimeout(() => { draftBusy = draftBusy.then(() => aiDraft(c, convOf(x.key) || x, true)).catch(() => {}); }, 10e3);
   }
@@ -708,7 +708,15 @@
         row(chk(C.reply, 'on', 'Bật'), h('span', {}, 'Giờ làm việc của tôi từ ', inp(C.reply, 'from', 'time'), ' đến ', inp(C.reply, 'to', 'time'), ' — AI trả lời ngoài giờ này')),
         row(chk(C.reply, 'away', 'Trong giờ làm việc, nếu tôi rời máy quá'), inp(C.reply, 'awayMin', 'number', 56), h('span', {}, 'phút thì AI vẫn trả lời')),
         row(h('span', {}, 'Chờ khách '), inp(C.reply, 'waitMin', 'number', 56), h('span', {}, ' phút sau tin cuối rồi mới trả lời · tối đa '), inp(C.reply, 'perHour', 'number', 56), h('span', {}, ' tin/giờ')),
-        h('div', { className: 'hint', textContent: 'AI dùng bảng giá, đơn cũ của khách, thông tin shop và mẫu bảng giá trong ⚙ Thông tin shop cho AI (Hộp thư › ✨). Chỉ trả lời khách nhắn trong 24 giờ.' })),
+        h('div', { className: 'hint', textContent: 'AI dùng bảng giá, đơn cũ của khách, thông tin shop và mẫu bảng giá trong ⚙ Thông tin shop cho AI (Hộp thư › ✨). Chỉ trả lời khách nhắn trong 24 giờ.' }),
+        // DeepSeek dự phòng: ChatGPT trong app lỗi / chưa đăng nhập / quá 2 phút thì dùng DeepSeek (áp dụng cho mọi việc AI: trả lời khách, viết bài, soạn tin).
+        row(h('span', {}, '🧠 DeepSeek dự phòng · API key '),
+          h('input', { type: 'password', autocomplete: 'off', value: App._ds?.key || '', placeholder: 'sk-… (platform.deepseek.com)', style: 'width:240px', onchange: e => App.setDeepseek({ key: e.target.value.trim() }) }),
+          h('select', { onchange: e => App.setDeepseek({ model: e.target.value }) }, ...[['deepseek-chat', 'deepseek-chat (nhanh)'], ['deepseek-reasoner', 'deepseek-reasoner (suy nghĩ kỹ, chậm)']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (App._ds?.model || 'deepseek-chat') === v }))),
+          h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Thử', onclick: async e => { e.target.disabled = true;
+            const r = await App.deepseekAsk('Trả lời đúng 1 câu tiếng Việt: Xin chào, bạn là ai?'); e.target.disabled = false;
+            toast(r.text ? '✓ DeepSeek trả lời: ' + r.text.slice(0, 120) : '✗ ' + r.error, 7000); } })),
+        h('div', { className: 'hint', textContent: 'Khi ChatGPT trong app lỗi, chưa đăng nhập hoặc trả lời quá 2 phút, AI tự chuyển sang DeepSeek. DeepSeek tính phí theo lượt dùng trên tài khoản của bạn; key chỉ lưu trên máy này.' })),
       card('📣 Remarketing theo lịch',
         row(h('span', {}, 'Không nhắn lại cùng khách trong '), inp(C.remarket, 'gapDays', 'number', 56), h('span', {}, ' ngày · tối đa '), inp(C.remarket, 'pageLimit', 'number', 60), h('span', {}, ' tin/Page/ngày (tính chung với Nhắn hàng loạt)')),
         ...C.remarket.rules.map(r => ruleCard(r, pages, labels)),

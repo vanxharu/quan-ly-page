@@ -664,7 +664,7 @@
   }
   async function aiSuggest() {
     const c = S.conv, box = $('ibAi'); if (!c || !box) return;
-    if (!window.metaDesktop?.gptAsk) return toast('Gợi ý AI cần app Get Helps trên Windows (dùng ChatGPT đăng nhập trong app). Cập nhật app nếu chưa có.', 7000);
+    if (!App.hasAI()) return toast('Gợi ý AI cần app Get Helps trên Windows (dùng ChatGPT đăng nhập trong app). Cập nhật app nếu chưa có.', 7000);
     if (S.aiBusy) return;
     S.aiBusy = true; S.aiFor = c.id; box.hidden = false;
     const head = (...x) => h('div', { className: 'ib-ai-head' }, h('strong', {}, '✨ Gợi ý AI'), ...x,
@@ -677,7 +677,7 @@
       let msgs = (S.messages || []).filter(m => m.text);
       if (!msgs.length) { const cached = bsMsgCache.get(c.id) || await DB.get('bsMsg:' + c.id, null).catch(() => null); msgs = bsMsgs(cached?.messages).filter(m => m.text); }
       if (!msgs.length) throw Error('Chưa đọc được tin nhắn của hội thoại này. Đợi tin tải xong (hết dòng "Đang cập nhật tin mới…") rồi bấm ✨ lại.');
-      const ask = fresh => window.metaDesktop.gptAsk({ fresh, prompt: aiPrompt({ shop, cx, tpls, msgs, name: c.other.name, bank: cx.bank, pts }) });
+      const ask = fresh => App.gptAsk({ fresh, prompt: aiPrompt({ shop, cx, tpls, msgs, name: c.other.name, bank: cx.bank, pts }) });
       let r = await ask(false);
       // Lỗi hoặc trả sai dạng: tự mở phiên ChatGPT mới và hỏi lại 1 lần.
       if (r?.error !== 'login' && (r?.error || !aiParse(r?.text).replies.length) && S.conv === c) { App.inbox.aiStep('↻ Lỗi, đang mở phiên ChatGPT mới để thử lại…'); r = await ask(true); }
@@ -783,7 +783,7 @@
       part.forEach(r => { r.res = '✨ AI đang soạn'; }); draw();
       for (const [k, r] of part.entries()) { const cx = await P.aiContext(r.c.key).catch(() => ({ orders: [], pending: [] }));
         items.push({ id: 'k' + (k + 1), name: r.c.other.name, orders: cx.orders || [], pending: cx.pending || [], msgs: await convTexts(r.c) }); }
-      const res = await window.metaDesktop.gptAsk({ fresh, prompt: massPrompt({ shop, bank: base.bank, prices: base.prices || [], mode: fMode.value, goal: goal.value, tpl: goal.value, items, pts }) });
+      const res = await App.gptAsk({ fresh, prompt: massPrompt({ shop, bank: base.bank, prices: base.prices || [], mode: fMode.value, goal: goal.value, tpl: goal.value, items, pts }) });
       if (res?.error === 'login') { toast('Chưa đăng nhập ChatGPT trong app: mở Studio AI để đăng nhập.', 7000); window.metaDesktop.gptLogin?.(); part.forEach(r => { r.res = ''; }); draw(); return false; }
       let got = {};
       try { const t = String(res?.text || '').replace(/```(?:json)?/gi, ''), j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); for (const m of j.msgs || []) got[String(m.id)] = { text: String(m.text || '').trim(), price: m.price ? String(m.price).trim() : null }; } catch {}
@@ -803,7 +803,7 @@
     const draft = async () => {
       const todo = rows.filter(r => r.on && !r.res.startsWith('✓')); if (!todo.length) return;
       if (fMode.value === 'tpl') { todo.forEach(fillTpl); return draw(); }
-      if (!window.metaDesktop?.gptAsk) return toast('AI cần app Get Helps trên Windows (dùng ChatGPT đăng nhập trong app).', 6000);
+      if (!App.hasAI()) return toast('AI cần app Get Helps trên Windows (dùng ChatGPT đăng nhập trong app).', 6000);
       busy = true; stop = false; prog.hidden = false; draw();
       try {
         for (let i = 0; i < todo.length && !stop; i += 5) {
@@ -846,7 +846,7 @@
     const autoRun = async () => {
       const { lim, d1, d2 } = await limits(), ai = fMode.value !== 'tpl';
       const todo = rows.filter(r => r.on && !r.res.startsWith('✓')); if (!todo.length) return;
-      if (ai && !window.metaDesktop?.gptAsk) return toast('AI cần app Get Helps trên Windows (dùng ChatGPT đăng nhập trong app).', 6000);
+      if (ai && !App.hasAI()) return toast('AI cần app Get Helps trên Windows (dùng ChatGPT đăng nhập trong app).', 6000);
       if (!confirm(`Soạn và gửi luôn cho ${todo.length} khách, không duyệt từng tin?\n` + (ai ? 'Mỗi khách: AI soạn xong (khoảng 10–40 giây) là gửi ngay; thời gian soạn chính là giãn cách giữa 2 tin.' : `Mỗi tin cách nhau ${d1}–${d2} giây.`) + `\nTối đa ${lim} tin/Page/ngày.`)) return;
       busy = true; stop = false; prog.hidden = false; draw(); let i = 0, n = 0;
       try {
@@ -991,7 +991,7 @@
   async function autoAsk(prompt, ok) {
     let last = '';
     for (let k = 0; k < 3; k++) {
-      const r = await window.metaDesktop.gptAsk({ prompt, fresh: k > 0 });
+      const r = await App.gptAsk({ prompt, fresh: k > 0 });
       if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
       if (!r?.error && ok(r.text)) return r.text;
       last = r?.error || 'ChatGPT trả sai dạng';
@@ -1019,7 +1019,7 @@
     messagesOf: async c => { await autoOpen(c); for (let t = 0; t < 32 && !S.messages?.length; t++) await autoWait(250); await autoWait(1500); return S.conv?.id === c.id ? S.messages || [] : []; },
     // AI trả lời 1 khách (đang mở): câu đầu tiên AI soạn + bảng giá nếu AI chọn.
     async aiReply(c, msgs, note = '') {
-      if (!window.metaDesktop?.gptAsk) throw Error('Cần app Get Helps trên Windows');
+      if (!App.hasAI()) throw Error('Cần app Get Helps trên Windows');
       const cx = await App.services.aiContext(c.key).catch(() => ({ prices: [], orders: [], pending: [] }));
       const shop = await aiShop({ shop: c.page?.name || '', ...(cx.invoice?.shop ? cx.invoice : {}) }), pts = await priceTpls(shop);
       const tpls = App.templates ? (await App.templates.list().catch(() => [])).filter(t => t.content).slice(0, 8) : [];
@@ -1029,7 +1029,7 @@
     },
     // AI soạn tin remarketing cho nhiều khách (mỗi lượt 5 khách) → Map(c.id → { text, image })
     async aiMass(list, { mode = 'ai', goal = '' } = {}, onStep) {
-      if (!window.metaDesktop?.gptAsk) throw Error('Cần app Get Helps trên Windows');
+      if (!App.hasAI()) throw Error('Cần app Get Helps trên Windows');
       const P = App.services, base = await P.aiContext('').catch(() => ({ prices: [] }));
       const shop = await aiShop({ shop: list[0]?.page?.name || '', ...(base.invoice?.shop ? base.invoice : {}) }), pts = await priceTpls(shop), out = new Map();
       for (let i = 0; i < list.length; i += 5) {

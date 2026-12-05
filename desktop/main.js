@@ -652,6 +652,10 @@ app.whenReady().then(async () => {
   // Hộp thư › ✨ Gợi ý AI: hỏi ChatGPT ngầm bằng tài khoản ChatGPT đã đăng nhập (phiên mặc định, chung Studio AI).
   const gpt = createGpt({ BrowserWindow, session: session.defaultSession, saveDebug: d => { try { const dir = path.join(app.getPath('downloads'), 'GetHelps-debug');
     require('fs').mkdirSync(dir, { recursive: true }); require('fs').writeFileSync(path.join(dir, 'chatgpt.html'), `<!-- ${d.when} ${d.url} -->\n` + d.html); } catch {} } });
+  // DeepSeek API (AI dự phòng): gọi từ tiến trình chính, chỉ tới api.deepseek.com, key do trang app gửi theo từng lần (không lưu ở đây).
+  ipcMain.handle('deepseek-ask', async (e, { key, body } = {}) => { if (!fromPage(e)) return { error: 'denied' };
+    try { const r = await fetch('https://api.deepseek.com/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + String(key || '') },
+      body: JSON.stringify(body || {}), signal: AbortSignal.timeout(90e3) }); return await r.json(); } catch (x) { return { error: { message: String(x?.message || x).slice(0, 200) } }; } });
   ipcMain.handle('gpt-ask', async (e, args) => { if (!fromPage(e)) return { error: 'denied' };
     try { return { text: await gpt.ask(String(args?.prompt || ''), { fresh: !!args?.fresh, onStep: t => pageView.webContents.executeJavaScript(`window.App?.inbox?.aiStep?.(${JSON.stringify(t)})`).catch(() => {}) }) }; }
     catch (err) { return { error: err.message }; } });
