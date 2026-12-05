@@ -203,7 +203,7 @@
         `Chỉ trả về MỘT khối JSON: {"posts":["bài 1"${per > 1 ? ',"bài 2"' : ''}]}`].filter(Boolean).join('\n');
       let posts = [];
       for (let k = 0; k < 3 && !posts.length; k++) {
-        const r = await App.gptAsk({ prompt, fresh: k > 0, wait: 8 * 60e3 }); if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
+        const r = await App.gptAsk({ prompt, fresh: k > 0, wait: 15 * 60e3 }); if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
         try { const t = String(r?.text || '').replace(/```(?:json)?/gi, ''), j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); posts = (j.posts || []).map(x => String(x).trim()).filter(x => x.length > 20).slice(0, per); } catch {}
       }
       if (!posts.length) { await log('post', 'err', `${p.name}: AI chưa viết được bài.`); continue; }
@@ -392,7 +392,7 @@
     const prompt = [`Viết 1 bài đăng Facebook MỚI cho Fanpage "${page.name}"${shop.name ? ' của shop ' + shop.name : ''} (dịch vụ tăng tương tác mạng xã hội).`, 'Tiếng Việt tự nhiên, 3–8 câu, emoji vừa phải, kêu gọi nhắn tin cho Page, 2–4 hashtag cuối bài. Không bịa giá cụ thể.',
       topic ? 'Chủ đề / ý chính: ' + topic : 'Chủ đề: tự chọn góc nhìn hữu ích.', image ? 'Bài có kèm 1 ảnh (bạn không thấy ảnh): viết chữ hợp chủ đề, không tả chi tiết ảnh.' : '',
       shop.policy ? 'Chính sách shop: ' + shop.policy : '', recent.length ? 'Không lặp ý các bài gần đây:\n' + recent.map(t => '- ' + t).join('\n') : '', 'Chỉ trả về MỘT khối JSON: {"post":"nội dung bài"}'].filter(Boolean).join('\n');
-    for (let k = 0; k < 3; k++) { const r = await App.gptAsk({ prompt, fresh: k > 0, wait: 8 * 60e3 }); if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
+    for (let k = 0; k < 3; k++) { const r = await App.gptAsk({ prompt, fresh: k > 0, wait: 15 * 60e3 }); if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
       try { const t = String(r?.text || '').replace(/```(?:json)?/gi, ''), j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); if (String(j.post || '').trim().length > 20) return String(j.post).trim(); } catch {} }
     throw Error('AI chưa viết được bài');
   }
@@ -745,7 +745,7 @@
         h('div', { className: 'hint', textContent: 'AI dùng bảng giá, đơn cũ của khách, thông tin shop và mẫu bảng giá trong ⚙ Thông tin shop cho AI (Hộp thư › ✨). Chỉ trả lời khách nhắn trong 24 giờ.' }),
         // AI: chọn AI chính (ChatGPT trong app hoặc mô hình API) + key từng nhà. AI chính lỗi → tự thử AI còn lại. Áp dụng mọi việc AI (gợi ý tin, tự trả lời, viết bài…).
         h('div', { className: 'ap-ai' },
-          row(h('b', {}, '🧠 AI chính: '), App.aiPicker(() => draw()), h('span', { className: 'hint', textContent: 'Nhập key bên dưới để có thêm lựa chọn. AI chính lỗi / quá 2 phút → tự dùng AI còn lại.' })),
+          row(h('b', {}, '🧠 AI chính: '), App.aiPicker(() => draw()), h('span', { className: 'hint', textContent: 'Nhập key bên dưới để có thêm lựa chọn. AI chính lỗi / quá 5 phút → tự dùng AI còn lại.' })),
           ...Object.entries(App.AI_PROV).map(([k, P]) => row(h('span', { style: 'min-width:150px' }, `${P.name}${P.free ? ' · miễn phí' : ' · tính phí'}`),
             h('input', { type: 'password', autocomplete: 'off', value: App._ds?.keys?.[k] || '', placeholder: 'API key', style: 'width:230px', onchange: async e => { await App.setAiKey(k, e.target.value); draw(); } }),
             h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Thử', onclick: async e => { e.target.disabled = true;

@@ -771,7 +771,7 @@ App.pageChecks = (selected = []) => h('div', { className: 'pages' }, ...App.page
 App.pageAvatarUrl = p => p?.picture?.data?.url || '';
 // Ảnh tròn; chưa có ảnh (hoặc ảnh lỗi) thì hiện chữ cái đầu trên nền gradient.
 // AI dùng chung. "AI chính" chọn được: ChatGPT đăng nhập trong app, hoặc một mô hình của AI API (Gemini / Groq / OpenRouter miễn phí, DeepSeek tính phí).
-// AI chính lỗi / chưa đăng nhập / quá 2 phút → tự thử AI còn lại. Key từng nhà chỉ lưu trên máy này (aiDeepseekV1.keys).
+// AI chính lỗi / chưa đăng nhập / quá 5 phút → tự thử AI còn lại. Key từng nhà chỉ lưu trên máy này (aiDeepseekV1.keys).
 const DS_KEY = 'aiDeepseekV1';
 App.AI_PROV = {
   gemini: { name: 'Google Gemini', free: true, url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', models: ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-pro-latest'], keyUrl: 'https://aistudio.google.com/apikey' },
@@ -813,7 +813,7 @@ App.deepseekAsk = async (prompt, prov) => { const d = await dsGet(), p = prov ||
 App.gptAsk = async args => {
   const d = await dsGet(), use = args?.use || d.use || 'chatgpt', D = window.metaDesktop || {};
   const chat = () => !D.gptAsk ? { error: 'Không có ChatGPT trong app' }
-    : Promise.race([D.gptAsk((({ onStep, use, wait, ...x }) => x)(args || {})), new Promise(ok => setTimeout(() => ok({ error: `ChatGPT trả lời quá ${Math.round((args?.wait || 120e3) / 60e3)} phút` }), args?.wait || 120e3))]).catch(e => ({ error: e.message }));
+    : Promise.race([D.gptAsk((({ onStep, use, wait, ...x }) => x)(args || {})), new Promise(ok => setTimeout(() => ok({ error: `ChatGPT trả lời quá ${Math.round((args?.wait || 300e3) / 60e3)} phút` }), args?.wait || 300e3))]).catch(e => ({ error: e.message }));
   const firstApi = Object.keys(App.AI_PROV).find(k => d.keys[k]);
   const order = use === 'chatgpt' || !use.includes('|') ? [chat, firstApi && (() => App.deepseekAsk(args?.prompt, firstApi))] : [() => App.callAiApi(...use.split('|'), args?.prompt), chat];
   // Báo từng bước cho người dùng (args.onStep): đang hỏi AI nào, AI chính lỗi gì → đang chuyển sang AI nào.
