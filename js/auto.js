@@ -793,24 +793,33 @@
     const master = h('label', { className: 'ap-master' }, h('input', { type: 'checkbox', checked: C.on, onchange: async e => { C.on = e.target.checked; await save(); log('sys', 'info', C.on ? 'Bật kế hoạch tự động.' : 'Tắt kế hoạch tự động.'); draw(); } }),
       h('span', { textContent: C.on ? '▶ Kế hoạch đang BẬT' : '⏸ Kế hoạch đang TẮT' }));
     // Một nút bật trực 24/7: AI trả lời khi bạn không trả lời (cả ngày đêm), chăm khách mỗi ngày, AI viết + lên lịch bài, quét bình luận, máy không ngủ.
-    const on247 = C.on && C.reply.on && C.reply.from === '00:00' && C.reply.to === '23:59' && C.post.ai;
+    // Trực 24/7 = kế hoạch bật + máy luôn chạy (tự mở cùng Windows, không ngủ, tự tải lại). Giữ NGUYÊN các việc / giờ / số tin bạn đã chọn;
+    // chỉ khi chưa cài việc nào (lần đầu) mới điền sẵn bộ mặc định.
+    const on247 = C.on && C.sys.keepAwake && C.sys.openAtLogin;
+    const nowRules = C.remarket.rules.filter(r => r.on);
+    const sumLines = () => [
+      C.reply.on ? `• 💬 AI trả lời khách: ngoài giờ ${C.reply.from}–${C.reply.to}${C.reply.away ? `, trong giờ khi bạn rời máy ≥${C.reply.awayMin} phút` : ''} · khách chờ ≥${C.reply.waitMin} phút · tối đa ${C.reply.perHour} tin/giờ` : '• 💬 AI trả lời khách: TẮT',
+      nowRules.length ? `• 📣 Remarketing ${nowRules.length} lịch: ` + nowRules.map(r => `${r.name || 'Lịch'} (${r.rand !== false ? `ngẫu nhiên ${r.from || '09:00'}–${r.to || '21:00'}` : r.at}, ≤${r.limit} tin)`).join('; ') + ` · mỗi tin cách ${C.remarket.gapMin || 5}–${C.remarket.gapMax || 15} phút` : '• 📣 Remarketing: không có lịch nào bật',
+      C.post.ai ? `• 📝 ${C.post.aiAt} AI viết ${C.post.aiPer || 1} bài/Page${C.post.aiImage !== false ? ' kèm ảnh' : ''} (${C.post.aiApprove ? 'tự lên lịch' : C.post.approveVia === 'tg' ? 'duyệt qua Telegram' : 'duyệt trong app'})` : '• 📝 AI viết bài: TẮT',
+      C.post.schedule ? `• 🕒 ${C.post.scheduleAt} lên lịch bài đã duyệt` : '', C.post.scan ? `• 🔎 ${C.post.scanAt} quét bình luận` : '',
+      (C.orders.nudges || C.orders.warranty) ? `• 📦 Đơn: ${[C.orders.nudges && 'báo khách tiến độ', C.orders.warranty && 'tự bảo hành'].filter(Boolean).join(', ')}` : '',
+      `• 🔔 Telegram: ${C.tg.token && C.tg.chat ? 'đã nối' : 'chưa nối'}`].filter(Boolean).join('\n');
     const preset = on247 ? h('button', { type: 'button', className: 'btn btn-soft ap-247 on', title: 'Đang trực 24/7 — bấm để tắt toàn bộ kế hoạch tự động', onclick: async () => {
         if (!confirm('Tắt trực 24/7? App sẽ dừng mọi việc tự động (AI trả lời, nhắn khách, đăng bài…). Cài đặt vẫn giữ để bật lại.')) return;
         C.on = false; await save(); log('sys', 'info', 'Tắt trực 24/7.'); draw(); toast('Đã tắt trực 24/7.'); } }, h('span', { className: 'ap-dot' }), 'Đang trực 24/7 · Tắt')
-      : h('button', { type: 'button', className: 'btn btn-primary ap-247', textContent: '⚡ Bật trực 24/7', title: 'Bật nhanh các việc chăm sóc Page + khách chạy cả ngày đêm', onclick: async () => {
-      if (!confirm('Bật trực 24/7?\n\n• 💬 AI trả lời khách cả ngày đêm khi bạn không trả lời (khách chờ ≥5 phút, bạn rời máy ≥5 phút)\n• 📣 Mỗi ngày: nhắn khách chưa chốt (im 1–3 ngày) lúc 9:30, hỏi thăm khách cũ (im 7–30 ngày) lúc 10:00; khách đã mua im ≥30 ngày, khách ngẫu nhiên, khách hỏi chưa mua im ≥7 ngày (10 khách/ngày mỗi lịch) — mỗi khách tối đa 1 lần / 30 ngày\n• 📝 6:30 AI viết bài cho mọi Page (' + (C.post.aiApprove ? 'tự lên lịch' : C.post.approveVia === 'tg' ? 'gửi Telegram chờ duyệt' : 'chờ duyệt trong Lịch đăng') + '), 7:30 lên lịch bài đã duyệt, 21:00 quét bình luận\n• ⚙ Tự mở cùng Windows, máy không ngủ, tự tải lại khi treo\n\nĐơn & bảo hành giữ nguyên cài đặt hiện tại. Sửa chi tiết từng mục bên dưới.')) return;
+      : h('button', { type: 'button', className: 'btn btn-primary ap-247', textContent: '⚡ Bật trực 24/7', title: 'Bật kế hoạch + giữ máy chạy cả ngày đêm, theo đúng các việc bạn đã chọn', onclick: async () => {
+      const fresh = !C.reply.on && !C.remarket.rules.length && !C.post.ai && !C.post.scan; // lần đầu, chưa cài gì
+      if (fresh) { Object.assign(C.reply, { on: true, from: '08:00', to: '22:00', away: true, awayMin: 5, waitMin: 5 });
+        const all = [0, 1, 2, 3, 4, 5, 6];
+        C.remarket.rules.push({ id: uid('rm'), on: true, name: 'Nhắn khách chưa chốt', at: '09:30', days: all, group: 'open', page: '', label: '', min: 1, max: 3, limit: 10, mode: 'ai', text: '' });
+        addLong(); Object.assign(C.post, { ai: true, aiAt: '06:30', schedule: true, scheduleAt: '07:30', scan: true, scanAt: '21:00' }); }
+      if (!confirm(`Bật trực 24/7 với các việc ${fresh ? 'mặc định' : 'bạn đã chọn'}:\n\n${sumLines()}\n• ⚙ Tự mở cùng Windows, máy không ngủ, tự tải lại khi treo\n\n${fresh ? 'Đây là bộ mặc định cho lần đầu, sửa được từng mục bên dưới.' : 'Không đổi cài đặt nào của bạn. Muốn thay đổi thì sửa từng mục bên dưới.'}`)) { if (fresh) C = await getCfg(); return; }
       C.on = true; Object.assign(C.sys, { openAtLogin: true, keepAwake: true, watchdog: true });
-      Object.assign(C.reply, { on: true, from: '00:00', to: '23:59', away: true, awayMin: 5, waitMin: 5 });
-      C.remarket.gapDays = Math.max(7, Number(C.remarket.gapDays) || 7);
-      const all = [0, 1, 2, 3, 4, 5, 6], has = name => C.remarket.rules.some(r => r.name === name);
-      if (!has('Nhắn khách chưa chốt')) C.remarket.rules.push({ id: uid('rm'), on: true, name: 'Nhắn khách chưa chốt', at: '09:30', days: all, group: 'open', page: '', label: '', min: 1, max: 3, limit: 30, mode: 'ai', text: '' });
-      if (!has('Hỏi thăm khách cũ')) C.remarket.rules.push({ id: uid('rm'), on: true, name: 'Hỏi thăm khách cũ', at: '10:00', days: all, group: 'done', page: '', label: '', min: 7, max: 30, limit: 20, mode: 'ai', text: '' });
-      addLong(); Object.assign(C.post, { ai: true, aiAt: '06:30', schedule: true, scheduleAt: '07:30', scan: true, scanAt: '21:00' });
-      await save(); log('sys', 'info', 'Bật trực 24/7.'); draw(); setTimeout(() => tick().catch(() => {}).finally(() => drawStatus()), 500); window.scrollTo?.({ top: 0, behavior: 'smooth' });
+      await save(); applySys(C).catch(() => {}); log('sys', 'info', 'Bật trực 24/7.'); draw(); setTimeout(() => tick().catch(() => {}).finally(() => drawStatus()), 500); window.scrollTo?.({ top: 0, behavior: 'smooth' });
       toast(C.tg.token && C.tg.chat ? 'Đã bật trực 24/7. Để app mở, đăng nhập ChatGPT trong app để AI viết được.' : 'Đã bật trực 24/7. Nên nhập Telegram ở cuối trang để nhận báo lỗi / duyệt bài khi vắng máy.', 8000); } });
     panel.replaceChildren(
       h('div', { className: 'card ap-head' + (on247 ? ' ap-on247' : '') }, h('div', { className: 'row', style: 'justify-content:space-between;gap:10px;flex-wrap:wrap' }, master, preset),
-        on247 ? h('div', { className: 'ap-247-sum' }, ...[['💬', 'AI trả lời khi bạn vắng', C.reply.on], ['📣', 'Chăm khách mỗi ngày', C.remarket.rules.some(r => r.on)], ['📝', `AI viết bài ${C.post.aiAt}`, C.post.ai], ['🔎', `Quét bình luận ${C.post.scanAt}`, C.post.scan], ['🔔', 'Báo Telegram', !!(C.tg.token && C.tg.chat)]]
+        on247 ? h('div', { className: 'ap-247-sum' }, ...[['💬', C.reply.on ? `AI trả lời (ngoài ${C.reply.from}–${C.reply.to}${C.reply.away ? ' + khi vắng' : ''})` : 'AI trả lời', C.reply.on], ['📣', `${nowRules.length} lịch nhắn khách`, nowRules.length > 0], ['📝', `AI viết bài ${C.post.aiAt}`, C.post.ai], ['🔎', `Quét bình luận ${C.post.scanAt}`, C.post.scan], ['🔔', 'Báo Telegram', !!(C.tg.token && C.tg.chat)]]
           .map(([i, t, ok]) => h('span', { className: 'ap-chip' + (ok ? ' ok' : ''), title: ok ? 'Đang bật' : 'Chưa bật / chưa cài' }, `${ok ? '✓' : '○'} ${i} ${t}`))) : null,
         h('div', { id: 'apStatus' }),
         D.autoSys ? h('div', {}, row(chk(C.sys, 'openAtLogin', 'Tự mở cùng Windows (thu nhỏ)'), chk(C.sys, 'keepAwake', 'Giữ máy không ngủ khi kế hoạch bật', 'Màn hình vẫn tắt được; máy không vào chế độ ngủ'), chk(C.sys, 'watchdog', 'Tự tải lại khi app treo / lỗi')), h('div', { className: 'hint', id: 'apSys' }))
