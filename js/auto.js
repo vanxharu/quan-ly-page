@@ -268,7 +268,9 @@
   // ── Việc 5: Tóm tắt mỗi ngày ──
   async function taskReport(c, st) {
     if (!c.tg.daily || !c.tg.token || nowMin() < hm(c.tg.dailyAt) || st.ran.report) return;
-    st.ran.report = 1; await DB.set(STATE, st);
+    st.ran.report = 1; await DB.set(STATE, st); return sendReport(c);
+  }
+  async function sendReport(c) {
     const since = Date.now() - 864e5, L = (await DB.get(LOG, [])).filter(l => l.at >= since), n = (t, k = 'ok') => L.filter(l => l.task === t && l.kind === k).length;
     const text = [`📊 Get Helps · tóm tắt 24 giờ (${new Date().toLocaleDateString('vi-VN')})`, `💬 AI trả lời: ${n('reply')} khách`, `📣 Remarketing: ${n('remarket')} tin`, `📦 Tin cập nhật đơn: ${n('orders')}`,
       `🛡 Bảo hành tự động: ${n('warranty')}`, `📝 Đăng bài: ${n('post')} lần`, `🔎 Quét bình luận: ${n('scan')} lần`, `⚠️ Lỗi: ${L.filter(l => l.kind === 'err').length}`].join('\n');
@@ -703,6 +705,35 @@
     return btn;
   }
   const card = (title, ...kids) => h('section', { className: 'card ap-card' }, h('h3', { className: 'card-title', textContent: title }), ...kids);
+  // ── Nút thử ngay cho từng chức năng. Việc nhắn khách: chỉ XEM TRƯỚC (AI soạn thật, không gửi; bấm "Gửi" từng tin nếu muốn). Việc đăng / quét / báo cáo: chạy thật ngay.
+  const testBtn = (label, fn, ask) => h('button', { type: 'button', className: 'btn btn-soft btn-sm ap-test', textContent: label, onclick: async e => {
+    if (ask && !confirm(ask)) return; const b = e.currentTarget, t = b.textContent; b.disabled = true; b.textContent = '⏳ Đang chạy…';
+    try { const m = await fn(); if (m) toast(m, 7000); } catch (x) { toast('✗ ' + x.message, 8000); } finally { b.disabled = false; b.textContent = t; drawLog(); } } });
+  function preview(title, items, empty) {
+    const dlg = h('dialog', { className: 'svc-dialog ap-prev', onclose: () => dlg.remove() },
+      h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: '🧪 ' + title }), h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
+      h('div', { className: 'hint', textContent: 'Xem trước: chưa gửi gì cho khách. Bấm "Gửi" nếu muốn gửi thật tin đó.' }),
+      ...(items.length ? items.map(it => h('div', { className: 'ap-prev-i' }, h('b', { textContent: it.head }), it.sub ? h('div', { className: 'hint', textContent: it.sub }) : null,
+        h('div', { className: 'ap-prev-t', textContent: it.text || '(AI không soạn được)' }), it.image ? h('img', { src: it.image, alt: 'Ảnh kèm', style: 'max-width:220px;border-radius:8px' }) : null,
+        it.send && it.text ? h('button', { type: 'button', className: 'btn btn-primary btn-sm', textContent: '📨 Gửi', onclick: async e => { e.target.disabled = true;
+          try { await it.send(); e.target.textContent = '✓ Đã gửi'; } catch (x) { e.target.disabled = false; toast('✗ ' + x.message, 7000); } } }) : null)) : [h('p', { textContent: empty })]));
+    document.body.append(dlg); dlg.showModal(); return '';
+  }
+  const testReply = async () => { const A = App.inbox?.auto; if (!A) throw Error('Hộp thư chưa sẵn sàng');
+    const x = A.convs().filter(x => x.fromCustomer && !A.labels(x).includes(NO_AI) && Date.now() - new Date(x.updated_time || 0) < 864e5).sort((a, b) => new Date(b.updated_time) - new Date(a.updated_time))[0];
+    if (!x) return preview('AI trả lời khách', [], 'Không có khách nào đang chờ trả lời trong 24 giờ qua.');
+    const msgs = await A.messagesOf(x), last = [...msgs].reverse().find(m => m.isCustomer && (m.text || m.pic)), r = await A.aiReply(x, msgs, '');
+    return preview('AI trả lời khách', [{ head: x.other.name || 'Khách', sub: 'Khách: ' + String(last?.text || '[ảnh]').slice(0, 200), text: r.text, image: r.image, send: () => A.send(x, r.text, r.image || '') }]); };
+  const testRule = async r => { const A = App.inbox?.auto, st = await getState(); if (!A) throw Error('Hộp thư chưa sẵn sàng');
+    const all = pickFor(r, C, st, A); if (r.random) all.sort(() => Math.random() - .5); const cand = all.slice(0, 3);
+    if (!cand.length) return preview(r.name || 'Lịch', [], 'Không có khách nào khớp bộ lọc của lịch này lúc này.');
+    let texts = new Map(); if (r.mode === 'tpl') cand.forEach(x => texts.set(x.id, { text: A.fill(r.text || '', x) })); else texts = await A.aiMass(cand, { mode: r.mode, goal: r.text || GOAL[r.group] || GOAL.all });
+    return preview(`${r.name || 'Lịch'} · ${all.length} khách khớp, xem ${cand.length}`, cand.map(x => ({ head: x.other.name || 'Khách', sub: `${x.page?.name || 'Zalo'} · im ${Math.round(day(x))} ngày`, text: texts.get(x.id)?.text, image: texts.get(x.id)?.image,
+      send: () => A.send(x, texts.get(x.id).text, texts.get(x.id).image || '') }))); };
+  const testOrders = async () => { const P = App.services; if (!P?.autoNudgeList) throw Error('Tab Dịch vụ chưa sẵn sàng'); const A = App.inbox?.auto;
+    const list = (await P.autoNudgeList()).filter(n => C.orders.kinds.includes(n.kind)).slice(0, 3), out = [];
+    for (const n of list) { const m = await P.autoNudgeFull(n); if (m) out.push({ head: m.title, text: m.text, image: m.image, send: async () => { await A.sendKey(n.key, m.text, m.image || ''); await P.autoNudgeDone(n); } }); }
+    return preview('Tin cập nhật đơn', out, 'Hiện không có đơn nào cần báo khách (đã nhận tiền / đang chạy / xong…).'); };
   const row = (...kids) => h('div', { className: 'ap-row' }, ...kids);
   function drawStatus() {
     const el = $('apStatus'); if (!el || !C) return;
@@ -737,6 +768,7 @@
           h('span', { className: 'hint', title: 'Giờ các đợt hôm nay', textContent: '· hôm nay: ' + randSlots(r).at.map(t => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`).join(', ') })]
           : [h('span', { className: 'hint' }, 'lúc'), inp(r, 'at', 'time')]), days,
         h('span', { className: 'grow' }),
+        testBtn('🧪 Thử', () => testRule(r)),
         h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '▶ Chạy ngay', title: 'Chạy lịch này ngay (khi máy rảnh), bỏ qua giờ hẹn hôm nay',
           onclick: async () => { const st = await getState(); delete st.ran['rm:' + r.id]; await DB.set(STATE, st); const keep = { at: r.at, days: r.days, rand: r.rand }; r.at = '00:00'; r.days = [0, 1, 2, 3, 4, 5, 6]; r.rand = false; await save();
             toast('Sẽ chạy ở lượt quét tới (khi bạn không dùng máy ≥ 90 giây).', 6000); setTimeout(async () => { Object.assign(r, keep); await save(); }, 35e3); } }),
@@ -784,6 +816,7 @@
         row(chk(C.reply, 'away', 'Trong giờ làm việc, nếu tôi rời máy quá'), inp(C.reply, 'awayMin', 'number', 56), h('span', {}, 'phút thì AI vẫn trả lời')),
         row(h('span', {}, 'Chờ khách '), inp(C.reply, 'waitMin', 'number', 56), h('span', {}, ' phút sau tin cuối rồi mới trả lời · tối đa '), inp(C.reply, 'perHour', 'number', 56), h('span', {}, ' tin/giờ')),
         h('div', { className: 'hint', textContent: 'AI dùng bảng giá, đơn cũ của khách, thông tin shop và mẫu bảng giá trong ⚙ Thông tin shop cho AI (Hộp thư › ✨). Chỉ trả lời khách nhắn trong 24 giờ.' }),
+        row(testBtn('🧪 Thử ngay', testReply), h('span', { className: 'hint', textContent: 'AI soạn trả lời cho khách đang chờ gần nhất để bạn xem trước (không tự gửi)' })),
         // AI: chọn AI chính (ChatGPT trong app hoặc mô hình API) + key từng nhà. AI chính lỗi → tự thử AI còn lại. Áp dụng mọi việc AI (gợi ý tin, tự trả lời, viết bài…).
         h('div', { className: 'ap-ai' },
           row(h('b', {}, '🧠 AI chính: '), App.aiPicker(() => draw()), h('span', { className: 'hint', textContent: 'Nhập key bên dưới để có thêm lựa chọn. AI chính lỗi / quá 60 giây (viết bài: 5 phút) → tự dùng AI còn lại.' })),
@@ -804,6 +837,7 @@
         row(chk(C.orders, 'nudges', 'Tự gửi tin cập nhật đơn cho khách:')),
         row(...NUDGE_KINDS.map(([k, t]) => h('label', { className: 'ap-chk' }, h('input', { type: 'checkbox', checked: C.orders.kinds.includes(k), onchange: e => { C.orders.kinds = e.target.checked ? [...new Set([...C.orders.kinds, k])] : C.orders.kinds.filter(x => x !== k); save(); } }), ' ', t))),
         row(chk(C.orders, 'warranty', 'Khách báo tụt → tự refill Baostar link còn bảo hành + báo khách (kèm ảnh số hiện tại)')),
+        row(testBtn('🧪 Thử ngay', testOrders), h('span', { className: 'hint', textContent: 'Xem trước tối đa 3 tin cập nhật đơn sắp gửi (không tự gửi)' })),
         h('div', { className: 'hint', textContent: 'Link hết hạn / không refill được sẽ không tự tạo đơn bù (tốn tiền): app ghi vào nhật ký và báo Telegram để bạn xử lý.' })),
       card('📝 Đăng bài & quét bài',
         row(chk(C.post, 'ai', 'Mỗi ngày lúc'), inp(C.post, 'aiAt', 'time'), h('span', {}, '✨ AI viết'), inp(C.post, 'aiPer', 'number', 52), h('span', {}, 'bài mới cho mỗi Page:'), pagePick(C.post, 'aiPages')),
@@ -814,6 +848,11 @@
               h('option', { value: v, textContent: t, selected: (C.post.aiApprove ? 'auto' : C.post.approveVia || 'app') === v }))))),
         row(chk(C.post, 'schedule', 'Mỗi ngày lúc'), inp(C.post, 'scheduleAt', 'time'), h('span', {}, 'tự lên lịch các bài đã duyệt trong Lịch đăng (Facebook tự đăng đúng giờ):'), pagePick(C.post, 'pages')),
         row(chk(C.post, 'scan', 'Mỗi ngày lúc'), inp(C.post, 'scanAt', 'time'), h('span', {}, 'quét bình luận bài '), inp(C.post, 'scanDays', 'number', 52), h('span', {}, ' ngày gần đây: bình luận chưa trả lời + SĐT khách để lại (báo Telegram):'), pagePick(C.post, 'scanPages'))),
+      card('🧪 Chạy thử đăng bài & quét bài',
+        row(testBtn('✨ AI viết bài ngay', async () => { await aiPosts(C); return '✓ Xong. Xem Lịch đăng / Nhật ký.'; }, `AI viết ${C.post.aiPer || 1} bài${C.post.aiImage !== false ? ' kèm ảnh' : ''} cho ${C.post.aiPages?.length || App.pages.length} Page ngay bây giờ (${C.post.aiApprove ? 'tự lên lịch' : 'chờ duyệt'})? Có ảnh thì mỗi bài mất ~1–2 phút.`),
+          testBtn('🕒 Lên lịch bài đã duyệt', async () => (await App.planner.scheduleAll(C.post.pages?.length ? C.post.pages : App.pages.map(p => p.id))) || 'Xong.', 'Lên lịch tất cả bài đã duyệt trong Lịch đăng ngay?'),
+          testBtn('🔎 Quét bình luận ngay', async () => { await scanComments(C); return '✓ Đã quét, xem Nhật ký / Telegram.'; }),
+          testBtn('📊 Gửi tóm tắt Telegram', async () => { if (!C.tg.token || !C.tg.chat) throw Error('Nhập Bot token + Chat ID trước'); await sendReport(C); return '✓ Đã gửi tóm tắt.'; }))),
       card('🔔 Báo cáo Telegram',
         row(h('label', {}, 'Bot token ', inp(C.tg, 'token', 'password', 260)), h('label', {}, 'Chat ID ', inp(C.tg, 'chat', 'text', 140)),
           h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Gửi thử', onclick: async () => { const r = await tg('✅ Get Helps: kết nối Telegram thành công.', C); toast(r?.ok ? 'Đã gửi tin thử về Telegram.' : 'Chưa gửi được: ' + (r?.error || ''), 6000); } })),

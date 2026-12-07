@@ -864,3 +864,5 @@ body .svc-dialog.op-panel{top:56px!important}
 .ap-247-sum{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
 .ap-chip{padding:4px 10px;border-radius:999px;font-size:12px;background:var(--bg-hover);color:var(--text-secondary)}
 .ap-chip.ok{background:#05966922;color:var(--ok-text,#059669);font-weight:600}
+.ap-prev{width:min(640px,calc(100vw - 32px))}.ap-prev-i{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--border)}
+.ap-prev-t{white-space:pre-wrap;background:var(--bg-hover);border-radius:10px;padding:8px 10px;font-size:13px}.ap-prev-i .btn{justify-self:start}
