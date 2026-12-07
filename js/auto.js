@@ -20,7 +20,7 @@
     on: false,
     sys: { openAtLogin: true, keepAwake: true, watchdog: true },
     reply: { on: true, from: '08:00', to: '22:00', away: true, awayMin: 10, waitMin: 3, perHour: 30 },
-    remarket: { gapDays: 7, pageLimit: 50, rules: [] },
+    remarket: { gapDays: 7, pageLimit: 50, gapMin: 5, gapMax: 15, rules: [] },
     orders: { nudges: true, kinds: NUDGE_KINDS.map(([k]) => k), warranty: true },
     post: { schedule: false, scheduleAt: '07:30', pages: [], ai: false, aiAt: '06:30', aiPages: [], aiPer: 1, aiTopic: '', aiApprove: true, approveVia: 'tg', aiImage: true, scan: false, scanAt: '21:00', scanDays: 3, scanPages: [] },
     tg: { token: '', chat: '', errors: true, actions: true, daily: true, dailyAt: '21:30', notify: true, control: true }
@@ -120,7 +120,8 @@
         && !(st.remarketed[x.key] && Date.now() - st.remarketed[x.key] < (Number(c.remarket.gapDays) || 0) * 864e5); });
   }
   async function taskRemarket(c, st, A) {
-    for (const r of c.remarket.rules) { if (!ruleDue(r, st)) continue; if ((await runRule(r, c, st, A)).stop) return; }
+    // Lịch tự chạy: mỗi lượt chỉ gửi 1 tin rồi nghỉ ngẫu nhiên gapMin–gapMax phút (chung mọi lịch) — không gửi dồn nhiều tin liền nhau.
+    for (const r of c.remarket.rules) { if (Date.now() < (st.nextRm || 0)) return; if (!ruleDue(r, st)) continue; if ((await runRule(r, c, st, A)).stop) return; }
   }
   // Chạy 1 lịch remarketing (theo giờ hẹn, hoặc "chạy ngay" từ app / Telegram). Trả { sent, stop }.
   async function runRule(r, c, st, A) {
@@ -128,7 +129,7 @@
     const max = Math.max(1, Number(r.limit) || 30), left = (r.adhoc ? max : ruleQuota(r)) - st.ran['rm:' + r.id];
     if (left <= 0) return { sent: 0 };
     const all = pickFor(r, c, st, A); if (r.random) for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; } // bốc ngẫu nhiên
-    const cand = all.slice(0, left); let sent = 0;
+    const cand = all.slice(0, r.adhoc ? left : Math.min(left, 1)); let sent = 0;
     if (!cand.length) { st.ran['rm:' + r.id] = 'done'; await DB.set(STATE, st); await log('remarket', 'info', `${r.name || 'Lịch'}: không còn khách nào khớp bộ lọc hôm nay.`); return { sent }; }
     if (!await canDrive()) return { sent, stop: true };
     let texts = new Map();
@@ -146,6 +147,7 @@
         await A.send(x, m.text, m.image || '');
         day.n[pk] = (day.n[pk] || 0) + 1; await DB.set(A.MASS_SENT, day); sent++;
         st.remarketed[x.key] = Date.now(); st.ran['rm:' + r.id] = (Number(st.ran['rm:' + r.id]) || 0) + 1; await DB.set(STATE, st);
+        if (!r.adhoc) { const a = Math.max(1, Number(c.remarket.gapMin) || 5), b = Math.max(a, Number(c.remarket.gapMax) || 15); st.nextRm = Date.now() + (a + Math.random() * (b - a)) * 60e3; await DB.set(STATE, st); }
         await log('remarket', 'ok', `${r.name || 'Lịch'} → ${x.other.name || 'Khách'}: ${m.text.slice(0, 120)}`);
       } catch (e) { st.remarketed[x.key] = Date.now(); await DB.set(STATE, st); await log('remarket', 'err', `${r.name || 'Lịch'} → ${x.other.name || 'Khách'}: ${e.message}`); }
       // AI viết: thời gian soạn đã giãn cách; mẫu chung: chờ 20–40 giây.
@@ -829,6 +831,7 @@
           h('div', { className: 'hint', textContent: 'Key chỉ lưu trên máy này. Gói miễn phí có giới hạn số lượt mỗi ngày; Gemini miễn phí có thể dùng nội dung gửi lên để cải thiện AI của Google.' }))),
       card('📣 Remarketing theo lịch',
         row(h('span', {}, 'Không nhắn lại cùng khách trong '), inp(C.remarket, 'gapDays', 'number', 56), h('span', {}, ' ngày · tối đa '), inp(C.remarket, 'pageLimit', 'number', 60), h('span', {}, ' tin/Page/ngày (tính chung với Nhắn hàng loạt)')),
+        row(h('span', {}, '⏱ Mỗi tin cách nhau ngẫu nhiên '), inp(C.remarket, 'gapMin', 'number', 56), h('span', {}, '–'), inp(C.remarket, 'gapMax', 'number', 56), h('span', {}, ' phút (chung mọi lịch tự chạy; ▶ Chạy ngay không áp dụng)')),
         ...C.remarket.rules.map(r => ruleCard(r, pages, labels)),
         h('button', { type: 'button', className: 'btn btn-soft', textContent: '✨ Nhắn lại khách lâu không nói chuyện', title: 'Thêm 3 lịch: khách đã mua im ≥30 ngày, khách ngẫu nhiên im ≥14 ngày, khách hỏi chưa mua im ≥7 ngày — AI hỏi thăm riêng, 10 khách/ngày/lịch, mỗi khách 1 tin / 30 ngày',
           onclick: async () => { const n = addLong(); await save(); draw(); toast(n ? `Đã thêm ${n} lịch nhắn lại khách (sửa giờ, số khách/ngày ở từng lịch).` : 'Đã có đủ 3 lịch này rồi.', 6000); } }),
