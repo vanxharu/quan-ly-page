@@ -11,3 +11,10 @@ class BW { constructor() { made++; this.d = false; this.webContents = { loadURL:
   await assert.rejects(g.ask('y', { hardMs: 200 }), /treo/); // hàng chờ vẫn chạy tiếp
   console.log('PASS: gpt-ask reloads ChatGPT when stuck, queue keeps going');
 })().catch(e => { console.error(e); process.exitCode = 1; });
+// Tạo ảnh treo → sau hạn chờ (4 phút thật, ở đây rút ngắn) tải lại ChatGPT và tạo lại 1 lần.
+(async () => { await new Promise(r => setTimeout(r, 3000)); made = 0;
+  const g = createGpt({ BrowserWindow: BW }), steps = [];
+  await assert.rejects(g.image('vẽ', { hardMs: 300, onStep: s => steps.push(s) }), /treo/);
+  assert.equal(made, 2, 'image: reloaded ChatGPT once'); assert.ok(steps.some(s => /tải lại ChatGPT/.test(s)));
+  console.log('PASS: gpt image reloads ChatGPT when stuck'); process.exit(process.exitCode || 0); // cửa sổ giả còn hẹn giờ 60 giây mở trang
+})().catch(e => { console.error(e); process.exitCode = 1; });
