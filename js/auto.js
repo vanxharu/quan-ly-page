@@ -22,7 +22,7 @@
     reply: { on: true, from: '08:00', to: '22:00', away: true, awayMin: 10, waitMin: 3, perHour: 30 },
     remarket: { gapDays: 7, pageLimit: 50, gapMin: 5, gapMax: 15, rules: [] },
     orders: { nudges: true, kinds: NUDGE_KINDS.map(([k]) => k), warranty: true },
-    post: { schedule: false, scheduleAt: '07:30', pages: [], ai: false, aiAt: '06:30', aiPages: [], aiPer: 1, aiTopic: '', aiApprove: true, approveVia: 'tg', aiImage: true, scan: false, scanAt: '21:00', scanDays: 3, scanPages: [] },
+    post: { schedule: false, scheduleAt: '07:30', pages: [], ai: false, aiAt: '06:30', aiPages: [], aiPer: 1, aiTopic: '', aiApprove: true, approveVia: 'tg', aiImage: true, engine: 'studio', scan: false, scanAt: '21:00', scanDays: 3, scanPages: [] },
     tg: { token: '', chat: '', errors: true, actions: true, daily: true, dailyAt: '21:30', notify: true, control: true }
   });
   const merge = (a, b) => { for (const k of Object.keys(b || {})) a[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? merge({ ...a[k] }, b[k]) : b[k]; return a; };
@@ -204,10 +204,11 @@
   }
   // AI viết bài mới cho từng Page đã chọn → hàng chờ Lịch đăng; "tự duyệt" thì lên lịch luôn (Facebook đăng vào giờ trống của Page).
   async function aiPosts(c) {
-    if (!App.hasAI()) throw Error('Cần app Get Helps trên Windows (ChatGPT trong app).');
     const pages = App.pages.filter(p => !c.post.aiPages?.length || c.post.aiPages.includes(String(p.id))), per = Math.max(1, Math.min(5, Number(c.post.aiPer) || 1));
     const shop = { ...(await DB.get('aiShopV1', {})) }, made = [];
     const prog = t => { try { App.autoProg?.(t); } catch {} };
+    if (c.post.engine !== 'ai' && App.ai?.autoGenerate) return studioPosts(c, pages, per, prog);
+    if (!App.hasAI()) throw Error('Cần app Get Helps trên Windows (ChatGPT trong app) hoặc key AI dự phòng.');
     for (const [pi, p] of pages.entries()) {
       prog(`📝 ${p.name} (${pi + 1}/${pages.length}): đang đọc bài gần đây…`);
       // Bài gần đây kèm tương tác: tránh lặp ý + học theo bài hiệu quả (điểm = cảm xúc + 2×bình luận + 3×chia sẻ), tránh kiểu bài ít tương tác.
@@ -250,6 +251,37 @@
     } else if (made.length) { // chờ duyệt: gửi từng bài lên Telegram (✅ Duyệt / 🗑 Xoá) hoặc chỉ báo để duyệt trong app
       if (c.post.approveVia === 'tg' && c.tg.token && c.tg.chat) { await tg(`📝 AI đã viết bài mới cho ${made.join(' · ')} — duyệt bên dưới:`, c).catch(() => {}); await tgDrafts(c).catch(() => {}); }
       else tg(`📝 AI đã viết bài mới (chờ duyệt trong Lịch đăng): ${made.join(' · ')}`, c).catch(() => {}); }
+  }
+  // Viết bài bằng Studio AI (mặc định): Studio AI tạo bài + ảnh theo trang GPT và lệnh đã lưu ở Studio, tự chuyển sang web; app chờ bài về Lịch đăng
+  // rồi duyệt / lên lịch / gửi Telegram như cách viết thường. Chờ tối đa ~8 phút mỗi bài (có ảnh) — Studio lỗi thì báo, không treo.
+  async function studioPosts(c, pages, per, prog) {
+    const ids = pages.map(p => String(p.id)), want = ids.length * per, start = Date.now(), QK = 'fbScheduleQueueV1';
+    const mine = async () => (await DB.get(QK, [])).filter(i => i.source === 'chatgpt-extension' && (i.createdAt || 0) >= start - 5e3 && ids.includes(String(i.pageKey)));
+    prog(`🎨 Đang nhờ Studio AI tạo ${want} bài${c.post.aiImage !== false ? ' + ảnh' : ''} cho ${pages.length} Page…`);
+    const end = start + want * (c.post.aiImage !== false ? 8 : 3) * 60e3 + 5 * 60e3; let got = [], st = null, idle = 0;
+    App.ai.autoRunning = true; try {
+    await App.ai.autoGenerate({ pageIds: ids, count: per, images: c.post.aiImage !== false });
+    while (Date.now() < end) {
+      await wait(10e3);
+      await App.ai.importNow().catch(() => {}); got = await mine();
+      st = await App.ai.autoStatus().catch(() => null);
+      prog(st?.queued ? '🎨 Chờ Studio AI nhận việc (mở Studio AI nếu đang đóng)…' : st?.job ? `🎨 Studio AI: ${st.job.progress || st.job.status} (${st.job.done}/${st.job.total}) · đã về Lịch đăng ${got.length}/${want}` : `🎨 Đã về Lịch đăng ${got.length}/${want}`);
+      if (got.length >= want) break;
+      if (st?.job?.auto && ['error', 'cancelled', 'interrupted'].includes(st.job.status) && !st.transferring) { if (++idle > 2) break; }
+      if (st?.job?.auto && st.job.status === 'done' && !st.transferring && !st.queued && got.length) { if (++idle > 2) break; }
+    }
+    } finally { App.ai.autoRunning = false; }
+    if (!got.length) throw Error(st?.job?.error || (st?.queued ? 'Studio AI chưa nhận việc — mở Studio AI (nút ✦ trên thanh trên) và để mở.' : 'Studio AI chưa tạo được bài trong thời gian chờ.'));
+    const q = await DB.get(QK, []), gotIds = new Set(got.map(i => i.id));
+    if (c.post.aiApprove) { for (const i of q) if (gotIds.has(i.id) && i.status === 'draft' && (!i.imageRequired || i.imageData)) i.status = 'approved'; await DB.set(QK, q); }
+    const withImg = got.filter(i => i.imageData).length;
+    for (const p of pages) { const n = got.filter(i => String(i.pageKey) === String(p.id)).length; if (n) await log('post', 'ok', `✨ Studio AI viết ${n} bài${withImg ? ' kèm ảnh' : ''} cho ${p.name}${c.post.aiApprove ? '' : ' (chờ bạn duyệt)'}`, true); }
+    if (got.length < want) await log('post', 'info', `Studio AI mới về ${got.length}/${want} bài${st?.job?.error ? ': ' + st.job.error : ''}.`);
+    const made = pages.map(p => `${p.name}: ${got.filter(i => String(i.pageKey) === String(p.id)).length}`).filter(x => !x.endsWith(': 0'));
+    if (c.post.aiApprove) { const r = await App.planner.scheduleAll(ids); await log('post', 'ok', 'Lên lịch bài Studio AI vừa viết: ' + (r || 'xong')); tg(`📝 Studio AI đã viết và lên lịch bài mới: ${made.join(' · ')}`, c).catch(() => {}); }
+    else if (c.post.approveVia === 'tg' && c.tg.token && c.tg.chat) { await tg(`📝 Studio AI đã viết bài mới cho ${made.join(' · ')} — duyệt bên dưới:`, c).catch(() => {}); await tgDrafts(c).catch(() => {}); }
+    else tg(`📝 Studio AI đã viết bài mới (chờ duyệt trong Lịch đăng): ${made.join(' · ')}`, c).catch(() => {});
+    prog(`✓ Studio AI xong: ${got.length}/${want} bài${withImg ? `, ${withImg} có ảnh` : ''}.`);
   }
   const PHONE = /(?:\+?84|0)(?:[\s.-]?\d){9}\b/g;
   async function scanComments(c) {
@@ -857,7 +889,9 @@
       card('📝 Đăng bài & quét bài',
         row(chk(C.post, 'ai', 'Mỗi ngày lúc'), inp(C.post, 'aiAt', 'time'), h('span', {}, '✨ AI viết'), inp(C.post, 'aiPer', 'number', 52), h('span', {}, 'bài mới cho mỗi Page:'), pagePick(C.post, 'aiPages')),
         row(h('span', { className: 'hint' }, 'Chủ đề / ý chính:'), h('textarea', { rows: 2, value: C.post.aiTopic || '', placeholder: 'Để trống = AI tự chọn chủ đề hữu ích. VD: ưu đãi tăng like cuối tuần, mẹo làm video TikTok lên xu hướng…', style: 'flex:1;min-width:260px', onchange: e => { C.post.aiTopic = e.target.value; save(); } }),
-          chk(C.post, 'aiImage', 'Kèm ảnh do ChatGPT tạo', 'Mỗi bài ~1–2 phút; hết lượt tạo ảnh thì đăng bài chữ'),
+          h('label', {}, 'Viết bằng ', h('select', { onchange: async e => { C.post.engine = e.target.value; await save(); } },
+            ...[['studio', '🎨 Studio AI (bài + ảnh, theo lệnh Studio)'], ['ai', '🧠 AI chính (ô AI chính)']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (C.post.engine || 'studio') === v })))),
+          chk(C.post, 'aiImage', 'Kèm ảnh', 'Studio AI / ChatGPT tạo ảnh, mỗi bài ~1–2 phút'),
           h('label', {}, 'Bài AI viết: ', h('select', { onchange: async e => { const v = e.target.value; C.post.aiApprove = v === 'auto'; if (v !== 'auto') C.post.approveVia = v; await save(); } },
             ...[['auto', 'Tự duyệt & lên lịch luôn'], ['tg', 'Gửi Telegram chờ tôi duyệt'], ['app', 'Chờ tôi duyệt trong Lịch đăng']].map(([v, t]) =>
               h('option', { value: v, textContent: t, selected: (C.post.aiApprove ? 'auto' : C.post.approveVia || 'app') === v }))))),

@@ -110,12 +110,12 @@
   }
   $('saveSettings').onclick=()=>saveSettings();$('resetSettings').onclick=()=>saveSettings(true);
   // plan: [[page, số bài]] — nút Tạo bài (Page đã chọn × Bài/Page) hoặc nút Tạo đủ bài cho ô trống (số ô trống của từng Page).
-  const run=async plan=>{try{
+  const run=async(plan,auto=false)=>{try{
     if(!plan.length)throw Error('Chọn ít nhất một Page.');
     const items=[];for(const [page,n] of plan)for(let i=0;i<n;i++)items.push({key:'post-'+crypto.randomUUID(),pageId:page.id,pageName:page.name});
     if(!items.length||items.length>500)throw Error('Số bài phải là số nguyên dương hợp lệ.');
     if(versionMismatch)throw Error('Cần tải lại toàn bộ tiện ích để nạp bộ nền 2.6.2.');
-    $('generate').disabled=true;const result=await call('PANEL_GENERATE',{payload:{items,images:$('images').checked},transport,panelId});notice('');if(transport==='embedded'){if(!result.runJob)throw Error('Bộ nền chưa trả lệnh cho khung nhúng. Cần tải lại tiện ích.');await mountFrame(result.runJob);}switchView('gpt');await load();
+    $('generate').disabled=true;const result=await call('PANEL_GENERATE',{payload:{items,images:auto?autoImages:$('images').checked},transport,panelId,auto});notice('');if(transport==='embedded'){if(!result.runJob)throw Error('Bộ nền chưa trả lệnh cho khung nhúng. Cần tải lại tiện ích.');await mountFrame(result.runJob);}switchView('gpt');await load();
   }catch(e){notice(e.message,true);await load().catch(()=>{});}};
   $('generate').onclick=()=>{const pages=selected(),n=count();if(!Number.isSafeInteger(n)||!Number.isSafeInteger(pages.length*n))return notice('Số bài phải là số nguyên dương hợp lệ.',true);return run(pages.map(page=>[page,n]));};
   // Lịch đăng có ô trống (Dò bài thiếu): tạo đúng số bài còn thiếu cho từng Page; khi đưa sang web bài tự điền vào các ô đó.
@@ -160,6 +160,21 @@
     finally{footer();}
   };
   $('themeToggle').onclick=()=>call('PANEL_THEME',{theme:document.documentElement.dataset.theme==='dark'?'light':'dark'}).then(load).catch(e=>notice(e.message,true));
-  chrome.storage.onChanged.addListener((_changes,area)=>{if(area==='local'){clearTimeout(loadTimer);loadTimer=setTimeout(()=>load().catch(e=>notice(e.message,true)),100);}});
+  chrome.storage.onChanged.addListener((_changes,area)=>{if(area==='local'){clearTimeout(loadTimer);loadTimer=setTimeout(()=>load().then(autoTick).catch(e=>notice(e.message,true)),100);}});
+  // Lịch tự động của web: có yêu cầu (autoRequest) mà bảng rảnh → tạo bài cho các Page đó; lượt tự động xong → tự chuyển bản nháp sang web.
+  let autoImages=true,autoBusy=false;
+  async function autoTick(){
+    if(autoBusy||updating)return;autoBusy=true;
+    try{
+      const job=state.panelJob;
+      if(job?.auto&&!['opening','running'].includes(job.status)&&ready().length&&!state.pendingTransfer){await transfer(ready().map(p=>p.key));return;}
+      if(busy()||ready().length||state.pendingTransfer)return;
+      const req=(await call('PANEL_AUTO_TAKE')).request;if(!req)return;
+      const pages=(state.pageCatalog?.pages||[]).filter(p=>req.pageIds.includes(String(p.id)));if(!pages.length)return notice('Lịch tự động: Page chưa đồng bộ từ web.',true);
+      autoImages=req.images!==false;notice(`🤖 Lịch tự động: tạo ${req.count} bài cho ${pages.length} Page…`);await run(pages.map(p=>[p,req.count]),true);
+    }catch(e){notice('Lịch tự động: '+e.message,true);}finally{autoBusy=false;}
+  }
+  chrome.runtime.onMessage.addListener(m=>{if(m?.channel==='STUDIO_AUTO')load().then(autoTick).catch(()=>{});});
+  setInterval(()=>load().then(autoTick).catch(()=>{}),15000);
   (async()=>{const prefs=await chrome.storage.local.get(['studioChoices','studioTransport','studioPostCount','studioImages']);if(prefs.studioPostCount)$('count').value=Math.max(1,Math.trunc(Number(prefs.studioPostCount))||1);if(typeof prefs.studioImages==='boolean')$('images').checked=prefs.studioImages;choices=prefs.studioChoices||{};transport=prefs.studioTransport==='tab'?'tab':'embedded';await call('PANEL_ATTACH',{panelId}).catch(()=>{});await load();switchView('compose');})().catch(e=>notice(e.message,true));
 })();

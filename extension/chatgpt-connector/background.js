@@ -106,7 +106,7 @@ function safeAvatar(value){try{const url=new URL(String(value||''));if(url.proto
 function cleanCatalog(payload){
   return {updatedAt:Date.now(),theme:payload?.theme==='dark'?'dark':'light',pages:(Array.isArray(payload?.pages)?payload.pages:[]).slice(0,250).filter(p=>p?.id&&p?.name).map(p=>({id:String(p.id).slice(0,40),name:String(p.name).slice(0,300),avatar:safeAvatar(p.avatar),selected:p.selected===true,gaps:Math.max(0,Math.min(31,Math.trunc(Number(p.gaps))||0)),recentPosts:P.recentPosts(p.recentPosts)}))};
 }
-async function startPanel(input,transport='tab',panelId=''){
+async function startPanel(input,transport='tab',panelId='',auto=false){
   if(updatingExtension)throw Error('Tiện ích đang cập nhật. Hãy chờ nạp lại xong.');
   const existing=await getJob();if(existing&&['opening','running'].includes(existing.status))throw Error('Một lượt đang chạy. Chờ xong hoặc bấm Dừng trước.');
   const previous=(await StudioStorage.local.get('panelJob')).panelJob;if(previous?.posts.some(p=>!p.transferredAt))throw Error('Chuyển các bản nháp đang giữ sang web trước khi tạo lượt mới, để không mất bài.');
@@ -114,7 +114,7 @@ async function startPanel(input,transport='tab',panelId=''){
   const validated=await configureInput(P.validate(input));for(const item of validated.items){const page=catalog?.pages.find(p=>p.id===item.pageId);if(!page)throw Error('Page chưa đồng bộ từ website.');item.pageName=page.name;}
   await attachHistory(validated,catalog);
   if(transport==='embedded')await StudioEmbed.prepare();
-  const job={id:'ai-'+crypto.randomUUID(),nonce:crypto.randomUUID(),mode:'panel',transport:transport==='embedded'?'embedded':'tab',ownerPanelId:String(panelId).slice(0,100),input:validated,posts:[],completedKeys:[],status:'opening',progress:'Đang mở ChatGPT…',updatedAt:Date.now(),webTab:null,gptTab:null};await save(job);if(previous?.id&&previous.posts.every(p=>p.transferredAt))await StudioStorage.forgetJob(previous.id);
+  const job={id:'ai-'+crypto.randomUUID(),nonce:crypto.randomUUID(),mode:'panel',auto:auto===true,transport:transport==='embedded'?'embedded':'tab',ownerPanelId:String(panelId).slice(0,100),input:validated,posts:[],completedKeys:[],status:'opening',progress:'Đang mở ChatGPT…',updatedAt:Date.now(),webTab:null,gptTab:null};await save(job);if(previous?.id&&previous.posts.every(p=>p.transferredAt))await StudioStorage.forgetJob(previous.id);
   if(job.transport==='embedded')return {ok:true,id:job.id,runJob:{id:job.id,nonce:job.nonce,input:inputFor(job),index:0,total:job.input.items.length,status:'opening'}};
   try{const tab=await chrome.tabs.create({url:job?.input?.settings?.gptHome||await homeFor(),active:true});job.gptTab=tab.id;await save(job);}catch(e){await finish(job,'Không mở được ChatGPT.');throw e;}return {ok:true,id:job.id};
 }
@@ -154,7 +154,8 @@ async function handle(m,sender) {
     if(m.type==='PANEL_THEME'){const theme=m.theme==='dark'?'dark':'light';await StudioStorage.local.set({studioTheme:theme});for(const tab of await chrome.tabs.query({url:'https://vanxharu.github.io/quan-ly-page/*'})){try{await chrome.tabs.sendMessage(tab.id,{channel:'META_AI_EVENT',type:'THEME_CHANGED',theme});}catch{}}return {ok:true};}
     if(m.type==='PANEL_STATUS'){repairWebConnections().catch(()=>{});const local=await StudioStorage.local.get(['panelJob','pageCatalog','pendingTransfer','studioTheme','marketingHistoryV1','studioSettings']);const live=await getJob();if(local.panelJob&&['opening','running'].includes(local.panelJob.status)&&live?.id!==local.panelJob.id){local.panelJob.status='interrupted';local.panelJob.progress='Lượt tạo đã ngắt khi trình duyệt hoặc tiện ích tải lại. Các bản nháp đã xong vẫn được giữ.';await StudioStorage.local.set({panelJob:local.panelJob});}return {ok:true,version:WORKER_VERSION,...local,panelJob:panelJobView(local.panelJob),pendingTransfer:local.pendingTransfer?{id:local.pendingTransfer.id}:null,externalRunning:!!live&&live.mode!=='panel'&&['opening','running'].includes(live.status)};}
     if(m.type==='PANEL_IMAGE'){const live=await getJob(),job=live?.mode==='panel'?live:(await StudioStorage.local.get('panelJob')).panelJob;const post=job?.posts.find(p=>p.key===m.key);return {ok:true,imageData:post?.imageData||''};}
-    if(m.type==='PANEL_GENERATE')return startPanel(m.payload,m.transport,m.panelId);
+    if(m.type==='PANEL_AUTO_TAKE'){const req=(await StudioStorage.local.get('autoRequest')).autoRequest;if(req)await StudioStorage.local.remove('autoRequest');return {ok:true,request:req&&Date.now()-req.at<6*3600e3?req:null};}
+    if(m.type==='PANEL_GENERATE')return startPanel(m.payload,m.transport,m.panelId,m.auto===true);
     if(m.type==='PANEL_CANCEL'){const job=await getJob();if(job&&['opening','running'].includes(job.status)){job.status='cancelled';job.progress='Đã dừng. Các bài đã tạo được giữ trong tiện ích.';await save(job);}return {ok:true};}
     if(m.type==='PANEL_EDIT'){const live=await getJob();const job=live?.mode==='panel'?live:(await StudioStorage.local.get('panelJob')).panelJob;const post=job?.posts.find(p=>p.key===m.key);if(!post)throw Error('Không tìm thấy bài.');post.text=String(m.text||'').slice(0,18000);if(live?.id===job.id)await save(job);else await StudioStorage.local.set({panelJob:job});return {ok:true};}
     if(m.type==='PANEL_TRANSFER')return transferPanel(Array.isArray(m.keys)?m.keys:[]);
@@ -181,6 +182,17 @@ async function handle(m,sender) {
   if(m?.type==='TRANSFER_PULL'&&fromWeb){const transfer=(await StudioStorage.local.get('pendingTransfer')).pendingTransfer;return {ok:true,transfer:transfer?.webTab===sender.tab.id?transferBatch(transfer):null};}
   if(m?.type==='TRANSFER_ACK'&&fromWeb){const transfer=(await StudioStorage.local.get('pendingTransfer')).pendingTransfer,batch=transferBatch(transfer);if(!batch||batch.id!==m.payload?.id||transfer.webTab!==sender.tab.id)throw Error('Xác nhận chuyển bài không hợp lệ.');const live=await getJob(),job=live?.id===transfer.sourceJobId?live:(await StudioStorage.local.get('panelJob')).panelJob;if(job?.id===transfer.sourceJobId){for(const post of job.posts)if(batch.posts.some(p=>p.key===post.key))post.transferredAt=Date.now();if(live?.id===job.id)await save(job);else await StudioStorage.local.set({panelJob:job});}transfer.cursor=(transfer.cursor||0)+batch.posts.length;if(transfer.cursor<transfer.posts.length)await StudioStorage.local.set({pendingTransfer:transfer});else await StudioStorage.local.remove('pendingTransfer');return {ok:true};}
   if(m?.type==='STATUS'&&fromWeb){const job=await getJob();return {ok:true,version:WORKER_VERSION,job:job?.webTab===sender.tab.id?{id:job.id,status:job.status,posts:job.posts||[],error:job.error||'',progress:job.progress||'',reviewKey:job.pendingCommit||'',diagnostic:job.diagnostic||null}:null};}
+  // Lịch tự động của web (Kế hoạch › AI viết bài): nhờ Studio AI tạo bài + ảnh như khi bạn bấm Tạo bài. Bảng Studio AI nhận yêu cầu,
+  // chạy bằng trang GPT + lệnh viết / tạo ảnh đã lưu, xong tự chuyển bản nháp sang web (web nhận vào Lịch đăng).
+  if(m?.type==='AUTO_GENERATE'&&fromWeb){
+    const p=m.payload||{},ids=(Array.isArray(p.pageIds)?p.pageIds:[]).map(String).filter(x=>/^\d{1,40}$/.test(x)).slice(0,50),count=Math.max(1,Math.min(5,Number(p.count)||1));
+    if(!ids.length)throw Error('Chưa chọn Page.');
+    await StudioStorage.local.set({autoRequest:{id:crypto.randomUUID(),pageIds:ids,count,images:p.images!==false,at:Date.now()}});
+    try{await chrome.runtime.sendMessage({channel:'STUDIO_AUTO'});}catch{}
+    return {ok:true};
+  }
+  if(m?.type==='AUTO_STATUS'&&fromWeb){const live=await getJob(),job=live?.mode==='panel'?live:(await StudioStorage.local.get('panelJob')).panelJob,s=await StudioStorage.local.get(['autoRequest','pendingTransfer']);
+    return {ok:true,queued:!!s.autoRequest,transferring:!!s.pendingTransfer,job:job?{id:job.id,auto:!!job.auto,status:job.status,progress:job.progress||'',error:job.error||'',done:job.completedKeys?.length||0,total:job.input?.items?.length||0}:null};}
   if(m?.type==='GENERATE'&&fromWeb){
     if(updatingExtension)throw Error('Tiện ích đang cập nhật. Hãy chờ nạp lại xong.');
     const existing=await getJob();

@@ -28,7 +28,7 @@
     await send('CATALOG_SYNC',{pages,theme:document.body.classList.contains('dark-mode')?'dark':'light'});
   }
   function queueCatalog(){clearTimeout(catalogTimer);catalogTimer=setTimeout(()=>syncCatalog().catch(()=>{}),250);}
-  async function importPanel(){
+  async function importPanel(quiet=false){
     if(importBusy||bridgeOffline||!App.pages?.length)return;importBusy=true;
     try{
       const result=await send('TRANSFER_PULL'),transfer=result.transfer;if(!transfer)return;
@@ -47,6 +47,7 @@
         await DB.set('fbScheduleQueueV1',queue);
       });await reviewWrites;
       await send('TRANSFER_ACK',{id:transfer.id});queueCatalog();window.dispatchEvent(new Event('ai-drafts-updated'));
+      if(quiet||App.ai?.autoRunning){await App.tabs.planner?.refresh?.();return posts.length;} // lịch tự động: không nhảy tab, không đổi Page đang chọn
       App.setSelected([...new Set([...App.selected().map(p=>p.id),...posts.map(p=>p.pageId)])]);App.show('planner');await App.tabs.planner?.refresh();toast('Đã nhận '+posts.length+' bài từ tiện ích vào Lịch đăng · Chờ duyệt.',6000);
     }catch(error){if(error.code!=='BRIDGE_DISCONNECTED')toast('Nhận bài từ tiện ích: '+error.message,6000);}finally{importBusy=false;}
   }
@@ -86,5 +87,7 @@
     };
     const refresh=()=>draw().catch(()=>{});window.addEventListener('ai-drafts-updated',refresh);App.onPageChange.push(refresh);App.onLogin.push(refresh);refresh();
   }
-  App.ai={open:openStudio,overview,syncCatalog:queueCatalog,getSettings:()=>send('SETTINGS_GET',{}),saveSettings:value=>send('SETTINGS_SAVE',value)};
+  App.ai={open:openStudio,overview,syncCatalog:queueCatalog,getSettings:()=>send('SETTINGS_GET',{}),saveSettings:value=>send('SETTINGS_SAVE',value),
+    // Lịch tự động (Kế hoạch): nhờ Studio AI tạo bài + ảnh; theo dõi tiến độ; nhận bản nháp về Lịch đăng mà không nhảy tab.
+    autoGenerate:async opts=>{await syncCatalog();return send('AUTO_GENERATE',opts,8000);},autoStatus:()=>send('AUTO_STATUS',{},6000),importNow:()=>importPanel(true)};
 })();
