@@ -1043,6 +1043,8 @@ function lsIngest(pageId, raw) {
       await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', windowsVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' });
       await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', windowsVirtualKeyCode: 13 }); };
     const sendBtn = { selector: 'button, [role="button"]', text: '^(Gửi|Send)$', enabled: true };
+    // Cách gắn ảnh trước có thể đã gắn mà chưa kịp hiện xem trước → cách sau gắn thêm bản nữa. Chỉ giữ 1 ảnh.
+    if (image) for (let i = 0; i < 4 && await wc.executeJavaScript(`document.querySelectorAll('${ATT_CLOSE}').length`).catch(() => 0) > 1; i++) { await mouse(wc, { selector: ATT_CLOSE }); await sleep(300); }
     if (!await mouse(wc, sendBtn)) await pressEnter();
     // So khớp bỏ khoảng trắng: Business Suite gộp/bỏ dấu cách đầu dòng (vd dòng thụt lề "   Nội dung CK") nên so nguyên văn sẽ trượt.
     // So khớp chỉ theo chữ + số: Messenger hiện emoji (📌 💳…) thành hình nên chữ đọc trên màn hình không có emoji; tin dài có khi bị rút gọn "Xem thêm".
@@ -1063,8 +1065,7 @@ function lsIngest(pageId, raw) {
     for (let i = 0; i < (image ? 210 : 105); i++) {
       await sleep(150);
       if (all) textOk ||= lsSent(); if (image) picOk ||= lsPic();
-      // Ảnh còn nằm trong ô sau khi chữ đã đi (ảnh lên chậm) → bấm Gửi thêm lần nữa khi ảnh tải xong.
-      if (image && !picOk && textOk && i === 12 && await wc.executeJavaScript(`document.querySelectorAll('${ATT_CLOSE}').length`).catch(() => 0)) await mouse(wc, sendBtn);
+      // Không bấm Gửi lần 2 khi ảnh còn hiện trong ô: Business Suite đã xếp ảnh chờ tải lên, bấm nữa là gửi ảnh 2 lần.
       if (textOk && picOk) { mark('xac-nhan-goc'); return done(); }
       if (i % 6 === 5) {
         const r = await read();
