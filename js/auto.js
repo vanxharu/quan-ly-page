@@ -116,7 +116,8 @@
   async function runRule(r, c, st, A) {
     st.ran['rm:' + r.id] = Number(st.ran['rm:' + r.id]) || 0; // số tin đã gửi hôm nay theo lịch này
     const max = Math.max(1, Number(r.limit) || 30), left = max - st.ran['rm:' + r.id];
-    const cand = pickFor(r, c, st, A).slice(0, left); let sent = 0;
+    const all = pickFor(r, c, st, A); if (r.random) for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; } // bốc ngẫu nhiên
+    const cand = all.slice(0, left); let sent = 0;
     if (!cand.length) { st.ran['rm:' + r.id] = 'done'; await DB.set(STATE, st); await log('remarket', 'info', `${r.name || 'Lịch'}: không còn khách nào khớp bộ lọc hôm nay.`); return { sent }; }
     if (!await canDrive()) return { sent, stop: true };
     let texts = new Map();
@@ -705,6 +706,14 @@
       h('span', { className: 'hint', textContent: new Date(l.at).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) }),
       h('span', { className: 'ap-log-t', textContent: TASK[l.task] || l.task }), h('span', { textContent: (l.kind === 'err' ? '✗ ' : l.kind === 'ok' ? '✓ ' : '') + l.msg }))) : [h('div', { className: 'hint', textContent: 'Chưa có việc nào.' })]));
   }
+  // 3 lịch nhắn lại khách lâu không nói chuyện (AI hỏi thăm riêng từng khách, mỗi khách tối đa 1 tin / 30 ngày). Ô "Im lặng … ngày" để trống số sau = không giới hạn.
+  const LONG = [
+    { name: 'Nhắn lại khách đã mua lâu', at: '10:30', group: 'done', min: 30, text: 'Hỏi thăm tự nhiên khách cũ đã lâu không nói chuyện: nhắc nhẹ dịch vụ khách từng dùng, hỏi kết quả, hỏi khách có cần làm thêm không. Không ép mua.' },
+    { name: 'Hỏi thăm khách ngẫu nhiên', at: '15:00', group: 'all', min: 14, text: 'Hỏi thăm thân thiện, giới thiệu ngắn 1 dịch vụ hợp với khách (dựa vào tin cũ), mời khách nhắn nếu cần. Không ép mua.' },
+    { name: 'Khách hỏi chưa mua, im lâu', at: '16:30', group: 'open', min: 7, text: 'Khách từng hỏi giá nhưng chưa chốt và đã im lâu: hỏi lại nhu cầu, nhắc lợi ích, mời khách nhắn để báo giá lại. Không ép mua.' }];
+  const addLong = () => { let n = 0; for (const x of LONG) if (!C.remarket.rules.some(r => r.name === x.name)) { n++;
+      C.remarket.rules.push({ id: uid('rm'), on: true, days: [0, 1, 2, 3, 4, 5, 6], page: '', label: '', max: '', limit: 10, mode: 'ai', random: true, ...x }); }
+    C.remarket.gapDays = Math.max(30, Number(C.remarket.gapDays) || 0); return n; };
   function ruleCard(r, pages, labels) {
     const days = h('span', { className: 'ap-days' }, ...DAYS.map((d, i) => h('button', { type: 'button', className: 'chip', 'aria-pressed': String((r.days || []).includes(i)), textContent: d,
       onclick: e => { const s = new Set(r.days || []); s.has(i) ? s.delete(i) : s.add(i); r.days = [...s].sort(); e.target.setAttribute('aria-pressed', String(s.has(i))); save(); } })));
@@ -719,7 +728,7 @@
       row(h('label', {}, 'Nhóm ', sel(r, 'group', [['open', 'Chưa chốt'], ['done', 'Đã chốt (khách cũ)'], ['all', 'Tất cả']])),
         h('label', {}, 'Page ', sel(r, 'page', [['', 'Mọi Page'], ...pages])), h('label', {}, 'Nhãn ', sel(r, 'label', [['', 'Mọi nhãn'], ...labels.map(l => [l, l])])),
         h('label', {}, 'Im lặng ', inp(r, 'min', 'number', 52), '–', inp(r, 'max', 'number', 52), ' ngày'),
-        h('label', {}, 'Tối đa ', inp(r, 'limit', 'number', 60), ' tin/ngày'),
+        h('label', {}, 'Tối đa ', inp(r, 'limit', 'number', 60), ' tin/ngày'), chk(r, 'random', 'Chọn khách ngẫu nhiên', 'Bỏ tích: lấy theo thứ tự hộp thư (mới nhất trước)'),
         h('label', {}, 'Cách viết ', sel(r, 'mode', [['ai', '✨ AI viết riêng'], ['rewrite', '✨ Mẫu, AI viết lại'], ['tpl', 'Mẫu chung']]))),
       text);
   }
@@ -736,14 +745,14 @@
         if (!confirm('Tắt trực 24/7? App sẽ dừng mọi việc tự động (AI trả lời, nhắn khách, đăng bài…). Cài đặt vẫn giữ để bật lại.')) return;
         C.on = false; await save(); log('sys', 'info', 'Tắt trực 24/7.'); draw(); toast('Đã tắt trực 24/7.'); } }, h('span', { className: 'ap-dot' }), 'Đang trực 24/7 · Tắt')
       : h('button', { type: 'button', className: 'btn btn-primary ap-247', textContent: '⚡ Bật trực 24/7', title: 'Bật nhanh các việc chăm sóc Page + khách chạy cả ngày đêm', onclick: async () => {
-      if (!confirm('Bật trực 24/7?\n\n• 💬 AI trả lời khách cả ngày đêm khi bạn không trả lời (khách chờ ≥5 phút, bạn rời máy ≥5 phút)\n• 📣 Mỗi ngày: nhắn khách chưa chốt (im 1–3 ngày) lúc 9:30, hỏi thăm khách cũ (im 7–30 ngày) lúc 10:00 — mỗi khách tối đa 1 lần / 7 ngày\n• 📝 6:30 AI viết bài cho mọi Page (' + (C.post.aiApprove ? 'tự lên lịch' : C.post.approveVia === 'tg' ? 'gửi Telegram chờ duyệt' : 'chờ duyệt trong Lịch đăng') + '), 7:30 lên lịch bài đã duyệt, 21:00 quét bình luận\n• ⚙ Tự mở cùng Windows, máy không ngủ, tự tải lại khi treo\n\nĐơn & bảo hành giữ nguyên cài đặt hiện tại. Sửa chi tiết từng mục bên dưới.')) return;
+      if (!confirm('Bật trực 24/7?\n\n• 💬 AI trả lời khách cả ngày đêm khi bạn không trả lời (khách chờ ≥5 phút, bạn rời máy ≥5 phút)\n• 📣 Mỗi ngày: nhắn khách chưa chốt (im 1–3 ngày) lúc 9:30, hỏi thăm khách cũ (im 7–30 ngày) lúc 10:00; khách đã mua im ≥30 ngày, khách ngẫu nhiên, khách hỏi chưa mua im ≥7 ngày (10 khách/ngày mỗi lịch) — mỗi khách tối đa 1 lần / 30 ngày\n• 📝 6:30 AI viết bài cho mọi Page (' + (C.post.aiApprove ? 'tự lên lịch' : C.post.approveVia === 'tg' ? 'gửi Telegram chờ duyệt' : 'chờ duyệt trong Lịch đăng') + '), 7:30 lên lịch bài đã duyệt, 21:00 quét bình luận\n• ⚙ Tự mở cùng Windows, máy không ngủ, tự tải lại khi treo\n\nĐơn & bảo hành giữ nguyên cài đặt hiện tại. Sửa chi tiết từng mục bên dưới.')) return;
       C.on = true; Object.assign(C.sys, { openAtLogin: true, keepAwake: true, watchdog: true });
       Object.assign(C.reply, { on: true, from: '00:00', to: '23:59', away: true, awayMin: 5, waitMin: 5 });
       C.remarket.gapDays = Math.max(7, Number(C.remarket.gapDays) || 7);
       const all = [0, 1, 2, 3, 4, 5, 6], has = name => C.remarket.rules.some(r => r.name === name);
       if (!has('Nhắn khách chưa chốt')) C.remarket.rules.push({ id: uid('rm'), on: true, name: 'Nhắn khách chưa chốt', at: '09:30', days: all, group: 'open', page: '', label: '', min: 1, max: 3, limit: 30, mode: 'ai', text: '' });
       if (!has('Hỏi thăm khách cũ')) C.remarket.rules.push({ id: uid('rm'), on: true, name: 'Hỏi thăm khách cũ', at: '10:00', days: all, group: 'done', page: '', label: '', min: 7, max: 30, limit: 20, mode: 'ai', text: '' });
-      Object.assign(C.post, { ai: true, aiAt: '06:30', schedule: true, scheduleAt: '07:30', scan: true, scanAt: '21:00' });
+      addLong(); Object.assign(C.post, { ai: true, aiAt: '06:30', schedule: true, scheduleAt: '07:30', scan: true, scanAt: '21:00' });
       await save(); log('sys', 'info', 'Bật trực 24/7.'); draw(); setTimeout(() => tick().catch(() => {}).finally(() => drawStatus()), 500); window.scrollTo?.({ top: 0, behavior: 'smooth' });
       toast(C.tg.token && C.tg.chat ? 'Đã bật trực 24/7. Để app mở, đăng nhập ChatGPT trong app để AI viết được.' : 'Đã bật trực 24/7. Nên nhập Telegram ở cuối trang để nhận báo lỗi / duyệt bài khi vắng máy.', 8000); } });
     panel.replaceChildren(
@@ -772,6 +781,8 @@
       card('📣 Remarketing theo lịch',
         row(h('span', {}, 'Không nhắn lại cùng khách trong '), inp(C.remarket, 'gapDays', 'number', 56), h('span', {}, ' ngày · tối đa '), inp(C.remarket, 'pageLimit', 'number', 60), h('span', {}, ' tin/Page/ngày (tính chung với Nhắn hàng loạt)')),
         ...C.remarket.rules.map(r => ruleCard(r, pages, labels)),
+        h('button', { type: 'button', className: 'btn btn-soft', textContent: '✨ Nhắn lại khách lâu không nói chuyện', title: 'Thêm 3 lịch: khách đã mua im ≥30 ngày, khách ngẫu nhiên im ≥14 ngày, khách hỏi chưa mua im ≥7 ngày — AI hỏi thăm riêng, 10 khách/ngày/lịch, mỗi khách 1 tin / 30 ngày',
+          onclick: async () => { const n = addLong(); await save(); draw(); toast(n ? `Đã thêm ${n} lịch nhắn lại khách (sửa giờ, số khách/ngày ở từng lịch).` : 'Đã có đủ 3 lịch này rồi.', 6000); } }),
         h('button', { type: 'button', className: 'btn btn-soft', textContent: '+ Thêm lịch', onclick: () => { C.remarket.rules.push({ id: uid('rm'), on: true, name: 'Nhắn khách chưa chốt', at: '09:00', days: [1, 2, 3, 4, 5, 6], group: 'open', page: '', label: '', min: 1, max: 7, limit: 30, mode: 'ai', text: '' }); save(); draw(); } })),
       card('📦 Đơn hàng & bảo hành',
         row(chk(C.orders, 'nudges', 'Tự gửi tin cập nhật đơn cho khách:')),
