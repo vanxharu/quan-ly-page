@@ -866,11 +866,14 @@
       card('🧪 Chạy thử đăng bài & quét bài',
         row(testBtn('✨ AI viết bài ngay', async () => {
           // Hiện từng bước ngay dưới nút (đang viết cho Page nào, ChatGPT đang làm gì, đang tạo ảnh…).
-          const el = $('apTestProg'), oldStep = App.inbox?.aiStep; el.hidden = false; el.textContent = '⏳ Bắt đầu…';
-          App.autoProg = t => { el.textContent = t; }; if (App.inbox) App.inbox.aiStep = t => { try { oldStep?.(t); } catch {} el.textContent = '🤖 ' + t; };
-          try { await aiPosts(C); el.textContent = '✓ Xong. Bài đã vào Lịch đăng — xem Nhật ký bên dưới.'; return '✓ AI viết bài xong.'; }
-          catch (e) { el.textContent = '✗ ' + e.message; throw e; }
-          finally { App.autoProg = null; if (App.inbox) App.inbox.aiStep = oldStep; } }, `AI viết ${C.post.aiPer || 1} bài${C.post.aiImage !== false ? ' kèm ảnh' : ''} cho ${C.post.aiPages?.length || App.pages.length} Page ngay bây giờ (${C.post.aiApprove ? 'tự lên lịch' : 'chờ duyệt'})? Có ảnh thì mỗi bài mất ~1–2 phút.`),
+          const el = $('apTestProg'), oldStep = App.inbox?.aiStep, t0 = Date.now(); let main = '⏳ Bắt đầu…', sub = ''; el.hidden = false;
+          // Dòng chính (Page / bước) + dòng phụ (ChatGPT đang làm gì) + đồng hồ chạy để thấy app vẫn đang làm, không treo.
+          const paint = () => { const sec = Math.round((Date.now() - t0) / 1000); el.replaceChildren(h('div', { textContent: `${main} · ${sec >= 60 ? Math.floor(sec / 60) + ' phút ' : ''}${sec % 60} giây` }), sub ? h('div', { className: 'hint', textContent: '🤖 ' + sub }) : ''); };
+          const clock = setInterval(paint, 1000); paint();
+          App.autoProg = t => { main = t; sub = ''; paint(); }; if (App.inbox) App.inbox.aiStep = t => { try { oldStep?.(t); } catch {} sub = t; paint(); };
+          try { await aiPosts(C); clearInterval(clock); el.textContent = '✓ Xong. Bài đã vào Lịch đăng — xem Nhật ký bên dưới.'; return '✓ AI viết bài xong.'; }
+          catch (e) { clearInterval(clock); el.textContent = '✗ ' + e.message; throw e; }
+          finally { clearInterval(clock); App.autoProg = null; if (App.inbox) App.inbox.aiStep = oldStep; } }, `AI viết ${C.post.aiPer || 1} bài${C.post.aiImage !== false ? ' kèm ảnh' : ''} cho ${C.post.aiPages?.length || App.pages.length} Page ngay bây giờ (${C.post.aiApprove ? 'tự lên lịch' : 'chờ duyệt'})? Có ảnh thì mỗi bài mất ~1–2 phút.`),
           testBtn('🕒 Lên lịch bài đã duyệt', async () => (await App.planner.scheduleAll(C.post.pages?.length ? C.post.pages : App.pages.map(p => p.id))) || 'Xong.', 'Lên lịch tất cả bài đã duyệt trong Lịch đăng ngay?'),
           testBtn('🔎 Quét bình luận ngay', async () => { await scanComments(C); return '✓ Đã quét, xem Nhật ký / Telegram.'; }),
           testBtn('📊 Gửi tóm tắt Telegram', async () => { if (!C.tg.token || !C.tg.chat) throw Error('Nhập Bot token + Chat ID trước'); await sendReport(C); return '✓ Đã gửi tóm tắt.'; })),

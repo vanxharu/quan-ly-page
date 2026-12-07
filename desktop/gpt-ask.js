@@ -4,7 +4,8 @@
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 module.exports = function createGpt({ BrowserWindow, session, url = 'https://chatgpt.com/?temporary-chat=true', saveDebug }) {
-  let win = null, queue = Promise.resolve();
+  let win = null, queue = Promise.resolve(), waiting = 0; // waiting: số việc đang xếp hàng / đang chạy
+  const lineUp = opts => { if (waiting++ > 0) try { opts.onStep?.(`⏳ Đang chờ ChatGPT làm xong ${waiting - 1} việc trước (trả lời khách / nhắn khách / tạo ảnh…)`); } catch {} };
   const get = () => {
     if (win && !win.isDestroyed()) return win;
     win = new BrowserWindow({ show: false, width: 1100, height: 900, webPreferences: { ...(session ? { session } : {}), offscreen: true, sandbox: true, contextIsolation: true, backgroundThrottling: false } });
@@ -166,18 +167,20 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
       const kill = () => { if (win && !win.isDestroyed()) win.destroy(); win = null; };
       const safe = o => { let t; const hard = o.hardMs ?? (o.timeout || 150e3) + 90e3; // 60 giây mở trang + thời gian trả lời + dư
         return Promise.race([run(prompt, o), new Promise((_, bad) => { t = setTimeout(() => { kill(); bad(Error('ChatGPT bị treo')); }, hard); })]).finally(() => clearTimeout(t)); };
+      lineUp(opts);
       const r = queue.then(async () => { try { return await safe(opts); } catch (e) { if (e.message === 'login') throw e;
         try { opts.onStep?.('↻ ChatGPT lỗi (' + String(e.message).slice(0, 60) + '), đang tải lại ChatGPT…'); } catch {}
-        kill(); return safe({ ...opts, fresh: true }); } });
+        kill(); return safe({ ...opts, fresh: true }); } }).finally(() => { waiting--; });
       queue = r.catch(() => {}); return r; },
     // Tạo ảnh: chung hàng chờ với hỏi chữ (một cửa sổ ChatGPT). Treo / lỗi quá 4 phút → bỏ cửa sổ, tải lại ChatGPT và tạo lại 1 lần.
     image(prompt, opts = {}) {
       const kill = () => { if (win && !win.isDestroyed()) win.destroy(); win = null; };
       const once = () => { let t; const hard = opts.hardMs ?? 240e3;
         return Promise.race([runImage(prompt, { ...opts, timeout: Math.max(1000, hard - 20e3) }), new Promise((_, bad) => { t = setTimeout(() => { kill(); bad(Error('ChatGPT tạo ảnh bị treo quá 4 phút')); }, hard); })]).finally(() => clearTimeout(t)); };
+      lineUp(opts);
       const r = queue.then(async () => { try { return await once(); } catch (e) { if (e.message === 'login') throw e;
         try { opts.onStep?.('↻ Tạo ảnh lỗi (' + String(e.message).slice(0, 60) + '), đang tải lại ChatGPT…'); } catch {}
-        kill(); return once(); } });
+        kill(); return once(); } }).finally(() => { waiting--; });
       queue = r.catch(() => {}); return r; },
     close() { if (win && !win.isDestroyed()) win.destroy(); win = null; }
   };
