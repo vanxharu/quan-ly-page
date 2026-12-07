@@ -102,7 +102,17 @@
   }
 
   // ── Việc 2: Remarketing theo lịch ──
-  const ruleDue = (r, st) => r.on && (r.days || []).includes(new Date().getDay()) && nowMin() >= hm(r.at) && st.ran['rm:' + r.id] !== 'done';
+  // Giờ ngẫu nhiên (r.rand, mặc định bật): mỗi ngày chia số tin của lịch thành nhiều đợt nhỏ (≤3 tin), mỗi đợt một giờ ngẫu nhiên trong khung
+  // r.from–r.to (mặc định 9:00–21:00) → tin rải rác cả ngày như người thật, không dồn một lúc. Giờ cố định trong ngày (theo ngày + lịch), đổi mỗi ngày.
+  const isRand = r => r.rand !== false;
+  const randSlots = r => { const max = Math.max(1, Number(r.limit) || 30), n = Math.max(1, Math.ceil(max / 3)), a = hm(r.from || '09:00'), b = Math.max(a + 30, hm(r.to || '21:00'));
+    let seed = [...(new Date().toDateString() + r.id)].reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261);
+    const rnd = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = Math.imul(seed ^ seed >>> 15, seed | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    return { per: Math.ceil(max / n), at: Array.from({ length: n }, () => a + Math.floor(rnd() * (b - a))).sort((x, y) => x - y) }; };
+  // Số tin lịch được gửi tới giờ này hôm nay (giờ ngẫu nhiên: theo số đợt đã tới giờ).
+  const ruleQuota = r => { const max = Math.max(1, Number(r.limit) || 30); if (!isRand(r)) return max; const sl = randSlots(r); return Math.min(max, sl.per * sl.at.filter(t => t <= nowMin()).length); };
+  const ruleDue = (r, st) => r.on && (r.days || []).includes(new Date().getDay()) && st.ran['rm:' + r.id] !== 'done'
+    && (isRand(r) ? (Number(st.ran['rm:' + r.id]) || 0) < ruleQuota(r) : nowMin() >= hm(r.at));
   function pickFor(r, c, st, A) {
     return A.convs().filter(x => { const s = A.stage(x), d = day(x);
       return !x.fromCustomer && (r.group === 'all' || s[r.group]) && d >= (Number(r.min) || 0) && d <= (r.max === '' || r.max == null ? 1e9 : Number(r.max))
@@ -115,7 +125,8 @@
   // Chạy 1 lịch remarketing (theo giờ hẹn, hoặc "chạy ngay" từ app / Telegram). Trả { sent, stop }.
   async function runRule(r, c, st, A) {
     st.ran['rm:' + r.id] = Number(st.ran['rm:' + r.id]) || 0; // số tin đã gửi hôm nay theo lịch này
-    const max = Math.max(1, Number(r.limit) || 30), left = max - st.ran['rm:' + r.id];
+    const max = Math.max(1, Number(r.limit) || 30), left = (r.adhoc ? max : ruleQuota(r)) - st.ran['rm:' + r.id];
+    if (left <= 0) return { sent: 0 };
     const all = pickFor(r, c, st, A); if (r.random) for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; } // bốc ngẫu nhiên
     const cand = all.slice(0, left); let sent = 0;
     if (!cand.length) { st.ran['rm:' + r.id] = 'done'; await DB.set(STATE, st); await log('remarket', 'info', `${r.name || 'Lịch'}: không còn khách nào khớp bộ lọc hôm nay.`); return { sent }; }
@@ -715,14 +726,19 @@
       C.remarket.rules.push({ id: uid('rm'), on: true, days: [0, 1, 2, 3, 4, 5, 6], page: '', label: '', max: '', limit: 10, mode: 'ai', random: true, ...x }); }
     C.remarket.gapDays = Math.max(30, Number(C.remarket.gapDays) || 0); return n; };
   function ruleCard(r, pages, labels) {
+    if (isRand(r)) { r.from ||= '09:00'; r.to ||= '21:00'; }
     const days = h('span', { className: 'ap-days' }, ...DAYS.map((d, i) => h('button', { type: 'button', className: 'chip', 'aria-pressed': String((r.days || []).includes(i)), textContent: d,
       onclick: e => { const s = new Set(r.days || []); s.has(i) ? s.delete(i) : s.add(i); r.days = [...s].sort(); e.target.setAttribute('aria-pressed', String(s.has(i))); save(); } })));
     const text = h('textarea', { rows: 2, value: r.text || '', placeholder: r.mode === 'tpl' ? 'Mẫu tin: {ten} {tang} {ma} {tien} {dv}' : 'Mục tiêu cho AI (để trống = mặc định theo nhóm)', onchange: e => { r.text = e.target.value; save(); } });
     return h('div', { className: 'ap-rule' + (r.on ? '' : ' off') },
-      row(chk(r, 'on', ''), inp(r, 'name', 'text', 160), h('span', { className: 'hint' }, 'lúc'), inp(r, 'at', 'time'), days,
+      row(chk(r, 'on', ''), inp(r, 'name', 'text', 160),
+        h('label', { title: 'Mỗi ngày gửi rải rác thành nhiều đợt nhỏ (≤3 tin) vào giờ ngẫu nhiên trong khung giờ' }, h('input', { type: 'checkbox', checked: isRand(r), onchange: async e => { r.rand = e.target.checked; await save(); draw(); } }), ' Giờ ngẫu nhiên'),
+        ...(isRand(r) ? [h('span', { className: 'hint' }, 'từ'), inp(r, 'from', 'time'), h('span', { className: 'hint' }, 'đến'), inp(r, 'to', 'time'),
+          h('span', { className: 'hint', title: 'Giờ các đợt hôm nay', textContent: '· hôm nay: ' + randSlots(r).at.map(t => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`).join(', ') })]
+          : [h('span', { className: 'hint' }, 'lúc'), inp(r, 'at', 'time')]), days,
         h('span', { className: 'grow' }),
         h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '▶ Chạy ngay', title: 'Chạy lịch này ngay (khi máy rảnh), bỏ qua giờ hẹn hôm nay',
-          onclick: async () => { const st = await getState(); delete st.ran['rm:' + r.id]; await DB.set(STATE, st); const keep = { at: r.at, days: r.days }; r.at = '00:00'; r.days = [0, 1, 2, 3, 4, 5, 6]; await save();
+          onclick: async () => { const st = await getState(); delete st.ran['rm:' + r.id]; await DB.set(STATE, st); const keep = { at: r.at, days: r.days, rand: r.rand }; r.at = '00:00'; r.days = [0, 1, 2, 3, 4, 5, 6]; r.rand = false; await save();
             toast('Sẽ chạy ở lượt quét tới (khi bạn không dùng máy ≥ 90 giây).', 6000); setTimeout(async () => { Object.assign(r, keep); await save(); }, 35e3); } }),
         h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Xoá', onclick: () => { if (!confirm('Xoá lịch này?')) return; C.remarket.rules = C.remarket.rules.filter(x => x !== r); save(); draw(); } })),
       row(h('label', {}, 'Nhóm ', sel(r, 'group', [['open', 'Chưa chốt'], ['done', 'Đã chốt (khách cũ)'], ['all', 'Tất cả']])),
