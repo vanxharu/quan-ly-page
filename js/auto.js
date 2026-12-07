@@ -207,7 +207,9 @@
     if (!App.hasAI()) throw Error('Cần app Get Helps trên Windows (ChatGPT trong app).');
     const pages = App.pages.filter(p => !c.post.aiPages?.length || c.post.aiPages.includes(String(p.id))), per = Math.max(1, Math.min(5, Number(c.post.aiPer) || 1));
     const shop = { ...(await DB.get('aiShopV1', {})) }, made = [];
-    for (const p of pages) {
+    const prog = t => { try { App.autoProg?.(t); } catch {} };
+    for (const [pi, p] of pages.entries()) {
+      prog(`📝 ${p.name} (${pi + 1}/${pages.length}): đang đọc bài gần đây…`);
       // Bài gần đây kèm tương tác: tránh lặp ý + học theo bài hiệu quả (điểm = cảm xúc + 2×bình luận + 3×chia sẻ), tránh kiểu bài ít tương tác.
       let raw = []; try { raw = await apiPaged(`/${p.id}/posts`, { fields: 'message,created_time,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)', limit: 15 }, p.access_token, 1); }
       catch { try { raw = await apiPaged(`/${p.id}/posts`, { fields: 'message,created_time', limit: 8 }, p.access_token, 1); } catch {} }
@@ -224,7 +226,8 @@
         `Chỉ trả về MỘT khối JSON: {"posts":["bài 1"${per > 1 ? ',"bài 2"' : ''}]}`].filter(Boolean).join('\n');
       let posts = [];
       for (let k = 0; k < 3 && !posts.length; k++) {
-        const r = await App.gptAsk({ prompt, fresh: k > 0, wait: 5 * 60e3 }); if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
+        prog(`✍️ ${p.name} (${pi + 1}/${pages.length}): AI đang viết bài${k ? ' (thử lại lần ' + (k + 1) + ')' : ''}…`);
+        const r = await App.gptAsk({ prompt, fresh: k > 0, wait: 5 * 60e3, onStep: t => prog(`✍️ ${p.name}: ${t}`) }); if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
         try { const t = String(r?.text || '').replace(/```(?:json)?/gi, ''), j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); posts = (j.posts || []).map(x => String(x).trim()).filter(x => x.length > 20).slice(0, per); } catch {}
       }
       if (!posts.length) { await log('post', 'err', `${p.name}: AI chưa viết được bài.`); continue; }
@@ -232,7 +235,7 @@
       const imgs = [];
       if (c.post.aiImage !== false && window.metaDesktop?.gptImage) {
         const st = await App.ai?.getSettings?.().then(r => r.settings).catch(() => null);
-        for (const text of posts) { const prompt = window.MetaAIProtocol?.imagePrompt ? MetaAIProtocol.imagePrompt({ pageName: p.name, text }, st || {}) : `Hãy TẠO MỘT ẢNH ngang 5:4 minh hoạ cho bài Facebook này của Page ${p.name}:\n${text}`;
+        for (const [ti, text] of posts.entries()) { prog(`🖼 ${p.name} (${pi + 1}/${pages.length}): đang tạo ảnh ${ti + 1}/${posts.length} (~1–2 phút)…`); const prompt = window.MetaAIProtocol?.imagePrompt ? MetaAIProtocol.imagePrompt({ pageName: p.name, text }, st || {}) : `Hãy TẠO MỘT ẢNH ngang 5:4 minh hoạ cho bài Facebook này của Page ${p.name}:\n${text}`;
           const r = await window.metaDesktop.gptImage({ prompt }).catch(e => ({ error: e.message }));
           imgs.push(r?.dataUrl ? { imageData: r.dataUrl } : { imageError: r?.error || 'không tạo được ảnh' });
           if (!r?.dataUrl) await log('post', 'info', `${p.name}: chưa tạo được ảnh (${r?.error || 'lỗi'}) — đăng bài chữ.`); }
@@ -852,10 +855,17 @@
         row(chk(C.post, 'schedule', 'Mỗi ngày lúc'), inp(C.post, 'scheduleAt', 'time'), h('span', {}, 'tự lên lịch các bài đã duyệt trong Lịch đăng (Facebook tự đăng đúng giờ):'), pagePick(C.post, 'pages')),
         row(chk(C.post, 'scan', 'Mỗi ngày lúc'), inp(C.post, 'scanAt', 'time'), h('span', {}, 'quét bình luận bài '), inp(C.post, 'scanDays', 'number', 52), h('span', {}, ' ngày gần đây: bình luận chưa trả lời + SĐT khách để lại (báo Telegram):'), pagePick(C.post, 'scanPages'))),
       card('🧪 Chạy thử đăng bài & quét bài',
-        row(testBtn('✨ AI viết bài ngay', async () => { await aiPosts(C); return '✓ Xong. Xem Lịch đăng / Nhật ký.'; }, `AI viết ${C.post.aiPer || 1} bài${C.post.aiImage !== false ? ' kèm ảnh' : ''} cho ${C.post.aiPages?.length || App.pages.length} Page ngay bây giờ (${C.post.aiApprove ? 'tự lên lịch' : 'chờ duyệt'})? Có ảnh thì mỗi bài mất ~1–2 phút.`),
+        row(testBtn('✨ AI viết bài ngay', async () => {
+          // Hiện từng bước ngay dưới nút (đang viết cho Page nào, ChatGPT đang làm gì, đang tạo ảnh…).
+          const el = $('apTestProg'), oldStep = App.inbox?.aiStep; el.hidden = false; el.textContent = '⏳ Bắt đầu…';
+          App.autoProg = t => { el.textContent = t; }; if (App.inbox) App.inbox.aiStep = t => { try { oldStep?.(t); } catch {} el.textContent = '🤖 ' + t; };
+          try { await aiPosts(C); el.textContent = '✓ Xong. Bài đã vào Lịch đăng — xem Nhật ký bên dưới.'; return '✓ AI viết bài xong.'; }
+          catch (e) { el.textContent = '✗ ' + e.message; throw e; }
+          finally { App.autoProg = null; if (App.inbox) App.inbox.aiStep = oldStep; } }, `AI viết ${C.post.aiPer || 1} bài${C.post.aiImage !== false ? ' kèm ảnh' : ''} cho ${C.post.aiPages?.length || App.pages.length} Page ngay bây giờ (${C.post.aiApprove ? 'tự lên lịch' : 'chờ duyệt'})? Có ảnh thì mỗi bài mất ~1–2 phút.`),
           testBtn('🕒 Lên lịch bài đã duyệt', async () => (await App.planner.scheduleAll(C.post.pages?.length ? C.post.pages : App.pages.map(p => p.id))) || 'Xong.', 'Lên lịch tất cả bài đã duyệt trong Lịch đăng ngay?'),
           testBtn('🔎 Quét bình luận ngay', async () => { await scanComments(C); return '✓ Đã quét, xem Nhật ký / Telegram.'; }),
-          testBtn('📊 Gửi tóm tắt Telegram', async () => { if (!C.tg.token || !C.tg.chat) throw Error('Nhập Bot token + Chat ID trước'); await sendReport(C); return '✓ Đã gửi tóm tắt.'; }))),
+          testBtn('📊 Gửi tóm tắt Telegram', async () => { if (!C.tg.token || !C.tg.chat) throw Error('Nhập Bot token + Chat ID trước'); await sendReport(C); return '✓ Đã gửi tóm tắt.'; })),
+        h('div', { id: 'apTestProg', className: 'status pending', hidden: true, role: 'status', 'aria-live': 'polite' })),
       card('🔔 Báo cáo Telegram',
         row(h('label', {}, 'Bot token ', inp(C.tg, 'token', 'password', 260)), h('label', {}, 'Chat ID ', inp(C.tg, 'chat', 'text', 140)),
           h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Gửi thử', onclick: async () => { const r = await tg('✅ Get Helps: kết nối Telegram thành công.', C); toast(r?.ok ? 'Đã gửi tin thử về Telegram.' : 'Chưa gửi được: ' + (r?.error || ''), 6000); } })),
