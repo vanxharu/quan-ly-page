@@ -672,6 +672,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('gpt-ask', async (e, args) => { if (!fromPage(e)) return { error: 'denied' };
     try { return { text: await gpt.ask(String(args?.prompt || ''), { fresh: !!args?.fresh, onStep: t => pageView.webContents.executeJavaScript(`window.App?.inbox?.aiStep?.(${JSON.stringify(t)})`).catch(() => {}) }) }; }
     catch (err) { return { error: err.message }; } });
+  ipcMain.handle('gpt-image', async (e, args) => { if (!fromPage(e)) return { error: 'denied' };
+    try { return { dataUrl: await gpt.image(String(args?.prompt || '').slice(0, 12000), { onStep: t => pageView.webContents.executeJavaScript(`window.App?.inbox?.aiStep?.(${JSON.stringify(t)})`).catch(() => {}) }) }; }
+    catch (err) { return { error: err.message }; } });
   ipcMain.handle('gpt-login', e => { if (!fromPage(e)) return false; toggleStudio(true); return true; });
   // ── Kế hoạch tự động 24/7: mở cùng Windows, giữ máy thức, tự tải lại khi trang app treo, thời gian rảnh, báo Telegram ──
   let autoSys = { openAtLogin: false, keepAwake: false, watchdog: false }, awakeId = -1, lastBeat = 0;

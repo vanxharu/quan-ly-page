@@ -22,7 +22,7 @@
     reply: { on: true, from: '08:00', to: '22:00', away: true, awayMin: 10, waitMin: 3, perHour: 30 },
     remarket: { gapDays: 7, pageLimit: 50, rules: [] },
     orders: { nudges: true, kinds: NUDGE_KINDS.map(([k]) => k), warranty: true },
-    post: { schedule: false, scheduleAt: '07:30', pages: [], ai: false, aiAt: '06:30', aiPages: [], aiPer: 1, aiTopic: '', aiApprove: true, approveVia: 'tg', scan: false, scanAt: '21:00', scanDays: 3, scanPages: [] },
+    post: { schedule: false, scheduleAt: '07:30', pages: [], ai: false, aiAt: '06:30', aiPages: [], aiPer: 1, aiTopic: '', aiApprove: true, approveVia: 'tg', aiImage: true, scan: false, scanAt: '21:00', scanDays: 3, scanPages: [] },
     tg: { token: '', chat: '', errors: true, actions: true, daily: true, dailyAt: '21:30', notify: true, control: true }
   });
   const merge = (a, b) => { for (const k of Object.keys(b || {})) a[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? merge({ ...a[k] }, b[k]) : b[k]; return a; };
@@ -194,12 +194,19 @@
     const pages = App.pages.filter(p => !c.post.aiPages?.length || c.post.aiPages.includes(String(p.id))), per = Math.max(1, Math.min(5, Number(c.post.aiPer) || 1));
     const shop = { ...(await DB.get('aiShopV1', {})) }, made = [];
     for (const p of pages) {
-      let recent = []; try { recent = (await apiPaged(`/${p.id}/posts`, { fields: 'message,created_time', limit: 8 }, p.access_token, 1)).map(x => String(x.message || '').replace(/\s+/g, ' ').slice(0, 220)).filter(Boolean); } catch {}
+      // Bài gần đây kèm tương tác: tránh lặp ý + học theo bài hiệu quả (điểm = cảm xúc + 2×bình luận + 3×chia sẻ), tránh kiểu bài ít tương tác.
+      let raw = []; try { raw = await apiPaged(`/${p.id}/posts`, { fields: 'message,created_time,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)', limit: 15 }, p.access_token, 1); }
+      catch { try { raw = await apiPaged(`/${p.id}/posts`, { fields: 'message,created_time', limit: 8 }, p.access_token, 1); } catch {} }
+      const cut = x => String(x.message || '').replace(/\s+/g, ' ').slice(0, 220), recent = raw.map(cut).filter(Boolean).slice(0, 8);
+      const scored = raw.filter(x => x.message && x.reactions).map(x => { const r = x.reactions?.summary?.total_count || 0, cm = x.comments?.summary?.total_count || 0, sh = x.shares?.count || 0; return { t: cut(x), r, cm, sh, s: r + 2 * cm + 3 * sh }; }).sort((a, b) => b.s - a.s);
+      const stat = x => `(${x.r} cảm xúc, ${x.cm} bình luận, ${x.sh} chia sẻ) ${x.t}`;
+      const perf = scored.length >= 4 ? ['Bài HIỆU QUẢ NHẤT gần đây của Page — học cách mở bài, giọng văn, chủ đề, lời kêu gọi (không chép lại):', ...scored.slice(0, 3).map(x => '+ ' + stat(x)),
+        'Bài ÍT tương tác — tránh kiểu viết / chủ đề này:', ...scored.slice(-2).filter(x => x.s < scored[0].s).map(x => '- ' + stat(x))] : [];
       const prompt = [`Bạn là người viết nội dung cho Fanpage "${p.name}"${shop.name ? ' của shop ' + shop.name : ''} (dịch vụ tăng tương tác mạng xã hội: like, follow, view…).`,
         `Viết ${per} bài đăng Facebook MỚI, khác nhau, tiếng Việt tự nhiên, hấp dẫn, có lời kêu gọi nhắn tin cho Page, 3–8 câu, emoji vừa phải, 2–4 hashtag cuối bài.`,
         c.post.aiTopic ? 'Chủ đề / ý chính muốn đăng: ' + c.post.aiTopic : 'Chủ đề: chọn góc nhìn hữu ích cho người bán hàng online / người làm nội dung (mẹo tăng tương tác, lợi ích dịch vụ, ưu đãi, cảm nhận khách…).',
         shop.policy ? 'Chính sách shop (được nhắc khi hợp): ' + shop.policy : '', shop.notes ? 'Lưu ý: ' + shop.notes : '',
-        'Không bịa giá cụ thể, không hứa điều shop không có. Không lặp lại ý các bài gần đây:', ...recent.map(t => '- ' + t),
+        ...perf, 'Không bịa giá cụ thể, không hứa điều shop không có. Không lặp lại ý các bài gần đây:', ...recent.map(t => '- ' + t),
         `Chỉ trả về MỘT khối JSON: {"posts":["bài 1"${per > 1 ? ',"bài 2"' : ''}]}`].filter(Boolean).join('\n');
       let posts = [];
       for (let k = 0; k < 3 && !posts.length; k++) {
@@ -207,9 +214,18 @@
         try { const t = String(r?.text || '').replace(/```(?:json)?/gi, ''), j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); posts = (j.posts || []).map(x => String(x).trim()).filter(x => x.length > 20).slice(0, per); } catch {}
       }
       if (!posts.length) { await log('post', 'err', `${p.name}: AI chưa viết được bài.`); continue; }
-      await App.planner.addItems(posts.map(text => ({ pageKey: p.id, pageName: p.name, status: c.post.aiApprove ? 'approved' : 'draft', text, source: 'auto-ai' })));
+      // Ảnh cho bài: ChatGPT trong app tạo ảnh theo "Lệnh tạo ảnh" của Studio AI. Lỗi / hết lượt thì vẫn đăng bài chữ và báo lý do.
+      const imgs = [];
+      if (c.post.aiImage !== false && window.metaDesktop?.gptImage) {
+        const st = await App.ai?.getSettings?.().then(r => r.settings).catch(() => null);
+        for (const text of posts) { const prompt = window.MetaAIProtocol?.imagePrompt ? MetaAIProtocol.imagePrompt({ pageName: p.name, text }, st || {}) : `Hãy TẠO MỘT ẢNH ngang 5:4 minh hoạ cho bài Facebook này của Page ${p.name}:\n${text}`;
+          const r = await window.metaDesktop.gptImage({ prompt }).catch(e => ({ error: e.message }));
+          imgs.push(r?.dataUrl ? { imageData: r.dataUrl } : { imageError: r?.error || 'không tạo được ảnh' });
+          if (!r?.dataUrl) await log('post', 'info', `${p.name}: chưa tạo được ảnh (${r?.error || 'lỗi'}) — đăng bài chữ.`); }
+      }
+      await App.planner.addItems(posts.map((text, i) => ({ pageKey: p.id, pageName: p.name, status: c.post.aiApprove ? 'approved' : 'draft', text, source: 'auto-ai', ...(imgs[i] || {}) })));
       made.push(`${p.name}: ${posts.length}`);
-      await log('post', 'ok', `✨ AI viết ${posts.length} bài cho ${p.name}${c.post.aiApprove ? '' : ' (chờ bạn duyệt trong Lịch đăng)'}: ${posts[0].slice(0, 100)}…`, true); // đã báo Telegram riêng
+      await log('post', 'ok', `✨ AI viết ${posts.length} bài${imgs.some(x => x.imageData) ? ` (${imgs.filter(x => x.imageData).length} có ảnh)` : ''}${perf.length ? ' theo hướng bài hiệu quả' : ''} cho ${p.name}${c.post.aiApprove ? '' : ' (chờ bạn duyệt trong Lịch đăng)'}: ${posts[0].slice(0, 100)}…`, true); // đã báo Telegram riêng
     }
     if (c.post.aiApprove && made.length) {
       const r = await App.planner.scheduleAll(pages.map(p => p.id)); await log('post', 'ok', 'Lên lịch bài AI vừa viết: ' + (r || 'xong'));
@@ -765,6 +781,7 @@
       card('📝 Đăng bài & quét bài',
         row(chk(C.post, 'ai', 'Mỗi ngày lúc'), inp(C.post, 'aiAt', 'time'), h('span', {}, '✨ AI viết'), inp(C.post, 'aiPer', 'number', 52), h('span', {}, 'bài mới cho mỗi Page:'), pagePick(C.post, 'aiPages')),
         row(h('span', { className: 'hint' }, 'Chủ đề / ý chính:'), h('textarea', { rows: 2, value: C.post.aiTopic || '', placeholder: 'Để trống = AI tự chọn chủ đề hữu ích. VD: ưu đãi tăng like cuối tuần, mẹo làm video TikTok lên xu hướng…', style: 'flex:1;min-width:260px', onchange: e => { C.post.aiTopic = e.target.value; save(); } }),
+          chk(C.post, 'aiImage', 'Kèm ảnh do ChatGPT tạo', 'Mỗi bài ~1–2 phút; hết lượt tạo ảnh thì đăng bài chữ'),
           h('label', {}, 'Bài AI viết: ', h('select', { onchange: async e => { const v = e.target.value; C.post.aiApprove = v === 'auto'; if (v !== 'auto') C.post.approveVia = v; await save(); } },
             ...[['auto', 'Tự duyệt & lên lịch luôn'], ['tg', 'Gửi Telegram chờ tôi duyệt'], ['app', 'Chờ tôi duyệt trong Lịch đăng']].map(([v, t]) =>
               h('option', { value: v, textContent: t, selected: (C.post.aiApprove ? 'auto' : C.post.approveVia || 'app') === v }))))),

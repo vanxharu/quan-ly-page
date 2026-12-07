@@ -29,10 +29,18 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
     // fresh: bỏ cửa sổ ChatGPT cũ (có thể đang kẹt / lỗi), mở phiên mới.
     if (fresh && win && !win.isDestroyed()) { win.destroy(); win = null; }
     const w = get(), step = t => { try { onStep?.(t); } catch {} };
+    await open(w, step);
     // Đánh dấu đầu / cuối câu trả lời bằng mã riêng: đọc được câu trả lời từ chữ trên trang mà không phụ thuộc cấu trúc giao diện
     // (ChatGPT khi đăng nhập / chưa đăng nhập / mỗi lần đổi giao diện dựng tin trả lời khác nhau).
     const id = String(1000 + Math.floor(Math.random() * 9000)), A = `⟦GH${id}⟧`, B = `⟦/GH${id}⟧`;
     prompt = `${prompt}\n\nQUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là ${A} và dòng cuối cùng phải đúng là ${B}.`;
+    try { return await send(w, prompt, A, B, timeout, step); }
+    finally { await clearEditor(w); } // không để lại bản nháp
+  }
+  const clearEditor = w => js(w, `(() => { const e = ${EDITOR}; if (!e || !(e.value ?? e.innerText ?? '').trim()) return;
+      if (e.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, ''); e.dispatchEvent(new Event('input', { bubbles: true })); }
+      else { e.focus(); document.execCommand('selectAll', false); document.execCommand('delete', false); } })()`).catch(() => {});
+  async function open(w, step) {
     step('Đang mở ChatGPT…');
     await Promise.race([w.webContents.loadURL(url).catch(() => {}), new Promise(r => setTimeout(r, 60e3))]); // trang kẹt tải không giữ hàng chờ mãi
     const ready = await waitFor(w, `!!${EDITOR}`, 60e3); // chờ trang ChatGPT mở tới 60 giây (chỉ khi lỗi mới phải chờ hết)
@@ -45,13 +53,59 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
     const loggedOut = await js(w, `!!document.querySelector('[data-testid="login-button"],[data-testid="mobile-login-button"]') ||
       [...document.querySelectorAll('header a,header button,nav a,nav button')].some(b => /^(log in|đăng nhập)$/i.test((b.innerText || '').trim()) && b.getBoundingClientRect().width > 0)`).catch(() => false);
     if (loggedOut) throw Error('login');
-    try { return await send(w, prompt, A, B, timeout, step); }
-    finally { await js(w, `(() => { const e = ${EDITOR}; if (!e || !(e.value ?? e.innerText ?? '').trim()) return;
-      if (e.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, ''); e.dispatchEvent(new Event('input', { bubbles: true })); }
-      else { e.focus(); document.execCommand('selectAll', false); document.execCommand('delete', false); } })()`).catch(() => {}); } // không để lại bản nháp
+  }
+  // Tạo ảnh bằng công cụ tạo ảnh của ChatGPT (cho bài đăng tự động): bật "Tạo hình ảnh", gửi lệnh, chờ ảnh mới hiện ra,
+  // tải ảnh ngay trong trang ChatGPT (cùng phiên) và nén JPEG ≤ ~600KB. Trả về data URL; không ghi file nào xuống máy.
+  async function runImage(prompt, { timeout = 240e3, onStep } = {}) {
+    const w = get(), step = t => { try { onStep?.(t); } catch {} };
+    await open(w, step);
+    step('Đang bật công cụ tạo ảnh…');
+    await js(w, `(async () => { const sleep = ms => new Promise(r => setTimeout(r, ms)), vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const press = el => { for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) el.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' })); };
+      const on = () => [...document.querySelectorAll('button,[role="button"],span,div')].some(el => vis(el) && el.childElementCount <= 3 && /^(create image|tạo hình ảnh|tạo ảnh|image)$/i.test((el.innerText || '').trim()) && el.closest('form,[data-testid*="composer"],#thread-bottom'));
+      if (on()) return true;
+      const plus = [...document.querySelectorAll('button')].find(b => vis(b) && (b.dataset.testid === 'composer-plus-btn' || /add files|thêm tệp|thêm ảnh|attach|upload|^\\+$/i.test(b.getAttribute('aria-label') || b.innerText.trim())));
+      if (!plus) return false; press(plus);
+      for (let i = 0; i < 20; i++) { await sleep(150); const it = [...document.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="option"]')].find(el => vis(el) && /^(create image|tạo hình ảnh|tạo ảnh)/i.test((el.innerText || '').trim()));
+        if (it) { press(it); await sleep(400); return on(); } }
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return false; })()`).catch(() => false); // không bật được thì lệnh vẫn ghi "TẠO MỘT ẢNH"
+    const base = await js(w, `[...document.images].map(i => i.currentSrc || i.src)`).catch(() => []);
+    try {
+      await submit(w, prompt, step);
+      step('ChatGPT đang tạo ảnh (1–2 phút)…');
+      const ok = `(u => { try { const x = new URL(u); return (x.protocol === 'blob:' && x.origin === 'https://chatgpt.com') || (x.protocol === 'https:' && (x.hostname === 'chatgpt.com' || x.hostname.endsWith('.oaiusercontent.com'))); } catch { return false; } })`;
+      const end = Date.now() + timeout; let seen = '', since = 0;
+      while (Date.now() < end) {
+        await sleep(1500);
+        const r = await js(w, `(() => { const base = new Set(${JSON.stringify(base)}), ok = ${ok};
+          const img = [...document.images].filter(i => i.naturalWidth >= 256 && i.naturalHeight >= 256 && ok(i.currentSrc || i.src) && !base.has(i.currentSrc || i.src)
+            && !/avatar|\\/icon/i.test(i.currentSrc || i.src) && !i.closest('[data-message-author-role="user"],li[data-message-role="user"]')).pop();
+          const busy = !!document.querySelector('[data-testid="stop-button"],button[aria-label="Stop streaming"],button[aria-label="Stop generating"],button[aria-label="Dừng tạo"]');
+          const err = (document.querySelector('[class*="text-token-text-error"],[data-testid="error-message"]')?.innerText || '').slice(0, 200);
+          return { src: img ? (img.currentSrc || img.src) : '', busy, err }; })()`).catch(() => null);
+        if (!r) continue;
+        if (r.err && !r.src) throw Error('ChatGPT báo lỗi: ' + r.err);
+        if (r.src && r.src !== seen) { seen = r.src; since = Date.now(); continue; } // ảnh còn đang hiện dần: chờ đứng yên
+        if (seen && !r.busy && Date.now() - since > 6000) {
+          step('Đang tải ảnh về…');
+          const data = await js(w, `(async () => { const res = await fetch(${JSON.stringify(seen)}, { credentials: 'include' }); if (!res.ok) throw Error('tải ảnh lỗi ' + res.status);
+            const bmp = await createImageBitmap(await res.blob()), k = Math.min(1, 1350 / Math.max(bmp.width, bmp.height));
+            const c = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k))); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+            for (const q of [.9, .84, .78, .7, .6]) { const b = await c.convertToBlob({ type: 'image/jpeg', quality: q });
+              const d = await new Promise((ok, bad) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = bad; f.readAsDataURL(b); }); if (d.length <= 600000 || q === .6) return d; } })()`, true);
+          if (!/^data:image\/jpeg;base64,/.test(String(data || ''))) throw Error('Không đọc được ảnh ChatGPT vừa tạo');
+          return data;
+        }
+      }
+      throw Error(seen ? 'Ảnh tạo chưa xong sau ' + Math.round(timeout / 1000) + ' giây' : 'ChatGPT không tạo ảnh (có thể hết lượt tạo ảnh hôm nay)');
+    } finally { await clearEditor(w); }
   }
   async function send(w, prompt, A, B, timeout, step) {
     const before = await js(w, `${ASSIST}.length`).catch(() => 0);
+    await submit(w, prompt, step);
+    return waitText(w, A, B, timeout, step, before);
+  }
+  async function submit(w, prompt, step) {
     const USERS = `document.querySelectorAll('[data-message-author-role="user"],li[data-message-role="user"]').length`;
     const users0 = await js(w, USERS).catch(() => 0);
     step('Đang gửi câu hỏi cho ChatGPT…');
@@ -79,6 +133,8 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
       for (let t = 0; t < 20 && !sent; t++) { await sleep(400); const s2 = await state(); sent = s2 === 'sent'; if (!sent && t >= 6 && s2 === 'typed') break; }
     }
     if (!sent) throw Error('Không gửi được câu hỏi cho ChatGPT (nút Gửi không phản hồi). Mở Studio AI xem ChatGPT có đang bắt đăng nhập / xác minh không.');
+  }
+  async function waitText(w, A, B, timeout, step, before) {
     step('ChatGPT đang viết…');
     // Xong khi: có tin trả lời mới, không còn nút Dừng, và chữ đứng yên 2 lần đọc liền nhau.
     let last = '', stable = 0; const end = Date.now() + timeout;
@@ -113,6 +169,11 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
       const r = queue.then(async () => { try { return await safe(opts); } catch (e) { if (e.message === 'login') throw e;
         try { opts.onStep?.('↻ ChatGPT lỗi (' + String(e.message).slice(0, 60) + '), đang tải lại ChatGPT…'); } catch {}
         kill(); return safe({ ...opts, fresh: true }); } });
+      queue = r.catch(() => {}); return r; },
+    // Tạo ảnh: chung hàng chờ với hỏi chữ (một cửa sổ ChatGPT), có hạn chờ cứng; treo thì bỏ cửa sổ để lượt sau mở lại mới.
+    image(prompt, opts = {}) {
+      const r = queue.then(() => { let t; const hard = opts.hardMs ?? (opts.timeout || 240e3) + 90e3;
+        return Promise.race([runImage(prompt, opts), new Promise((_, bad) => { t = setTimeout(() => { if (win && !win.isDestroyed()) win.destroy(); win = null; bad(Error('ChatGPT tạo ảnh bị treo')); }, hard); })]).finally(() => clearTimeout(t)); });
       queue = r.catch(() => {}); return r; },
     close() { if (win && !win.isDestroyed()) win.destroy(); win = null; }
   };

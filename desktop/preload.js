@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('metaDesktop', {
   fbFindPosts: args => ipcRenderer.invoke('fb-find-posts', args),
   fbFindPeople: args => ipcRenderer.invoke('fb-find-people', args),
   gptAsk: args => ipcRenderer.invoke('gpt-ask', args),
+  gptImage: args => ipcRenderer.invoke('gpt-image', args),
   deepseekAsk: args => ipcRenderer.invoke('deepseek-ask', args),
   aiApi: args => ipcRenderer.invoke('ai-api', args),
   gptLogin: () => ipcRenderer.invoke('gpt-login'),
