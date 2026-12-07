@@ -260,12 +260,15 @@
     prog(`🎨 Đang nhờ Studio AI tạo ${want} bài${c.post.aiImage !== false ? ' + ảnh' : ''} cho ${pages.length} Page…`);
     const end = start + want * (c.post.aiImage !== false ? 8 : 3) * 60e3 + 5 * 60e3; let got = [], st = null, idle = 0;
     App.ai.autoRunning = true; try {
+    // Tự mở Studio AI ở cột bên cạnh (Studio phải đang mở mới nhận việc); vẫn chờ thì mở lại mỗi ~30 giây.
+    const openStudio = () => window.metaDesktop?.gptLogin?.().catch(() => {}); openStudio();
     await App.ai.autoGenerate({ pageIds: ids, count: per, images: c.post.aiImage !== false });
     while (Date.now() < end) {
       await wait(10e3);
       await App.ai.importNow().catch(() => {}); got = await mine();
       st = await App.ai.autoStatus().catch(() => null);
-      prog(st?.queued ? '🎨 Chờ Studio AI nhận việc (mở Studio AI nếu đang đóng)…' : st?.job ? `🎨 Studio AI: ${st.job.progress || st.job.status} (${st.job.done}/${st.job.total}) · đã về Lịch đăng ${got.length}/${want}` : `🎨 Đã về Lịch đăng ${got.length}/${want}`);
+      if (st?.queued && (Date.now() - start) % 30e3 < 10e3) openStudio();
+      prog(st?.queued ? '🎨 Đang mở Studio AI để nhận việc…' : st?.job ? `🎨 Studio AI: ${st.job.progress || st.job.status} (${st.job.done}/${st.job.total}) · đã về Lịch đăng ${got.length}/${want}` : `🎨 Đã về Lịch đăng ${got.length}/${want}`);
       if (got.length >= want) break;
       if (st?.job?.auto && ['error', 'cancelled', 'interrupted'].includes(st.job.status) && !st.transferring) { if (++idle > 2) break; }
       if (st?.job?.auto && st.job.status === 'done' && !st.transferring && !st.queued && got.length) { if (++idle > 2) break; }
