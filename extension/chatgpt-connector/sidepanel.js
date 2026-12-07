@@ -166,13 +166,15 @@
   async function autoTick(){
     if(autoBusy||updating)return;autoBusy=true;
     try{
-      const job=state.panelJob;
-      if(job?.auto&&!['opening','running'].includes(job.status)&&ready().length&&!state.pendingTransfer){await transfer(ready().map(p=>p.key));return;}
+      call('PANEL_AUTO_SEEN',{error:''}).catch(()=>{}); // báo web: bảng Studio đang mở và nghe lịch tự động
+      const job=state.panelJob,pending=(await call('PANEL_AUTO_PEEK').catch(()=>({}))).pending;
+      // Bản nháp đã xong mà chưa chuyển (của lượt tự động, hoặc bản nháp cũ khi lịch đang chờ) → đưa sang web trước (vào Lịch đăng · chờ duyệt).
+      if((job?.auto||pending)&&!['opening','running'].includes(job?.status)&&ready().length&&!state.pendingTransfer){await transfer(ready().map(p=>p.key));return;}
       if(busy()||ready().length||state.pendingTransfer)return;
       const req=(await call('PANEL_AUTO_TAKE')).request;if(!req)return;
       const pages=(state.pageCatalog?.pages||[]).filter(p=>req.pageIds.includes(String(p.id)));if(!pages.length)return notice('Lịch tự động: Page chưa đồng bộ từ web.',true);
       autoImages=req.images!==false;notice(`🤖 Lịch tự động: tạo ${req.count} bài cho ${pages.length} Page…`);await run(pages.map(p=>[p,req.count]),true);
-    }catch(e){notice('Lịch tự động: '+e.message,true);}finally{autoBusy=false;}
+    }catch(e){notice('Lịch tự động: '+e.message,true);call('PANEL_AUTO_SEEN',{error:e.message}).catch(()=>{});}finally{autoBusy=false;}
   }
   chrome.runtime.onMessage.addListener(m=>{if(m?.channel==='STUDIO_AUTO')load().then(autoTick).catch(()=>{});});
   setInterval(()=>load().then(autoTick).catch(()=>{}),15000);

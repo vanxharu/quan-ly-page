@@ -268,7 +268,8 @@
       await App.ai.importNow().catch(() => {}); got = await mine();
       st = await App.ai.autoStatus().catch(() => null);
       if (st?.queued && (Date.now() - start) % 30e3 < 10e3) openStudio();
-      prog(st?.queued ? '🎨 Đang mở Studio AI để nhận việc…' : st?.job ? `🎨 Studio AI: ${st.job.progress || st.job.status} (${st.job.done}/${st.job.total}) · đã về Lịch đăng ${got.length}/${want}` : `🎨 Đã về Lịch đăng ${got.length}/${want}`);
+      const seen = st?.panel?.at && Date.now() - st.panel.at < 60e3;
+      prog(st?.queued ? `🎨 ${st.blocked || st.panel?.error && 'Studio AI báo lỗi: ' + st.panel.error || (seen ? 'Studio AI đã mở, sắp nhận việc…' : 'Đang mở Studio AI để nhận việc…')}` : st?.job ? `🎨 Studio AI: ${st.job.progress || st.job.status} (${st.job.done}/${st.job.total}) · đã về Lịch đăng ${got.length}/${want}` : `🎨 Đã về Lịch đăng ${got.length}/${want}`);
       if (got.length >= want) break;
       if (st?.job?.auto && ['error', 'cancelled', 'interrupted'].includes(st.job.status) && !st.transferring) { if (++idle > 2) break; }
       if (st?.job?.auto && st.job.status === 'done' && !st.transferring && !st.queued && got.length) { if (++idle > 2) break; }

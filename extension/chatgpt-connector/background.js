@@ -154,6 +154,8 @@ async function handle(m,sender) {
     if(m.type==='PANEL_THEME'){const theme=m.theme==='dark'?'dark':'light';await StudioStorage.local.set({studioTheme:theme});for(const tab of await chrome.tabs.query({url:'https://vanxharu.github.io/quan-ly-page/*'})){try{await chrome.tabs.sendMessage(tab.id,{channel:'META_AI_EVENT',type:'THEME_CHANGED',theme});}catch{}}return {ok:true};}
     if(m.type==='PANEL_STATUS'){repairWebConnections().catch(()=>{});const local=await StudioStorage.local.get(['panelJob','pageCatalog','pendingTransfer','studioTheme','marketingHistoryV1','studioSettings']);const live=await getJob();if(local.panelJob&&['opening','running'].includes(local.panelJob.status)&&live?.id!==local.panelJob.id){local.panelJob.status='interrupted';local.panelJob.progress='Lượt tạo đã ngắt khi trình duyệt hoặc tiện ích tải lại. Các bản nháp đã xong vẫn được giữ.';await StudioStorage.local.set({panelJob:local.panelJob});}return {ok:true,version:WORKER_VERSION,...local,panelJob:panelJobView(local.panelJob),pendingTransfer:local.pendingTransfer?{id:local.pendingTransfer.id}:null,externalRunning:!!live&&live.mode!=='panel'&&['opening','running'].includes(live.status)};}
     if(m.type==='PANEL_IMAGE'){const live=await getJob(),job=live?.mode==='panel'?live:(await StudioStorage.local.get('panelJob')).panelJob;const post=job?.posts.find(p=>p.key===m.key);return {ok:true,imageData:post?.imageData||''};}
+    if(m.type==='PANEL_AUTO_PEEK'){const r=(await StudioStorage.local.get('autoRequest')).autoRequest;return {ok:true,pending:!!r};}
+    if(m.type==='PANEL_AUTO_SEEN'){await StudioStorage.local.set({autoPanel:{at:Date.now(),error:String(m.error||'').slice(0,300)}});return {ok:true};}
     if(m.type==='PANEL_AUTO_TAKE'){const req=(await StudioStorage.local.get('autoRequest')).autoRequest;if(req)await StudioStorage.local.remove('autoRequest');return {ok:true,request:req&&Date.now()-req.at<6*3600e3?req:null};}
     if(m.type==='PANEL_GENERATE')return startPanel(m.payload,m.transport,m.panelId,m.auto===true);
     if(m.type==='PANEL_CANCEL'){const job=await getJob();if(job&&['opening','running'].includes(job.status)){job.status='cancelled';job.progress='Đã dừng. Các bài đã tạo được giữ trong tiện ích.';await save(job);}return {ok:true};}
@@ -191,8 +193,11 @@ async function handle(m,sender) {
     try{await chrome.runtime.sendMessage({channel:'STUDIO_AUTO'});}catch{}
     return {ok:true};
   }
-  if(m?.type==='AUTO_STATUS'&&fromWeb){const live=await getJob(),job=live?.mode==='panel'?live:(await StudioStorage.local.get('panelJob')).panelJob,s=await StudioStorage.local.get(['autoRequest','pendingTransfer']);
-    return {ok:true,queued:!!s.autoRequest,transferring:!!s.pendingTransfer,job:job?{id:job.id,auto:!!job.auto,status:job.status,progress:job.progress||'',error:job.error||'',done:job.completedKeys?.length||0,total:job.input?.items?.length||0}:null};}
+  if(m?.type==='AUTO_STATUS'&&fromWeb){const live=await getJob(),job=live?.mode==='panel'?live:(await StudioStorage.local.get('panelJob')).panelJob,s=await StudioStorage.local.get(['autoRequest','pendingTransfer','autoPanel']);
+    // Lý do Studio chưa nhận việc: đang chạy lượt bạn tự bấm / còn bản nháp chưa chuyển / lỗi bảng báo về.
+    const unsent=(job?.posts||[]).filter(p=>!p.transferredAt&&p.text?.trim()).length,running=job&&['opening','running'].includes(job.status);
+    const blocked=s.autoRequest?(running&&!job.auto?'Studio AI đang chạy một lượt khác — chờ xong hoặc bấm Dừng trong Studio':unsent&&!running?`Studio AI còn ${unsent} bản nháp cũ, đang đưa sang web trước`:s.pendingTransfer?'Studio AI đang chờ web nhận lượt chuyển trước':''):'';
+    return {ok:true,queued:!!s.autoRequest,transferring:!!s.pendingTransfer,blocked,panel:s.autoPanel||null,job:job?{id:job.id,auto:!!job.auto,status:job.status,progress:job.progress||'',error:job.error||'',done:job.completedKeys?.length||0,total:job.input?.items?.length||0}:null};}
   if(m?.type==='GENERATE'&&fromWeb){
     if(updatingExtension)throw Error('Tiện ích đang cập nhật. Hãy chờ nạp lại xong.');
     const existing=await getJob();
