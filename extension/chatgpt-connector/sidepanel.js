@@ -65,11 +65,15 @@
   const imageLoads=new Map();
   const loadDraftImage=async(img,key)=>{try{const cacheKey=state.panelJob.id+':'+key;let pending=imageLoads.get(cacheKey);if(!pending){pending=call('PANEL_IMAGE',{key}).then(r=>r.imageData);imageLoads.set(cacheKey,pending);if(imageLoads.size>24)imageLoads.delete(imageLoads.keys().next().value);}const data=await pending;if(data&&img.isConnected)img.src=data;}catch{img.alt='Chưa tải được ảnh nháp';}};
   const imageObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){imageObserver.unobserve(entry.target);loadDraftImage(entry.target,entry.target.dataset.postImageKey);}}):null;
+  // Giữ lại thẻ bản nháp không đổi (ảnh đã tải, mục đang mở, vị trí cuộn) thay vì vẽ lại cả danh sách mỗi lần tiến độ cập nhật → hết giật ảnh.
+  const draftCards=new Map();
   function drawResults(){
-    if(document.activeElement?.matches('textarea[data-key]'))return;imageObserver?.disconnect();
+    if(document.activeElement?.matches('textarea[data-key]'))return;
     const job=state.panelJob,posts=job?.posts||[];$('navCount').textContent=String(posts.length);$('draftCount').textContent=posts.length?`${job.completedKeys?.length||0}/${job.input.items.length} bài đã hoàn tất · Giữ đúng Page`:'Bài và ảnh được lưu ngay trong tiện ích.';$('empty').hidden=!!posts.length;$('resetDrafts').hidden=!posts.length&&!job;
-    $('results').replaceChildren(...posts.map((post,index)=>{
+    const els=posts.map((post,index)=>{
       const complete=job.completedKeys?.includes(post.key),canTransfer=complete||!['opening','running'].includes(job.status)&&!!post.text?.trim(),page=state.pageCatalog?.pages.find(p=>p.id===post.pageId)||{name:post.pageName};
+      const sig=JSON.stringify([job.id,index,complete,canTransfer,!!busy(),post.transferredAt||0,post.text,post.topicTitle,post.pageName,page.picture||page.avatar||'',!!(post.imageData||post.hasImage),(post.imageData||'').length,post.imageError||'',(post.sources||[]).length]);
+      const old=draftCards.get(post.key);if(old?.sig===sig)return old.el;
       const card=node('article',{className:'draft'});card.append(node('div',{className:'draft-header'},avatar(page,true),node('div',{},node('h2',{textContent:post.pageName}),node('p',{textContent:post.topicTitle||'Bài '+(index+1)}))));
       card.append(node('span',{className:'pill',textContent:post.transferredAt?'Đã chuyển sang web':complete?'Đã lưu · Sẵn sàng chuyển':busy()?'Đang hoàn thiện bài & ảnh':'Bản nháp chưa đủ ảnh'}),node('p',{className:'draft-preview',textContent:post.text}));
       const refs=P.sources(post.sources);if(refs.length)card.append(node('details',{className:'source-links'},node('summary',{textContent:'Nguồn Reddit · '+refs.length}),...refs.map(ref=>node('a',{href:ref.url,target:'_blank',rel:'noopener noreferrer',textContent:ref.title||ref.url}))));
@@ -77,8 +81,11 @@
       const text=node('textarea',{value:post.text,rows:6,readOnly:!!busy(),onchange:async e=>{try{await call('PANEL_EDIT',{key:post.key,text:e.target.value});}catch(err){notice(err.message,true);}},onblur:()=>setTimeout(()=>load().catch(()=>{}),100)});text.dataset.key=post.key;text.setAttribute('aria-label','Sửa bài '+(index+1));
       card.append(node('details',{},node('summary',{textContent:busy()?'Xem nội dung đầy đủ':'Chỉnh sửa nội dung'}),text));
       if(post.imageError)card.append(node('p',{className:'hint',textContent:'Ảnh: '+post.imageError}));
-      card.append(node('button',{className:'secondary',disabled:!canTransfer,textContent:post.transferredAt?'Mở lại trên web ↗':'Đưa bài này sang web ↗',onclick:()=>transfer([post.key])}));return card;
-    }));
+      card.append(node('button',{className:'secondary',disabled:!canTransfer,textContent:post.transferredAt?'Mở lại trên web ↗':'Đưa bài này sang web ↗',onclick:()=>transfer([post.key])}));
+      if(old?.el.isConnected)old.el.replaceWith(card);draftCards.set(post.key,{sig,el:card});return card;
+    });
+    for(const k of [...draftCards.keys()])if(!posts.some(p=>p.key===k))draftCards.delete(k);
+    const box=$('results'),now=[...box.children];if(now.length!==els.length||els.some((el,i)=>now[i]!==el))box.replaceChildren(...els);
   }
   function progressVisibility(){const active=generating(),job=state.panelJob;$('progressBox').hidden=(!job&&!state.externalRunning)||(!active&&(job?.status==='done'||!['gpt','drafts'].includes(view)));}
   async function load(){
