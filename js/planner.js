@@ -314,10 +314,12 @@
     const pages = [...new Map(queue.filter(inSel).map(pageOf).filter(Boolean).map(p => [p.id, p])).values()];
     if (!pages.length) return quiet ? null : log('err', 'Chưa có bài nào thuộc Page đang chọn.');
     const changes = new Map(), extra = [], failed = [];
-    let linked = 0, gone = 0, unseen = 0;
+    let linked = 0, gone = 0, unseen = 0, onMeta = 0, ok = 0;
     for (const page of pages) {
       let list; try { list = await metaScheduled(page, { fresh: !quiet }); } catch (e) { failed.push(`${page.name}: ${e.message}`); continue; }
+      onMeta += list.length;
       const mine = queue.filter(i => pageOf(i)?.id === page.id);
+      ok += mine.filter(i => i.status === 'scheduled' && i.fbPostId && list.some(p => p.id === i.fbPostId)).length;
       const taken = new Set(mine.map(i => i.fbPostId).filter(Boolean));
       for (const i of mine) {
         // Bản cũ báo nhầm "đã bị huỷ ngoài app" cho video (mã video, không phải mã bài) → trả lại trạng thái đã hẹn.
@@ -340,7 +342,7 @@
     }
     if (changes.size) await DB.set(QUEUE, (await DB.get(QUEUE, [])).map(i => changes.has(i.id) ? { ...i, ...changes.get(i.id) } : i));
     if (!quiet || changes.size) {
-      if (changes.size || !quiet) log(failed.length ? 'err' : 'ok', `Đối chiếu Meta: ${linked} bài khớp bài đã hẹn trên Meta${gone ? `, ${gone} bài đã bị huỷ ngoài app` : ''}${unseen ? `, ${unseen} bài hẹn qua Business Suite chưa thấy trên lịch Meta (mở Business Suite › Bài đã lên lịch để kiểm tra)` : ''}.${failed.length ? ' Chưa đọc được: ' + failed.join('; ') : ''}`);
+      if (changes.size || !quiet) log(failed.length ? 'err' : 'ok', `Đối chiếu Meta (${pages.length} Page): Meta đang có ${onMeta} bài hẹn · ${ok} bài trong danh sách đã khớp sẵn${linked ? ` · vừa gắn thêm ${linked} bài` : ''}${gone ? `, ${gone} bài đã bị huỷ ngoài app` : ''}${unseen ? `, ${unseen} bài hẹn qua Business Suite chưa thấy trên lịch Meta (mở Business Suite › Bài đã lên lịch để kiểm tra)` : ''}.${failed.length ? ' Chưa đọc được: ' + failed.join('; ') : ''}`);
       if (!quiet && extra.length) { log('pending', `Trên Meta còn bài hẹn không có trong danh sách này: ${extra.map(x => `${x.page.name} (${x.n})`).join(', ')}. Nhớ tránh trùng nội dung với các bài đó.`); logLinks(extra.map(x => x.page)); }
       if (changes.size) refresh();
     }
