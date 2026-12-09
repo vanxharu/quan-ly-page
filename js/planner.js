@@ -314,20 +314,23 @@
     const pages = [...new Map(queue.filter(inSel).map(pageOf).filter(Boolean).map(p => [p.id, p])).values()];
     if (!pages.length) return quiet ? null : log('err', 'Chưa có bài nào thuộc Page đang chọn.');
     const changes = new Map(), extra = [], failed = [];
-    let linked = 0, gone = 0;
+    let linked = 0, gone = 0, unseen = 0;
     for (const page of pages) {
       let list; try { list = await metaScheduled(page, { fresh: !quiet }); } catch (e) { failed.push(`${page.name}: ${e.message}`); continue; }
       const mine = queue.filter(i => pageOf(i)?.id === page.id);
       const taken = new Set(mine.map(i => i.fbPostId).filter(Boolean));
       for (const i of mine) {
+        // Bản cũ báo nhầm "đã bị huỷ ngoài app" cho video (mã video, không phải mã bài) → trả lại trạng thái đã hẹn.
+        if (i.status === 'error' && i.fbPostId && !/_/.test(i.fbPostId) && /^Không còn trong lịch hẹn/.test(i.error || '') && i.at > Date.now()) { changes.set(i.id, { status: 'scheduled', error: '' }); continue; }
         if (i.fbPostId && i.status === 'scheduled') {
           // Bài đã hẹn (có mã) mà Meta không còn và chưa tới giờ: đã bị huỷ ngoài app.
-          if (i.at > Date.now() + 60e3 && !list.some(p => p.id === i.fbPostId)) { changes.set(i.id, { status: 'error', error: 'Không còn trong lịch hẹn của Meta (đã bị huỷ ngoài app). Duyệt lại nếu muốn hẹn lại.' }); gone++; }
+          // Chỉ xét mã bài dạng "page_post": video trả mã video, bài có nút nhắn tin hẹn qua máy chủ bot không nằm trong lịch Meta → không phải bị huỷ.
+          if (i.at > Date.now() + 60e3 && /_/.test(i.fbPostId) && !i.viaServer && !list.some(p => p.id === i.fbPostId)) { changes.set(i.id, { status: 'error', error: 'Không còn trong lịch hẹn của Meta (đã bị huỷ ngoài app). Duyệt lại nếu muốn hẹn lại.' }); gone++; }
           continue;
         }
         if (!['scheduled', 'approved', 'error', 'missed', 'draft'].includes(i.status) || i.fbPostId) continue;
         const hit = matchOnMeta(i, list, taken);
-        if (!hit) continue;
+        if (!hit) { if (i.status === 'scheduled' && i.at > Date.now()) unseen++; continue; }
         taken.add(hit.id); linked++;
         changes.set(i.id, { status: 'scheduled', fbPostId: hit.id, at: hit.at || i.at, viaBusinessSuite: false, pageKey: page.id, pageName: page.name,
           error: i.status === 'scheduled' ? '' : 'Đã có trên lịch hẹn của Meta — không hẹn lại để tránh đăng trùng.' });
@@ -337,7 +340,7 @@
     }
     if (changes.size) await DB.set(QUEUE, (await DB.get(QUEUE, [])).map(i => changes.has(i.id) ? { ...i, ...changes.get(i.id) } : i));
     if (!quiet || changes.size) {
-      if (changes.size || !quiet) log(failed.length ? 'err' : 'ok', `Đối chiếu Meta: ${linked} bài khớp bài đã hẹn trên Meta${gone ? `, ${gone} bài đã bị huỷ ngoài app` : ''}.${failed.length ? ' Chưa đọc được: ' + failed.join('; ') : ''}`);
+      if (changes.size || !quiet) log(failed.length ? 'err' : 'ok', `Đối chiếu Meta: ${linked} bài khớp bài đã hẹn trên Meta${gone ? `, ${gone} bài đã bị huỷ ngoài app` : ''}${unseen ? `, ${unseen} bài hẹn qua Business Suite chưa thấy trên lịch Meta (mở Business Suite › Bài đã lên lịch để kiểm tra)` : ''}.${failed.length ? ' Chưa đọc được: ' + failed.join('; ') : ''}`);
       if (!quiet && extra.length) { log('pending', `Trên Meta còn bài hẹn không có trong danh sách này: ${extra.map(x => `${x.page.name} (${x.n})`).join(', ')}. Nhớ tránh trùng nội dung với các bài đó.`); logLinks(extra.map(x => x.page)); }
       if (changes.size) refresh();
     }
@@ -367,7 +370,7 @@
     App.plannerRunning?.add(i.id);
     try {
       const res = await App.publish(page, i.text, i.imageData, Math.floor(i.at / 1000), { messageButton: i.messageButton ?? !!App.planner?.messageButtonDefault });
-      await patch(i.id, { status: 'scheduled', fbPostId: res.post_id || res.id, viaBusinessSuite: !!res.viaBusinessSuite, pageKey: page.id, pageName: page.name, error: '' });
+      await patch(i.id, { status: 'scheduled', fbPostId: res.post_id || res.id, viaBusinessSuite: !!res.viaBusinessSuite, viaServer: !!res.viaServer, pageKey: page.id, pageName: page.name, error: '' });
       metaCache.delete(page.id);
       return true;
     } catch (e) { await patch(i.id, { status: 'error', error: e.message }); return false; }
