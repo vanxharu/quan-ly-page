@@ -1,6 +1,7 @@
 /* Số liệu Page: 28 ngày qua (chỉ số còn dùng được sau đợt Meta bỏ page_impressions*), và bản đồ giờ đăng theo tương tác
  * của bài 90 ngày qua (giống mục Thống kê của page-hub.js): 3 giờ tốt nhất (≥ 2 bài) đặt được làm khung giờ trong Lịch đăng. */
 (() => {
+  const loaded = {};
   const METRICS = { page_media_view: 'Lượt xem', page_total_media_view_unique: 'Người xem', page_post_engagements: 'Tương tác', page_follows: 'Người theo dõi' };
   App.tab('stats', {
     mount(el) {
@@ -8,10 +9,12 @@
         h('div', { className: 'kpis', id: 'stKpis' }), h('div', { className: 'card' }, h('div', { className: 'bars', id: 'stBars' }), h('div', { className: 'scroll section-gap', id: 'stTable' })),
         h('div', { className: 'card' }, h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: 'Giờ đăng hiệu quả (bài 90 ngày qua)' })), h('div', { id: 'stHeat' })));
     },
-    async refresh() {
+    async refresh(panel) {
+      const done = App.reuseLoad(panel, loaded); if (!done) return;
       $('stTitle').textContent = `Số liệu 28 ngày qua · ${App.selected().length === 1 ? App.selected()[0].name : `cộng ${App.selected().length} Page`}`;
       await guard($('stTable'), insights);
       await guard($('stHeat'), heat);
+      if (!$('stTable').querySelector('.status.err')) done();
     }
   });
   async function insights() {

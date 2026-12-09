@@ -1,6 +1,7 @@
 /* Bình luận trên bài của Page: trả lời (có chèn mẫu), thích, ẩn/hiện, xoá. Cần quyền pages_read_user_content + pages_manage_engagement. */
 (() => {
   let postId = '', postPage = null;
+  const loaded = {};
   App.tab('comments', {
     mount(el) {
       el.append(h('div', { className: 'split' },
@@ -12,7 +13,8 @@
             h('label', { className: 'row', style: 'gap:6px;font-size:12px' }, h('input', { type: 'checkbox', id: 'cmUnanswered', onchange: () => postId && loadComments(postId) }), 'Chỉ bình luận Page chưa trả lời')),
           h('div', { id: 'cmList' }, empty('Chọn một bài bên trái để xem bình luận.')))));
     },
-    refresh() {
+    refresh(panel) {
+      const done = App.reuseLoad(panel, loaded); if (!done) return;
       return guard($('cmPosts'), async () => {
         $('cmPosts').replaceChildren(empty('Đang tải bài…'));
         const errors = [];
@@ -29,6 +31,7 @@
             h('div', { className: 'snippet', style: 'margin-top:3px', textContent: p.message || '(không có chữ)' })))) : [empty('Chưa có bài.')]));
         // Page lỗi (thiếu quyền, Meta giới hạn…) phải báo rõ, không lặng lẽ hiện "Chưa có bài".
         errors.forEach(e => $('cmPosts').prepend(h('div', { className: 'status err', textContent: e })));
+        if (!errors.length) done();
       });
     }
   });
