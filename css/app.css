@@ -61,8 +61,8 @@
   .subnav .ico { width: 13px; height: 13px; }
 
   main { max-width: 1120px; margin: 0 auto; padding: 16px 16px 60px; }
-  .panel { animation: fade .22s ease; }
-  @keyframes fade { from { opacity: 0; transform: translateY(4px); } }
+  .panel { animation: fade .12s ease-out; }
+  @keyframes fade { from { opacity: 0; } }
 
   /* Thẻ, ô nhập, nút, chip */
   .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px; margin-bottom: 14px; box-shadow: var(--shadow-xs); }

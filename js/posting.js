@@ -247,7 +247,8 @@
               h('span', { className: 'hint', textContent: SC.posts.length ? 'Đổi Page hoặc xoá từ khoá tìm kiếm.' : 'Soạn bài hoặc dùng Lịch đăng để hẹn giờ; bài sẽ hiện ở đây.' }))]));
       this.syncSelection();
     },
-    refresh() {
+    refresh(panel) {
+      const done = App.reuseLoad(panel, SC.load ||= {}); if (!done) return this.draw();
       return guard($('scList'), async () => {
         $('scList').replaceChildren(h('div', { className: 'sc-empty' }, h('span', { className: 'hint', textContent: 'Đang tải bài đã lên lịch…' })));
         const lists = await pool(App.selected(), 5, page => api(`/${page.id}/scheduled_posts`, { fields: 'id,message,scheduled_publish_time,full_picture,attachments{media,subattachments{media}}', limit: 100 }, 'GET', page.access_token)
@@ -257,7 +258,7 @@
         SC.fromApp = new Set((await DB.get(QUEUE, [])).map(i => String(i.fbPostId || '')).filter(Boolean));
         SC.errors = all.filter(x => x.error).map(x => x.error); SC.posts = all.filter(x => !x.error);
         if (SC.page && !SC.posts.some(p => p.page.id === SC.page)) SC.page = '';
-        this.posts = SC.posts; if (SC.view === 'month') App.monthCalendar?.reload(); this.draw();
+        this.posts = SC.posts; if (SC.view === 'month') App.monthCalendar?.reload(); this.draw(); if (!SC.errors.length) done();
       });
     }
   });

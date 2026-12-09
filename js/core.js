@@ -637,13 +637,19 @@ function loadSdk(appId) {
         else $('loginStatus').textContent = 'Bấm nút để đăng nhập.';
       }, true);
       // Ưu tiên token đã lưu (Facebook Login for Business thường không báo "connected" sau khi tải lại trang).
-      if (saved) start(saved).then(ok => { if (!ok && [102,190].includes(Number(start.lastError?.code))) viaSdk(); }); else viaSdk();
+      if (saved || savedStart) (savedStart || start(saved)).then(ok => { if (!ok && [102,190].includes(Number(start.lastError?.code))) viaSdk(); }); else viaSdk();
     }
   };
   if (window.FB) return window.fbAsyncInit();
   document.head.append(h('script', { src: 'https://connect.facebook.net/vi_VN/sdk.js', async: true, crossOrigin: 'anonymous',
     onerror: () => { $('loginStatus').textContent = 'Không tải được Facebook SDK. Dùng "Tuỳ chọn khác" để dán token.'; } }));
 }
+// Có token đã lưu: vào luôn, không chờ Facebook SDK tải xong (SDK chỉ cần khi token hỏng hoặc bấm Đăng nhập).
+// Chờ DOMContentLoaded để các tệp tab (App.onLogin) đã đăng ký xong.
+let savedStart = null;
+document.addEventListener('DOMContentLoaded', () => {
+  if (local.get('autoLogin') !== '0' && local.get('fbTok') && !App.pages.length && App.graphTraffic.until() <= Date.now()) savedStart = start(local.get('fbTok'));
+});
 $('appId').value = local.get('appId') || App.DEFAULT_APP_ID;
 loadSdk($('appId').value);
 $('saveApp').onclick = () => { local.set('appId', $('appId').value.trim()); loadSdk($('appId').value.trim()); };
@@ -754,6 +760,11 @@ function showTab(id) {
   mod?.refresh?.(panel);
 }
 App.show = showTab;
+// Mở lại tab trong 3 phút với cùng Page: giữ dữ liệu đã tải, không đọc lại Facebook (nút Tải lại / đổi Page vẫn đọc mới).
+// panel là phần tử khi showTab gọi refresh; gọi refresh() không đối số = buộc tải lại. Trả null = dùng lại; ngược lại gọi hàm trả về khi tải xong.
+App.reuseLoad = (panel, st) => { const key = App.selected().map(p => p.id).join();
+  if (panel instanceof Element && st.key === key && Date.now() - st.at < 180e3) return null;
+  return () => { st.key = key; st.at = Date.now(); }; };
 App.current = () => current;
 App.setSelected = ids => {
   const next = new Set(ids.map(String).filter(id => App.pageById(id)));
