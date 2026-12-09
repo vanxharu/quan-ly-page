@@ -1950,7 +1950,9 @@
       checks, err,
       h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end' }, h('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Để sau', onclick: () => dlg.close() }), btn));
     document.body.append(dlg); dlg.showModal(); draw();
-    if (opts.go) await btn.onclick(); // "Tạo đơn luôn": bấm tạo ngay (vẫn hỏi lại 1 lần số đơn + tiền Baostar sẽ trừ)
+    // "Tạo đơn luôn": bấm tạo ngay (vẫn hỏi lại 1 lần số đơn + tiền Baostar sẽ trừ). Đợi kiểm tra máy chủ trên web xong (tối đa 30 giây),
+    // nếu không lúc đang kiểm tra sẽ bỏ qua dòng "Máy chủ đang bảo trì" và đặt nhầm máy chủ đang lỗi.
+    if (opts.go) { for (let t = 0; checking && t < 150; t++) await new Promise(r => setTimeout(r, 200)); if (!btn.disabled) await btn.onclick(); }
     // Tự tạo đơn (Telegram đã xác nhận): bấm nút tạo, tự đồng ý các hộp hỏi lại trong lúc tạo, trả kết quả.
     if (opts.auto) { const c0 = window.confirm; window.confirm = () => true; try { await btn.onclick(); } finally { window.confirm = c0; }
       const r = { ok: run?.ok || 0, fail: run?.fail || 0, total: run?.total || 0, last: run?.last || '' }; setTimeout(() => { if (dlg.open) dlg.close(); }, 3000); return r; }

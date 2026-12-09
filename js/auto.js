@@ -392,7 +392,7 @@
     for (const r of cfg.remarket.rules) await say(c, `🗓 ${r.name || 'Lịch'} · ${r.on ? 'BẬT' : 'tắt'} · ${r.at} ${(r.days || []).map(d => DAYS[d]).join(',')}\nNhóm ${r.group} · im lặng ${r.min}–${r.max} ngày · tối đa ${r.limit} tin`,
       { reply_markup: kb([[B('▶ Chạy ngay', 'rr|' + r.id), B(r.on ? '⏸ Tắt' : '▶ Bật', 'rt|' + r.id)]]) });
   }
-  const tgPlan = async c => { const cfg = await getCfg(); return say(c, `⚙ Kế hoạch: ${cfg.on ? 'BẬT' : 'TẮT'} · AI trả lời: ${cfg.reply.on ? 'bật' : 'tắt'} · AI viết bài: ${cfg.post.ai ? 'bật' : 'tắt'}`,
+  const tgPlan = async c => { const cfg = await getCfg(); return say(c, `⚙ Kế hoạch: ${cfg.on ? 'BẬT' : 'TẮT'} · AI trả lời: ${cfg.reply.on ? 'bật' : 'tắt'} · Quét bình luận: ${cfg.post.scan ? 'bật' : 'tắt'}`,
     { reply_markup: kb([[B(cfg.on ? '⏸ Tắt kế hoạch' : '▶ Bật kế hoạch', 'pl|on'), B(cfg.reply.on ? '💬 Tắt AI trả lời' : '💬 Bật AI trả lời', 'pl|ai')], [B('📊 Trạng thái', 'm|ts')]]) }); };
   // 🔔 Cài đặt thông báo ngay trên Telegram: bấm nút để bật/tắt, bảng tự cập nhật tại chỗ.
   const NT_MAIN = [['errors', '⚠️ Báo lỗi'], ['actions', '🤖 Việc app tự làm'], ['notify', '💬 Tin nhắn khách mới'], ['daily', '🌙 Tóm tắt mỗi ngày']];
