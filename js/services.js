@@ -855,6 +855,14 @@
     dlg.append(form); document.body.append(dlg); draw(); dlg.showModal();
     if (!rows.length) paste.focus();
   }
+  // Hỏi tiền của đơn tạo luôn: true = đã thanh toán, false = chưa, undefined = huỷ.
+  const payAsk = total => new Promise(res => { let v;
+    const b = (t, cls, val) => h('button', { type: 'button', className: 'btn ' + cls, textContent: t, onclick: () => { v = val; d.close(); } });
+    const d = h('dialog', { className: 'svc-dialog', style: 'max-width:380px', onclose: () => { d.remove(); res(v); } },
+      h('h3', { className: 'card-title', textContent: 'Khách đã trả tiền chưa?' }),
+      h('p', { className: 'hint', textContent: `Tổng ${money(total)}. Đã thanh toán → ảnh "Đã thanh toán"; chưa → ảnh xác nhận đơn kèm mã QR để khách chuyển khoản.` }),
+      h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end;flex-wrap:wrap' }, b('Huỷ', 'btn-ghost', undefined), b('Chưa thanh toán', 'btn-soft', false), b('Đã thanh toán', 'btn-primary', true)));
+    document.body.append(d); d.showModal(); });
   // ══ Tạo đơn (khung bên phải): chỉ chọn máy chủ Baostar, mỗi dịch vụ 1 thẻ sửa ngay, chốt 1 tổng tiền cả đơn ══
   async function orderPanel(ctx = {}, link = '') {
     const s = await settings(); closeDock();
@@ -989,11 +997,15 @@
     }
     const dayAgo = Date.now() - 864e5, recent = new Map(), nl = l => String(l || '').trim().replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase();
     for (const o of await DB.get(ORDERS, []).catch(() => [])) if (o.source === 'service' && o.at > dayAgo) recent.set(nl(o.link) + '|' + String(o.serviceId), `đơn #${o.providerOrderId || o.payCode || ''} lúc ${fmtTime(o.at)}`);
-    const submit = async () => { err.hidden = true; const r = linesOut(); if (r.error) return fail(r.error);
+    // direct: khách đã chốt qua tin nhắn riêng → bỏ bước gửi báo giá, đặt Baostar luôn, rồi mở khung gửi ảnh xác nhận đơn.
+    const submit = async direct => { err.hidden = true; const r = linesOut(); if (r.error) return fail(r.error);
       const dups = r.lines.map(l => recent.get(nl(l.link) + '|' + l.serviceId) && `• ${l.displayName}: đã có ${recent.get(nl(l.link) + '|' + l.serviceId)}`).filter(Boolean);
       const wrong = r.lines.map(l => { const x = byId(l.serviceId), lp = LINK_PLAT[platformOf(l.link)] || ''; return x?.platform && lp && norm(x.platform) !== norm(lp) ? `• ${l.displayName}: link ${lp}` : ''; }).filter(Boolean);
-      if ((dups.length || wrong.length) && !confirm(['Kiểm tra trước khi tạo:', ...dups, ...wrong, '', 'Vẫn tạo báo giá?'].join('\n'))) return;
+      if ((dups.length || wrong.length) && !confirm(['Kiểm tra trước khi tạo:', ...dups, ...wrong, '', direct === true ? 'Vẫn tạo đơn?' : 'Vẫn tạo báo giá?'].join('\n'))) return;
+      const paid = direct === true ? await payAsk(sumOf(r.lines, 'sell')) : null; if (paid === undefined) return;
       const q = await makeQuote(ctx, r.lines, links()[0] || r.lines[0].link);
+      if (direct === true) { if (paid) Object.assign(q, { state: 'paid', paidAmount: q.sell, paidAt: Date.now(), payNote: 'Chốt qua tin nhắn riêng' }); else q.payNote = 'Chốt qua tin nhắn riêng · chưa thanh toán';
+        await saveQuote(q); dlg.close(); return confirmCreate(q, { go: true, after: paid ? 'paid' : 'new' }); }
       dlg.close(); toast(`Đã tạo báo giá ${q.payCode} (${r.lines.length} dịch vụ).`, 5000); invoiceDialog(q, 'quote'); };
     // Gợi ý đầu khung: khách hỏi gì (mỗi dịch vụ 1 thẻ) + lặp lại đơn trước.
     const guess = guessOrder(ctx.messages), last = await lastOrderOf(ctx.key);
@@ -1017,7 +1029,8 @@
         sumEl, err,
         h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end' },
           h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Web dịch vụ ↗', onclick: () => { if (linkIn.value) navigator.clipboard?.writeText(linkIn.value).catch(() => {}); openWeb(); } }),
-          h('button', { type: 'button', className: 'btn btn-primary', textContent: 'Tạo báo giá & gửi →', onclick: submit }))));
+          h('button', { type: 'button', className: 'btn btn-soft', textContent: 'Tạo đơn luôn ✓', title: 'Khách đã chốt qua tin nhắn riêng: không gửi báo giá, đặt đơn Baostar ngay', onclick: () => submit(true) }),
+          h('button', { type: 'button', className: 'btn btn-primary', textContent: 'Tạo báo giá & gửi →', onclick: () => submit() }))));
     document.body.append(dlg); drawChips();
     const hp = ctx.hint?.pkgId && (s.packages || []).find(p => p.id === String(ctx.hint.pkgId));
     if (hp) addCard({ serviceId: hp.serviceId, qty: Number(ctx.hint.qty) || 1000 }); else if (guess) fillGuess(guess.all); else addCard({});
@@ -1915,7 +1928,7 @@
           await refreshStatus(made).catch(() => {});
           App.tabs.services?.refresh?.();
           const group = await groupOf(q.payCode);
-          if (group) invoiceDialog(group, 'paid');
+          if (group) invoiceDialog(group, opts.after || 'paid');
         } else {
           q.lastError = `Đã tạo ${q.lines.length - left.length}/${q.lines.length} đơn · ${left.length} dòng lỗi chờ thử lại`; await saveQuote(q); App.tabs.services?.refresh?.();
           err.textContent = `${made.length ? `Đã tạo ${made.length} đơn. ` : ''}Còn ${left.length} dòng chưa tạo được (lỗi ghi ở từng dòng). Báo giá vẫn ở "Đã thu, chưa tạo đơn". Nếu lỗi do mạng, xem Lịch sử đơn trên Baostar trước khi bấm Thử lại để tránh tạo trùng.`;
@@ -1937,6 +1950,7 @@
       checks, err,
       h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end' }, h('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Để sau', onclick: () => dlg.close() }), btn));
     document.body.append(dlg); dlg.showModal(); draw();
+    if (opts.go) await btn.onclick(); // "Tạo đơn luôn": bấm tạo ngay (vẫn hỏi lại 1 lần số đơn + tiền Baostar sẽ trừ)
     // Tự tạo đơn (Telegram đã xác nhận): bấm nút tạo, tự đồng ý các hộp hỏi lại trong lúc tạo, trả kết quả.
     if (opts.auto) { const c0 = window.confirm; window.confirm = () => true; try { await btn.onclick(); } finally { window.confirm = c0; }
       const r = { ok: run?.ok || 0, fail: run?.fail || 0, total: run?.total || 0, last: run?.last || '' }; setTimeout(() => { if (dlg.open) dlg.close(); }, 3000); return r; }
