@@ -1,6 +1,7 @@
 (() => {
   const $=id=>document.getElementById(id),panelId=crypto.randomUUID(),P=MetaAIProtocol,UI_VERSION='2.6.2';
-  $('appVersion').textContent='v'+UI_VERSION;
+  // Nhãn hiện bản tiện ích thật (manifest); UI_VERSION chỉ là mã khớp nội bộ giữa các phần, không đổi theo bản phát hành.
+  const SHOWN_VERSION=chrome.runtime.getManifest?.().version||UI_VERSION;$('appVersion').textContent='v'+SHOWN_VERSION;
   $('postPrompt').textContent=P.POST_PROMPT;$('imagePrompt').textContent=P.IMAGE_PROMPT;
   let settingsKey='',updating=false,state={},catalogStamp=0,choices={},loadTimer,view='compose',transport='embedded',frameReady=false,frameLoaded=false,frameDelivered=false,pendingRun=null,frameTimer,runAckTimer,frameAck=false,frameClaimed=false,lastFrameInfo=null,versionMismatch=false,frameNavigationReady=false,bufferedReady=null,frameJobId='';
   const node=(tag,props={},...children)=>{const el=document.createElement(tag);Object.assign(el,props);el.append(...children.filter(x=>x!=null));return el;};
@@ -161,7 +162,7 @@
     try{await checkpointBeforeUpdate();const result=await call('PANEL_UPDATE',{uiVersion:UI_VERSION});
       const reloadRequired=result.reloadRequired===true||result.updated||result.version!==UI_VERSION||result.runningVersion&&result.runningVersion!==UI_VERSION;
       if(reloadRequired){notice('Đã có bản '+result.version+'. Đang nạp lại tiện ích; bản nháp được giữ nguyên…');setTimeout(()=>window.location.reload(),1200);}
-      else{updating=false;$('appVersion').textContent='v'+UI_VERSION;notice('Tiện ích và giao diện đang dùng bản mới nhất '+UI_VERSION+'.');}
+      else{updating=false;$('appVersion').textContent='v'+SHOWN_VERSION;notice('Tiện ích và giao diện đang dùng bản mới nhất '+SHOWN_VERSION+'.');}
     }
     catch(error){updating=false;notice(error.message,true);if(/bộ cập nhật Windows|bộ kết nối/i.test(error.message))$('notice').append(node('a',{className:'updater-install',href:'https://vanxharu.github.io/quan-ly-page/meta-assistant-updater.zip',target:'_blank',rel:'noopener noreferrer',textContent:'Tải bộ kết nối Windows'}));}
     finally{footer();}
