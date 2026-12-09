@@ -186,108 +186,13 @@
     }
   }
 
-  // ── Việc 4: Đăng bài & quét bài ──
+  // ── Việc 4: Quét bình luận ──
   async function taskPost(c, st) {
-    if (c.post.schedule && nowMin() >= hm(c.post.scheduleAt) && !st.ran.post && App.planner?.scheduleAll) {
-      st.ran.post = 1; await DB.set(STATE, st);
-      try { const r = await App.planner.scheduleAll(c.post.pages?.length ? c.post.pages : App.pages.map(p => p.id)); await log('post', /lỗi|không/i.test(r) && !/Đã|đã hẹn/.test(r) ? 'info' : 'ok', r || 'Đã chạy lên lịch bài đã duyệt.'); }
-      catch (e) { await log('post', 'err', e.message); }
-    }
-    if (c.post.ai && nowMin() >= hm(c.post.aiAt) && !st.ran.aipost) {
-      st.ran.aipost = 1; await DB.set(STATE, st);
-      try { await aiPosts(c); } catch (e) { await log('post', 'err', 'AI viết bài: ' + e.message); }
-    }
     if (c.post.scan && nowMin() >= hm(c.post.scanAt) && !st.ran.scan) {
       st.ran.scan = 1; await DB.set(STATE, st);
       try { await scanComments(c); } catch (e) { await log('scan', 'err', e.message); }
     }
   }
-  // AI viết bài mới cho từng Page đã chọn → hàng chờ Lịch đăng; "tự duyệt" thì lên lịch luôn (Facebook đăng vào giờ trống của Page).
-  async function aiPosts(c) {
-    const pages = App.pages.filter(p => !c.post.aiPages?.length || c.post.aiPages.includes(String(p.id))), per = Math.max(1, Math.min(5, Number(c.post.aiPer) || 1));
-    const shop = { ...(await DB.get('aiShopV1', {})) }, made = [];
-    const prog = t => { try { App.autoProg?.(t); } catch {} };
-    if (c.post.engine !== 'ai' && App.ai?.autoGenerate) return studioPosts(c, pages, per, prog);
-    if (!App.hasAI()) throw Error('Cần app Get Helps trên Windows (ChatGPT trong app) hoặc key AI dự phòng.');
-    for (const [pi, p] of pages.entries()) {
-      prog(`📝 ${p.name} (${pi + 1}/${pages.length}): đang đọc bài gần đây…`);
-      // Bài gần đây kèm tương tác: tránh lặp ý + học theo bài hiệu quả (điểm = cảm xúc + 2×bình luận + 3×chia sẻ), tránh kiểu bài ít tương tác.
-      let raw = []; try { raw = await apiPaged(`/${p.id}/posts`, { fields: 'message,created_time,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)', limit: 15 }, p.access_token, 1); }
-      catch { try { raw = await apiPaged(`/${p.id}/posts`, { fields: 'message,created_time', limit: 8 }, p.access_token, 1); } catch {} }
-      const cut = x => String(x.message || '').replace(/\s+/g, ' ').slice(0, 220), recent = raw.map(cut).filter(Boolean).slice(0, 8);
-      const scored = raw.filter(x => x.message && x.reactions).map(x => { const r = x.reactions?.summary?.total_count || 0, cm = x.comments?.summary?.total_count || 0, sh = x.shares?.count || 0; return { t: cut(x), r, cm, sh, s: r + 2 * cm + 3 * sh }; }).sort((a, b) => b.s - a.s);
-      const stat = x => `(${x.r} cảm xúc, ${x.cm} bình luận, ${x.sh} chia sẻ) ${x.t}`;
-      const perf = scored.length >= 4 ? ['Bài HIỆU QUẢ NHẤT gần đây của Page — học cách mở bài, giọng văn, chủ đề, lời kêu gọi (không chép lại):', ...scored.slice(0, 3).map(x => '+ ' + stat(x)),
-        'Bài ÍT tương tác — tránh kiểu viết / chủ đề này:', ...scored.slice(-2).filter(x => x.s < scored[0].s).map(x => '- ' + stat(x))] : [];
-      const prompt = [`Bạn là người viết nội dung cho Fanpage "${p.name}"${shop.name ? ' của shop ' + shop.name : ''} (dịch vụ tăng tương tác mạng xã hội: like, follow, view…).`,
-        `Viết ${per} bài đăng Facebook MỚI, khác nhau, tiếng Việt tự nhiên, hấp dẫn, có lời kêu gọi nhắn tin cho Page, 3–8 câu, emoji vừa phải, 2–4 hashtag cuối bài.`,
-        c.post.aiTopic ? 'Chủ đề / ý chính muốn đăng: ' + c.post.aiTopic : 'Chủ đề: chọn góc nhìn hữu ích cho người bán hàng online / người làm nội dung (mẹo tăng tương tác, lợi ích dịch vụ, ưu đãi, cảm nhận khách…).',
-        shop.policy ? 'Chính sách shop (được nhắc khi hợp): ' + shop.policy : '', shop.notes ? 'Lưu ý: ' + shop.notes : '',
-        ...perf, 'Không bịa giá cụ thể, không hứa điều shop không có. Không lặp lại ý các bài gần đây:', ...recent.map(t => '- ' + t),
-        `Chỉ trả về MỘT khối JSON: {"posts":["bài 1"${per > 1 ? ',"bài 2"' : ''}]}`].filter(Boolean).join('\n');
-      let posts = [];
-      for (let k = 0; k < 3 && !posts.length; k++) {
-        prog(`✍️ ${p.name} (${pi + 1}/${pages.length}): AI đang viết bài${k ? ' (thử lại lần ' + (k + 1) + ')' : ''}…`);
-        const r = await App.gptAsk({ prompt, fresh: k > 0, wait: 5 * 60e3, onStep: t => prog(`✍️ ${p.name}: ${t}`) }); if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
-        try { const t = String(r?.text || '').replace(/```(?:json)?/gi, ''), j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); posts = (j.posts || []).map(x => String(x).trim()).filter(x => x.length > 20).slice(0, per); } catch {}
-      }
-      if (!posts.length) { await log('post', 'err', `${p.name}: AI chưa viết được bài.`); continue; }
-      // Ảnh cho bài: ChatGPT trong app tạo ảnh theo "Lệnh tạo ảnh" của Studio AI. Lỗi / hết lượt thì vẫn đăng bài chữ và báo lý do.
-      const imgs = [];
-      if (c.post.aiImage !== false && window.metaDesktop?.gptImage) {
-        const st = await App.ai?.getSettings?.().then(r => r.settings).catch(() => null);
-        for (const [ti, text] of posts.entries()) { prog(`🖼 ${p.name} (${pi + 1}/${pages.length}): đang tạo ảnh ${ti + 1}/${posts.length} (~1–2 phút)…`); const prompt = window.MetaAIProtocol?.imagePrompt ? MetaAIProtocol.imagePrompt({ pageName: p.name, text }, st || {}) : `Hãy TẠO MỘT ẢNH ngang 5:4 minh hoạ cho bài Facebook này của Page ${p.name}:\n${text}`;
-          const r = await window.metaDesktop.gptImage({ prompt }).catch(e => ({ error: e.message }));
-          imgs.push(r?.dataUrl ? { imageData: r.dataUrl } : { imageError: r?.error || 'không tạo được ảnh' });
-          if (!r?.dataUrl) await log('post', 'info', `${p.name}: chưa tạo được ảnh (${r?.error || 'lỗi'}) — đăng bài chữ.`); }
-      }
-      await App.planner.addItems(posts.map((text, i) => ({ pageKey: p.id, pageName: p.name, status: c.post.aiApprove ? 'approved' : 'draft', text, source: 'auto-ai', ...(imgs[i] || {}) })));
-      made.push(`${p.name}: ${posts.length}`);
-      await log('post', 'ok', `✨ AI viết ${posts.length} bài${imgs.some(x => x.imageData) ? ` (${imgs.filter(x => x.imageData).length} có ảnh)` : ''}${perf.length ? ' theo hướng bài hiệu quả' : ''} cho ${p.name}${c.post.aiApprove ? '' : ' (chờ bạn duyệt trong Lịch đăng)'}: ${posts[0].slice(0, 100)}…`, true); // đã báo Telegram riêng
-    }
-    if (c.post.aiApprove && made.length) {
-      const r = await App.planner.scheduleAll(pages.map(p => p.id)); await log('post', 'ok', 'Lên lịch bài AI vừa viết: ' + (r || 'xong'));
-      tg(`📝 AI đã viết và lên lịch bài mới: ${made.join(' · ')}`, c).catch(() => {});
-    } else if (made.length) { // chờ duyệt: gửi từng bài lên Telegram (✅ Duyệt / 🗑 Xoá) hoặc chỉ báo để duyệt trong app
-      if (c.post.approveVia === 'tg' && c.tg.token && c.tg.chat) { await tg(`📝 AI đã viết bài mới cho ${made.join(' · ')} — duyệt bên dưới:`, c).catch(() => {}); await tgDrafts(c).catch(() => {}); }
-      else tg(`📝 AI đã viết bài mới (chờ duyệt trong Lịch đăng): ${made.join(' · ')}`, c).catch(() => {}); }
-  }
-  // Viết bài bằng Studio AI (mặc định): Studio AI tạo bài + ảnh theo trang GPT và lệnh đã lưu ở Studio, tự chuyển sang web; app chờ bài về Lịch đăng
-  // rồi duyệt / lên lịch / gửi Telegram như cách viết thường. Chờ tối đa ~8 phút mỗi bài (có ảnh) — Studio lỗi thì báo, không treo.
-  async function studioPosts(c, pages, per, prog) {
-    const ids = pages.map(p => String(p.id)), want = ids.length * per, start = Date.now(), QK = 'fbScheduleQueueV1';
-    const mine = async () => (await DB.get(QK, [])).filter(i => i.source === 'chatgpt-extension' && (i.createdAt || 0) >= start - 5e3 && ids.includes(String(i.pageKey)));
-    prog(`🎨 Đang nhờ Studio AI tạo ${want} bài${c.post.aiImage !== false ? ' + ảnh' : ''} cho ${pages.length} Page…`);
-    const end = start + want * (c.post.aiImage !== false ? 8 : 3) * 60e3 + 5 * 60e3; let got = [], st = null, idle = 0;
-    App.ai.autoRunning = true; try {
-    // Tự mở Studio AI ở cột bên cạnh (Studio phải đang mở mới nhận việc); vẫn chờ thì mở lại mỗi ~30 giây.
-    const openStudio = () => window.metaDesktop?.gptLogin?.().catch(() => {}); openStudio();
-    await App.ai.autoGenerate({ pageIds: ids, count: per, images: c.post.aiImage !== false });
-    while (Date.now() < end) {
-      await wait(10e3);
-      await App.ai.importNow().catch(() => {}); got = await mine();
-      st = await App.ai.autoStatus().catch(() => null);
-      if (st?.queued && (Date.now() - start) % 30e3 < 10e3) openStudio();
-      const seen = st?.panel?.at && Date.now() - st.panel.at < 60e3;
-      prog(st?.queued ? `🎨 ${st.blocked || st.panel?.error && 'Studio AI báo lỗi: ' + st.panel.error || (seen ? 'Studio AI đã mở, sắp nhận việc…' : 'Đang mở Studio AI để nhận việc…')}` : st?.job ? `🎨 Studio AI: ${st.job.progress || st.job.status} (${st.job.done}/${st.job.total}) · đã về Lịch đăng ${got.length}/${want}` : `🎨 Đã về Lịch đăng ${got.length}/${want}`);
-      if (got.length >= want) break;
-      if (st?.job?.auto && ['error', 'cancelled', 'interrupted'].includes(st.job.status) && !st.transferring) { if (++idle > 2) break; }
-      if (st?.job?.auto && st.job.status === 'done' && !st.transferring && !st.queued && got.length) { if (++idle > 2) break; }
-    }
-    } finally { App.ai.autoRunning = false; }
-    if (!got.length) throw Error(st?.job?.error || (st?.queued ? 'Studio AI chưa nhận việc — mở Studio AI (nút ✦ trên thanh trên) và để mở.' : 'Studio AI chưa tạo được bài trong thời gian chờ.'));
-    const q = await DB.get(QK, []), gotIds = new Set(got.map(i => i.id));
-    if (c.post.aiApprove) { for (const i of q) if (gotIds.has(i.id) && i.status === 'draft' && (!i.imageRequired || i.imageData)) i.status = 'approved'; await DB.set(QK, q); }
-    const withImg = got.filter(i => i.imageData).length;
-    for (const p of pages) { const n = got.filter(i => String(i.pageKey) === String(p.id)).length; if (n) await log('post', 'ok', `✨ Studio AI viết ${n} bài${withImg ? ' kèm ảnh' : ''} cho ${p.name}${c.post.aiApprove ? '' : ' (chờ bạn duyệt)'}`, true); }
-    if (got.length < want) await log('post', 'info', `Studio AI mới về ${got.length}/${want} bài${st?.job?.error ? ': ' + st.job.error : ''}.`);
-    const made = pages.map(p => `${p.name}: ${got.filter(i => String(i.pageKey) === String(p.id)).length}`).filter(x => !x.endsWith(': 0'));
-    if (c.post.aiApprove) { const r = await App.planner.scheduleAll(ids); await log('post', 'ok', 'Lên lịch bài Studio AI vừa viết: ' + (r || 'xong')); tg(`📝 Studio AI đã viết và lên lịch bài mới: ${made.join(' · ')}`, c).catch(() => {}); }
-    else if (c.post.approveVia === 'tg' && c.tg.token && c.tg.chat) { await tg(`📝 Studio AI đã viết bài mới cho ${made.join(' · ')} — duyệt bên dưới:`, c).catch(() => {}); await tgDrafts(c).catch(() => {}); }
-    else tg(`📝 Studio AI đã viết bài mới (chờ duyệt trong Lịch đăng): ${made.join(' · ')}`, c).catch(() => {});
-    prog(`✓ Studio AI xong: ${got.length}/${want} bài${withImg ? `, ${withImg} có ảnh` : ''}.`);
-  }
-  const PHONE = /(?:\+?84|0)(?:[\s.-]?\d){9}\b/g;
   async function scanComments(c) {
     const since = Math.floor((Date.now() - (Number(c.post.scanDays) || 3) * 864e5) / 1000), found = [], old = await DB.get(LEADS, []), seen = new Set(old.map(l => l.id));
     for (const p of App.pages.filter(p => !c.post.scanPages?.length || c.post.scanPages.includes(String(p.id)))) {
@@ -836,26 +741,25 @@
     const sumLines = () => [
       C.reply.on ? `• 💬 AI trả lời khách: ngoài giờ ${C.reply.from}–${C.reply.to}${C.reply.away ? `, trong giờ khi bạn rời máy ≥${C.reply.awayMin} phút` : ''} · khách chờ ≥${C.reply.waitMin} phút · tối đa ${C.reply.perHour} tin/giờ` : '• 💬 AI trả lời khách: TẮT',
       nowRules.length ? `• 📣 Remarketing ${nowRules.length} lịch: ` + nowRules.map(r => `${r.name || 'Lịch'} (${r.rand !== false ? `ngẫu nhiên ${r.from || '09:00'}–${r.to || '21:00'}` : r.at}, ≤${r.limit} tin)`).join('; ') + ` · mỗi tin cách ${C.remarket.gapMin || 5}–${C.remarket.gapMax || 15} phút` : '• 📣 Remarketing: không có lịch nào bật',
-      C.post.ai ? `• 📝 ${C.post.aiAt} AI viết ${C.post.aiPer || 1} bài/Page${C.post.aiImage !== false ? ' kèm ảnh' : ''} (${C.post.aiApprove ? 'tự lên lịch' : C.post.approveVia === 'tg' ? 'duyệt qua Telegram' : 'duyệt trong app'})` : '• 📝 AI viết bài: TẮT',
-      C.post.schedule ? `• 🕒 ${C.post.scheduleAt} lên lịch bài đã duyệt` : '', C.post.scan ? `• 🔎 ${C.post.scanAt} quét bình luận` : '',
+      C.post.scan ? `• 🔎 ${C.post.scanAt} quét bình luận` : '',
       (C.orders.nudges || C.orders.warranty) ? `• 📦 Đơn: ${[C.orders.nudges && 'báo khách tiến độ', C.orders.warranty && 'tự bảo hành'].filter(Boolean).join(', ')}` : '',
       `• 🔔 Telegram: ${C.tg.token && C.tg.chat ? 'đã nối' : 'chưa nối'}`].filter(Boolean).join('\n');
     const preset = on247 ? h('button', { type: 'button', className: 'btn btn-soft ap-247 on', title: 'Đang trực 24/7 — bấm để tắt toàn bộ kế hoạch tự động', onclick: async () => {
-        if (!confirm('Tắt trực 24/7? App sẽ dừng mọi việc tự động (AI trả lời, nhắn khách, đăng bài…). Cài đặt vẫn giữ để bật lại.')) return;
+        if (!confirm('Tắt trực 24/7? App sẽ dừng mọi việc tự động (AI trả lời, nhắn khách, quét bình luận…). Cài đặt vẫn giữ để bật lại.')) return;
         C.on = false; await save(); log('sys', 'info', 'Tắt trực 24/7.'); draw(); toast('Đã tắt trực 24/7.'); } }, h('span', { className: 'ap-dot' }), 'Đang trực 24/7 · Tắt')
       : h('button', { type: 'button', className: 'btn btn-primary ap-247', textContent: '⚡ Bật trực 24/7', title: 'Bật kế hoạch + giữ máy chạy cả ngày đêm, theo đúng các việc bạn đã chọn', onclick: async () => {
-      const fresh = !C.reply.on && !C.remarket.rules.length && !C.post.ai && !C.post.scan; // lần đầu, chưa cài gì
+      const fresh = !C.reply.on && !C.remarket.rules.length && !C.post.scan; // lần đầu, chưa cài gì
       if (fresh) { Object.assign(C.reply, { on: true, from: '08:00', to: '22:00', away: true, awayMin: 5, waitMin: 5 });
         const all = [0, 1, 2, 3, 4, 5, 6];
         C.remarket.rules.push({ id: uid('rm'), on: true, name: 'Nhắn khách chưa chốt', at: '09:30', days: all, group: 'open', page: '', label: '', min: 1, max: 3, limit: 10, mode: 'ai', text: '' });
-        addLong(); Object.assign(C.post, { ai: true, aiAt: '06:30', schedule: true, scheduleAt: '07:30', scan: true, scanAt: '21:00' }); }
+        addLong(); Object.assign(C.post, { scan: true, scanAt: '21:00' }); }
       if (!confirm(`Bật trực 24/7 với các việc ${fresh ? 'mặc định' : 'bạn đã chọn'}:\n\n${sumLines()}\n• ⚙ Tự mở cùng Windows, máy không ngủ, tự tải lại khi treo\n\n${fresh ? 'Đây là bộ mặc định cho lần đầu, sửa được từng mục bên dưới.' : 'Không đổi cài đặt nào của bạn. Muốn thay đổi thì sửa từng mục bên dưới.'}`)) { if (fresh) C = await getCfg(); return; }
       C.on = true; Object.assign(C.sys, { openAtLogin: true, keepAwake: true, watchdog: true });
       await save(); applySys(C).catch(() => {}); log('sys', 'info', 'Bật trực 24/7.'); draw(); setTimeout(() => tick().catch(() => {}).finally(() => drawStatus()), 500); window.scrollTo?.({ top: 0, behavior: 'smooth' });
-      toast(C.tg.token && C.tg.chat ? 'Đã bật trực 24/7. Để app mở, đăng nhập ChatGPT trong app để AI viết được.' : 'Đã bật trực 24/7. Nên nhập Telegram ở cuối trang để nhận báo lỗi / duyệt bài khi vắng máy.', 8000); } });
+      toast(C.tg.token && C.tg.chat ? 'Đã bật trực 24/7. Để app mở để các việc tự chạy.' : 'Đã bật trực 24/7. Nên nhập Telegram ở cuối trang để nhận báo lỗi khi vắng máy.', 8000); } });
     panel.replaceChildren(
       h('div', { className: 'card ap-head' + (on247 ? ' ap-on247' : '') }, h('div', { className: 'row', style: 'justify-content:space-between;gap:10px;flex-wrap:wrap' }, master, preset),
-        on247 ? h('div', { className: 'ap-247-sum' }, ...[['💬', C.reply.on ? `AI trả lời (ngoài ${C.reply.from}–${C.reply.to}${C.reply.away ? ' + khi vắng' : ''})` : 'AI trả lời', C.reply.on], ['📣', `${nowRules.length} lịch nhắn khách`, nowRules.length > 0], ['📝', `AI viết bài ${C.post.aiAt}`, C.post.ai], ['🔎', `Quét bình luận ${C.post.scanAt}`, C.post.scan], ['🔔', 'Báo Telegram', !!(C.tg.token && C.tg.chat)]]
+        on247 ? h('div', { className: 'ap-247-sum' }, ...[['💬', C.reply.on ? `AI trả lời (ngoài ${C.reply.from}–${C.reply.to}${C.reply.away ? ' + khi vắng' : ''})` : 'AI trả lời', C.reply.on], ['📣', `${nowRules.length} lịch nhắn khách`, nowRules.length > 0], ['🔎', `Quét bình luận ${C.post.scanAt}`, C.post.scan], ['🔔', 'Báo Telegram', !!(C.tg.token && C.tg.chat)]]
           .map(([i, t, ok]) => h('span', { className: 'ap-chip' + (ok ? ' ok' : ''), title: ok ? 'Đang bật' : 'Chưa bật / chưa cài' }, `${ok ? '✓' : '○'} ${i} ${t}`))) : null,
         h('div', { id: 'apStatus' }),
         D.autoSys ? h('div', {}, row(chk(C.sys, 'openAtLogin', 'Tự mở cùng Windows (thu nhỏ)'), chk(C.sys, 'keepAwake', 'Giữ máy không ngủ khi kế hoạch bật', 'Màn hình vẫn tắt được; máy không vào chế độ ngủ'), chk(C.sys, 'watchdog', 'Tự tải lại khi app treo / lỗi')), h('div', { className: 'hint', id: 'apSys' }))
@@ -890,36 +794,16 @@
         row(chk(C.orders, 'warranty', 'Khách báo tụt → tự refill Baostar link còn bảo hành + báo khách (kèm ảnh số hiện tại)')),
         row(testBtn('🧪 Thử ngay', testOrders), h('span', { className: 'hint', textContent: 'Xem trước tối đa 3 tin cập nhật đơn sắp gửi (không tự gửi)' })),
         h('div', { className: 'hint', textContent: 'Link hết hạn / không refill được sẽ không tự tạo đơn bù (tốn tiền): app ghi vào nhật ký và báo Telegram để bạn xử lý.' })),
-      card('📝 Đăng bài & quét bài',
-        row(chk(C.post, 'ai', 'Mỗi ngày lúc'), inp(C.post, 'aiAt', 'time'), h('span', {}, '✨ AI viết'), inp(C.post, 'aiPer', 'number', 52), h('span', {}, 'bài mới cho mỗi Page:'), pagePick(C.post, 'aiPages')),
-        row(h('span', { className: 'hint' }, 'Chủ đề / ý chính:'), h('textarea', { rows: 2, value: C.post.aiTopic || '', placeholder: 'Để trống = AI tự chọn chủ đề hữu ích. VD: ưu đãi tăng like cuối tuần, mẹo làm video TikTok lên xu hướng…', style: 'flex:1;min-width:260px', onchange: e => { C.post.aiTopic = e.target.value; save(); } }),
-          h('label', {}, 'Viết bằng ', h('select', { onchange: async e => { C.post.engine = e.target.value; await save(); } },
-            ...[['studio', '🎨 Studio AI (bài + ảnh, theo lệnh Studio)'], ['ai', '🧠 AI chính (ô AI chính)']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (C.post.engine || 'studio') === v })))),
-          chk(C.post, 'aiImage', 'Kèm ảnh', 'Studio AI / ChatGPT tạo ảnh, mỗi bài ~1–2 phút'),
-          h('label', {}, 'Bài AI viết: ', h('select', { onchange: async e => { const v = e.target.value; C.post.aiApprove = v === 'auto'; if (v !== 'auto') C.post.approveVia = v; await save(); } },
-            ...[['auto', 'Tự duyệt & lên lịch luôn'], ['tg', 'Gửi Telegram chờ tôi duyệt'], ['app', 'Chờ tôi duyệt trong Lịch đăng']].map(([v, t]) =>
-              h('option', { value: v, textContent: t, selected: (C.post.aiApprove ? 'auto' : C.post.approveVia || 'app') === v }))))),
-        row(chk(C.post, 'schedule', 'Mỗi ngày lúc'), inp(C.post, 'scheduleAt', 'time'), h('span', {}, 'tự lên lịch các bài đã duyệt trong Lịch đăng (Facebook tự đăng đúng giờ):'), pagePick(C.post, 'pages')),
+      card('🔎 Quét bình luận',
         row(chk(C.post, 'scan', 'Mỗi ngày lúc'), inp(C.post, 'scanAt', 'time'), h('span', {}, 'quét bình luận bài '), inp(C.post, 'scanDays', 'number', 52), h('span', {}, ' ngày gần đây: bình luận chưa trả lời + SĐT khách để lại (báo Telegram):'), pagePick(C.post, 'scanPages'))),
-      card('🧪 Chạy thử đăng bài & quét bài',
-        row(testBtn('✨ AI viết bài ngay', async () => {
-          // Hiện từng bước ngay dưới nút (đang viết cho Page nào, ChatGPT đang làm gì, đang tạo ảnh…).
-          const el = $('apTestProg'), oldStep = App.inbox?.aiStep, t0 = Date.now(); let main = '⏳ Bắt đầu…', sub = ''; el.hidden = false;
-          // Dòng chính (Page / bước) + dòng phụ (ChatGPT đang làm gì) + đồng hồ chạy để thấy app vẫn đang làm, không treo.
-          const paint = () => { const sec = Math.round((Date.now() - t0) / 1000); el.replaceChildren(h('div', { textContent: `${main} · ${sec >= 60 ? Math.floor(sec / 60) + ' phút ' : ''}${sec % 60} giây` }), sub ? h('div', { className: 'hint', textContent: '🤖 ' + sub }) : ''); };
-          const clock = setInterval(paint, 1000); paint();
-          App.autoProg = t => { main = t; sub = ''; paint(); }; if (App.inbox) App.inbox.aiStep = t => { try { oldStep?.(t); } catch {} sub = t; paint(); };
-          try { await aiPosts(C); clearInterval(clock); el.textContent = '✓ Xong. Bài đã vào Lịch đăng — xem Nhật ký bên dưới.'; return '✓ AI viết bài xong.'; }
-          catch (e) { clearInterval(clock); el.textContent = '✗ ' + e.message; throw e; }
-          finally { clearInterval(clock); App.autoProg = null; if (App.inbox) App.inbox.aiStep = oldStep; } }, `AI viết ${C.post.aiPer || 1} bài${C.post.aiImage !== false ? ' kèm ảnh' : ''} cho ${C.post.aiPages?.length || App.pages.length} Page ngay bây giờ (${C.post.aiApprove ? 'tự lên lịch' : 'chờ duyệt'})? Có ảnh thì mỗi bài mất ~1–2 phút.`),
-          testBtn('🕒 Lên lịch bài đã duyệt', async () => (await App.planner.scheduleAll(C.post.pages?.length ? C.post.pages : App.pages.map(p => p.id))) || 'Xong.', 'Lên lịch tất cả bài đã duyệt trong Lịch đăng ngay?'),
+      card('🧪 Chạy thử',
+        row(
           testBtn('🔎 Quét bình luận ngay', async () => { await scanComments(C); return '✓ Đã quét, xem Nhật ký / Telegram.'; }),
-          testBtn('📊 Gửi tóm tắt Telegram', async () => { if (!C.tg.token || !C.tg.chat) throw Error('Nhập Bot token + Chat ID trước'); await sendReport(C); return '✓ Đã gửi tóm tắt.'; })),
-        h('div', { id: 'apTestProg', className: 'status pending', hidden: true, role: 'status', 'aria-live': 'polite' })),
+          testBtn('📊 Gửi tóm tắt Telegram', async () => { if (!C.tg.token || !C.tg.chat) throw Error('Nhập Bot token + Chat ID trước'); await sendReport(C); return '✓ Đã gửi tóm tắt.'; }))),
       card('🔔 Báo cáo Telegram',
         row(h('label', {}, 'Bot token ', inp(C.tg, 'token', 'password', 260)), h('label', {}, 'Chat ID ', inp(C.tg, 'chat', 'text', 140)),
           h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Gửi thử', onclick: async () => { const r = await tg('✅ Get Helps: kết nối Telegram thành công.', C); toast(r?.ok ? 'Đã gửi tin thử về Telegram.' : 'Chưa gửi được: ' + (r?.error || ''), 6000); } })),
-        row(chk(C.tg, 'errors', 'Báo ngay khi có lỗi'), chk(C.tg, 'actions', 'Báo mọi việc app tự làm', 'Trả lời khách, nhắn khách, cập nhật đơn, bảo hành, đăng bài… (gom 15 giây / 1 tin)'), chk(C.tg, 'daily', 'Tóm tắt mỗi ngày lúc'), inp(C.tg, 'dailyAt', 'time')),
+        row(chk(C.tg, 'errors', 'Báo ngay khi có lỗi'), chk(C.tg, 'actions', 'Báo mọi việc app tự làm', 'Trả lời khách, nhắn khách, cập nhật đơn, bảo hành… (gom 15 giây / 1 tin)'), chk(C.tg, 'daily', 'Tóm tắt mỗi ngày lúc'), inp(C.tg, 'dailyAt', 'time')),
         row(chk(C.tg, 'notify', '📱 Báo tin nhắn mới của khách'), chk(C.tg, 'control', '📱 Điều khiển & trả lời khách từ Telegram')),
         h('div', { className: 'hint', textContent: 'Trên Telegram: trả lời (reply) vào tin báo của khách = nhắn lại khách đó; nút ✨ AI soạn → ✅ Gửi. Lệnh: /cho (khách đang chờ), /trangthai, /bat, /tat, /aibat, /aitat, /tomtat, /help. Bot chỉ nghe đúng Chat ID của bạn. Chạy được cả khi kế hoạch đang tắt, miễn là app đang mở.' }),
         h('div', { className: 'hint', textContent: '💡 Nhắn như trên app: tạo 1 nhóm Telegram (chỉ mình bạn), bật "Chủ đề" (Topics) trong cài đặt nhóm, thêm bot vào nhóm và cho làm Quản trị (quyền Quản lý chủ đề). Gõ /id trong nhóm để lấy Chat ID của nhóm, dán vào ô Chat ID. Từ đó mỗi khách có 1 chủ đề riêng: tin 2 chiều (cả ảnh) hiện đầy đủ, gõ trong chủ đề là gửi thẳng cho khách, thẻ khách ghim đầu chủ đề có nút Đơn & tiến độ, Báo tiến độ, Báo giá, Bảo hành, AI soạn.' }),
