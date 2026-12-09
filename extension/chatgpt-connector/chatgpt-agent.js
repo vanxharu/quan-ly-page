@@ -169,7 +169,31 @@
     (plus.ownerDocument||document).dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
     return false;
   }
-  async function send(prompt,wantImage=false){
+  // ChatGPT bản free đầy ngữ cảnh sau ~5 bài trong một chat: mỗi bài mở chat mới; nếu vẫn hiện "Context window full" thì bấm New chat của hộp thoại rồi gửi lại bước đó.
+  const NEW_CHAT=/^(new chat|đoạn chat mới|cuộc trò chuyện mới|chat mới)/i,FULL=/context window (is )?full|(cửa sổ )?ngữ cảnh (đã )?đầy|đầy ngữ cảnh/i;
+  const labelOf=el=>compact(el.getAttribute('aria-label')||el.textContent);
+  function contextFullButton(){
+    for(const b of queryAll('button,a')){if(!visible(b)||!NEW_CHAT.test(labelOf(b)))continue;
+      for(let p=b.parentElement,i=0;p&&i<6;p=p.parentElement,i++){const text=p.textContent||'';if(text.length>800)break;if(FULL.test(text))return b;}}
+    return null;
+  }
+  const emptyChat=()=>!users().length&&!assistants().length&&!!editor();
+  async function newChat(){
+    const home=new URL(P.settings(job.input.settings).gptHome);
+    if(/^\/c\//.test(home.pathname))return false; // Người dùng chọn cố định một hội thoại: giữ nguyên.
+    if(emptyChat())return true;
+    const dialogButton=contextFullButton(),gpt=home.pathname.match(/^\/g\/(g-(?:p-)?[A-Za-z0-9]+)/)?.[1];
+    // GPT tuỳ chỉnh/dự án: chỉ bấm đúng liên kết của GPT đó để không rơi về ChatGPT thường.
+    const target=gpt?queryAll('a[href]').find(a=>{try{const u=new URL(a.href,location.href);return u.origin===location.origin&&u.pathname.startsWith('/g/'+gpt)&&!u.pathname.includes('/c/');}catch{return false;}})
+      :queryAll('a,button').find(el=>el!==dialogButton&&(/new-chat/i.test(el.dataset.testid||'')||NEW_CHAT.test(labelOf(el))));
+    if(target)target.click();
+    else if(!gpt)document.dispatchEvent(new KeyboardEvent('keydown',{key:'O',code:'KeyO',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+    else return false;
+    for(const end=Date.now()+15000;Date.now()<end;){await sleep(500);if(emptyChat()){checkConversation();return true;}}
+    return false;
+  }
+  async function send(prompt,wantImage=false,retried=false){
+    const original=prompt;
     waitingForImage=wantImage;
     responseRead={};
     checkConversation();const el=await prepareEditor();
@@ -192,7 +216,13 @@
     sendButton.click();
     // A click is not proof of submission: wait for this exact step to appear as a user turn.
     let explained=false;
-    while(true){await ping();checkConversation();const user=users().at(-1);if(user&&(userText(user).includes(expectedMarker)||(user!==previousUser&&compact(userText(user)).includes(expectedPrefix)))){submittedUser=user;await progress('ChatGPT đã nhận yêu cầu. Đang chờ kết quả…');return count;}
+    while(true){await ping();checkConversation();
+      const full=contextFullButton();
+      if(full){if(retried)throw Error('ChatGPT vẫn báo đầy ngữ cảnh ở chat mới. Bấm New chat tại khung ChatGPT rồi tạo lượt mới.');
+        await progress('ChatGPT báo đầy ngữ cảnh. Đang mở chat mới và gửi lại bước này…');full.click();
+        for(const end=Date.now()+15000;Date.now()<end&&contextFullButton();)await sleep(500);
+        await sleep(1500);return send(original,wantImage,true);}
+      const user=users().at(-1);if(user&&(userText(user).includes(expectedMarker)||(user!==previousUser&&compact(userText(user)).includes(expectedPrefix)))){submittedUser=user;await progress('ChatGPT đã nhận yêu cầu. Đang chờ kết quả…');return count;}
       if(editor()&&!editorText(editor())){submittedUser=user||null;await progress('Đã xác nhận ChatGPT đang trả lời. Đang chờ kết quả…');return count;}
       if(!explained){await progress('Đang xác nhận ChatGPT đã nhận yêu cầu. Nếu prompt vẫn trong ô soạn, bấm Gửi tại tab ChatGPT; tiện ích sẽ tự tiếp tục.');explained=true;}
       await sleep(500);
@@ -272,8 +302,11 @@
       if(!embeddedFrame&&(assistants().length||users().length))throw Error('Tab ChatGPT không phải cuộc trò chuyện mới. Đã dừng để giữ riêng các cuộc trò chuyện của bạn.');
       await message('START');
       sessionStorage.setItem('meta-ai-job:'+job.id,'started');
+      let first=true;
       while(job.input){
         const i=job.index||0,total=job.total;const item=job.input.items[0];
+        if(!first){await progress(`Đang mở chat mới cho bài ${i+1}/${total}…`);if(!(await newChat().catch(()=>false)))await progress('Chưa mở được chat mới; tiếp tục trong chat hiện tại.');}
+        first=false;
         await progress(`Đang soạn nội dung bài ${i+1}/${total} · ${item.pageName}…`);
         const before=await send(P.prompt({...job.input,items:[item]}));
         const answer=await waitAnswer(before);
