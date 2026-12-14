@@ -9,9 +9,11 @@
   // Xoá trên một máy → ghi id vào "gone" để máy khác cũng xoá (không hồi sinh báo giá đã chuyển thành đơn → tránh tạo đơn 2 lần).
   const GONE = 'vaultGoneV1', GONE_DAYS = 90;
   const stamp = x => Number(x?.updatedAt || x?.at || 0);
-  const listPart = (key, name) => ({ name, keys: [key], list: true,
-    get: async () => ({ items: await DB.get(key, []), gone: (await DB.get(GONE, {}))[key] || {} }),
-    set: async v => { const g = await DB.get(GONE, {}); await DB.set(GONE, { ...g, [key]: v?.gone || {} }); await DB.set(key, v?.items || []); },
+  // to/from: đổi dạng lưu trên máy ↔ danh sách có id (nhãn khách lưu dạng bảng khoá → khách).
+  const listPart = (key, name, to = x => x || [], from = x => x) => ({ name, keys: [key], list: true,
+    get: async () => ({ items: to(await DB.get(key, null)), gone: (await DB.get(GONE, {}))[key] || {} }),
+    setItems: items => DB.set(key, from(items)),
+    set: async v => { const g = await DB.get(GONE, {}); await DB.set(GONE, { ...g, [key]: v?.gone || {} }); await DB.set(key, from(v?.items || [])); },
     empty: v => !v?.items?.length && !Object.keys(v?.gone || {}).length });
   function mergeList(a, b) {
     const gone = { ...(a?.gone || {}) }; for (const [id, t] of Object.entries(b?.gone || {})) gone[id] = Math.max(gone[id] || 0, t);
@@ -23,6 +25,10 @@
   const PARTS = {
     orders: listPart('shopOrdersV1', 'đơn hàng (Bán hàng, Dịch vụ)'),
     quotes: listPart('svcQuotesV1', 'báo giá dịch vụ'),
+    // Nhãn, ghi chú, giai đoạn khách (dùng chung với app Android).
+    crm: listPart('metaCrmV1', 'nhãn & ghi chú khách',
+      m => Object.entries(m || {}).map(([id, c]) => ({ ...c, id, updatedAt: Math.max(c.updatedAt || 0, c.readAt || 0) })),
+      items => Object.fromEntries(items.map(({ id, ...c }) => [id, c]))),
     tpl: { name: 'tin mẫu', keys: ['templates', 'categories', 'tags'],
       get: async () => ({ templates: await DB.get('templates', []), categories: await DB.get('categories', []), tags: await DB.get('tags', []) }),
       set: async v => { for (const k of ['templates', 'categories', 'tags']) if (Array.isArray(v?.[k])) await DB.set(k, v[k]); },
@@ -88,7 +94,7 @@
       const prev = new Map((JSON.parse(last[k]).items || []).map(x => [x.id, x]));
       // Đơn sửa mà không đổi mốc (vd ghi bảo hành) → đóng mốc sửa để máy khác nhận bản này khi gộp.
       const bumped = cur.items.map(x => { const o = prev.get(x.id); return o && stamp(x) <= stamp(o) && JSON.stringify(o) !== JSON.stringify(x) ? { ...x, updatedAt: Date.now() } : x; });
-      if (bumped.some((x, i) => x !== cur.items[i])) { applying = true; try { await DB.set(p.keys[0], bumped); } finally { applying = false; } cur = { ...cur, items: bumped }; now = JSON.stringify(cur); }
+      if (bumped.some((x, i) => x !== cur.items[i])) { applying = true; try { await p.setItems(bumped); } finally { applying = false; } cur = { ...cur, items: bumped }; now = JSON.stringify(cur); }
       const ids = new Set(cur.items.map(x => x.id)), lost = [...prev.keys()].filter(id => id && !ids.has(id));
       if (lost.length) { const g = await DB.get(GONE, {}), key = p.keys[0]; g[key] = { ...(g[key] || {}), ...Object.fromEntries(lost.map(id => [id, Date.now()])) }; await DB.set(GONE, g); cur = await p.get(); now = JSON.stringify(cur); }
     }
@@ -136,7 +142,7 @@
   // Thẻ trạng thái (tab Cài đặt).
   V.card = () => h('div', { className: 'card', style: 'margin-top:12px' },
     h('h3', { className: 'card-title', textContent: '☁ Lưu theo tài khoản Facebook' }),
-    h('p', { className: 'hint', textContent: 'Đơn hàng, báo giá dịch vụ, tin mẫu, gói bán, bảng giá, API key dịch vụ, tài khoản ngân hàng, Telegram & kế hoạch tự động, thông tin shop cho AI, cài đặt hộp thư và lịch đăng tự lưu theo tài khoản Facebook đang đăng nhập. Đăng nhập ở máy khác hoặc sau khi cài lại app sẽ tự khôi phục.' }),
+    h('p', { className: 'hint', textContent: 'Đơn hàng, báo giá dịch vụ, nhãn & ghi chú khách, tin mẫu, gói bán, bảng giá, API key dịch vụ, tài khoản ngân hàng, Telegram & kế hoạch tự động, thông tin shop cho AI, cài đặt hộp thư và lịch đăng tự lưu theo tài khoản Facebook đang đăng nhập. Đăng nhập ở máy khác hoặc sau khi cài lại app sẽ tự khôi phục.' }),
     h('div', { className: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap' },
       h('span', { className: 'status ' + (V.state === 'err' ? 'err' : V.cloud === 'ok' ? 'ok' : 'pending'), textContent:
         !V.user ? 'Chưa đăng nhập Facebook' : V.state === 'loading' ? 'Đang đồng bộ…' : V.state === 'err' ? 'Lỗi: ' + V.error

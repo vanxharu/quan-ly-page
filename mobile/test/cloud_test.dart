@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quanlypage/baostar.dart';
+import 'package:quanlypage/api.dart';
 import 'package:quanlypage/cloud.dart';
+import 'package:quanlypage/crm.dart';
 
 void main() {
   test('mergeList: newer edit wins, gone removes', () {
@@ -34,5 +36,37 @@ void main() {
     expect(parseMoney('70k'), 70000);
     expect(parseMoney('1.200.000'), 1200000);
     expect(crmKey('1', '  Ngọc   Anh '), '1|ngọc anh');
+  });
+
+  test('Crm reads PC part and old app part', () {
+    final page = FbPage('1', 'Shop', 't', '');
+    Conversation conv(String name) => Conversation(page, '', '', 'psid', name, DateTime(2026), 0);
+    Cloud.data = {
+      'crm': {
+        'value': {
+          'items': [
+            {
+              'id': '1|an',
+              'labels': ['VIP'],
+              'notes': [
+                {'text': 'hẹn mai', 'at': 1},
+              ],
+            },
+          ],
+        },
+      },
+      'crmApp': {
+        'value': {
+          '1|bình': {
+            'labels': ['Đã mua'],
+            'note': 'cũ',
+          },
+        },
+      },
+    };
+    expect(Crm.of(conv('An')).labels, ['VIP']);
+    expect(Crm.of(conv('An')).notes.single['text'], 'hẹn mai');
+    expect(Crm.of(conv('Bình')).notes.single['text'], 'cũ');
+    expect(Crm.all(), ['VIP', 'Đã mua']);
   });
 }
