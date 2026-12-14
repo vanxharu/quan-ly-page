@@ -1,6 +1,6 @@
 {
   "name": "meta-assistant",
-  "version": "1.0.226",
+  "version": "1.0.227",
   "description": "Meta Assistant cho Windows: quản lý Page Facebook + Studio AI",
   "main": "main.js",
   "scripts": {
@@ -44,6 +44,7 @@
       "fb-people-page.js",
       "gpt-ask.js",
       "fb-page-posts.js",
+      "fb-web-compose.js",
       "img-match.js",
       "icon.png",
       "package.json",
