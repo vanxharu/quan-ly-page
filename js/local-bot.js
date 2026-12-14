@@ -93,6 +93,8 @@
   const onMessage = (id, info) => {
     if (!B.on || !info?.mid || !id.includes(':') || id.startsWith('zalo')) return;
     const [pageId] = id.split(':'); if (!selectedPage(pageId)) return;
+    // Page đã nối máy chủ bot (webhook VNPAGE): máy chủ trả lời rồi, app không gửi thêm qua Business Suite (tránh trùng + checkpoint).
+    if (App.server?.livePages?.has?.(String(pageId))) return;
     if (done.has(info.mid) || info.ts < started - 5000 || Date.now() - info.ts > 3 * 60e3) return;
     markDone(info.mid);
     const job = (queue.get(id) || Promise.resolve()).then(() => handle(id, info)).catch(e => { note(`Lỗi: ${e.message}`); logRow(pageId, 'error', { where: 'app-bot', message: e.message }); });
@@ -160,7 +162,7 @@
     if (!B.on || !S()?.user || typeof api !== 'function') return;
     const c = await load().catch(() => null); if (!c) return;
     for (const p of App.selected()) {
-      if (!p.access_token) continue;
+      if (!p.access_token || App.server?.livePages?.has?.(String(p.id))) continue; // máy chủ bot xử lý bình luận qua webhook
       const s = settingsOf(c, p.id), hasRules = enabledFor(c, p.id) && c.rules.some(r => r.kind === 'comment' && (!r.page_id || String(r.page_id) === String(p.id)));
       if (!hasRules && !s.hide_phone && !s.hide_link && !s.like_comments) continue;
       let posts = [];

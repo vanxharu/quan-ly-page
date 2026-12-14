@@ -20,7 +20,8 @@
     if (old.length) { await DB.set(App.customerUidKey, S.manual); paintPictures(); }
   });
   // App Windows: Graph chưa trả ảnh khách (VNPAGE chưa có Business Asset User Profile Access) → đọc ảnh + UID từ Business Suite (khung ẩn của app).
-  // Graph đã trả ảnh (S.pics có sẵn) thì không mở Business Suite.
+  // Graph đã trả ảnh (S.pics có sẵn) thì không mở Business Suite. Tự động chỉ khi Meta đang từ chối hồ sơ khách của Page
+  // (VNPAGE đã có Business Asset User Profile Access); nút "Lấy avatar khách" vẫn chạy khi bạn bấm.
   // Chỉ chạy cho hội thoại bạn mở (và nút "Lấy avatar" cho danh sách), từng khách một.
   const autoPics = !!window.metaDesktop?.lookupProfile;
   let loginWarned = false;
@@ -28,6 +29,7 @@
     const key = pictureKey(c), cur = S.manual[key];
     if (!autoPics || c.bs || !c.other.id || (cur && (!cur.auto || (!force && Date.now() - (cur.at || 0) < 2 * 864e5)))) return false;
     if (!cur && S.pics.get(key)) return false;
+    if (!force && !(App.graphTraffic.profileDeniedUntil(String(c.page.id)) > Date.now())) return false;
     const r = await window.metaDesktop.lookupProfile({ pageId: String(c.page.id), psid: String(c.other.id), name: c.other.name || '' }).catch(e => ({ error: e.message }));
     if (r.error) {
       if (r.error === 'login' && !loginWarned) { loginWarned = true; toast('Mở menu "Hộp thư Meta" và đăng nhập Business Suite một lần để app tự lấy avatar khách.', 8000); }
@@ -164,7 +166,7 @@
               h('div', { className: 'ib-menu-pop' },
                 window.metaDesktop?.listThreads ? h('div', { className: 'ib-src', title: 'Nguồn đọc tin Messenger · Business Suite: đọc như hộp thư Meta, trả lời được cả tin quá 7 ngày. API: đọc và trả lời qua API.' },
                   h('span', {}, 'Nguồn tin'), ...['bs', 'api'].map(v => h('button', { type: 'button', className: 'ib-plat', 'aria-label': v === 'bs' ? 'Business Suite' : 'API', 'aria-pressed': String(v === 'bs' ? bsFirst() : !bsFirst()), title: v === 'bs' ? 'Đọc qua Business Suite' : 'Đọc qua API',
-                    onclick: e => { if ((v === 'bs') === bsFirst()) return; local.set('inboxSource', v); e.currentTarget.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); S.convs = []; S.more.clear(); load(false, { force: true }); } }, v === 'bs' ? platLogo('bs', 18) : 'API'))) : null,
+                    onclick: e => { if ((v === 'bs') === bsFirst()) return; local.set('inboxSourceV2', v); e.currentTarget.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); S.convs = []; S.more.clear(); load(false, { force: true }); } }, v === 'bs' ? platLogo('bs', 18) : 'API'))) : null,
                 window.metaDesktop?.openZalo ? h('button', { type: 'button', title: 'Mở Zalo Web (Zalo cá nhân) ở cột phải · Ctrl+Shift+Z', onclick: () => window.metaDesktop.openZalo() }, 'Mở Zalo') : null,
                 window.metaDesktop?.resetZalo ? h('button', { type: 'button', title: 'Zalo Web treo "Đang đăng nhập…": xoá phiên Zalo trong app rồi quét QR lại', onclick: () => { if (confirm('Đăng nhập lại Zalo?\n\nApp xoá phiên Zalo Web trong app (không ảnh hưởng Zalo trên điện thoại), bạn quét mã QR lại.')) window.metaDesktop.resetZalo(true); } }, 'Đăng nhập lại Zalo') : null,
                 window.metaDesktop?.lookupProfile ? h('button',{type:'button',textContent:'Lấy avatar khách',title:'Đọc avatar + UID khách từ Business Suite (từng khách, tối đa 30)',onclick:e=>lookupList(e.currentTarget)}) : null,
@@ -222,12 +224,12 @@
   App.onPageChange.push(() => { saveDraft(); S.conv = null; S.more.clear(); S.extra.clear(); resetThread(); });
 
   // Khoảng làm mới danh sách khi đang xem Hộp thư; Page đã nối webhook máy chủ thì thưa hơn (tin mới được báo ngay).
-  // App Windows: mặc định đọc danh sách hội thoại từ Business Suite (khung ẩn) cho mọi Page, gộp chung; Business Suite lỗi
-  // (chưa đăng nhập…) thì dùng Graph API. Bấm vào hội thoại sẽ mở đúng khách trong cột Meta để đọc/trả lời,
+  // App Windows: VNPAGE đã Live (pages_messaging, hồ sơ khách đã duyệt) nên mặc định đọc / trả lời qua Graph API, không mở
+  // Business Suite ngầm (giảm nguy cơ checkpoint tài khoản cá nhân). Chọn "Nguồn tin › Business Suite" thì đọc danh sách từ Business Suite (khung ẩn); Bấm vào hội thoại sẽ mở đúng khách trong cột Meta để đọc/trả lời,
   // kể cả tin quá 7 ngày mà API không cho gửi. Mỗi Page đọc lại tối đa 1 lần/phút.
   const bsCache = new Map(), bsNotified = new Map();
   let bsLoginWarned = false;
-  const bsFirst = () => !!window.metaDesktop?.listThreads && local.get('inboxSource') !== 'api';
+  const bsFirst = () => !!window.metaDesktop?.listThreads && local.get('inboxSourceV2') === 'bs';
   // Giờ Business Suite ghi dạng chữ ("5 phút", "14:20", "Th 3", "12 thg 11") → mốc thời gian để xếp chung với Page khác.
   function bsTime(text, now = Date.now()) {
     const t = String(text || '').trim().toLowerCase();
