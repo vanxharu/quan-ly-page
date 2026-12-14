@@ -48,5 +48,5 @@ Dán phần tiếng Anh vào ô "Tell us how you'll use this permission".
 Ghi chú cho người duyệt (Notes): "This app is for our own business Pages only. Test account: use the reviewer test user added under App Roles; it is an admin of the test Page <tên Page>."
 
 ## 5. Trạng thái
-VNPAGE đã Live từ 14/12/2026. Đăng bài mặc định bằng Graph API (bài công khai). Quyền nào chưa có Advanced Access thì chỉ chạy với tài khoản có vai trò trong app:
-ảnh/tên khách (Business Asset User Profile Access) → app Windows tự lấy từ Business Suite; bot trả lời khách lạ cần pages_messaging Advanced Access.
+VNPAGE đã Live từ 14/12/2026. Đã duyệt: pages_messaging, pages_manage_posts, pages_manage_engagement, pages_read_user_content, pages_read_engagement, pages_manage_metadata, pages_show_list, business_management, read_insights, public_profile, Business Asset User Profile Access.
+KHÔNG duyệt: Human Agent → web không gắn thẻ HUMAN_AGENT; quá 24 giờ thì trả lời trong Business Suite. Được duyệt lại thì bấm "Thử lại" ở Hộp thư.

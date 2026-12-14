@@ -326,10 +326,12 @@ App.resolveVars = (text, { name = '', pageName = '' } = {}, vars = App.templateV
 // (Meta chỉ cho tin trả lời của nhân viên thật, không cho tin tự động/hàng loạt/quảng cáo; app cần quyền Human Agent được duyệt).
 const MSG_DAY = 864e5;
 App.humanAgent = {
-  KEY: 'humanAgentDeniedUntil',
-  denied: () => Number(local.get('humanAgentDeniedUntil') || 0) > Date.now(),
-  markDenied: () => local.set('humanAgentDeniedUntil', String(Date.now() + MSG_DAY)), // thử lại sau 1 ngày (có thể vừa được duyệt)
-  reset: () => local.set('humanAgentDeniedUntil', '0'),
+  // Meta KHÔNG duyệt Human Agent cho VNPAGE (14/12/2026): mặc định không gắn thẻ, quá 24 giờ thì trả lời trong Business Suite.
+  // Chỉ thử thẻ khi bạn bấm "Thử lại" (đã được duyệt lại); Meta từ chối lần nữa thì tắt lại.
+  KEY: 'humanAgentOkV1',
+  denied: () => local.get('humanAgentOkV1') !== '1',
+  markDenied: () => local.set('humanAgentOkV1', '0'),
+  reset: () => local.set('humanAgentOkV1', '1'),
   // Trạng thái khung nhắn theo giờ tin cuối của khách: open (<24h), human (24h–7 ngày), closed (>7 ngày), unknown.
   windowOf: lastCustomerAt => !lastCustomerAt ? 'unknown' : Date.now() - lastCustomerAt < MSG_DAY ? 'open' : Date.now() - lastCustomerAt < 7 * MSG_DAY ? 'human' : 'closed',
   NEED: 'Đã quá 24 giờ. Muốn trả lời tới 7 ngày, ứng dụng cần quyền "Human Agent" được Meta duyệt (App Review › Human Agent). Trong lúc chờ, trả lời khách trong Hộp thư Meta Business Suite (cho nhân viên trả lời tới 7 ngày).',
@@ -534,10 +536,10 @@ App.composeInBusinessSuite = (page, text, imageData, when = 0) => App.composeOnF
 // Khoá mới 'postViaV2' để mọi máy quay về Graph API một lần, kể cả máy đã lưu 'web' lúc app chưa Live.
 App.postVia = () => local.get('postViaV2') === 'web' ? 'web' : 'api';
 App.setPostVia = v => local.set('postViaV2', v === 'web' ? 'web' : 'api');
-// VNPAGE vừa Live: xoá một lần các ghi nhớ "Meta từ chối" từ lúc app còn ở chế độ phát triển (ảnh khách, thẻ Human Agent) để thử lại ngay.
+// VNPAGE vừa Live: xoá một lần ghi nhớ "Meta từ chối ảnh khách" từ lúc app còn ở chế độ phát triển để thử lại ngay.
 if (local.get('vnpageLiveV1') !== '1') {
   try { for (const k of Object.keys(localStorage)) if (k.startsWith('graphTrafficV1:')) try { const s = JSON.parse(localStorage.getItem(k) || '{}'); delete s.profileDenied; localStorage.setItem(k, JSON.stringify(s)); } catch {} } catch {}
-  App.humanAgent.reset(); local.set('vnpageLiveV1', '1');
+  local.set('vnpageLiveV1', '1');
 }
 App.publishWithMessengerButton = async (page, text, imageData, when = 0) => {
   if (!App.userToken) throw Error('Đăng nhập Facebook lại để đăng bài có nút Gửi tin nhắn.');
