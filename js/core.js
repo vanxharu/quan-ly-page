@@ -472,13 +472,15 @@ App.batchProgress = {
 };
 // Các bước của một bài đăng qua facebook.com / Business Suite (nằm dưới danh sách lượt nếu đang đăng nhiều bài).
 App.composeSteps = (page, { image, text, when, messageButton = true, route = 'web' }) => {
-  const steps = [['open', route === 'web' ? 'Mở facebook.com › Tạo bài viết (với tư cách Page)' : 'Mở trình soạn Business Suite'], text && ['text', 'Điền nội dung'], image && ['image', 'Đưa ảnh vào bài'],
+  const steps = route === 'graph' ? [['perm', 'Kiểm tra quyền quảng cáo (ads_management)'], ['ad', 'Chọn tài khoản quảng cáo'], ['image', 'Tải ảnh lên'],
+    ['creative', 'Tạo bài có nút Gửi tin nhắn'], ['story', 'Chờ Facebook tạo xong bài'], ['publish', when ? `Hẹn ${fmtTime(when * 1000)} trên máy chủ bot` : 'Đăng lên Page']]
+    : [['open', route === 'web' ? 'Mở facebook.com › Tạo bài viết (với tư cách Page)' : 'Mở trình soạn Business Suite'], text && ['text', 'Điền nội dung'], image && ['image', 'Đưa ảnh vào bài'],
     messageButton && ['button', route === 'web' ? 'Bật Nhận tin nhắn (nút Gửi tin nhắn)' : 'Chọn Nút › Gửi tin nhắn'], when && ['schedule', `Lên lịch ${fmtTime(when * 1000)}`], ['publish', when ? 'Bấm Lên lịch' : 'Bấm Đăng']].filter(Boolean);
   const box = progressBox();
   if (!box._batch) { $('cpTitle').textContent = when ? 'Hẹn giờ đăng bài' : 'Đăng bài'; $('cpBatch').replaceChildren(); }
   $('cpSteps').replaceChildren(h('div', { className: 'cp-now' },
     h('div', { className: 'cp-now-head' }, App.avatar(page.name, App.pageAvatarUrl(page), 22),
-      h('span', { className: 'cp-now-txt' }, h('small', { id: 'cpRoute', textContent: box._batch ? 'Bài đang đăng' : route === 'web' ? 'Qua facebook.com' : 'Qua Business Suite' }), h('b', { textContent: page.name, title: page.name }))),
+      h('span', { className: 'cp-now-txt' }, h('small', { id: 'cpRoute', textContent: box._batch ? 'Bài đang đăng' : route === 'graph' ? 'Qua Graph API (VNPAGE)' : route === 'web' ? 'Qua facebook.com' : 'Qua Business Suite' }), h('b', { textContent: page.name, title: page.name }))),
     bar('cpBar', 0),
     h('ol', { id: 'cpList', className: 'cp-steps' }, ...steps.map(([id, label]) => row({ dataset: { step: id, state: 'wait' } }, label)))));
 };
@@ -542,6 +544,15 @@ if (local.get('vnpageLiveV1') !== '1') {
   local.set('vnpageLiveV1', '1');
 }
 App.publishWithMessengerButton = async (page, text, imageData, when = 0) => {
+  // Bảng tiến độ góc dưới phải: từng bước ✓ / ⏳ / ✗ như khi đăng qua facebook.com.
+  App.composeSteps(page, { when, route: 'graph' });
+  let cur = 'perm';
+  const go = id => { App.composeProgress({ id: cur, state: 'ok' }); cur = id; App.composeProgress({ id, state: 'run' }); };
+  App.composeProgress({ id: 'perm', state: 'run' });
+  try { return await graphMessengerPost(page, text, imageData, when, go); }
+  catch (e) { App.composeProgress({ id: cur, state: 'fail', note: e.message }); throw e; }
+};
+async function graphMessengerPost(page, text, imageData, when, go) {
   if (!App.userToken) throw Error('Đăng nhập Facebook lại để đăng bài có nút Gửi tin nhắn.');
   if (when && !App.server?.user) throw Error('Bài có ảnh + nút Gửi tin nhắn được máy chủ bot đăng đúng giờ: đăng nhập máy chủ ở Quản lý › Cài đặt trước.');
   // Bài ảnh + nút tạo qua tài khoản quảng cáo: token phải có ads_management, thiếu thì Meta chỉ báo "(#100) Unsupported get request".
@@ -549,26 +560,30 @@ App.publishWithMessengerButton = async (page, text, imageData, when = 0) => {
   if (App._adsPerm[App.userToken] === undefined) App._adsPerm[App.userToken] = await api('/me/permissions', {}, 'GET', App.userToken)
     .then(r => (r.data || []).some(p => p.permission === 'ads_management' && p.status === 'granted')).catch(() => true);
   if (!App._adsPerm[App.userToken]) throw Error('phiên đăng nhập chưa có quyền ads_management — thêm quyền này vào cấu hình đăng nhập của VNPAGE rồi đăng nhập Facebook lại');
-  const act = await App.adAccount();
+  go('ad'); const act = await App.adAccount();
+  go('image');
   const image = imageData instanceof Blob ? imageData : await (await fetch(imageData)).blob();
   if (!image.size || !/^image\//.test(image.type)) throw Error('Không đọc được ảnh bài viết. Chưa gửi bài lên Facebook.');
   const form = new FormData(); form.append('filename', image, 'bai-viet.' + (image.type.split('/')[1] || 'jpg'));
   const hash = Object.values((await api(`/${act}/adimages`, form, 'POST', App.userToken)).images || {})[0]?.hash;
   if (!hash) throw Error('Facebook chưa nhận ảnh cho bài có nút Gửi tin nhắn.');
+  go('creative');
   const creative = await api(`/${act}/adcreatives`, { name: `Meta Assistant ${new Date().toISOString()}`, object_story_spec: { page_id: String(page.id), link_data: {
     image_hash: hash, link: 'https://fb.com/messenger_doc/', message: text || '', call_to_action: { type: 'MESSAGE_PAGE', value: { app_destination: 'MESSENGER' } } } } }, 'POST', App.userToken);
-  let story = '';
+  go('story'); let story = '';
   // Meta thường mất 10–60 giây mới tạo xong bài từ mẫu quảng cáo: chờ tối đa ~90 giây.
   for (let i = 0; i < 30 && !story; i++) {
     if (i) await new Promise(r => setTimeout(r, 3000));
-    if (i === 4) toast(`Facebook đang tạo bài có nút Gửi tin nhắn cho ${page.name}, chờ thêm chút…`, 8000);
+    if (i) App.composeProgress({ id: 'story', state: 'run', note: `đã chờ ${i * 3} giây (tối đa 90)` });
     story = (await api(`/${creative.id}`, { fields: 'effective_object_story_id' }, 'GET', App.userToken)).effective_object_story_id || '';
   }
   if (!story) throw Error('Facebook chưa tạo xong bài có nút Gửi tin nhắn. Thử lại sau ít phút.');
-  if (!when) { await api(`/${story}`, { is_published: true }, 'POST', page.access_token); return { id: story, post_id: story }; }
-  await App.server.call('schedule_post', { pageId: String(page.id), postId: story, at: new Date(when * 1000).toISOString() });
-  return { id: story, post_id: story, viaServer: true };
-};
+  go('publish');
+  if (!when) await api(`/${story}`, { is_published: true }, 'POST', page.access_token);
+  else await App.server.call('schedule_post', { pageId: String(page.id), postId: story, at: new Date(when * 1000).toISOString() });
+  App.composeProgress({ id: 'publish', state: 'ok' });
+  return when ? { id: story, post_id: story, viaServer: true } : { id: story, post_id: story };
+}
 // Đăng (hoặc hẹn) một bài lên Page. when: giây Unix, 0 = đăng ngay. options.messageButton: thêm nút/link Gửi tin nhắn.
 App.publish = async (page, text, imageData, when = 0, options = {}) => {
   const sched = when ? { published: false, scheduled_publish_time: when, unpublished_content_type:'SCHEDULED' } : {};
