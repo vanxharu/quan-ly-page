@@ -82,6 +82,36 @@ async function runStep(ctx, flowId, stepId, data = {}, hops = 0) {
 }
 
 // ── Tin nhắn ───────────────────────────────────────────────
+// ── Thông báo về app Android (Firebase Cloud Messaging). Cần secret FCM_SERVICE_ACCOUNT = nội dung tệp JSON khoá dịch vụ Firebase.
+// Chưa có secret → bỏ qua, bot vẫn chạy như cũ.
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+let fcmAuth = null;
+async function fcmToken(sa) {
+  if (fcmAuth && fcmAuth.exp > Date.now() + 60e3) return fcmAuth.token;
+  const now = Math.floor(Date.now() / 1000), enc = o => b64url(new TextEncoder().encode(JSON.stringify(o)));
+  const head = `${enc({ alg: 'RS256', typ: 'JWT' })}.${enc({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })}`;
+  const der = Uint8Array.from(atob(sa.private_key.replace(/-----[^-]+-----|\s/g, '')), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const jwt = `${head}.${b64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(head)))}`;
+  const r = await (await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}` })).json();
+  if (!r.access_token) throw new Error('FCM: ' + (r.error_description || r.error || 'không lấy được token'));
+  fcmAuth = { token: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 };
+  return fcmAuth.token;
+}
+async function pushNewMessage(pageId, psid, name, text) {
+  const raw = env('FCM_SERVICE_ACCOUNT'); if (!raw) return;
+  const devices = await db(`push_devices?page_ids=cs.%7B${pageId}%7D&select=token`);
+  if (!devices?.length) return;
+  const sa = JSON.parse(raw), auth = await fcmToken(sa), page = await one(`pages?id=eq.${pageId}&select=name`);
+  for (const d of devices) {
+    const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, { method: 'POST', headers: { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { token: d.token, notification: { title: `${name || 'Khách'} · ${page?.name || 'Page'}`, body: String(text || '').slice(0, 200) },
+        data: { pageId: String(pageId), psid: String(psid) }, android: { priority: 'HIGH', collapse_key: `${pageId}_${psid}` } } }) });
+    // Máy đã gỡ app / mã hết hạn → xoá để lần sau khỏi gửi.
+    if (r.status === 404 || r.status === 400) { const e = await r.text(); if (/UNREGISTERED|INVALID_ARGUMENT/.test(e)) await db(`push_devices?token=eq.${encodeURIComponent(d.token)}`, { method: 'DELETE' }).catch(() => {}); }
+  }
+}
+
 async function onMessaging(pageId, token, settings, ev) {
   // Khách đã xem tin của Page (message_reads): chỉ lưu mốc thời gian, không chạy bot.
   if (ev.read?.watermark) {
@@ -123,6 +153,7 @@ async function onMessaging(pageId, token, settings, ev) {
   const now = new Date().toISOString();
   await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pageId, psid, mid: ev.message?.mid || null, text: shown, payload: payload ? { payload } : null } });
   await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: shown, last_at: now, last_customer_at: now, unread: (conv.unread || 0) + 1 } });
+  await pushNewMessage(pageId, psid, conv.name, shown).catch(e => log(pageId, 'error', { where: 'push', message: e.message }));
 
   if (!settings.bot_enabled) return;
   if (conv.bot_paused_until && new Date(conv.bot_paused_until) > new Date()) return;
@@ -236,4 +267,4 @@ async function serve(req) {
   return new Response('ok');
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve, handle, matchRule, stepMessage, fill, validSignature, VERIFY_TOKEN };
+if (typeof module !== 'undefined') module.exports = { serve, handle, pushNewMessage, matchRule, stepMessage, fill, validSignature, VERIFY_TOKEN };

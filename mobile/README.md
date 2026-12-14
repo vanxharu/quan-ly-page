@@ -1,0 +1,13 @@
+# App Android "Quản lý Page" (Flutter)
+
+Bản đầu: **Tin nhắn** (hộp thư chung mọi Page, lọc theo Page, trả lời trong 24 giờ), **Baostar** (số dư, tạo đơn, theo dõi trạng thái), **thông báo** khi khách nhắn tin mới (qua máy chủ bot).
+
+- Mã: `lib/api.dart` (Graph API, máy chủ bot, Baostar), `lib/inbox.dart`, `lib/baostar.dart`, `lib/push.dart`, `lib/main.dart` (đăng nhập, Cài đặt).
+- Kiểm thử: `flutter test`.
+- Build: workflow `.github/workflows/android.yml` tự build khi `mobile/` đổi trên main và đăng APK lên Releases (tag `android-1.0.N`, không đánh dấu "mới nhất" để không ảnh hưởng bộ tự cập nhật Windows).
+
+## Cấu hình một lần
+
+1. **Meta (app VNPAGE › Cài đặt › Cơ bản › Thêm nền tảng › Android):** Package `com.vanxharu.quanlypage`, Class `com.vanxharu.quanlypage.MainActivity`, Key hash của khoá ký phát hành.
+2. **GitHub secrets:** `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `FB_CLIENT_TOKEN` (VNPAGE › Cài đặt › Nâng cao › Client token), `GOOGLE_SERVICES_JSON`.
+3. **Thông báo:** tạo project Firebase, thêm app Android `com.vanxharu.quanlypage`, tải `google-services.json` (dán vào secret trên). Tạo khoá dịch vụ (Project settings › Service accounts › Generate new private key) và dán nội dung JSON vào secret `FCM_SERVICE_ACCOUNT` của Supabase Edge Functions. Chạy lại `server/schema.sql`, triển khai lại `fb-admin` và `fb-webhook`.

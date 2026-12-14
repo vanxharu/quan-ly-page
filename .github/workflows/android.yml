@@ -1,0 +1,52 @@
+# Build app Android (mobile/, Flutter) và đăng APK lên GitHub Releases (tag android-1.0.<số lượt>).
+# Chạy khi push thay đổi trong mobile/ lên main, hoặc bấm Run workflow ở tab Actions.
+# Secrets (Settings › Secrets and variables › Actions): ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD (khoá ký cố định),
+# FB_CLIENT_TOKEN (Client Token của app VNPAGE), GOOGLE_SERVICES_JSON (tệp google-services.json của Firebase, để có thông báo).
+name: Android app
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['mobile/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: mobile } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: 3.50.3, channel: stable, cache: true }
+      - run: flutter pub get
+      - run: flutter test
+      - name: Build APK
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FB_CLIENT_TOKEN: ${{ secrets.FB_CLIENT_TOKEN }}
+          GS: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"; export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"; else echo "::warning::Chưa có ANDROID_KEYSTORE_BASE64: APK ký bằng khoá debug, đăng nhập Facebook sẽ báo sai key hash."; fi
+          defs=()
+          if [ -n "$GS" ]; then
+            g() { echo "$GS" | jq -r "$1"; }
+            pkg=com.vanxharu.quanlypage
+            defs+=(--dart-define=FIREBASE_API_KEY="$(g '.client[0].api_key[0].current_key')")
+            defs+=(--dart-define=FIREBASE_APP_ID="$(g "[.client[] | select(.client_info.android_client_info.package_name==\"$pkg\")][0].client_info.mobilesdk_app_id")")
+            defs+=(--dart-define=FIREBASE_SENDER_ID="$(g '.project_info.project_number')")
+            defs+=(--dart-define=FIREBASE_PROJECT_ID="$(g '.project_info.project_id')")
+          else echo "::warning::Chưa có GOOGLE_SERVICES_JSON: APK không có thông báo tin nhắn."; fi
+          flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }} "${defs[@]}"
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}.apk"
+      # latest=false: bản "mới nhất" của kho là app Windows (bộ tự cập nhật Windows đọc bản đó).
+      - if: github.event_name != 'pull_request'
+        run: gh release create android-1.0.${{ github.run_number }} "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}.apk" --target ${{ github.sha }} --title "App Android 1.0.${{ github.run_number }}" --notes "Tải tệp .apk bên dưới về điện thoại Android rồi mở để cài." --latest=false
+        env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }

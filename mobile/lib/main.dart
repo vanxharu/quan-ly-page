@@ -1,0 +1,241 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'api.dart';
+import 'baostar.dart';
+import 'inbox.dart';
+import 'push.dart';
+
+const storage = FlutterSecureStorage();
+final navKey = GlobalKey<NavigatorState>();
+
+/// Trạng thái chung: token Facebook + danh sách Page.
+class Session extends ChangeNotifier {
+  String? token;
+  List<FbPage> pages = [];
+  bool loading = true;
+  String error = '';
+
+  Future<void> restore() async {
+    token = await storage.read(key: 'fbToken');
+    if (token != null) await _loadPages();
+    loading = false;
+    notifyListeners();
+  }
+
+  Future<void> signIn(String shortToken) async {
+    loading = true;
+    error = '';
+    notifyListeners();
+    token = await longToken(shortToken);
+    await storage.write(key: 'fbToken', value: token);
+    await _loadPages();
+    loading = false;
+    notifyListeners();
+    Push.register(token!);
+  }
+
+  Future<void> _loadPages() async {
+    try {
+      pages = await loadPages(token!);
+      if (pages.isEmpty) error = 'Tài khoản này chưa quản lý Page nào (hoặc chưa cấp quyền Page khi đăng nhập).';
+    } on ApiError catch (e) {
+      error = e.tokenExpired ? 'Phiên đăng nhập hết hạn, đăng nhập lại.' : e.message;
+      if (e.tokenExpired) await signOut(notify: false);
+    } catch (e) {
+      error = 'Không tải được Page: $e';
+    }
+  }
+
+  Future<void> signOut({bool notify = true}) async {
+    token = null;
+    pages = [];
+    await storage.delete(key: 'fbToken');
+    await FacebookAuth.instance.logOut().catchError((_) {});
+    if (notify) notifyListeners();
+  }
+}
+
+final session = Session();
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  session.restore().then((_) {
+    if (session.token != null) Push.register(session.token!);
+  });
+  runApp(const App());
+}
+
+class App extends StatelessWidget {
+  const App({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    navigatorKey: navKey,
+    title: 'Quản lý Page',
+    theme: ThemeData(colorSchemeSeed: const Color(0xFF6D28D9), useMaterial3: true),
+    home: ListenableBuilder(
+      listenable: session,
+      builder: (_, __) => session.loading
+          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+          : session.token == null
+          ? const LoginScreen()
+          : const Home(),
+    ),
+  );
+}
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final tokenBox = TextEditingController();
+  String msg = '';
+
+  Future<void> fbLogin() async {
+    setState(() => msg = '');
+    // LoginTracking.enabled: bản "limited" chỉ trả token OIDC, không gọi được Graph API.
+    final r = await FacebookAuth.instance.login(
+      loginTracking: LoginTracking.enabled,
+      permissions: const ['public_profile', 'pages_show_list', 'pages_messaging', 'pages_read_engagement', 'pages_manage_metadata', 'business_management'],
+    );
+    if (r.status == LoginStatus.success && r.accessToken != null) {
+      await session.signIn(r.accessToken!.tokenString);
+    } else {
+      setState(() => msg = r.status == LoginStatus.cancelled ? 'Đã huỷ đăng nhập.' : 'Đăng nhập lỗi: ${r.message ?? r.status.name}');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          const SizedBox(height: 48),
+          const Icon(Icons.forum, size: 72, color: Color(0xFF6D28D9)),
+          const SizedBox(height: 12),
+          Text('Quản lý Page', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height: 32),
+          FilledButton.icon(onPressed: fbLogin, icon: const Icon(Icons.facebook), label: const Text('Đăng nhập Facebook')),
+          if (msg.isNotEmpty || session.error.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(msg.isNotEmpty ? msg : session.error, style: const TextStyle(color: Colors.red)),
+            ),
+          const SizedBox(height: 32),
+          ExpansionTile(
+            title: const Text('Dán token thủ công'),
+            children: [
+              TextField(
+                controller: tokenBox,
+                decoration: const InputDecoration(labelText: 'Token người dùng Facebook'),
+                maxLines: 3,
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(onPressed: () => tokenBox.text.trim().isEmpty ? null : session.signIn(tokenBox.text.trim()), child: const Text('Dùng token này')),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class Home extends StatefulWidget {
+  const Home({super.key});
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  int tab = 0;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: IndexedStack(index: tab, children: const [InboxScreen(), BaostarScreen(), SettingsScreen()]),
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: tab,
+      onDestinationSelected: (i) => setState(() => tab = i),
+      destinations: const [
+        NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Tin nhắn'),
+        NavigationDestination(icon: Icon(Icons.shopping_cart_outlined), label: 'Baostar'),
+        NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Cài đặt'),
+      ],
+    ),
+  );
+}
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key});
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  final key = TextEditingController(), url = TextEditingController();
+  String msg = '';
+
+  @override
+  void initState() {
+    super.initState();
+    BaostarStore.load().then(
+      (b) => setState(() {
+        key.text = b.key;
+        url.text = b.url;
+      }),
+    );
+  }
+
+  Future<void> save() async {
+    await BaostarStore.save(key.text.trim(), url.text.trim().isEmpty ? baostarDefaultUrl : url.text.trim());
+    setState(() => msg = 'Đã lưu. Đang kiểm tra số dư…');
+    try {
+      final b = await (await BaostarStore.load()).balance();
+      setState(() => msg = 'API key đúng · số dư $b');
+    } catch (e) {
+      setState(() => msg = '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Cài đặt')),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Baostar', style: Theme.of(context).textTheme.titleMedium),
+        TextField(
+          controller: key,
+          obscureText: true,
+          decoration: const InputDecoration(labelText: 'API key'),
+        ),
+        TextField(
+          controller: url,
+          decoration: const InputDecoration(labelText: 'URL API'),
+        ),
+        const SizedBox(height: 8),
+        FilledButton(onPressed: save, child: const Text('Lưu và kiểm tra')),
+        if (msg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(msg)),
+        const Divider(height: 32),
+        Text('Thông báo', style: Theme.of(context).textTheme.titleMedium),
+        ValueListenableBuilder(valueListenable: Push.status, builder: (_, s, __) => Text(s)),
+        const SizedBox(height: 4),
+        const Text('Chỉ báo tin của Page đã "Kết nối Page" với máy chủ bot trên trang web.', style: TextStyle(color: Colors.black54)),
+        const Divider(height: 32),
+        Text('${session.pages.length} Page', style: Theme.of(context).textTheme.titleMedium),
+        for (final p in session.pages) ListTile(dense: true, leading: avatar(p.picture, p.name), title: Text(p.name)),
+        const SizedBox(height: 16),
+        OutlinedButton(onPressed: session.signOut, child: const Text('Đăng xuất Facebook')),
+      ],
+    ),
+  );
+}
+
+Widget avatar(String url, String name, {double r = 18}) => CircleAvatar(
+  radius: r,
+  backgroundImage: url.isEmpty ? null : NetworkImage(url),
+  child: url.isEmpty ? Text(name.isEmpty ? '?' : name.characters.first.toUpperCase()) : null,
+);

@@ -174,3 +174,13 @@ create table if not exists user_vault (
   updated_at timestamptz not null default now()
 );
 alter table user_vault enable row level security;
+
+-- App Android: máy nhận thông báo tin khách mới (mã FCM + các Page tài khoản Facebook đó quản lý). Chỉ máy chủ đọc/ghi.
+create table if not exists push_devices (
+  token text primary key,
+  fb_user_id text not null,
+  page_ids text[] not null default '{}',
+  updated_at timestamptz not null default now()
+);
+create index if not exists push_devices_pages on push_devices using gin (page_ids);
+alter table push_devices enable row level security;
