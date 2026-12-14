@@ -37,5 +37,14 @@ function machine(initial) {
     assert.equal(M.db.svcQuotesV1.length, 0, 'deleted quote does not come back');
     assert.equal(M.db.shopOrdersV1.find(o => o.id === 'o2').note, 'bảo hành', 'edit without stamp still wins');
   }
+  // Nhãn khách (metaCrmV1, dạng bảng): gộp theo khoá khách, giữ dạng bảng trên máy; app Android ghi dạng danh sách có id.
+  await A.DB.set('metaCrmV1', { 'p|an': { name: 'An', labels: ['VIP'], readAt: Date.now() } }); await A.flush();
+  cloud.crm.value.items.push({ id: 'p|binh', name: 'Bình', labels: ['Đã mua'], notes: [{ text: 'hẹn mai', at: 5 }], updatedAt: Date.now() });
+  await B.sync();
+  assert.deepEqual(Object.keys(B.db.metaCrmV1).sort(), ['p|an', 'p|binh'], 'B gets both customers as a map');
+  assert.deepEqual(B.db.metaCrmV1['p|an'].labels, ['VIP']);
+  assert.equal(B.db.metaCrmV1['p|binh'].id, undefined, 'id stays the map key');
+  await B.DB.set('metaCrmV1', { 'p|binh': B.db.metaCrmV1['p|binh'] }); await B.flush(); await A.sync();
+  assert.deepEqual(Object.keys(A.db.metaCrmV1), ['p|binh'], 'deleted customer is removed on A');
   console.log('PASS: orders + quotes merge between machines, edits and deletions follow.');
 })().catch(e => { console.error(e); process.exitCode = 1; });

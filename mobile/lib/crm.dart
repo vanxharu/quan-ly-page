@@ -3,35 +3,75 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'cloud.dart';
 
-/// Nhãn + ghi chú khách (phần 'crmApp' trong kho đồng bộ, khoá = crmKey).
+/// Nhãn + ghi chú khách, dùng chung với PC (phần 'crm' trong kho = metaCrmV1 trên PC, mỗi khách một mục id = crmKey).
 class Crm {
   final List<String> labels;
-  final String note;
-  Crm(this.labels, this.note);
+  final List<Map> notes; // [{text, at}] như PC
+  final Map raw;
+  Crm(this.labels, this.notes, [this.raw = const {}]);
+
+  static Object? _src;
+  static Map<String, Map> _by = {};
+  static Map<String, Map> get _all {
+    if (!identical(_src, Cloud.data)) {
+      _src = Cloud.data;
+      _by = {
+        // bản 1.0.12 lưu riêng 'crmApp' (ghi chú là chuỗi) → vẫn đọc được
+        for (final e in Cloud.part('crmApp').entries)
+          if (e.value is Map)
+            '${e.key}': {
+              'labels': e.value['labels'],
+              'notes': '${e.value['note'] ?? ''}'.isEmpty
+                  ? []
+                  : [
+                      {'text': e.value['note'], 'at': e.value['at']},
+                    ],
+            },
+        for (final x in Cloud.items('crm')) '${x['id']}': x,
+      };
+    }
+    return _by;
+  }
 
   static Crm of(Conversation c) {
-    final v = Cloud.part('crmApp')[crmKey(c.page.id, c.customerName)];
-    if (v is! Map) return Crm(const [], '');
-    return Crm([for (final l in v['labels'] as List? ?? const []) '$l'], '${v['note'] ?? ''}');
+    final v = _all[crmKey(c.page.id, c.customerName)] ?? const {};
+    return Crm([for (final l in v['labels'] as List? ?? const []) '$l'], (v['notes'] as List? ?? const []).whereType<Map>().toList(), v);
   }
 
   /// Mọi nhãn đã dùng, để gợi ý.
   static List<String> all() => {
-    for (final v in Cloud.part('crmApp').values)
-      if (v is Map)
-        for (final l in v['labels'] as List? ?? const []) '$l',
+    for (final v in _all.values)
+      for (final l in v['labels'] as List? ?? const []) '$l',
   }.toList()..sort();
 
-  static Future<void> save(Conversation c, Crm x) => Cloud.saveMap('crmApp', {
-    crmKey(c.page.id, c.customerName): {'labels': x.labels, 'note': x.note},
-  });
+  static Future<void> save(Conversation c, Crm x) {
+    final manual = {...(x.raw['manualLabels'] as List? ?? const []).map((l) => '$l'), ...x.labels.where((l) => !(Crm.of(c).labels.contains(l)))};
+    return Cloud.saveList(
+      'crm',
+      upsert: [
+        {
+          ...x.raw,
+          'id': crmKey(c.page.id, c.customerName),
+          'pageId': c.page.id,
+          'pageName': c.page.name,
+          'name': c.customerName,
+          'psid': c.customerId,
+          'labels': x.labels,
+          'manualLabels': manual.where(x.labels.contains).toList(),
+          'notes': x.notes,
+          'readAt': now(),
+        },
+      ],
+    );
+  }
 }
 
 /// Bảng sửa nhãn + ghi chú. Trả về true khi đã lưu.
 Future<bool> editCrm(BuildContext context, Conversation c) async {
   final cur = Crm.of(c);
   final labels = [...cur.labels];
-  final note = TextEditingController(text: cur.note);
+  final note = TextEditingController();
+  final notes = [...cur.notes];
   final add = TextEditingController();
   final suggestions = {...Crm.all(), 'Đã mua', 'Khách quen', 'Chờ chuyển khoản', 'Bom hàng'}.toList();
   final ok = await showModalBottomSheet<bool>(
@@ -83,6 +123,7 @@ Future<bool> editCrm(BuildContext context, Conversation c) async {
     ),
   );
   if (ok != true) return false;
-  await Crm.save(c, Crm(labels, note.text.trim()));
+  if (note.text.trim().isNotEmpty) notes.add({'text': note.text.trim(), 'at': now()});
+  await Crm.save(c, Crm(labels, notes, cur.raw));
   return true;
 }
