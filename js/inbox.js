@@ -1402,6 +1402,17 @@
     toast('Đã tải báo lỗi ảnh khách.');
   }
   const pictureKey = c => c.page.id + ':' + c.other.id;
+  // Mở đúng khách trong cột Meta. Business Suite chọn hội thoại theo UID Facebook, không theo PSID của Graph, nên dùng
+  // UID đã lưu, không có thì tra theo tên trong Business Suite (khách trùng tên thì không đoán) rồi bấm vào khách.
+  async function openInMeta(c) {
+    if (!window.metaDesktop?.openThread) return App.openMetaInbox(App.businessInboxUrl(c.page.id));
+    let uid = c.bs ? c.uid : S.manual?.[pictureKey(c)]?.uid;
+    if (!uid && window.metaDesktop.lookupProfile) uid = (await window.metaDesktop.lookupProfile({ pageId: String(c.page.id), psid: String(c.other.id), name: c.other.name || '' }).catch(() => null))?.uid;
+    if (uid && await window.metaDesktop.openThread({ pageId: String(c.page.id), uid: String(uid) }).catch(() => false)) return;
+    toast(`Chưa tìm thấy ${c.other.name || 'khách'} trong danh sách Business Suite: tìm theo tên ở cột Meta.`, 6000);
+  }
+  const metaChatLink = (c, text) => { const a = App.metaLink(App.businessInboxUrl(c.page.id), text);
+    a.onclick = e => { if (!window.metaDesktop) return; e.preventDefault(); openInMeta(c); }; return a; };
 
   const failedPictures = new Set(), pictureLoads = new Map(), pictureChecked = new Map();
   let picturePaintTimer;
@@ -1523,7 +1534,7 @@
         : S.manual?.[pictureKey(c)]?.uid ? h('a',{className:'hint',href:'https://www.facebook.com/profile.php?id='+S.manual[pictureKey(c)].uid,target:'_blank',rel:'noopener noreferrer',textContent:'UID '+S.manual[pictureKey(c)].uid})
           : identity?h('a',{className:'hint',href:identity.profileUrl,target:'_blank',rel:'noopener noreferrer',textContent:'UID '+identity.uid}):null),
       h('button',{type:'button',className:'btn btn-ghost btn-sm',title:'Nhập UID Facebook của khách để hiện ảnh đại diện',textContent:S.manual?.[pictureKey(c)]?.uid?'Đổi UID':'Gắn UID',onclick:()=>setCustomerUid(c)}),
-      App.metaLink(App.businessInboxUrl(c.page.id, c.other.id), 'Hộp thư Meta ↗')));
+      metaChatLink(c, 'Hộp thư Meta ↗')));
   }
   // Ô lọc nhãn: chỉ nhãn đang có trong danh sách, kèm số khách; vẽ lại mỗi lần danh sách đổi (nhãn mới / nhãn gỡ hiện ngay).
   function drawLabelFilter() {
@@ -1677,7 +1688,7 @@
     const win = App.humanAgent.windowOf(c.lastCustomerAt);
     if (win === 'open' || win === 'unknown') { box.hidden = true; return box.replaceChildren(); }
     const left = Math.max(0, 7 - Math.floor((Date.now() - c.lastCustomerAt) / 864e5));
-    const link = App.metaLink(App.businessInboxUrl(c.page.id, c.other.id), 'Mở trong Business Suite ↗');
+    const link = metaChatLink(c, 'Mở trong Business Suite ↗');
     box.hidden = false;
     if (win === 'closed') { box.className = 'status err'; return box.replaceChildren(App.humanAgent.CLOSED, ' ', link); }
     box.className = 'status pending';
@@ -1894,9 +1905,9 @@
       const message = S.sendError = (e.partialTextSent ? 'Chữ đã gửi, nhưng ảnh chưa gửi được. Gửi lại ảnh để tránh lặp nội dung. ' : '') + (e.window ? e.message : e.sub === 2018278 ? 'Đã quá 24 giờ kể từ tin cuối của khách, Meta không cho Page nhắn tiếp.' : e.message) + (e.code ? ` (mã ${e.code}${e.sub ? '/' + e.sub : ''})` : '');
       if (S.conv && draftKey(S.conv) === draftKey(c)) {
         $('ibThread').append(h('div', { className: 'status err' }, message,
-          e.window || Number(e.sub) === 2018300 ? h('div', { style: 'margin-top:6px' }, App.metaLink(App.businessInboxUrl(c.page.id, c.other.id), 'Mở hội thoại trong Business Suite ↗')) : null));
+          e.window || Number(e.sub) === 2018300 ? h('div', { style: 'margin-top:6px' }, metaChatLink(c, 'Mở hội thoại trong Business Suite ↗')) : null));
         // App Windows: API bị chặn (quá hạn / app khác giữ hội thoại) → mở luôn hộp thư Meta của Page đó ở cột bên.
-        if (window.metaDesktop && (e.window || Number(e.sub) === 2018300)) App.openMetaInbox(App.businessInboxUrl(c.page.id, c.other.id));
+        if (window.metaDesktop && (e.window || Number(e.sub) === 2018300)) openInMeta(c);
         if (e.window) drawWindow(c);
       } else toast(`${c.other.name || 'Khách'}: ${message}`, 7000);
     } finally { S.sending = false; updateSendState(); }
