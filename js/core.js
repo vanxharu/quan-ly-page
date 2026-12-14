@@ -575,6 +575,12 @@ App.publish = async (page, text, imageData, when = 0, options = {}) => {
   }
   // App Windows: bài có ảnh + nút Gửi tin nhắn (Graph API cần tài khoản quảng cáo), hoặc khi bạn bật "qua facebook.com": đăng bằng giao diện facebook.com.
   // Chưa được (chưa bấm Đăng) thì đăng tiếp bằng Graph API bên dưới; bài có ảnh + nút thì mở cột Meta làm tay.
+  // Ảnh + nút Gửi tin nhắn qua VNPAGE (Graph): /feed không cho nút trên bài ảnh, nên tạo bài qua tài khoản quảng cáo (cần ads_management
+  // trong cấu hình đăng nhập). Lỗi thì chưa có bài công khai nào → chuyển sang Business Suite như cũ.
+  if (globalThis.metaDesktop?.composePost && App.postVia() === 'api' && options.messageButton && imageData) {
+    try { return await App.publishWithMessengerButton(page, text, imageData, when); }
+    catch (e) { toast(`Graph chưa đăng được bài ảnh + nút cho ${page.name} (${e.message}): chuyển sang Business Suite.`, 8000); }
+  }
   if (globalThis.metaDesktop?.composePost && (App.postVia() === 'web' || (options.messageButton && imageData))) {
     try { return await App.composeOnFacebook(page, text, imageData, when, { messageButton: !!options.messageButton, fallback: options.messageButton && imageData ? 'manual' : 'api', via: App.postVia() === 'api' ? 'bs' : '' }); }
     catch (e) { if (!e.notPosted) throw e; toast(`facebook.com chưa đăng được cho ${page.name}: chuyển sang Graph API.`, 6000); }
