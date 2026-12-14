@@ -147,6 +147,8 @@ App.graphTraffic = (() => {
   // Meta trả 100/33 cho hồ sơ khách khi ứng dụng chưa có Business Asset User Profile Access (Advanced Access).
   // Từ 3 khách khác nhau của cùng Page bị từ chối mà không có khách nào thành công → ngừng hỏi ảnh Page đó 6 giờ.
   const DENY_IDS = 3, DENY_PAUSE = 6 * 3600e3;
+  // VNPAGE Live + Business Asset User Profile Access: hạn mức theo từng Page rộng hơn nhiều, nên nới trần avatar/giờ (trước 40).
+  const AVATAR_CALLS_HOUR = 200;
   const profileDeniedUntil = id => id ? Number(read().profileDenied?.[id]?.until) || 0 : 0;
   const deniedMessage = at => 'Meta chưa cấp quyền đọc hồ sơ khách (Business Asset User Profile Access) cho ứng dụng; tạm ngừng hỏi ảnh khách của Page này đến ' + clock(at) + '.';
   return {
@@ -162,7 +164,7 @@ App.graphTraffic = (() => {
     },
     noteProfileOk(pageId) { const s = read(); if (s.profileDenied?.[pageId]) { delete s.profileDenied[pageId]; save(s); } },
     blockedUntil(id) { return Math.max(until(), pageUntil(id)); },
-    avatarUntil(id) { const s=read(), now=Date.now(), calls=(Array.isArray(s.avatarCalls)?s.avatarCalls:[]).filter(at=>Number.isFinite(at)&&at>now-3600e3);return Math.max(Number(s.until)||0,Number(s.avatarUntil)||0,calls.length>=40?calls[0]+3600e3:0,pageUntil(id),id?slowUntil(id):0,profileDeniedUntil(id)); },
+    avatarUntil(id) { const s=read(), now=Date.now(), calls=(Array.isArray(s.avatarCalls)?s.avatarCalls:[]).filter(at=>Number.isFinite(at)&&at>now-3600e3);return Math.max(Number(s.until)||0,Number(s.avatarUntil)||0,calls.length>=AVATAR_CALLS_HOUR?calls[0]+3600e3:0,pageUntil(id),id?slowUntil(id):0,profileDeniedUntil(id)); },
     before(options = {}) {
       if (typeof options !== 'object') options = { background: options === true };
       const now=Date.now(), s=read(), id=options.pageId ? String(options.pageId) : '';
@@ -174,7 +176,7 @@ App.graphTraffic = (() => {
       const denied = profileDeniedUntil(id);
       if(denied>now)throw Object.assign(Error(deniedMessage(denied)),{code:'AVATAR_PERMISSION',retryAt:denied});
       const calls=(Array.isArray(s.avatarCalls)?s.avatarCalls:[]).filter(at=>Number.isFinite(at)&&at>now-3600e3);
-      const retryAt=Math.max(Number(s.avatarUntil)||0,calls.length>=40?calls[0]+3600e3:0,id?slowUntil(id):0);
+      const retryAt=Math.max(Number(s.avatarUntil)||0,calls.length>=AVATAR_CALLS_HOUR?calls[0]+3600e3:0,id?slowUntil(id):0);
       if(retryAt>now)throw Object.assign(Error('Đang tạm nghỉ tải avatar để dành hạn mức cho đăng nhập, tin nhắn và đăng bài.'),{code:'AVATAR_BUDGET',retryAt});
       calls.push(now);save({...s,avatarCalls:calls});
     },
@@ -1006,6 +1008,8 @@ async function automaticCustomerEvidence(page,id,force=false){
 let avatarWrites = Promise.resolve();
 App.customerPics = async (page, psids, { force = false, onResult, onIdentity } = {}) => {
   const cache = await DB.get('avatarCacheV7', {}), changes = {}, identities=await DB.get('customerIdentitiesV1',{}), identityChanges={};
+  // Một lần sau khi VNPAGE Live: quên các khách "không có ảnh" ghi từ lúc Meta còn từ chối hồ sơ khách, để hỏi Graph lại ngay.
+  if(local.get('avatarMissResetV1')!=='1'){let n=0;for(const k of Object.keys(cache))if(!cache[k]?.url){delete cache[k];n++;}if(n)await DB.set('avatarCacheV7',cache);local.set('avatarMissResetV1','1');}
   const safeURL = value => { if(typeof value==='string'&&value.length<=200000&&/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value))return value;try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password && ![...u.searchParams.keys()].some(k => /^(access_token|token|authorization)$/i.test(k)) ? u.href : ''; } catch { return ''; } };
   const out = new Map(), need = [];
   const emit = (id, url) => { out.set(id, url); recordAvatarDiagnostic(page,id,!!url);onResult?.(id, url); };
