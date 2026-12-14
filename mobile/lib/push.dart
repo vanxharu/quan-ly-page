@@ -1,0 +1,73 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/material.dart';
+
+import 'api.dart';
+import 'inbox.dart';
+import 'main.dart';
+
+// Cấu hình Firebase do CI truyền vào (--dart-define, lấy từ secret GOOGLE_SERVICES_JSON). Thiếu → app chạy, chỉ không có thông báo.
+const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
+const _appId = String.fromEnvironment('FIREBASE_APP_ID');
+const _sender = String.fromEnvironment('FIREBASE_SENDER_ID');
+const _project = String.fromEnvironment('FIREBASE_PROJECT_ID');
+
+class Push {
+  static final status = ValueNotifier('Chưa bật');
+  static bool _started = false;
+
+  static Future<void> register(String fbToken) async {
+    if (_apiKey.isEmpty) {
+      status.value = 'Bản này chưa cấu hình Firebase.';
+      return;
+    }
+    try {
+      if (!_started) {
+        await Firebase.initializeApp(
+          options: const FirebaseOptions(apiKey: _apiKey, appId: _appId, messagingSenderId: _sender, projectId: _project),
+        );
+        FirebaseMessaging.onMessageOpenedApp.listen(_open);
+        FirebaseMessaging.onMessage.listen(_foreground);
+        final first = await FirebaseMessaging.instance.getInitialMessage();
+        if (first != null) _open(first);
+        _started = true;
+      }
+      final perm = await FirebaseMessaging.instance.requestPermission();
+      if (perm.authorizationStatus == AuthorizationStatus.denied) {
+        status.value = 'Bạn đã tắt quyền thông báo của app.';
+        return;
+      }
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token == null) {
+        status.value = 'Không lấy được mã thông báo.';
+        return;
+      }
+      final r = await server('push_register', {'userToken': fbToken, 'fcmToken': token});
+      status.value = 'Đang bật cho ${r['pages']} Page.';
+      FirebaseMessaging.instance.onTokenRefresh.listen(
+        (t) => server('push_register', {'userToken': fbToken, 'fcmToken': t}).catchError((_) => <String, dynamic>{}),
+      );
+    } catch (e) {
+      status.value = 'Lỗi bật thông báo: $e';
+    }
+  }
+
+  static void _foreground(RemoteMessage m) {
+    final ctx = navKey.currentContext;
+    if (ctx == null || m.notification == null) return;
+    ScaffoldMessenger.of(ctx).showSnackBar(
+      SnackBar(
+        content: Text('${m.notification!.title}: ${m.notification!.body}'),
+        action: SnackBarAction(label: 'Mở', onPressed: () => _open(m)),
+      ),
+    );
+  }
+
+  static Future<void> _open(RemoteMessage m) async {
+    final pageId = m.data['pageId'], psid = m.data['psid'];
+    final page = session.pages.where((p) => p.id == pageId).firstOrNull;
+    if (page == null || psid == null) return;
+    final c = await findConversation(page, psid).catchError((_) => null);
+    if (c != null) navKey.currentState?.push(MaterialPageRoute(builder: (_) => ChatScreen(c)));
+  }
+}

@@ -3,6 +3,7 @@
 //  - connect: đổi token Facebook của bạn thành token Page dài hạn, lưu vào page_tokens, đăng ký webhook cho Page;
 //  - profile: cài nút Bắt đầu, lời chào, menu cố định, câu hỏi gợi ý cho Messenger của Page;
 //  - status: Page đã kết nối và trạng thái đăng ký webhook.
+//  - push_register: app Android gửi mã FCM (xác minh bằng token Facebook) để nhận thông báo tin khách mới.
 //  - long_token: đổi token đăng nhập ngắn hạn thành token 60 ngày + token Page không hết hạn (app khỏi phải đăng nhập lại mỗi 1–2 giờ).
 // Cần secret FB_APP_SECRET (dán ở Edge Functions › Secrets). Tắt "Verify JWT": hàm tự kiểm tra phiên đăng nhập qua /auth/v1/user.
 
@@ -143,6 +144,16 @@ async function long_token({ userToken }) {
   return { token: long.access_token, expires_in: Number(long.expires_in) || 60 * 86400, pages };
 }
 
+// App Android: lưu mã FCM của máy cùng các Page tài khoản Facebook này quản lý → webhook báo tin khách mới về máy.
+async function push_register({ userToken, fcmToken }) {
+  const id = await fbUser(userToken);
+  if (!/^[\w:-]{20,4096}$/.test(String(fcmToken || ''))) throw new Error('Mã thông báo không hợp lệ.');
+  let next = `${GRAPH}/me/accounts?fields=id&limit=100&access_token=${encodeURIComponent(userToken)}`, ids = [];
+  for (let i = 0; next && i < 5; i++) { const r = await fb(next); ids.push(...(r.data || []).map(p => String(p.id))); next = r.paging?.next; }
+  await db('push_devices?on_conflict=token', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { token: fcmToken, fb_user_id: id, page_ids: ids, updated_at: new Date().toISOString() } });
+  return { ok: true, pages: ids.length };
+}
+
 async function serve(req) {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   // Lịch đăng bài (pg_cron): khoá bí mật lưu trong bảng app_config, chỉ máy chủ đọc được.
@@ -158,6 +169,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
+    if (peek.action === 'push_register') { try { return json(await push_register(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
   // Chỉ tài khoản đã đăng nhập (chủ / nhân viên) mới gọi được.
