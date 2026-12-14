@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
+import 'package:quanlypage/update.dart';
 
 void main() {
   test('Baostar wrapper and errors', () {
@@ -85,5 +86,79 @@ void main() {
       ),
     );
     expect(() => loadConversations(page), throwsA(predicate((e) => e is ApiError && e.tokenExpired)));
+  });
+
+  test('merge: server row gives avatar, newer Graph wins text, newest first', () {
+    final p = FbPage('P', 'Shop', 't', '');
+    final server = [
+      Conversation.fromRow(p, {'psid': 'U', 'name': 'Lan', 'pic': 'pic.jpg', 'last_text': 'cũ', 'last_at': '2026-12-14T10:00:00Z', 'unread': 1}),
+      Conversation.fromRow(p, {'psid': 'V', 'name': 'Minh', 'last_text': 'hi', 'last_at': '2026-12-14T09:00:00Z'}),
+    ];
+    final graph = [Conversation(p, 't_1', 'mới', 'U', 'Lan', DateTime.parse('2026-12-14T11:00:00Z'), 2)];
+    final m = mergeConversations(server, graph);
+    expect(m.map((c) => c.customerId), ['U', 'V']);
+    expect(m.first.id, 't_1');
+    expect(m.first.pic, 'pic.jpg');
+    expect(m.first.snippet, 'mới');
+    expect(m.first.unread, 2);
+    final back = Conversation.fromRow(p, m.first.toRow());
+    expect([back.id, back.customerName, back.pic, back.snippet], ['t_1', 'Lan', 'pic.jpg', 'mới']);
+  });
+
+  test('vault templates, variables, Baostar key', () {
+    final v = Vault.fromData({
+      'tpl': {
+        'at': 1,
+        'value': {
+          'templates': [
+            {'title': 'Giá', 'shortcut': '/gia', 'content': 'Chào {tên_khách}, hotline {hotline} {chưa_có}'},
+          ],
+        },
+      },
+      'vars': {
+        'at': 1,
+        'value': {'hotline': '0899'},
+      },
+      'svc': {
+        'at': 1,
+        'value': {'apiKey': 'KEY', 'apiUrl': 'https://smm.baostar.net/api/v2'},
+      },
+    });
+    expect(v.templates.single.shortcut, 'gia');
+    expect(fillTemplate(v.templates.single.content, 'Lan', v.vars), 'Chào Lan, hotline 0899 {chưa_có}');
+    expect(v.baostarKey, 'KEY');
+    expect(Vault.fromData({}).templates, isEmpty);
+  });
+
+  test('update picks the highest android build with an apk', () {
+    final r = latestRelease([
+      {
+        'tag_name': 'v1.0.229',
+        'assets': [
+          {'browser_download_url': 'x.exe'},
+        ],
+      },
+      {
+        'tag_name': 'android-1.0.8',
+        'assets': [
+          {'browser_download_url': 'https://g/a8.apk'},
+        ],
+      },
+      {
+        'tag_name': 'android-1.0.12',
+        'assets': [
+          {'browser_download_url': 'https://g/a12.apk'},
+        ],
+      },
+      {
+        'tag_name': 'android-1.0.13',
+        'draft': true,
+        'assets': [
+          {'browser_download_url': 'https://g/a13.apk'},
+        ],
+      },
+    ])!;
+    expect([r.build, r.name, r.apk], [12, '1.0.12', 'https://g/a12.apk']);
+    expect(latestRelease([]), isNull);
   });
 }

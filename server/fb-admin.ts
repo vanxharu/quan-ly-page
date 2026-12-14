@@ -3,6 +3,7 @@
 //  - connect: đổi token Facebook của bạn thành token Page dài hạn, lưu vào page_tokens, đăng ký webhook cho Page;
 //  - profile: cài nút Bắt đầu, lời chào, menu cố định, câu hỏi gợi ý cho Messenger của Page;
 //  - status: Page đã kết nối và trạng thái đăng ký webhook.
+//  - inbox: app Android đọc danh sách hội thoại / tin nhắn từ CSDL (xác minh bằng token Facebook).
 //  - push_register: app Android gửi mã FCM (xác minh bằng token Facebook) để nhận thông báo tin khách mới.
 //  - long_token: đổi token đăng nhập ngắn hạn thành token 60 ngày + token Page không hết hạn (app khỏi phải đăng nhập lại mỗi 1–2 giờ).
 // Cần secret FB_APP_SECRET (dán ở Edge Functions › Secrets). Tắt "Verify JWT": hàm tự kiểm tra phiên đăng nhập qua /auth/v1/user.
@@ -144,14 +145,32 @@ async function long_token({ userToken }) {
   return { token: long.access_token, expires_in: Number(long.expires_in) || 60 * 86400, pages };
 }
 
+// App Android: các Page tài khoản Facebook này quản lý (đọc bằng chính token người dùng).
+async function myPages(userToken) {
+  let next = `${GRAPH}/me/accounts?fields=id&limit=100&access_token=${encodeURIComponent(userToken)}`, ids = [];
+  for (let i = 0; next && i < 5; i++) { const r = await fb(next); ids.push(...(r.data || []).map(p => String(p.id))); next = r.paging?.next; }
+  return ids;
+}
 // App Android: lưu mã FCM của máy cùng các Page tài khoản Facebook này quản lý → webhook báo tin khách mới về máy.
 async function push_register({ userToken, fcmToken }) {
   const id = await fbUser(userToken);
   if (!/^[\w:-]{20,4096}$/.test(String(fcmToken || ''))) throw new Error('Mã thông báo không hợp lệ.');
-  let next = `${GRAPH}/me/accounts?fields=id&limit=100&access_token=${encodeURIComponent(userToken)}`, ids = [];
-  for (let i = 0; next && i < 5; i++) { const r = await fb(next); ids.push(...(r.data || []).map(p => String(p.id))); next = r.paging?.next; }
+  const ids = await myPages(userToken);
   await db('push_devices?on_conflict=token', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { token: fcmToken, fb_user_id: id, page_ids: ids, updated_at: new Date().toISOString() } });
   return { ok: true, pages: ids.length };
+}
+// App Android: hộp thư đọc thẳng từ CSDL máy chủ bot (nhanh, có tên + ảnh khách), chỉ Page của đúng tài khoản Facebook đó.
+// Có pageId + psid → tin nhắn của một khách; không có → danh sách hội thoại mới nhất.
+async function inbox({ userToken, pageId, psid }) {
+  const id = await fbUser(userToken);
+  let ids = [...new Set(((await db(`push_devices?fb_user_id=eq.${id}&select=page_ids`)) || []).flatMap(r => r.page_ids || []))];
+  if (!ids.length) ids = await myPages(userToken);
+  if (pageId) {
+    if (!/^\d+$/.test(String(pageId)) || !/^\d+$/.test(String(psid)) || !ids.includes(String(pageId))) throw new Error('Không có quyền xem hội thoại này.');
+    return { messages: await db(`messages?page_id=eq.${pageId}&psid=eq.${psid}&order=created_at.desc&limit=50&select=from_page,text,created_at`) };
+  }
+  if (!ids.length) return { conversations: [] };
+  return { conversations: await db(`conversations?page_id=in.(${ids.join(',')})&last_customer_at=not.is.null&order=last_at.desc&limit=200&select=page_id,psid,name,pic,last_text,last_at,unread`) };
 }
 
 async function serve(req) {
@@ -169,7 +188,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    if (peek.action === 'push_register') { try { return json(await push_register(peek)); } catch (e) { return json({ error: e.message }, 400); } }
+    if (peek.action === 'push_register' || peek.action === 'inbox') { try { return json(await (peek.action === 'inbox' ? inbox : push_register)(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
   // Chỉ tài khoản đã đăng nhập (chủ / nhân viên) mới gọi được.

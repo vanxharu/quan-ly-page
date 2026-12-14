@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -6,6 +8,7 @@ import 'api.dart';
 import 'baostar.dart';
 import 'inbox.dart';
 import 'push.dart';
+import 'update.dart';
 
 const storage = FlutterSecureStorage();
 final navKey = GlobalKey<NavigatorState>();
@@ -14,14 +17,35 @@ final navKey = GlobalKey<NavigatorState>();
 class Session extends ChangeNotifier {
   String? token;
   List<FbPage> pages = [];
+  Vault? vault;
   bool loading = true;
   String error = '';
 
+  /// Mở app: dùng ngay danh sách Page đã lưu (có token Page), tải lại từ Facebook ở nền.
   Future<void> restore() async {
     token = await storage.read(key: 'fbToken');
-    if (token != null) await _loadPages();
+    try {
+      pages = [for (final p in jsonDecode(await storage.read(key: 'pages') ?? '[]') as List) FbPage(p['id'], p['name'], p['token'], p['picture'])];
+    } catch (_) {}
+    if (token != null && pages.isEmpty) await _loadPages();
     loading = false;
     notifyListeners();
+    if (token != null) {
+      _loadPages().then((_) => notifyListeners());
+      _loadVault();
+    }
+  }
+
+  Future<void> _loadVault() async {
+    try {
+      vault = await loadVault(token!);
+      // API key Baostar đã nhập trên web → tự điền nếu app chưa có.
+      final b = await BaostarStore.load();
+      if (b.key.isEmpty && vault!.baostarKey.isNotEmpty) {
+        await BaostarStore.save(vault!.baostarKey, vault!.baostarUrl.isEmpty ? baostarDefaultUrl : vault!.baostarUrl);
+      }
+      notifyListeners();
+    } catch (_) {}
   }
 
   Future<void> signIn(String shortToken) async {
@@ -34,11 +58,18 @@ class Session extends ChangeNotifier {
     loading = false;
     notifyListeners();
     Push.register(token!);
+    _loadVault();
   }
 
   Future<void> _loadPages() async {
     try {
       pages = await loadPages(token!);
+      await storage.write(
+        key: 'pages',
+        value: jsonEncode([
+          for (final p in pages) {'id': p.id, 'name': p.name, 'token': p.token, 'picture': p.picture},
+        ]),
+      );
       if (pages.isEmpty) error = 'Tài khoản này chưa quản lý Page nào (hoặc chưa cấp quyền Page khi đăng nhập).';
     } on ApiError catch (e) {
       error = e.tokenExpired ? 'Phiên đăng nhập hết hạn, đăng nhập lại.' : e.message;
@@ -52,6 +83,7 @@ class Session extends ChangeNotifier {
     token = null;
     pages = [];
     await storage.delete(key: 'fbToken');
+    await storage.delete(key: 'pages');
     await FacebookAuth.instance.logOut().catchError((_) {});
     if (notify) notifyListeners();
   }
@@ -63,6 +95,7 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   session.restore().then((_) {
     if (session.token != null) Push.register(session.token!);
+    Updater.check(silent: true);
   });
   runApp(const App());
 }
@@ -73,7 +106,13 @@ class App extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     navigatorKey: navKey,
     title: 'Quản lý Page',
-    theme: ThemeData(colorSchemeSeed: const Color(0xFF6D28D9), useMaterial3: true),
+    theme: ThemeData(
+      colorSchemeSeed: const Color(0xFF1877F2),
+      useMaterial3: true,
+      scaffoldBackgroundColor: Colors.white,
+      appBarTheme: const AppBarTheme(backgroundColor: Colors.white, surfaceTintColor: Colors.white, centerTitle: false),
+      navigationBarTheme: const NavigationBarThemeData(backgroundColor: Colors.white, indicatorColor: Color(0xFFE7F0FD)),
+    ),
     home: ListenableBuilder(
       listenable: session,
       builder: (_, __) => session.loading
@@ -224,6 +263,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ValueListenableBuilder(valueListenable: Push.status, builder: (_, s, __) => Text(s)),
         const SizedBox(height: 4),
         const Text('Chỉ báo tin của Page đã "Kết nối Page" với máy chủ bot trên trang web.', style: TextStyle(color: Colors.black54)),
+        const Divider(height: 32),
+        Text('Phiên bản', style: Theme.of(context).textTheme.titleMedium),
+        const UpdateTile(),
         const Divider(height: 32),
         Text('${session.pages.length} Page', style: Theme.of(context).textTheme.titleMedium),
         for (final p in session.pages) ListTile(dense: true, leading: avatar(p.picture, p.name), title: Text(p.name)),

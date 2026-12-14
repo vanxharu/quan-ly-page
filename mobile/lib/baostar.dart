@@ -89,7 +89,10 @@ class _BaostarScreenState extends State<BaostarScreen> {
           for (final o in orders)
             ListTile(
               title: Text('#${o['id']} · ${o['service']}', maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: Text('${o['link']}\nSL ${o['qty']} · gốc ${money(o['cost'] ?? 0)} · ${o['status'] ?? 'mới tạo'}'),
+              subtitle: Text(
+                '${o['customer'] != null && '${o['customer']}'.isNotEmpty ? '${o['customer']} · ' : ''}${o['link']}\n'
+                'SL ${o['qty']} · gốc ${money(o['cost'] ?? 0)}${(o['price'] ?? 0) > 0 ? ' · bán ${money(o['price'])}' : ''} · ${o['status'] ?? 'mới tạo'}',
+              ),
               isThreeLine: true,
             ),
         ],
@@ -99,7 +102,8 @@ class _BaostarScreenState extends State<BaostarScreen> {
 }
 
 class NewOrderScreen extends StatefulWidget {
-  const NewOrderScreen({super.key});
+  final String link, customer; // mở từ hội thoại: link khách gửi + tên khách
+  const NewOrderScreen({super.key, this.link = '', this.customer = ''});
   @override
   State<NewOrderScreen> createState() => _NewOrderScreenState();
 }
@@ -107,13 +111,18 @@ class NewOrderScreen extends StatefulWidget {
 class _NewOrderScreenState extends State<NewOrderScreen> {
   List<SmmService> all = [];
   SmmService? svc;
-  final search = TextEditingController(), link = TextEditingController(), qty = TextEditingController(), comments = TextEditingController();
+  final search = TextEditingController(),
+      link = TextEditingController(),
+      qty = TextEditingController(),
+      comments = TextEditingController(),
+      price = TextEditingController();
   String msg = '';
   bool busy = false;
 
   @override
   void initState() {
     super.initState();
+    link.text = widget.link;
     BaostarStore.load().then((b) => b.services()).then((l) => setState(() => all = l)).catchError((e) => setState(() => msg = '$e'));
   }
 
@@ -142,9 +151,18 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     try {
       final id = await (await BaostarStore.load()).add(s, link.text.trim(), q, comments: comments.text.trim());
       final list = await BaostarStore.orders();
-      list.insert(0, {'id': id, 'service': s.name, 'link': link.text.trim(), 'qty': q, 'cost': s.cost(q), 'at': DateTime.now().toIso8601String()});
+      list.insert(0, {
+        'id': id,
+        'service': s.name,
+        'link': link.text.trim(),
+        'qty': q,
+        'cost': s.cost(q),
+        'price': int.tryParse(price.text.replaceAll(RegExp(r'\D'), '')) ?? 0,
+        'customer': widget.customer,
+        'at': DateTime.now().toIso8601String(),
+      });
       await BaostarStore.saveOrders(list);
-      if (mounted) Navigator.pop(context);
+      if (mounted) Navigator.pop(context, id);
     } catch (e) {
       setState(() => msg = '$e');
     }
@@ -192,6 +210,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               keyboardType: TextInputType.number,
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(labelText: 'Số lượng', helperText: q > 0 ? 'Tiền gốc ${money(svc!.cost(q))}' : null),
+            ),
+            TextField(
+              controller: price,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Giá bán cho khách (đ, không bắt buộc)'),
             ),
             if (svc!.needsComments)
               TextField(

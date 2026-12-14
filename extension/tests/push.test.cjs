@@ -19,7 +19,7 @@ const assert=require('assert'),crypto=require('crypto');
   const sends=req.filter(r=>r.url.includes('fcm.googleapis.com/v1/projects/proj/messages:send'));
   assert.equal(sends.length,2);
   const m=JSON.parse(sends[0].body).message;
-  assert.equal(m.notification.title,'Lan · Shop A');assert.equal(m.notification.body,'Còn hàng không?');assert.deepEqual(m.data,{pageId:'123',psid:'U9'});
+  assert.equal(m.notification.title,'Lan · Shop A');assert.equal(m.notification.body,'Còn hàng không?');assert.deepEqual({...m.data,at:''},{pageId:'123',psid:'U9',name:'Lan',pic:'',text:'Còn hàng không?',at:''});assert.ok(Date.parse(m.data.at),'data carries the message so the app shows it without refetching');
   assert.ok(req.some(r=>r.method==='DELETE'&&r.url.includes('push_devices?token=eq.dead')),'unregistered token removed');
   assert.ok(!req.some(r=>r.method==='DELETE'&&r.url.includes('token=eq.live')));
   delete process.env.FCM_SERVICE_ACCOUNT;req.length=0;

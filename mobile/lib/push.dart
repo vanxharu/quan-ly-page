@@ -16,6 +16,16 @@ class Push {
   static final status = ValueNotifier('Chưa bật');
   static bool _started = false;
 
+  /// Tin khách mới (dữ liệu thông báo: pageId, psid, name, pic, text, at): hộp thư và khung chat chèn thẳng vào, không tải lại.
+  static final incoming = ValueNotifier<Map<String, dynamic>?>(null);
+
+  /// Dựng hội thoại từ thông báo (khỏi gọi Facebook).
+  static Conversation? conversationOf(Map<String, dynamic> d) {
+    final page = session.pages.where((p) => p.id == d['pageId']).firstOrNull;
+    if (page == null || d['psid'] == null) return null;
+    return Conversation.fromRow(page, {'psid': d['psid'], 'name': d['name'], 'pic': d['pic'], 'last_text': d['text'], 'last_at': d['at'], 'unread': 1});
+  }
+
   static Future<void> register(String fbToken) async {
     if (_apiKey.isEmpty) {
       status.value = 'Bản này chưa cấu hình Firebase.';
@@ -53,6 +63,8 @@ class Push {
   }
 
   static void _foreground(RemoteMessage m) {
+    incoming.value = Map.of(m.data);
+    if (ChatOpen.key == '${m.data['pageId']}_${m.data['psid']}') return; // đang mở đúng khách: tin đã hiện trong khung chat
     final ctx = navKey.currentContext;
     if (ctx == null || m.notification == null) return;
     ScaffoldMessenger.of(ctx).showSnackBar(
@@ -64,10 +76,7 @@ class Push {
   }
 
   static Future<void> _open(RemoteMessage m) async {
-    final pageId = m.data['pageId'], psid = m.data['psid'];
-    final page = session.pages.where((p) => p.id == pageId).firstOrNull;
-    if (page == null || psid == null) return;
-    final c = await findConversation(page, psid).catchError((_) => null);
+    final c = conversationOf(m.data);
     if (c != null) navKey.currentState?.push(MaterialPageRoute(builder: (_) => ChatScreen(c)));
   }
 }
