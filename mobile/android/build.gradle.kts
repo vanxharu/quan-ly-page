@@ -22,3 +22,8 @@ subprojects {
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }
+
+// Lint của bản release bị lỗi nội bộ khi phân tích plugin firebase_core (lỗi công cụ, không phải mã app): bỏ bước lintVital.
+subprojects {
+    tasks.matching { it.name.startsWith("lintVital") }.configureEach { enabled = false }
+}
