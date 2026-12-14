@@ -34,7 +34,11 @@ jobs:
           FB_CLIENT_TOKEN: ${{ secrets.FB_CLIENT_TOKEN }}
           GS: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$KS" ]; then echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"; export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"; else echo "::warning::Chưa có ANDROID_KEYSTORE_BASE64: APK ký bằng khoá debug, đăng nhập Facebook sẽ báo sai key hash."; fi
+          # Bỏ khoảng trắng/xuống dòng thừa khi dán secret.
+          export KEYSTORE_PASSWORD="$(printf %s "$KEYSTORE_PASSWORD" | tr -d '[:space:]')"
+          if [ -n "$KS" ]; then printf %s "$KS" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.jks"; export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+            keytool -list -keystore "$KEYSTORE_FILE" -storepass "$KEYSTORE_PASSWORD" >/dev/null || { echo "::error::ANDROID_KEYSTORE_PASSWORD không khớp ANDROID_KEYSTORE_BASE64: dán lại đúng nội dung keystore-password.txt (32 ký tự)."; exit 1; }
+          else echo "::warning::Chưa có ANDROID_KEYSTORE_BASE64: APK ký bằng khoá debug, đăng nhập Facebook sẽ báo sai key hash."; fi
           defs=()
           if [ -n "$GS" ]; then
             g() { echo "$GS" | jq -r "$1"; }
