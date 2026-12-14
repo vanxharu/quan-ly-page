@@ -56,7 +56,10 @@ function markEditor() {
 function readScheduler() {
   const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter(d => d.getBoundingClientRect().width > 0);
   const root = dlgs[dlgs.length - 1] || document;
-  const lab = el => (el.getAttribute('aria-label') || el.getAttribute('placeholder') || '').trim();
+  // Nhãn ô: aria-label / placeholder, hoặc chữ nhỏ cạnh ô ("Ngày", "Thời gian" ở hộp "Lựa chọn lịch đăng" 12/2026).
+  const near = el => { for (let p = el.parentElement, i = 0; p && i < 4; p = p.parentElement, i++) { const t = (p.innerText || '').replace(el.value || '', '').trim(); if (t && t.length < 40) return t; } return ''; };
+  const lab = el => (el.getAttribute('aria-label') || el.getAttribute('placeholder')
+    || (el.getAttribute('aria-labelledby') || '').split(' ').map(id => document.getElementById(id)?.innerText || '').join(' ') || near(el)).trim();
   const inputs = [...root.querySelectorAll('input')].filter(i => i.getBoundingClientRect().width > 0 && i.type !== 'hidden' && i.type !== 'checkbox' && i.type !== 'radio');
   const mark = (el, k) => { if (el) el.setAttribute('data-ga-sched', k); return !!el; };
   root.querySelectorAll?.('[data-ga-sched]').forEach(e => e.removeAttribute('data-ga-sched'));
@@ -188,12 +191,16 @@ function createWebCompose({ findTarget, putImage }) {
       if (when) {
         step('schedule', 'run');
         const at = new Date(when * 1000), pad = n => String(n).padStart(2, '0');
-        const SCHED = { role: 'button', text: /^(lên lịch|schedule)$/i.source, enabled: true };
+        const SCHED = { role: 'button', text: /^(lên lịch|schedule|t(ù|u)y chọn lên lịch|lựa chọn lịch đăng|scheduling options)$/i.source, enabled: true };
+        // Hộp "Lựa chọn lịch đăng" mở sẵn ở "Đăng ngay": chọn "Lên lịch đăng sau" thì mới có ô Ngày / Thời gian.
+        const LATER = { text: /^(lên lịch đăng sau|schedule for later)$/i.source };
+        const read = () => wc.executeJavaScript(`(${readScheduler})()`).catch(() => null);
         let s = null;
         for (let i = 0; i < 3; i++) {
           if (!(await click(wc, SCHED))) { await sleep(800); continue; }
           await sleep(1500);
-          s = await wc.executeJavaScript(`(${readScheduler})()`).catch(() => null);
+          s = await read();
+          if (!(s?.date || s?.hh || s?.time) && await click(wc, LATER)) { await sleep(800); s = await read(); }
           if (s?.date || s?.hh || s?.time) break;
         }
         if (s && (s.date || s.hh || s.time)) {
@@ -201,7 +208,10 @@ function createWebCompose({ findTarget, putImage }) {
             await click(wc, { selector: '[data-ga-sched="date"]' }); await sleep(250);
             await key(wc, 'a', 65, '', 2);
             const us = /mm\/dd/i.test(s.labels.join(' '));
-            await dbg.sendCommand('Input.insertText', { text: us ? `${pad(at.getMonth() + 1)}/${pad(at.getDate())}/${at.getFullYear()}` : `${pad(at.getDate())}/${pad(at.getMonth() + 1)}/${at.getFullYear()}` });
+            // Gõ đúng kiểu ô đang hiện: "15 Tháng 12, 2026" (facebook.com tiếng Việt) hoặc dd/mm/yyyy, mm/dd/yyyy.
+            const text = /tháng/i.test(s.dateVal) ? `${at.getDate()} Tháng ${at.getMonth() + 1}, ${at.getFullYear()}`
+              : us ? `${pad(at.getMonth() + 1)}/${pad(at.getDate())}/${at.getFullYear()}` : `${pad(at.getDate())}/${pad(at.getMonth() + 1)}/${at.getFullYear()}`;
+            await dbg.sendCommand('Input.insertText', { text });
             await key(wc, 'Enter', 13, '\r'); await sleep(500);
           }
           if (s.hh) {
