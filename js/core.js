@@ -558,8 +558,10 @@ App.publishWithMessengerButton = async (page, text, imageData, when = 0) => {
   const creative = await api(`/${act}/adcreatives`, { name: `Meta Assistant ${new Date().toISOString()}`, object_story_spec: { page_id: String(page.id), link_data: {
     image_hash: hash, link: 'https://fb.com/messenger_doc/', message: text || '', call_to_action: { type: 'MESSAGE_PAGE', value: { app_destination: 'MESSENGER' } } } } }, 'POST', App.userToken);
   let story = '';
-  for (let i = 0; i < 6 && !story; i++) {
-    if (i) await new Promise(r => setTimeout(r, 1500));
+  // Meta thường mất 10–60 giây mới tạo xong bài từ mẫu quảng cáo: chờ tối đa ~90 giây.
+  for (let i = 0; i < 30 && !story; i++) {
+    if (i) await new Promise(r => setTimeout(r, 3000));
+    if (i === 4) toast(`Facebook đang tạo bài có nút Gửi tin nhắn cho ${page.name}, chờ thêm chút…`, 8000);
     story = (await api(`/${creative.id}`, { fields: 'effective_object_story_id' }, 'GET', App.userToken)).effective_object_story_id || '';
   }
   if (!story) throw Error('Facebook chưa tạo xong bài có nút Gửi tin nhắn. Thử lại sau ít phút.');
