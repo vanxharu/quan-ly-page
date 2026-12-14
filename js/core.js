@@ -578,9 +578,12 @@ App.publish = async (page, text, imageData, when = 0, options = {}) => {
   // Ảnh + nút Gửi tin nhắn qua VNPAGE (Graph): /feed không cho nút trên bài ảnh, nên tạo bài qua tài khoản quảng cáo (cần ads_management
   // trong cấu hình đăng nhập; bài hẹn giờ cần máy chủ bot). Lỗi thì chưa có bài công khai nào → đăng qua facebook.com như trước.
   const imgButton = options.messageButton && imageData;
+  if (globalThis.metaDesktop?.composePost && imgButton && App.postVia() === 'web') toast('Đang bật "Đăng / lên lịch qua facebook.com" (Soạn bài) nên không thử Graph.', 6000);
+  else if (globalThis.metaDesktop?.composePost && imgButton && when && !App.server?.user) toast('Bài hẹn giờ có ảnh + nút qua Graph cần đăng nhập máy chủ bot (Cài đặt): chuyển sang facebook.com.', 8000);
   if (globalThis.metaDesktop?.composePost && App.postVia() === 'api' && imgButton && (!when || App.server?.user)) {
+    toast(`Đang ${when ? 'hẹn' : 'đăng'} bài ảnh + nút cho ${page.name} qua Graph (VNPAGE)…`, 6000);
     try { return await App.publishWithMessengerButton(page, text, imageData, when); }
-    catch (e) { toast(`Graph chưa đăng được bài ảnh + nút cho ${page.name} (${e.message}): chuyển sang facebook.com.`, 8000); }
+    catch (e) { toast(`Graph chưa đăng được bài ảnh + nút cho ${page.name} (${e.message}): chuyển sang facebook.com.`, 15000); }
   }
   if (globalThis.metaDesktop?.composePost && (App.postVia() === 'web' || (options.messageButton && imageData))) {
     try { return await App.composeOnFacebook(page, text, imageData, when, { messageButton: !!options.messageButton, fallback: options.messageButton && imageData ? 'manual' : 'api', via: App.postVia() === 'api' && !imgButton ? 'bs' : '' }); }
