@@ -1,10 +1,12 @@
 // Tự động hoá trang Meta Business Suite (đã đăng nhập trong app) cho những việc Graph API bị chặn khi app chưa Live:
 //  - lookupProfile: mở hội thoại của khách trong một khung ẩn, đọc ảnh đại diện + UID (link trang cá nhân);
-//  - composePost: mở trình soạn bài, điền sẵn nội dung + ảnh (qua debugger), người dùng bật nút Gửi tin nhắn / hẹn giờ rồi bấm Đăng.
+//  - composePost: đăng / lên lịch bài. Ưu tiên giao diện facebook.com (www.facebook.com/post/create, fb-web-compose.js);
+//    chưa được thì dùng trình soạn Business Suite (điền sẵn nội dung + ảnh + nút Gửi tin nhắn + giờ, tự bấm hoặc để bạn bấm).
 // Mỗi lần chỉ làm một việc, có nghỉ giữa các lượt, để giống thao tác người thật.
 const { clipboard, nativeImage, app } = require('electron');
 const fs = require('fs'), path = require('path');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const { createWebCompose } = require('./fb-web-compose');
 const isLogin = url => /\/(login|checkpoint)|loginpage|two_step_verification/i.test(url);
 
 // Chạy trong trang Business Suite. Ưu tiên khung thông tin khách (có "Xem trang cá nhân" + ảnh lớn cạnh tên):
@@ -1090,7 +1092,7 @@ function lsIngest(pageId, raw) {
   let postLog = { t0: Date.now(), steps: [] }; const postLogs = [];
   const savePostLog = (extra = {}) => { try { postLogs.unshift({ at: new Date(postLog.t0).toISOString(), ...extra, steps: postLog.steps }); postLogs.splice(10);
     const dir = path.join(app.getPath('downloads'), 'GetHelps-debug'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'dang-bai.json'), JSON.stringify(postLogs, null, 1)); } catch {} };
-  const fill = async (wc, { pageId, text, image, when }) => {
+  const fill = async (wc, { pageId, text, image, when, messageButton = true }) => {
     const step = (id, state, note = '') => { postLog.steps.push({ s: id, st: state, note, t: Math.round((Date.now() - postLog.t0) / 1000), away: !!isAway() }); progress({ id, state, note }); };
     step('open', 'run');
     await wc.loadURL(`https://business.facebook.com/latest/composer/?asset_id=${pageId}`).catch(() => {});
@@ -1103,7 +1105,7 @@ function lsIngest(pageId, raw) {
     }
     if (!ready) { step('open', 'fail'); return { error: 'Không mở được trình soạn bài của Business Suite.' }; }
     step('open', 'ok');
-    const dbg = wc.debugger, done = { image: !image, text: !text, button: false, schedule: !when };
+    const dbg = wc.debugger, done = { image: !image, text: !text, button: !messageButton, schedule: !when };
     const click = async spec => {
       const r = await find(spec); if (!r) return false;
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await dbg.sendCommand('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 });
@@ -1164,8 +1166,7 @@ function lsIngest(pageId, raw) {
         await dbg.sendCommand('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});
       }
       // 3) Nút: combobox "Nút" → "Gửi tin nhắn", rồi đọc lại combobox (bấm trúng menu chưa chắc đã chọn).
-      done.button = await ensureButton();
-      step('button', done.button ? 'ok' : 'fail');
+      if (messageButton) { done.button = await ensureButton(); step('button', done.button ? 'ok' : 'fail'); }
       // 4) Hẹn giờ: bật "Đặt ngày và giờ" → gõ ngày (ô dd/mm/yyyy) và giờ/phút (2 ô spinbutton "giờ", "phút"), rồi đọc lại để chắc đúng.
       if (when) {
         const at = new Date(when * 1000), pad = n => String(n).padStart(2, '0');
@@ -1227,11 +1228,50 @@ function lsIngest(pageId, raw) {
     }
     return loaded ? 'missing' : 'unknown';
   };
+  // Đăng / hẹn giờ qua facebook.com trong cửa sổ vẽ ngầm. { done } | { uncertain } | { fail: lý do (chưa bấm Đăng, an toàn để thử cách khác) }.
+  const web = createWebCompose({ findTarget, putImage });
+  const webStep = (id, state, note = '') => { postLog.steps.push({ s: 'web:' + id, st: state, note, t: Math.round((Date.now() - postLog.t0) / 1000), away: !!isAway() }); progress({ id, state, note }); };
+  const viaWeb = async args => {
+    const wc = composer.webContents; let why = '';
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      let r = null;
+      try {
+        r = await web.fill(wc, args, webStep);
+        if (r.error === 'login') return { fail: 'login' };
+        const full = !r.error && Object.values(r.done).every(Boolean);
+        if (!full) { why = r.error || 'thiếu bước ' + Object.keys(r.done).filter(k => !r.done[k]).join(', '); postLog.steps.push({ s: 'web-luot-' + attempt, st: 'thieu', note: why, who: r.who, sched: web.fill.lastSched }); if (!r.done.identity) break; continue; }
+        progress({ id: 'publish', state: 'run' });
+        const res = await web.publish(wc, args);
+        if (res === 'ok') { progress({ id: 'publish', state: 'ok' }); savePostLog({ ketqua: 'xong qua facebook.com', luot: attempt }); return { done: true, filled: r.done, hidden: true, via: 'web' }; }
+        if (res === 'uncertain') {
+          await r.restore?.(); r.restore = null;
+          progress({ id: 'publish', state: 'run', note: 'Đang kiểm tra trong Business Suite xem bài đã lên chưa…' });
+          const v = await verifyInBS(wc, args.pageId, args.text, args.when);
+          savePostLog({ ketqua: 'facebook.com: đã bấm, ' + (v === 'found' ? 'đã thấy bài' : 'chưa chắc'), kiem_tra: v, luot: attempt });
+          if (v === 'found') { progress({ id: 'publish', state: 'ok' }); return { done: true, filled: r.done, hidden: true, via: 'web' }; }
+          return { uncertain: true, verify: v, filled: r.done, via: 'web' };
+        }
+        why = 'không bấm được nút ' + (args.when ? 'Lên lịch' : 'Đăng'); postLog.steps.push({ s: 'web-luot-' + attempt, st: why });
+      } catch (e) { why = e.message; postLog.steps.push({ s: 'web-luot-' + attempt, st: 'lỗi', note: e.message }); }
+      finally { await r?.restore?.(); if (!wc.isDestroyed()) wc.loadURL('about:blank').catch(() => {}); }
+      if (attempt < 2) progress({ id: 'reset', state: 'reset' });
+    }
+    return { fail: why || 'chưa rõ' };
+  };
   const composePost = args => composeQueue(async () => {
     const { pageId, text, when } = args;
     if (!/^\d+$/.test(String(pageId))) return { error: 'Thiếu Page.' };
     if (text) clipboard.writeText(String(text));
     postLog = { t0: Date.now(), steps: [] };
+    // 1) Ưu tiên facebook.com (giao diện tạo bài mới của Page). Xong / đã bấm mà chưa chắc → trả luôn, KHÔNG thử cách khác (tránh trùng bài).
+    if (composer && !args.visibleOnly && args.via !== 'bs') {
+      const w = await viaWeb(args);
+      if (w.done || w.uncertain) return w;
+      if (w.fail === 'login' && args.via === 'web') return { error: 'login' };
+      postLog.steps.push({ s: 'fb.com', st: 'chuyển Business Suite', note: w.fail });
+      notify(`facebook.com chưa đăng được (${w.fail === 'login' ? 'cần đăng nhập facebook.com' : w.fail}). Chuyển sang Business Suite…`);
+      progress({ id: 'reset', state: 'reset', route: 'bs' });
+    }
     // Làm ngầm tối đa 2 lượt (lượt 2 chỉ khi lượt 1 thiếu bước): lỗi thoáng qua (trang tải chậm, mất focus) không bắt bạn bấm tay.
     for (let attempt = 1; composer && !args.visibleOnly && attempt <= 2; attempt++) {
       const wc = composer.webContents, r = await fill(wc, args);
@@ -1245,7 +1285,7 @@ function lsIngest(pageId, raw) {
           await keepAwake(dbg);
           const publish = { role: 'button', text: (when ? /^Lên lịch$|^Schedule$/i : /^Đăng$|^Publish$|^Post$/i).source, enabled: true };
           // Đặt giờ xong trang có thể dựng lại form: kiểm tra nút Gửi tin nhắn lần cuối trước khi bấm.
-          if (!(await r.ensureButton())) throw Error('Mất lựa chọn nút Gửi tin nhắn');
+          if (args.messageButton !== false && !(await r.ensureButton())) throw Error('Mất lựa chọn nút Gửi tin nhắn');
           progress({ id: 'publish', state: 'run' });
           if (await r.waitFor(publish, 60000) && await r.click(publish)) {
             // Xong khi: rời trình soạn, hoặc Business Suite báo đã lên lịch/đã đăng. Hộp xác nhận hiện ra thì bấm luôn;
@@ -1289,6 +1329,8 @@ function lsIngest(pageId, raw) {
       savePostLog({ ketqua: 'chuyển sang làm tay', khoa: !!isAway() });
       // Giữ nguyên trang soạn ngầm để "Lưu chẩn đoán" chụp được (xem vì sao thiếu bước).
     }
+    // Bài không cần nút Gửi tin nhắn: trang web đăng tiếp bằng Graph API thay vì bắt bạn làm tay.
+    if (args.fallback === 'api' && !args.visibleOnly) return { error: 'Chưa đăng được qua facebook.com / Business Suite.', notPosted: true };
     if (composer && !args.visibleOnly) {
       notify('Đăng ngầm chưa xong (Business Suite thiếu bước). Mở cột Meta để bạn hoàn tất…');
       progress({ id: 'reset', state: 'reset' }); // chạy lại các bước trong cột Meta, bảng tiến độ làm mới

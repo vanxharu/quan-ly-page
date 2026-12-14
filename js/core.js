@@ -468,20 +468,23 @@ App.batchProgress = {
   },
   end() { const box = $('composeProgress'); if (!box) return; box._batch = 0; $('cpSteps').replaceChildren(); $('cpTitle').textContent += ' · xong'; },
 };
-// Các bước của một bài đăng qua Business Suite (nằm dưới danh sách lượt nếu đang đăng nhiều bài).
-App.composeSteps = (page, { image, text, when }) => {
-  const steps = [['open', 'Mở trình soạn Business Suite'], image && ['image', 'Đưa ảnh vào bài'], text && ['text', 'Điền nội dung'],
-    ['button', 'Chọn Nút › Gửi tin nhắn'], when && ['schedule', `Đặt giờ ${fmtTime(when * 1000)}`], ['publish', when ? 'Bấm Lên lịch' : 'Bấm Đăng']].filter(Boolean);
+// Các bước của một bài đăng qua facebook.com / Business Suite (nằm dưới danh sách lượt nếu đang đăng nhiều bài).
+App.composeSteps = (page, { image, text, when, messageButton = true, route = 'web' }) => {
+  const steps = [['open', route === 'web' ? 'Mở facebook.com › Tạo bài viết (với tư cách Page)' : 'Mở trình soạn Business Suite'], text && ['text', 'Điền nội dung'], image && ['image', 'Đưa ảnh vào bài'],
+    messageButton && ['button', route === 'web' ? 'Bật Nhận tin nhắn (nút Gửi tin nhắn)' : 'Chọn Nút › Gửi tin nhắn'], when && ['schedule', `Lên lịch ${fmtTime(when * 1000)}`], ['publish', when ? 'Bấm Lên lịch' : 'Bấm Đăng']].filter(Boolean);
   const box = progressBox();
   if (!box._batch) { $('cpTitle').textContent = when ? 'Hẹn giờ đăng bài' : 'Đăng bài'; $('cpBatch').replaceChildren(); }
   $('cpSteps').replaceChildren(h('div', { className: 'cp-now' },
     h('div', { className: 'cp-now-head' }, App.avatar(page.name, App.pageAvatarUrl(page), 22),
-      h('span', { className: 'cp-now-txt' }, h('small', { textContent: box._batch ? 'Bài đang đăng' : 'Qua Business Suite' }), h('b', { textContent: page.name, title: page.name }))),
+      h('span', { className: 'cp-now-txt' }, h('small', { id: 'cpRoute', textContent: box._batch ? 'Bài đang đăng' : route === 'web' ? 'Qua facebook.com' : 'Qua Business Suite' }), h('b', { textContent: page.name, title: page.name }))),
     bar('cpBar', 0),
     h('ol', { id: 'cpList', className: 'cp-steps' }, ...steps.map(([id, label]) => row({ dataset: { step: id, state: 'wait' } }, label)))));
 };
-App.composeProgress = ({ id, state, note = '' }) => {
+App.composeProgress = ({ id, state, note = '', route = '' }) => {
   const box = $('composeProgress'); if (!box || !$('cpList')) return;
+  // facebook.com chưa được → chuyển sang Business Suite: đổi tên bước mở trình soạn.
+  if (route === 'bs') { const li = box.querySelector('#cpList [data-step="open"]'), t = li?.querySelector('.cpg-step-txt'); if (t?.firstChild?.nodeType === 3) t.firstChild.textContent = 'Mở trình soạn Business Suite (facebook.com chưa được)';
+    if ($('cpRoute') && !box._batch) $('cpRoute').textContent = 'Qua Business Suite'; }
   if (state === 'reset') { box.querySelectorAll('#cpList [data-step]').forEach(li => paintRow(li, 'wait', '')); $('cpBar').style.width = '0'; return; }
   const li = box.querySelector(`#cpList [data-step="${id}"]`); if (!li) return;
   paintRow(li, state, state === 'fail' && !note ? 'Chưa làm được: mở cột Meta để làm tay' : note);
@@ -489,11 +492,15 @@ App.composeProgress = ({ id, state, note = '' }) => {
   $('cpBar').style.width = `${Math.round(all.filter(x => x.dataset.state === 'ok').length / all.length * 100)}%`;
   if (id === 'publish' && state === 'ok') { $('cpBar').style.background = 'var(--green,#059669)'; if (!box._batch) box._hide = setTimeout(() => box.remove(), 8000); }
 };
-App.composeInBusinessSuite = async (page, text, imageData, when = 0) => {
-  const image = imageData instanceof Blob ? await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(imageData); }) : String(imageData);
-  toast(`Đang ${when ? 'hẹn giờ' : 'đăng'} ngầm bài có ảnh + nút cho ${page.name} qua Business Suite…`, 8000);
-  App.composeSteps(page, { image, text, when });
-  let r = await globalThis.metaDesktop.composePost({ pageId: String(page.id), text: text || '', image, when });
+// Đăng / lên lịch qua giao diện facebook.com (app Windows): ưu tiên www.facebook.com/post/create với tư cách Page,
+// chưa được thì Business Suite. opts.fallback: 'manual' = mở cột Meta để bạn làm tay; 'api' = báo notPosted để đăng bằng Graph API.
+App.composeOnFacebook = async (page, text, imageData, when = 0, { messageButton = true, fallback = 'manual', via = '' } = {}) => {
+  const image = !imageData ? '' : imageData instanceof Blob ? await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = bad; r.readAsDataURL(imageData); }) : String(imageData);
+  toast(`Đang ${when ? 'lên lịch' : 'đăng'} ngầm bài cho ${page.name} qua facebook.com…`, 8000);
+  App.composeSteps(page, { image, text, when, messageButton, route: via === 'bs' ? 'bs' : 'web' });
+  const args = { pageId: String(page.id), pageName: page.name || '', text: text || '', image, when, messageButton: !!messageButton, fallback, via };
+  let r = await globalThis.metaDesktop.composePost(args);
+  if (r.notPosted) { const e = Error(r.error || 'Chưa đăng được qua facebook.com.'); e.notPosted = true; throw e; }
   if (r.uncertain) {
     // Đã bấm Lên lịch/Đăng ngầm nhưng Business Suite không báo rõ: tra lịch thật trên Meta (≈1 phút) trước khi mở cột Meta, tránh đăng trùng.
     const key = t => String(t || '').normalize('NFC').toLowerCase().replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
@@ -515,13 +522,17 @@ App.composeInBusinessSuite = async (page, text, imageData, when = 0) => {
       throw Error(`Đã bấm ${when ? 'Lên lịch' : 'Đăng'} ngầm nhưng chưa xác nhận được trên Meta${!apiOk ? ' (phiên Facebook của app đã hết hạn — bấm Đăng nhập lại)' : ''}. Xem mục "Bài đã lên lịch" trong Business Suite trước khi làm lại, tránh trùng bài.`);
     }
     toast('Chưa thấy bài trên Meta: mở cột Meta để bạn kiểm tra rồi bấm.', 8000);
-    r = await globalThis.metaDesktop.composePost({ pageId: String(page.id), text: text || '', image, when, visibleOnly: true });
+    r = await globalThis.metaDesktop.composePost({ ...args, visibleOnly: true });
   }
-  if (r.error === 'login') throw Error('Đăng nhập Business Suite ở cột Hộp thư Meta trước.');
+  if (r.error === 'login') throw Error('Đăng nhập Facebook / Business Suite ở cột Hộp thư Meta trước.');
   if (r.error) throw Error(r.error);
   if (!r.done) throw Error('Chưa đăng trong Business Suite (đóng trình soạn hoặc quá 15 phút).');
-  return { id: '', post_id: '', viaBusinessSuite: true };
+  return { id: '', post_id: '', viaBusinessSuite: true, viaWeb: r.via === 'web' };
 };
+App.composeInBusinessSuite = (page, text, imageData, when = 0) => App.composeOnFacebook(page, text, imageData, when, { messageButton: true, fallback: 'manual' });
+// Cách đăng bài: 'web' (mặc định, ưu tiên facebook.com trong app Windows) hoặc 'api' (Graph API như trước).
+App.postVia = () => local.get('postVia') === 'api' ? 'api' : 'web';
+App.setPostVia = v => local.set('postVia', v === 'api' ? 'api' : 'web');
 App.publishWithMessengerButton = async (page, text, imageData, when = 0) => {
   if (!App.userToken) throw Error('Đăng nhập Facebook lại để đăng bài có nút Gửi tin nhắn.');
   if (when && !App.server?.user) throw Error('Bài có ảnh + nút Gửi tin nhắn được máy chủ bot đăng đúng giờ: đăng nhập máy chủ ở Quản lý › Cài đặt trước.');
@@ -554,7 +565,12 @@ App.publish = async (page, text, imageData, when = 0, options = {}) => {
     if (when) { form.append('published', 'false'); form.append('scheduled_publish_time', String(when)); }
     return api(`/${page.id}/videos`, form, 'POST', page.access_token);
   }
-  if (options.messageButton && imageData && globalThis.metaDesktop?.composePost) return App.composeInBusinessSuite(page, text, imageData, when);
+  // App Windows: ưu tiên đăng / lên lịch qua giao diện facebook.com (như bạn tự soạn trên web). Bài có ảnh + nút Gửi tin nhắn
+  // chưa được thì mở cột Meta làm tay; các bài khác chưa được (chưa bấm Đăng) thì đăng tiếp bằng Graph API bên dưới.
+  if (globalThis.metaDesktop?.composePost && (App.postVia() === 'web' || (options.messageButton && imageData))) {
+    try { return await App.composeOnFacebook(page, text, imageData, when, { messageButton: !!options.messageButton, fallback: options.messageButton && imageData ? 'manual' : 'api', via: App.postVia() === 'api' ? 'bs' : '' }); }
+    catch (e) { if (!e.notPosted) throw e; toast(`facebook.com chưa đăng được cho ${page.name}: chuyển sang Graph API.`, 6000); }
+  }
   if (options.messageButton && imageData) return App.publishWithMessengerButton(page, text, imageData, when);
   if (options.messageButton && !imageData) {
     const link = App.messengerLink(page);
