@@ -1231,6 +1231,7 @@ function lsIngest(pageId, raw) {
   // Đăng / hẹn giờ qua facebook.com trong cửa sổ vẽ ngầm. { done } | { uncertain } | { fail: lý do (chưa bấm Đăng, an toàn để thử cách khác) }.
   const web = createWebCompose({ findTarget, putImage });
   const webStep = (id, state, note = '') => { postLog.steps.push({ s: 'web:' + id, st: state, note, t: Math.round((Date.now() - postLog.t0) / 1000), away: !!isAway() }); progress({ id, state, note }); };
+  const noWebSchedule = new Set(); // shortcut: chỉ nhớ trong phiên app, mở lại app thì thử facebook.com lại một lần
   const viaWeb = async args => {
     const wc = composer.webContents; let why = '';
     for (let attempt = 1; attempt <= 2; attempt++) {
@@ -1239,7 +1240,9 @@ function lsIngest(pageId, raw) {
         r = await web.fill(wc, args, webStep);
         if (r.error === 'login') return { fail: 'login' };
         const full = !r.error && Object.values(r.done).every(Boolean);
-        if (!full) { why = r.error || 'thiếu bước ' + Object.keys(r.done).filter(k => !r.done[k]).join(', '); postLog.steps.push({ s: 'web-luot-' + attempt, st: 'thieu', note: why, who: r.who, sched: web.fill.lastSched }); if (!r.done.identity) break; continue; }
+        if (!full) { why = r.error || 'thiếu bước ' + Object.keys(r.done).filter(k => !r.done[k]).join(', '); postLog.steps.push({ s: 'web-luot-' + attempt, st: 'thieu', note: why, who: r.who, sched: web.fill.lastSched }); if (!r.done.identity) break;
+          // Page này trên facebook.com không có hẹn giờ (Business Suite thì có): nhớ lại, chuyển ngay sang Business Suite.
+          if (r.noScheduler) { noWebSchedule.add(String(args.pageId)); break; } continue; }
         progress({ id: 'publish', state: 'run' });
         const res = await web.publish(wc, args);
         if (res === 'ok') { progress({ id: 'publish', state: 'ok' }); savePostLog({ ketqua: 'xong qua facebook.com', luot: attempt }); return { done: true, filled: r.done, hidden: true, via: 'web' }; }
@@ -1264,7 +1267,8 @@ function lsIngest(pageId, raw) {
     if (text) clipboard.writeText(String(text));
     postLog = { t0: Date.now(), steps: [] };
     // 1) Ưu tiên facebook.com (giao diện tạo bài mới của Page). Xong / đã bấm mà chưa chắc → trả luôn, KHÔNG thử cách khác (tránh trùng bài).
-    if (composer && !args.visibleOnly && args.via !== 'bs') {
+    if (when && noWebSchedule.has(String(pageId))) progress({ id: 'reset', state: 'reset', route: 'bs' });
+    if (composer && !args.visibleOnly && args.via !== 'bs' && !(when && noWebSchedule.has(String(pageId)))) {
       const w = await viaWeb(args);
       if (w.done || w.uncertain) return w;
       if (w.fail === 'login' && args.via === 'web') return { error: 'login' };
