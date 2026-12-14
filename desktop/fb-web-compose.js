@@ -129,7 +129,7 @@ function createWebCompose({ findTarget, putImage }) {
     if (!dbg.isAttached()) dbg.attach('1.3');
     await dbg.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
     await dbg.sendCommand('Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
-    const done = { identity: false, text: !text, image: !image, button: !messageButton, schedule: !when };
+    const done = { identity: false, text: !text, image: !image, button: !messageButton, schedule: !when }; let noScheduler = false;
     step('open', 'run', 'facebook.com/post/create');
     const restore = await actAsPage(wc.session, pageId);
     let st = await openCreate(wc, step);
@@ -234,10 +234,10 @@ function createWebCompose({ findTarget, putImage }) {
           done.schedule = !!r.date && dateOk && timeOk;
           step('schedule', done.schedule ? 'ok' : 'fail', `${r.dateVal || ''} ${r.hhVal ?? ''}:${r.mmVal ?? ''} ${r.apVal || r.timeVal || ''}`.trim());
           fill.lastSched = r;
-        } else step('schedule', 'fail', 'không thấy hộp chọn ngày giờ');
+        } else { step('schedule', 'fail', 'không thấy hộp chọn ngày giờ'); noScheduler = true; }
       }
     } catch (e) { step('open', 'fail', e.message); return { done, error: e.message, restore }; }
-    return { done, restore };
+    return { done, restore, noScheduler };
   };
 
   // Bấm Đăng / Lên lịch rồi chờ facebook.com xác nhận. Trả 'ok' | 'uncertain' | 'noclick'.
