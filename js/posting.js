@@ -51,7 +51,7 @@
         h('label',{className:'row',style:'gap:8px;margin:6px 0'},h('input',{type:'checkbox',id:'poMsgBtn'}),h('span',{},'Thêm nút ',h('strong',{textContent:'Gửi tin nhắn'})),
           h('span',{className:'hint',textContent:'· Bài có ảnh: tạo qua tài khoản quảng cáo (không tốn tiền) để giữ ảnh + nút; bài hẹn giờ do máy chủ bot đăng.'})),
         window.metaDesktop?.composePost?h('label',{className:'row',style:'gap:8px;margin:6px 0'},h('input',{type:'checkbox',id:'poViaWeb',checked:App.postVia()==='web',onchange:e=>App.setPostVia(e.target.checked?'web':'api')}),
-          h('span',{},'Đăng / lên lịch qua ',h('strong',{textContent:'facebook.com'})),h('span',{className:'hint',textContent:'· Soạn như trên web (Tạo bài viết › Lên lịch) với tư cách Page; chưa được thì dùng Business Suite rồi Graph API. Áp dụng cho cả Lịch đăng.'})):'',
+          h('span',{},'Đăng / lên lịch qua ',h('strong',{textContent:'facebook.com'})),h('span',{className:'hint',textContent:'· Tắt (mặc định) = đăng bằng Graph API qua app VNPAGE. Bật = soạn như trên web (Tạo bài viết › Lên lịch) với tư cách Page, chưa được thì Business Suite rồi Graph API. Áp dụng cho cả Lịch đăng.'})):'',
         h('div',{className:'row',id:'poPreview'}),
         h('div',{className:'planner-composer-target'},h('strong',{id:'poTitle'}),h('span',{id:'poTargetHint',className:'hint'}),h('div',{className:'tags',id:'poPages'}),
           h('button',{id:'poReleasePage',type:'button',className:'btn btn-ghost btn-sm',hidden:true,textContent:'Dùng các Page đang chọn',onclick:()=>{draftPageId='';edited=true;savePostDraft();}})),

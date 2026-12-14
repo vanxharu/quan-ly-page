@@ -1,4 +1,4 @@
-# Hồ sơ App Review cho ứng dụng INBOX (1062977306762250)
+# Hồ sơ App Review cho ứng dụng VNPAGE (1062977306762250, trước tên INBOX)
 
 Mục tiêu: hiện tên + avatar của mọi khách và cho bot trả lời mọi khách (không chỉ người có vai trò trong app).
 
@@ -10,7 +10,7 @@ Mục tiêu: hiện tên + avatar của mọi khách và cho bot trả lời m�
 - Miền ứng dụng: vanxharu.github.io
 
 ## 2. Xác minh doanh nghiệp
-business.facebook.com › Cài đặt › Trung tâm bảo mật › Xác minh doanh nghiệp (giấy phép kinh doanh / MST của công ty). Liên kết app INBOX với hồ sơ doanh nghiệp đó.
+business.facebook.com › Cài đặt › Trung tâm bảo mật › Xác minh doanh nghiệp (giấy phép kinh doanh / MST của công ty). Liên kết app VNPAGE với hồ sơ doanh nghiệp đó.
 
 ## 3. Quyền cần xin Advanced Access (App Review › Quyền và tính năng)
 Dán phần tiếng Anh vào ô "Tell us how you'll use this permission".
@@ -47,5 +47,6 @@ Dán phần tiếng Anh vào ô "Tell us how you'll use this permission".
 
 Ghi chú cho người duyệt (Notes): "This app is for our own business Pages only. Test account: use the reviewer test user added under App Roles; it is an admin of the test Page <tên Page>."
 
-## 5. Sau khi được duyệt
-App Dashboard › Xuất bản (Publish) → chuyển sang Live. Không cần sửa code.
+## 5. Trạng thái
+VNPAGE đã Live từ 14/12/2026. Đăng bài mặc định bằng Graph API (bài công khai). Quyền nào chưa có Advanced Access thì chỉ chạy với tài khoản có vai trò trong app:
+ảnh/tên khách (Business Asset User Profile Access) → app Windows tự lấy từ Business Suite; bot trả lời khách lạ cần pages_messaging Advanced Access.

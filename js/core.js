@@ -5,7 +5,7 @@ const App = window.App = { tabs: {}, pages: [], listeners: {} };
 
 App.VERSION = 'v25.0';
 App.GRAPH = `https://graph.facebook.com/${App.VERSION}`;
-// Ứng dụng "INBOX" dùng Facebook Login for Business: quyền nằm trong cấu hình (config_id), không truyền scope.
+// Ứng dụng "VNPAGE" (trước tên INBOX, Live từ 14/12/2026) dùng Facebook Login for Business: quyền nằm trong cấu hình (config_id), không truyền scope.
 App.DEFAULT_APP_ID = '1062977306762250';
 App.CONFIG_ID = '1092800303751533';
 
@@ -144,7 +144,7 @@ App.graphTraffic = (() => {
   const pageUntil = id => id ? Number(read().pages?.[id]?.until) || 0 : 0;
   // Mức dùng cao: giãn việc chạy nền (quét hộp thư, avatar) để dành hạn mức cho thao tác người dùng.
   const slowUntil = id => { const s = read(); return Math.max(Number(s.slowUntil) || 0, id ? Number(s.pages?.[id]?.slowUntil) || 0 : 0); };
-  // Meta trả 100/33 cho hồ sơ khách khi ứng dụng chưa có Business Asset User Profile Access (hoặc chưa Live).
+  // Meta trả 100/33 cho hồ sơ khách khi ứng dụng chưa có Business Asset User Profile Access (Advanced Access).
   // Từ 3 khách khác nhau của cùng Page bị từ chối mà không có khách nào thành công → ngừng hỏi ảnh Page đó 6 giờ.
   const DENY_IDS = 3, DENY_PAUSE = 6 * 3600e3;
   const profileDeniedUntil = id => id ? Number(read().profileDenied?.[id]?.until) || 0 : 0;
@@ -530,9 +530,15 @@ App.composeOnFacebook = async (page, text, imageData, when = 0, { messageButton 
   return { id: '', post_id: '', viaBusinessSuite: true, viaWeb: r.via === 'web' };
 };
 App.composeInBusinessSuite = (page, text, imageData, when = 0) => App.composeOnFacebook(page, text, imageData, when, { messageButton: true, fallback: 'manual' });
-// Cách đăng bài: 'web' (mặc định, ưu tiên facebook.com trong app Windows) hoặc 'api' (Graph API như trước).
-App.postVia = () => local.get('postVia') === 'api' ? 'api' : 'web';
-App.setPostVia = v => local.set('postVia', v === 'api' ? 'api' : 'web');
+// Cách đăng bài: 'api' (mặc định: Graph API qua app VNPAGE, bài công khai vì app đã Live) hoặc 'web' (giao diện facebook.com trong app Windows).
+// Khoá mới 'postViaV2' để mọi máy quay về Graph API một lần, kể cả máy đã lưu 'web' lúc app chưa Live.
+App.postVia = () => local.get('postViaV2') === 'web' ? 'web' : 'api';
+App.setPostVia = v => local.set('postViaV2', v === 'web' ? 'web' : 'api');
+// VNPAGE vừa Live: xoá một lần các ghi nhớ "Meta từ chối" từ lúc app còn ở chế độ phát triển (ảnh khách, thẻ Human Agent) để thử lại ngay.
+if (local.get('vnpageLiveV1') !== '1') {
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith('graphTrafficV1:')) try { const s = JSON.parse(localStorage.getItem(k) || '{}'); delete s.profileDenied; localStorage.setItem(k, JSON.stringify(s)); } catch {} } catch {}
+  App.humanAgent.reset(); local.set('vnpageLiveV1', '1');
+}
 App.publishWithMessengerButton = async (page, text, imageData, when = 0) => {
   if (!App.userToken) throw Error('Đăng nhập Facebook lại để đăng bài có nút Gửi tin nhắn.');
   if (when && !App.server?.user) throw Error('Bài có ảnh + nút Gửi tin nhắn được máy chủ bot đăng đúng giờ: đăng nhập máy chủ ở Quản lý › Cài đặt trước.');
@@ -565,8 +571,8 @@ App.publish = async (page, text, imageData, when = 0, options = {}) => {
     if (when) { form.append('published', 'false'); form.append('scheduled_publish_time', String(when)); }
     return api(`/${page.id}/videos`, form, 'POST', page.access_token);
   }
-  // App Windows: ưu tiên đăng / lên lịch qua giao diện facebook.com (như bạn tự soạn trên web). Bài có ảnh + nút Gửi tin nhắn
-  // chưa được thì mở cột Meta làm tay; các bài khác chưa được (chưa bấm Đăng) thì đăng tiếp bằng Graph API bên dưới.
+  // App Windows: bài có ảnh + nút Gửi tin nhắn (Graph API cần tài khoản quảng cáo), hoặc khi bạn bật "qua facebook.com": đăng bằng giao diện facebook.com.
+  // Chưa được (chưa bấm Đăng) thì đăng tiếp bằng Graph API bên dưới; bài có ảnh + nút thì mở cột Meta làm tay.
   if (globalThis.metaDesktop?.composePost && (App.postVia() === 'web' || (options.messageButton && imageData))) {
     try { return await App.composeOnFacebook(page, text, imageData, when, { messageButton: !!options.messageButton, fallback: options.messageButton && imageData ? 'manual' : 'api', via: App.postVia() === 'api' ? 'bs' : '' }); }
     catch (e) { if (!e.notPosted) throw e; toast(`facebook.com chưa đăng được cho ${page.name}: chuyển sang Graph API.`, 6000); }
@@ -1024,7 +1030,7 @@ App.customerPics = async (page, psids, { force = false, onResult, onIdentity } =
   await Promise.all(publicTasks);await Promise.all(writes);
   return out;
 };
-// Ảnh khách theo UID Facebook bạn nhập tay (Meta không trả ảnh khách khi app chưa Live).
+// Ảnh khách theo UID Facebook bạn nhập tay (Meta không trả ảnh khách khi app chưa có Business Asset User Profile Access).
 // Lấy link ảnh bằng token của bạn (redirect=0) để token không nằm trong img.src; không được thì dùng link công khai.
 App.customerUidKey = 'customerUidV1';
 App.parseFacebookUid = text => {

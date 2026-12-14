@@ -19,13 +19,15 @@
     for (const [key, v] of old) { S.manual[key] = { ...v, url: await App.uidPicture(v.uid), at: Date.now() }; S.pics.set(key, S.manual[key].url); }
     if (old.length) { await DB.set(App.customerUidKey, S.manual); paintPictures(); }
   });
-  // App Windows: app chưa Live nên Graph không trả ảnh khách → đọc ảnh + UID từ Business Suite (khung ẩn của app).
+  // App Windows: Graph chưa trả ảnh khách (VNPAGE chưa có Business Asset User Profile Access) → đọc ảnh + UID từ Business Suite (khung ẩn của app).
+  // Graph đã trả ảnh (S.pics có sẵn) thì không mở Business Suite.
   // Chỉ chạy cho hội thoại bạn mở (và nút "Lấy avatar" cho danh sách), từng khách một.
   const autoPics = !!window.metaDesktop?.lookupProfile;
   let loginWarned = false;
   async function lookupFromMeta(c, { force = false } = {}) {
     const key = pictureKey(c), cur = S.manual[key];
     if (!autoPics || c.bs || !c.other.id || (cur && (!cur.auto || (!force && Date.now() - (cur.at || 0) < 2 * 864e5)))) return false;
+    if (!cur && S.pics.get(key)) return false;
     const r = await window.metaDesktop.lookupProfile({ pageId: String(c.page.id), psid: String(c.other.id), name: c.other.name || '' }).catch(e => ({ error: e.message }));
     if (r.error) {
       if (r.error === 'login' && !loginWarned) { loginWarned = true; toast('Mở menu "Hộp thư Meta" và đăng nhập Business Suite một lần để app tự lấy avatar khách.', 8000); }
