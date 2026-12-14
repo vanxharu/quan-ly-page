@@ -544,6 +544,11 @@ if (local.get('vnpageLiveV1') !== '1') {
 App.publishWithMessengerButton = async (page, text, imageData, when = 0) => {
   if (!App.userToken) throw Error('Đăng nhập Facebook lại để đăng bài có nút Gửi tin nhắn.');
   if (when && !App.server?.user) throw Error('Bài có ảnh + nút Gửi tin nhắn được máy chủ bot đăng đúng giờ: đăng nhập máy chủ ở Quản lý › Cài đặt trước.');
+  // Bài ảnh + nút tạo qua tài khoản quảng cáo: token phải có ads_management, thiếu thì Meta chỉ báo "(#100) Unsupported get request".
+  App._adsPerm ||= {};
+  if (App._adsPerm[App.userToken] === undefined) App._adsPerm[App.userToken] = await api('/me/permissions', {}, 'GET', App.userToken)
+    .then(r => (r.data || []).some(p => p.permission === 'ads_management' && p.status === 'granted')).catch(() => true);
+  if (!App._adsPerm[App.userToken]) throw Error('phiên đăng nhập chưa có quyền ads_management — thêm quyền này vào cấu hình đăng nhập của VNPAGE rồi đăng nhập Facebook lại');
   const act = await App.adAccount();
   const image = imageData instanceof Blob ? imageData : await (await fetch(imageData)).blob();
   if (!image.size || !/^image\//.test(image.type)) throw Error('Không đọc được ảnh bài viết. Chưa gửi bài lên Facebook.');
