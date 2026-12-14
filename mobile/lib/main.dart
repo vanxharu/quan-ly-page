@@ -6,6 +6,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api.dart';
 import 'baostar.dart';
+import 'cloud.dart';
+import 'comments.dart';
+import 'more.dart';
 import 'inbox.dart';
 import 'push.dart';
 import 'update.dart';
@@ -38,7 +41,8 @@ class Session extends ChangeNotifier {
 
   Future<void> _loadVault() async {
     try {
-      vault = await loadVault(token!);
+      await Cloud.load(token!);
+      vault = Vault.fromData(Cloud.data);
       // API key Baostar đã nhập trên web → tự điền nếu app chưa có.
       final b = await BaostarStore.load();
       if (b.key.isEmpty && vault!.baostarKey.isNotEmpty) {
@@ -194,14 +198,15 @@ class _HomeState extends State<Home> {
   int tab = 0;
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: IndexedStack(index: tab, children: const [InboxScreen(), BaostarScreen(), SettingsScreen()]),
+    body: IndexedStack(index: tab, children: const [InboxScreen(), CommentsScreen(), OrdersScreen(), MoreScreen()]),
     bottomNavigationBar: NavigationBar(
       selectedIndex: tab,
       onDestinationSelected: (i) => setState(() => tab = i),
       destinations: const [
         NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Tin nhắn'),
-        NavigationDestination(icon: Icon(Icons.shopping_cart_outlined), label: 'Baostar'),
-        NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Cài đặt'),
+        NavigationDestination(icon: Icon(Icons.comment_outlined), label: 'Bình luận'),
+        NavigationDestination(icon: Icon(Icons.receipt_long_outlined), label: 'Đơn hàng'),
+        NavigationDestination(icon: Icon(Icons.menu), label: 'Thêm'),
       ],
     ),
   );

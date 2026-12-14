@@ -1,0 +1,164 @@
+import 'package:flutter/material.dart';
+
+import 'api.dart';
+import 'inbox.dart';
+import 'main.dart';
+
+/// Bình luận mới trên các bài gần đây của mọi Page: trả lời, thích, ẩn, nhắn riêng.
+class CommentsScreen extends StatefulWidget {
+  const CommentsScreen({super.key});
+  @override
+  State<CommentsScreen> createState() => _CommentsScreenState();
+}
+
+class _CommentsScreenState extends State<CommentsScreen> {
+  List<FbComment> list = [];
+  final errors = <String>[];
+  bool loading = false, loaded = false;
+  String? pageFilter;
+
+  Future<void> refresh() async {
+    if (loading || session.pages.isEmpty) return;
+    setState(() => loading = true);
+    errors.clear();
+    final all = <FbComment>[];
+    await Future.wait(session.pages.map((p) => loadComments(p).then(all.addAll).catchError((e) => errors.add('${p.name}: $e'))));
+    all.sort((a, b) => b.at.compareTo(a.at));
+    if (mounted) {
+      setState(() {
+        list = all;
+        loading = false;
+        loaded = true;
+      });
+    }
+  }
+
+  Future<void> act(FbComment c, Future<void> Function() f, String done) async {
+    try {
+      await f();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
+      setState(() {});
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: $e')));
+    }
+  }
+
+  Future<void> reply(FbComment c, {bool private = false}) async {
+    final box = TextEditingController(text: private ? 'Chào ${c.fromName}, shop nhắn riêng cho bạn nè ❤️' : '');
+    final text = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(private ? 'Nhắn riêng cho ${c.fromName}' : 'Trả lời ${c.fromName}', style: Theme.of(ctx).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            TextField(controller: box, autofocus: true, minLines: 2, maxLines: 6),
+            const SizedBox(height: 8),
+            FilledButton(onPressed: () => Navigator.pop(ctx, box.text.trim()), child: const Text('Gửi')),
+          ],
+        ),
+      ),
+    );
+    if (text == null || text.isEmpty) return;
+    if (private) {
+      await act(c, () => privateReply(c, text), 'Đã nhắn riêng cho ${c.fromName}');
+    } else {
+      await act(c, () => replyComment(c, text), 'Đã trả lời');
+      c.replies++;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!loaded && !loading && session.pages.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => refresh());
+    final shown = list.where((c) => pageFilter == null || c.page.id == pageFilter).toList();
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Bình luận'),
+        actions: [
+          if (session.pages.length > 1)
+            PopupMenuButton<String?>(
+              icon: const Icon(Icons.filter_list),
+              onSelected: (v) => setState(() => pageFilter = v),
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: null, child: Text('Tất cả Page')),
+                for (final p in session.pages) PopupMenuItem(value: p.id, child: Text(p.name)),
+              ],
+            ),
+        ],
+        bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+      ),
+      body: RefreshIndicator(
+        onRefresh: refresh,
+        child: ListView(
+          children: [
+            for (final e in errors)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.warning_amber, color: Colors.orange),
+                title: Text(e),
+              ),
+            if (loaded && shown.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(32),
+                child: Center(child: Text('Chưa có bình luận mới.')),
+              ),
+            for (final c in shown)
+              Card(
+                margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 4, 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${c.page.name} · ${c.postText.isEmpty ? 'bài viết' : c.postText}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: Colors.black54),
+                      ),
+                      const SizedBox(height: 4),
+                      Text('${c.fromName} · ${ago(c.at)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                      Text(c.message, style: TextStyle(color: c.hidden ? Colors.black38 : null)),
+                      Row(
+                        children: [
+                          if (c.hidden) const Text('Đã ẩn', style: TextStyle(fontSize: 12, color: Colors.orange)),
+                          if (c.replies > 0) Text('${c.replies} trả lời', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                          const Spacer(),
+                          IconButton(
+                            tooltip: 'Thích',
+                            icon: Icon(c.liked ? Icons.thumb_up : Icons.thumb_up_outlined, size: 20),
+                            onPressed: c.liked
+                                ? null
+                                : () => act(c, () async {
+                                    await likeComment(c);
+                                    c.liked = true;
+                                  }, 'Đã thích'),
+                          ),
+                          IconButton(tooltip: 'Trả lời', icon: const Icon(Icons.reply, size: 20), onPressed: () => reply(c)),
+                          IconButton(tooltip: 'Nhắn riêng', icon: const Icon(Icons.send_outlined, size: 20), onPressed: () => reply(c, private: true)),
+                          IconButton(
+                            tooltip: c.hidden ? 'Hiện lại' : 'Ẩn',
+                            icon: Icon(c.hidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20),
+                            onPressed: () => act(c, () async {
+                              await hideComment(c, !c.hidden);
+                              c.hidden = !c.hidden;
+                            }, c.hidden ? 'Đã hiện lại' : 'Đã ẩn'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

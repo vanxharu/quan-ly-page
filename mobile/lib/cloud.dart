@@ -1,0 +1,169 @@
+// Dữ liệu dùng chung với bản PC qua kho theo tài khoản Facebook (fb-admin vault_get / vault_set):
+// báo giá dịch vụ (quotes), đơn hàng (orders), cài đặt dịch vụ (svc: tài khoản ngân hàng…), nhãn/ghi chú khách (crmApp).
+import 'dart:math';
+
+import 'api.dart';
+
+int now() => DateTime.now().millisecondsSinceEpoch;
+num _stamp(Map x) => (x['updatedAt'] ?? x['at'] ?? 0) as num;
+
+/// Gộp hai bản danh sách như web (js/vault.js mergeList): theo id, bản sửa sau thắng; id trong "gone" (đã xoá) bị bỏ.
+Map<String, dynamic> mergeList(Map? a, Map? b) {
+  final gone = <String, num>{...?(a?['gone'] as Map?)?.cast<String, num>()};
+  (b?['gone'] as Map? ?? {}).forEach((k, v) => gone['$k'] = max(gone['$k'] ?? 0, v as num));
+  final by = <String, Map>{};
+  for (final x in [...(a?['items'] as List? ?? []), ...(b?['items'] as List? ?? [])].whereType<Map>()) {
+    final id = '${x['id'] ?? ''}';
+    if (id.isEmpty || gone.containsKey(id)) continue;
+    final c = by[id];
+    if (c == null || _stamp(x) > _stamp(c)) by[id] = x;
+  }
+  return {'items': by.values.toList(), 'gone': gone};
+}
+
+class Cloud {
+  static Map data = {};
+  static String? token;
+
+  static Future<void> load(String userToken) async {
+    token = userToken;
+    data = (await server('vault_get', {'userToken': userToken}))['data'] as Map? ?? {};
+  }
+
+  static Map part(String k) => data[k] is Map && data[k]['value'] is Map ? data[k]['value'] as Map : {};
+  static List<Map> items(String k) => (part(k)['items'] as List? ?? []).whereType<Map>().toList();
+
+  /// Ghi danh sách: đọc bản mới nhất trên máy chủ, gộp với thay đổi của app rồi lưu (máy khác sửa cùng lúc không mất).
+  static Future<void> saveList(String k, {List<Map> upsert = const [], List<String> remove = const []}) async {
+    await load(token!);
+    final t = now();
+    for (final x in upsert) {
+      x['updatedAt'] = t;
+    }
+    final mine = {
+      'items': upsert,
+      'gone': {for (final id in remove) id: t},
+    };
+    final merged = mergeList(part(k), mine);
+    await _set(k, merged);
+  }
+
+  /// Ghi phần dạng bảng khoá → giá trị (nhãn khách): gộp từng khoá theo mốc "at".
+  static Future<void> saveMap(String k, Map<String, Map> changes) async {
+    await load(token!);
+    final cur = Map<String, dynamic>.from(part(k));
+    changes.forEach((key, v) => cur[key] = {...v, 'at': now()});
+    await _set(k, cur);
+  }
+
+  static Future<void> _set(String k, Map value) async {
+    final r = await server('vault_set', {
+      'userToken': token,
+      'parts': {
+        k: {'at': now(), 'value': value},
+      },
+    });
+    data = r['data'] as Map? ?? data;
+  }
+}
+
+// ── Báo giá dịch vụ (cùng dạng với PC: js/services.js) ──
+final _rand = Random.secure();
+String newPayCode() => 'DV${List.generate(6, (_) => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[_rand.nextInt(31)]).join()}';
+String uid(String p) => '${p}_${now().toRadixString(36)}${_rand.nextInt(1 << 30).toRadixString(36)}';
+String crmKey(String pageId, String name) => '$pageId|${name.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim()}';
+
+num quoteDue(Map q) => max(0, ((q['sell'] ?? 0) as num) - ((q['paidAmount'] ?? 0) as num)).round();
+bool quoteExpired(Map q) => q['state'] == 'quote' && now() > ((q['expiresAt'] ?? 1e15) as num);
+
+/// Ảnh QR VietQR (số tiền + nội dung chuyển khoản = mã báo giá), như bản PC.
+String qrUrl(Map inv, Map q) => inv['bin'] == null || '${inv['acc'] ?? ''}'.isEmpty
+    ? ''
+    : 'https://img.vietqr.io/image/${inv['bin']}-${Uri.encodeComponent('${inv['acc']}')}-qr_only.png'
+          '?amount=${quoteDue(q)}&addInfo=${Uri.encodeComponent('${q['payCode']}')}&accountName=${Uri.encodeComponent('${inv['holder'] ?? ''}')}';
+
+Map<String, dynamic> newQuote({
+  required SmmService svc,
+  required String link,
+  required int qty,
+  required int sell,
+  String comments = '',
+  required Conversation c,
+}) {
+  final t = now(), cost = svc.cost(qty).round();
+  final line = {
+    'id': uid('ln'),
+    'serviceId': svc.id,
+    'serviceName': svc.name,
+    'displayName': svc.name,
+    'qty': qty,
+    'sell': sell,
+    'cost': cost,
+    'link': link,
+    'comments': comments,
+  };
+  return {
+    'id': uid('quo'),
+    'payCode': newPayCode(),
+    'at': t,
+    'expiresAt': t + 24 * 3600000,
+    'state': 'quote',
+    'paidAmount': 0,
+    'lines': [line],
+    'link': link,
+    'qty': qty,
+    'sell': sell,
+    'cost': cost,
+    'comments': comments,
+    'displayName': svc.name,
+    'serviceId': svc.id,
+    'serviceName': svc.name,
+    'customerKey': crmKey(c.page.id, c.customerName),
+    'pageKey': c.page.id,
+    'pageName': c.page.name,
+    'pageAvatar': c.page.picture,
+    'customer': {'name': c.customerName},
+    'psid': c.customerId,
+  };
+}
+
+/// Đơn dịch vụ đã tạo trên Baostar, cùng dạng với PC (để tab Bán hàng / Dịch vụ trên PC thấy).
+Map<String, dynamic> orderRecord({required String providerOrderId, required String provider, required Map line, required Map quote}) {
+  final qty = (line['qty'] as num).toInt(), sell = (line['sell'] ?? 0) as num, cost = (line['cost'] ?? 0) as num;
+  return {
+    'id': uid('ord'),
+    'at': now(),
+    'source': 'service',
+    'provider': provider,
+    'providerOrderId': providerOrderId,
+    'payCode': quote['payCode'] ?? '',
+    'quoteLineId': line['id'] ?? '',
+    'paidAmount': quote['paidAmount'] ?? sell,
+    'paidAt': quote['paidAt'] ?? now(),
+    'serviceId': line['serviceId'],
+    'serviceName': line['serviceName'],
+    'displayName': line['displayName'] ?? line['serviceName'],
+    'link': line['link'],
+    'comments': line['comments'] ?? '',
+    'customerKey': quote['customerKey'] ?? '',
+    'pageKey': quote['pageKey'] ?? '',
+    'pageName': quote['pageName'] ?? '',
+    'pageAvatar': quote['pageAvatar'] ?? '',
+    'customer': {'name': quote['customer']?['name'] ?? '', 'phone': '', 'address': ''},
+    'items': [
+      {'name': line['displayName'] ?? line['serviceName'], 'qty': qty, 'price': qty > 0 ? sell / qty : 0, 'cost': qty > 0 ? cost / qty : 0},
+    ],
+    'discount': 0,
+    'shipFee': 0,
+    'shipCost': 0,
+    'status': 'new',
+    'svcStatus': 'Pending',
+    'note': 'Đơn dịch vụ #$providerOrderId · ${quote['payCode'] ?? 'tạo từ app Android'}',
+  };
+}
+
+/// Doanh thu / lãi của một đơn (đơn dịch vụ và đơn bán hàng của PC đều có items[]).
+num orderSell(Map o) =>
+    (o['sell'] as num?) ??
+    (o['items'] as List? ?? []).fold<num>(0, (s, i) => s + ((i['price'] ?? 0) as num) * ((i['qty'] ?? 0) as num)) - ((o['discount'] ?? 0) as num);
+num orderCost(Map o) => (o['items'] as List? ?? []).fold<num>(0, (s, i) => s + ((i['cost'] ?? 0) as num) * ((i['qty'] ?? 0) as num));

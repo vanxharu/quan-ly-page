@@ -7,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'baostar.dart';
+import 'cloud.dart';
+import 'crm.dart';
 import 'main.dart';
 import 'push.dart';
 
@@ -20,7 +22,7 @@ class InboxScreen extends StatefulWidget {
 class _InboxScreenState extends State<InboxScreen> {
   List<Conversation> convs = [];
   final errors = <String>[];
-  String? pageFilter;
+  String? pageFilter, labelFilter;
   String search = '';
   bool loading = false;
 
@@ -101,7 +103,12 @@ class _InboxScreenState extends State<InboxScreen> {
   Widget build(BuildContext context) {
     final q = search.toLowerCase();
     final shown = convs
-        .where((c) => (pageFilter == null || c.page.id == pageFilter) && (q.isEmpty || '${c.customerName} ${c.snippet}'.toLowerCase().contains(q)))
+        .where(
+          (c) =>
+              (pageFilter == null || c.page.id == pageFilter) &&
+              (labelFilter == null || Crm.of(c).labels.contains(labelFilter)) &&
+              (q.isEmpty || '${c.customerName} ${c.snippet}'.toLowerCase().contains(q)),
+        )
         .toList();
     final unread = convs.where((c) => c.unread > 0).length;
     return Scaffold(
@@ -134,6 +141,23 @@ class _InboxScreenState extends State<InboxScreen> {
                     children: [
                       _chip(null, 'Tất cả'),
                       for (final p in session.pages) _chip(p.id, p.name, pic: p.picture),
+                    ],
+                  ),
+                ),
+              ),
+            if (Crm.all().isNotEmpty)
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 44,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    children: [
+                      for (final l in Crm.all())
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: FilterChip(label: Text(l), selected: labelFilter == l, onSelected: (v) => setState(() => labelFilter = v ? l : null)),
+                        ),
                     ],
                   ),
                 ),
@@ -192,6 +216,13 @@ class _InboxScreenState extends State<InboxScreen> {
               style: TextStyle(fontWeight: bold ? FontWeight.w600 : null, color: bold ? Colors.black87 : null),
             ),
           ),
+          for (final l in Crm.of(c).labels.take(2))
+            Container(
+              margin: const EdgeInsets.only(left: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(color: Colors.blue.shade50, borderRadius: BorderRadius.circular(8)),
+              child: Text(l, style: const TextStyle(fontSize: 11)),
+            ),
           if (bold) Badge(label: Text('${c.unread}')),
         ],
       ),
@@ -345,7 +376,7 @@ class _ChatScreenState extends State<ChatScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _TemplatePicker(_templates),
+      builder: (_) => TemplatePicker(_templates),
     );
     if (t != null) _useTemplate(t);
   }
@@ -354,13 +385,40 @@ class _ChatScreenState extends State<ChatScreen> {
     // Link khách gửi gần nhất trong hội thoại (bài viết, trang cá nhân, video…).
     final link =
         msgs.reversed.where((m) => m.fromId != c.page.id).map((m) => RegExp(r'https?://\S+').firstMatch(m.text)?[0]).whereType<String>().firstOrNull ?? '';
-    final id = await Navigator.push<String>(
+    final r = await Navigator.push<OrderResult>(
       context,
       MaterialPageRoute(
-        builder: (_) => NewOrderScreen(link: link, customer: c.customerName),
+        builder: (_) => NewOrderScreen(conv: c, link: link),
       ),
     );
-    if (id != null) box.text = 'Shop đã tạo đơn #$id cho bạn rồi ạ, đơn đang chạy, bạn để ý giúp shop nhé ❤️';
+    if (r == null || !mounted) return;
+    if (r.orderId != null) box.text = 'Shop đã tạo đơn #${r.orderId} cho bạn rồi ạ, đơn đang chạy, bạn để ý giúp shop nhé ❤️';
+    final q = r.quote;
+    if (q == null) return;
+    try {
+      await sendTextTo(c, quoteText(q));
+      final qr = qrUrl(invoice, q);
+      if (qr.isNotEmpty) await sendImageUrl(c, qr);
+      await load();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Đã lưu báo giá nhưng gửi khách lỗi: $e')));
+    }
+  }
+
+  Future<void> menu(String v) async {
+    try {
+      if (v == 'crm') {
+        if (await editCrm(context, c) && mounted) setState(() {});
+        return;
+      }
+      final minutes = v == 'pause' ? 60 : (v == 'pause24' ? 1440 : 0);
+      await server('bot', {'userToken': session.token, 'pageId': c.page.id, 'psid': c.customerId, 'minutes': minutes});
+      setState(() => c.botPaused = minutes == 0 ? null : DateTime.now().add(Duration(minutes: minutes)));
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(minutes == 0 ? 'Đã bật lại bot cho khách này' : 'Đã tạm dừng bot với khách này')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: $e')));
+    }
   }
 
   @override
@@ -387,7 +445,21 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ],
         ),
-        actions: [IconButton(onPressed: createOrder, tooltip: 'Tạo đơn Baostar', icon: const Icon(Icons.add_shopping_cart))],
+        actions: [
+          IconButton(onPressed: createOrder, tooltip: 'Báo giá / tạo đơn', icon: const Icon(Icons.add_shopping_cart)),
+          PopupMenuButton<String>(
+            onSelected: menu,
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'crm', child: Text('Nhãn & ghi chú')),
+              if (c.botPaused?.isAfter(DateTime.now()) ?? false)
+                const PopupMenuItem(value: 'resume', child: Text('Bật lại bot'))
+              else ...[
+                const PopupMenuItem(value: 'pause', child: Text('Tạm dừng bot 1 giờ')),
+                const PopupMenuItem(value: 'pause24', child: Text('Tạm dừng bot 24 giờ')),
+              ],
+            ],
+          ),
+        ],
       ),
       body: Column(
         children: [
@@ -479,14 +551,14 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 }
 
-class _TemplatePicker extends StatefulWidget {
+class TemplatePicker extends StatefulWidget {
   final List<Template> all;
-  const _TemplatePicker(this.all);
+  const TemplatePicker(this.all, {super.key});
   @override
-  State<_TemplatePicker> createState() => _TemplatePickerState();
+  State<TemplatePicker> createState() => TemplatePickerState();
 }
 
-class _TemplatePickerState extends State<_TemplatePicker> {
+class TemplatePickerState extends State<TemplatePicker> {
   String q = '';
   @override
   Widget build(BuildContext context) {
