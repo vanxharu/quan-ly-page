@@ -98,7 +98,7 @@ async function fcmToken(sa) {
   fcmAuth = { token: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 };
   return fcmAuth.token;
 }
-async function pushNewMessage(pageId, psid, name, text) {
+async function pushNewMessage(pageId, psid, name, text, pic = '') {
   const raw = env('FCM_SERVICE_ACCOUNT'); if (!raw) return;
   const devices = await db(`push_devices?page_ids=cs.%7B${pageId}%7D&select=token`);
   if (!devices?.length) return;
@@ -106,7 +106,7 @@ async function pushNewMessage(pageId, psid, name, text) {
   for (const d of devices) {
     const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, { method: 'POST', headers: { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: { token: d.token, notification: { title: `${name || 'Khách'} · ${page?.name || 'Page'}`, body: String(text || '').slice(0, 200) },
-        data: { pageId: String(pageId), psid: String(psid) }, android: { priority: 'HIGH', collapse_key: `${pageId}_${psid}` } } }) });
+        data: { pageId: String(pageId), psid: String(psid), name: String(name || ''), pic: String(pic || ''), text: String(text || '').slice(0, 1000), at: new Date().toISOString() }, android: { priority: 'HIGH', collapse_key: `${pageId}_${psid}` } } }) });
     // Máy đã gỡ app / mã hết hạn → xoá để lần sau khỏi gửi.
     if (r.status === 404 || r.status === 400) { const e = await r.text(); if (/UNREGISTERED|INVALID_ARGUMENT/.test(e)) await db(`push_devices?token=eq.${encodeURIComponent(d.token)}`, { method: 'DELETE' }).catch(() => {}); }
   }
@@ -153,7 +153,7 @@ async function onMessaging(pageId, token, settings, ev) {
   const now = new Date().toISOString();
   await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pageId, psid, mid: ev.message?.mid || null, text: shown, payload: payload ? { payload } : null } });
   await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: shown, last_at: now, last_customer_at: now, unread: (conv.unread || 0) + 1 } });
-  await pushNewMessage(pageId, psid, conv.name, shown).catch(e => log(pageId, 'error', { where: 'push', message: e.message }));
+  await pushNewMessage(pageId, psid, conv.name, shown, conv.pic).catch(e => log(pageId, 'error', { where: 'push', message: e.message }));
 
   if (!settings.bot_enabled) return;
   if (conv.bot_paused_until && new Date(conv.bot_paused_until) > new Date()) return;

@@ -70,10 +70,13 @@ Future<List<FbPage>> loadPages(String userToken) async {
 
 class Conversation {
   final FbPage page;
-  final String id, snippet, customerId, customerName;
-  final DateTime updated;
-  final int unread;
-  Conversation(this.page, this.id, this.snippet, this.customerId, this.customerName, this.updated, this.unread);
+  String id; // mã hội thoại Graph (t_…); rỗng khi mới chỉ có từ máy chủ bot
+  String snippet, customerName, pic;
+  final String customerId;
+  DateTime updated;
+  int unread;
+  Conversation(this.page, this.id, this.snippet, this.customerId, this.customerName, this.updated, this.unread, [this.pic = '']);
+  String get key => '${page.id}_$customerId';
 
   factory Conversation.fromJson(FbPage page, Map<String, dynamic> c) {
     final people = (c['participants']?['data'] as List? ?? []).cast<Map>();
@@ -84,10 +87,76 @@ class Conversation {
       '${c['snippet'] ?? ''}',
       '${other['id'] ?? ''}',
       '${other['name'] ?? 'Khách'}',
-      DateTime.tryParse('${c['updated_time']}') ?? DateTime(2000),
+      DateTime.tryParse('${c['updated_time']}')?.toLocal() ?? DateTime(2000),
       (c['unread_count'] as num?)?.toInt() ?? 0,
     );
   }
+
+  /// Hàng của bảng conversations trên máy chủ bot (hoặc bộ nhớ đệm trên máy, cùng dạng).
+  factory Conversation.fromRow(FbPage page, Map r) => Conversation(
+    page,
+    '${r['id'] ?? ''}',
+    '${r['last_text'] ?? ''}',
+    '${r['psid']}',
+    '${r['name'] ?? ''}'.isEmpty ? 'Khách' : '${r['name']}',
+    DateTime.tryParse('${r['last_at']}')?.toLocal() ?? DateTime(2000),
+    (r['unread'] as num?)?.toInt() ?? 0,
+    '${r['pic'] ?? ''}',
+  );
+  Map<String, dynamic> toRow() => {
+    'page_id': page.id,
+    'id': id,
+    'psid': customerId,
+    'name': customerName,
+    'pic': pic,
+    'last_text': snippet,
+    'last_at': updated.toUtc().toIso8601String(),
+    'unread': unread,
+  };
+}
+
+/// Gộp danh sách: Graph mới hơn thì thắng phần chữ/giờ; giữ ảnh khách và mã hội thoại đã biết. Mới nhất lên đầu.
+List<Conversation> mergeConversations(Iterable<Conversation> base, Iterable<Conversation> fresh) {
+  final by = {for (final c in base) c.key: c};
+  for (final f in fresh) {
+    final o = by[f.key];
+    if (o == null) {
+      by[f.key] = f;
+      continue;
+    }
+    if (f.id.isNotEmpty) o.id = f.id;
+    if (f.pic.isNotEmpty) o.pic = f.pic;
+    if (f.customerName != 'Khách') o.customerName = f.customerName;
+    if (!f.updated.isBefore(o.updated)) {
+      o.snippet = f.snippet;
+      o.updated = f.updated;
+      o.unread = f.unread;
+    }
+  }
+  return by.values.toList()..sort((a, b) => b.updated.compareTo(a.updated));
+}
+
+/// Hộp thư từ máy chủ bot: một lời gọi cho mọi Page (chỉ Page đã "Kết nối Page" với máy chủ).
+Future<List<Conversation>> serverConversations(String userToken, List<FbPage> pages) async {
+  final byId = {for (final p in pages) p.id: p};
+  final rows = (await server('inbox', {'userToken': userToken}))['conversations'] as List? ?? [];
+  return [
+    for (final r in rows.whereType<Map>())
+      if (byId['${r['page_id']}'] != null) Conversation.fromRow(byId['${r['page_id']}']!, r),
+  ];
+}
+
+Future<List<Message>> serverMessages(String userToken, Conversation c) async {
+  final rows = (await server('inbox', {'userToken': userToken, 'pageId': c.page.id, 'psid': c.customerId}))['messages'] as List? ?? [];
+  return [
+    for (final r in rows.whereType<Map>().toList().reversed)
+      Message(
+        '${r['text'] ?? ''}',
+        r['from_page'] == true ? c.page.id : c.customerId,
+        DateTime.tryParse('${r['created_at']}')?.toLocal() ?? DateTime(2000),
+        const [],
+      ),
+  ];
 }
 
 const _convFields = 'id,updated_time,snippet,unread_count,participants';
@@ -112,6 +181,8 @@ class Message {
 }
 
 Future<List<Message>> loadMessages(Conversation c) async {
+  if (c.id.isEmpty) c.id = (await findConversation(c.page, c.customerId))?.id ?? '';
+  if (c.id.isEmpty) return [];
   final r = await fbGet('/${c.id}/messages', c.page.token, {'fields': 'message,from,created_time,attachments{image_data,name}', 'limit': '40'});
   return (r['data'] as List? ?? [])
       .map((m) {
@@ -119,7 +190,7 @@ Future<List<Message>> loadMessages(Conversation c) async {
         final imgs = atts.map((a) => a['image_data']?['url']).whereType<String>().toList();
         final files = atts.where((a) => a['image_data'] == null).map((a) => '[${a['name'] ?? 'tệp đính kèm'}]');
         final text = [if ('${m['message'] ?? ''}'.isNotEmpty) '${m['message']}', ...files].join('\n');
-        return Message(text, '${m['from']?['id'] ?? ''}', DateTime.tryParse('${m['created_time']}') ?? DateTime(2000), imgs);
+        return Message(text, '${m['from']?['id'] ?? ''}', DateTime.tryParse('${m['created_time']}')?.toLocal() ?? DateTime(2000), imgs);
       })
       .toList()
       .reversed
@@ -127,11 +198,60 @@ Future<List<Message>> loadMessages(Conversation c) async {
 }
 
 /// Page chỉ nhắn được trong 24 giờ kể từ tin cuối của khách (chính sách Messenger).
-Future<void> sendText(Conversation c, String text) => fbPost('/${c.page.id}/messages', c.page.token, {
+Future<void> sendTextTo(Conversation c, String text) => fbPost('/${c.page.id}/messages', c.page.token, {
   'recipient': {'id': c.customerId},
   'messaging_type': 'RESPONSE',
   'message': {'text': text},
 });
+
+/// Gửi ảnh (tệp trên máy) cho khách.
+Future<void> sendImage(Conversation c, List<int> bytes, String filename) async {
+  final req = http.MultipartRequest('POST', Uri.parse('$graph/${c.page.id}/messages').replace(queryParameters: {'access_token': c.page.token}))
+    ..fields['recipient'] = jsonEncode({'id': c.customerId})
+    ..fields['messaging_type'] = 'RESPONSE'
+    ..fields['message'] = jsonEncode({
+      'attachment': {
+        'type': 'image',
+        'payload': {'is_reusable': true},
+      },
+    })
+    ..files.add(http.MultipartFile.fromBytes('filedata', bytes, filename: filename));
+  _graphResult(await http.Response.fromStream(await client.send(req)));
+}
+
+/// Tin mẫu: {tên_khách}/{name} = tên khách, các biến khác lấy từ "biến mẫu tin" của web.
+String fillTemplate(String text, String customer, Map vars) => text.replaceAllMapped(RegExp(r'\{([^{}\s]+)\}'), (m) {
+  final k = m[1]!;
+  if (const ['tên_khách', 'tên', 'name'].contains(k)) return customer;
+  final v = vars[k];
+  return v == null || '$v'.isEmpty ? m[0]! : '$v';
+});
+
+class Template {
+  final String title, shortcut, content;
+  Template(this.title, this.shortcut, this.content);
+}
+
+/// Kho theo tài khoản Facebook (web lưu ở máy chủ): tin mẫu, biến mẫu tin, API key Baostar.
+class Vault {
+  final List<Template> templates;
+  final Map vars;
+  final String baostarKey, baostarUrl;
+  Vault(this.templates, this.vars, this.baostarKey, this.baostarUrl);
+  factory Vault.fromData(Map d) {
+    Map part(String k) => d[k] is Map && d[k]['value'] is Map ? d[k]['value'] as Map : const {};
+    final t = (part('tpl')['templates'] as List? ?? []).whereType<Map>();
+    final svc = part('svc');
+    return Vault(
+      [for (final x in t) Template('${x['title'] ?? ''}', '${x['shortcut'] ?? ''}'.replaceFirst('/', ''), '${x['content'] ?? ''}')],
+      part('vars'),
+      '${svc['apiKey'] ?? ''}',
+      '${svc['apiUrl'] ?? ''}',
+    );
+  }
+}
+
+Future<Vault> loadVault(String userToken) async => Vault.fromData((await server('vault_get', {'userToken': userToken}))['data'] as Map? ?? {});
 
 // ── Máy chủ bot ──
 Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body) async {
