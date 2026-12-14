@@ -75,6 +75,7 @@ class Conversation {
   final String customerId;
   DateTime updated;
   int unread;
+  DateTime? lastCustomer, botPaused; // từ máy chủ bot: tin cuối của khách (giới hạn 24 giờ), bot tạm dừng tới
   Conversation(this.page, this.id, this.snippet, this.customerId, this.customerName, this.updated, this.unread, [this.pic = '']);
   String get key => '${page.id}_$customerId';
 
@@ -93,16 +94,19 @@ class Conversation {
   }
 
   /// Hàng của bảng conversations trên máy chủ bot (hoặc bộ nhớ đệm trên máy, cùng dạng).
-  factory Conversation.fromRow(FbPage page, Map r) => Conversation(
-    page,
-    '${r['id'] ?? ''}',
-    '${r['last_text'] ?? ''}',
-    '${r['psid']}',
-    '${r['name'] ?? ''}'.isEmpty ? 'Khách' : '${r['name']}',
-    DateTime.tryParse('${r['last_at']}')?.toLocal() ?? DateTime(2000),
-    (r['unread'] as num?)?.toInt() ?? 0,
-    '${r['pic'] ?? ''}',
-  );
+  factory Conversation.fromRow(FbPage page, Map r) =>
+      Conversation(
+          page,
+          '${r['id'] ?? ''}',
+          '${r['last_text'] ?? ''}',
+          '${r['psid']}',
+          '${r['name'] ?? ''}'.isEmpty ? 'Khách' : '${r['name']}',
+          DateTime.tryParse('${r['last_at']}')?.toLocal() ?? DateTime(2000),
+          (r['unread'] as num?)?.toInt() ?? 0,
+          '${r['pic'] ?? ''}',
+        )
+        ..lastCustomer = DateTime.tryParse('${r['last_customer_at']}')?.toLocal()
+        ..botPaused = DateTime.tryParse('${r['bot_paused_until']}')?.toLocal();
   Map<String, dynamic> toRow() => {
     'page_id': page.id,
     'id': id,
@@ -126,6 +130,9 @@ List<Conversation> mergeConversations(Iterable<Conversation> base, Iterable<Conv
     }
     if (f.id.isNotEmpty) o.id = f.id;
     if (f.pic.isNotEmpty) o.pic = f.pic;
+    o.lastCustomer ??= f.lastCustomer;
+    if (f.lastCustomer != null) o.lastCustomer = f.lastCustomer;
+    if (f.botPaused != null || f.lastCustomer != null) o.botPaused = f.botPaused;
     if (f.customerName != 'Khách') o.customerName = f.customerName;
     if (!f.updated.isBefore(o.updated)) {
       o.snippet = f.snippet;
@@ -251,8 +258,6 @@ class Vault {
   }
 }
 
-Future<Vault> loadVault(String userToken) async => Vault.fromData((await server('vault_get', {'userToken': userToken}))['data'] as Map? ?? {});
-
 // ── Máy chủ bot ──
 Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body) async {
   final r = await client.post(
@@ -372,3 +377,75 @@ class Baostar {
     return '${j['status'] ?? '?'}$rem';
   }
 }
+
+/// Gửi ảnh theo đường dẫn (vd QR VietQR) cho khách.
+Future<void> sendImageUrl(Conversation c, String url) => fbPost('/${c.page.id}/messages', c.page.token, {
+  'recipient': {'id': c.customerId},
+  'messaging_type': 'RESPONSE',
+  'message': {
+    'attachment': {
+      'type': 'image',
+      'payload': {'url': url, 'is_reusable': false},
+    },
+  },
+});
+
+/// Gửi tin cho một khách theo PSID (gửi hàng loạt). Chỉ trong 24 giờ kể từ tin cuối của khách.
+Future<void> sendToPsid(FbPage page, String psid, String text) => fbPost('/${page.id}/messages', page.token, {
+  'recipient': {'id': psid},
+  'messaging_type': 'RESPONSE',
+  'message': {'text': text},
+});
+
+// ── Bình luận ──
+class FbComment {
+  final FbPage page;
+  final String id, postId, postText, fromId, fromName, message;
+  final DateTime at;
+  bool hidden, liked;
+  int replies;
+  FbComment(this.page, this.id, this.postId, this.postText, this.fromId, this.fromName, this.message, this.at, this.hidden, this.liked, this.replies);
+  bool get byPage => fromId == page.id;
+}
+
+/// Bình luận mới trên 10 bài gần nhất của Page (không tính bình luận của chính Page).
+Future<List<FbComment>> loadComments(FbPage page) async {
+  final r = await fbGet('/${page.id}/feed', page.token, {
+    'fields': 'id,message,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count}',
+    'limit': '10',
+  });
+  final out = <FbComment>[];
+  for (final p in (r['data'] as List? ?? []).whereType<Map>()) {
+    for (final c in (p['comments']?['data'] as List? ?? []).whereType<Map>()) {
+      out.add(
+        FbComment(
+          page,
+          '${c['id']}',
+          '${p['id']}',
+          '${p['message'] ?? ''}',
+          '${c['from']?['id'] ?? ''}',
+          '${c['from']?['name'] ?? 'Người dùng Facebook'}',
+          '${c['message'] ?? ''}',
+          DateTime.tryParse('${c['created_time']}')?.toLocal() ?? DateTime(2000),
+          c['is_hidden'] == true,
+          c['user_likes'] == true,
+          (c['comment_count'] as num?)?.toInt() ?? 0,
+        ),
+      );
+    }
+  }
+  return out.where((c) => !c.byPage).toList();
+}
+
+Future<void> replyComment(FbComment c, String text) => fbPost('/${c.id}/comments', c.page.token, {'message': text});
+Future<void> likeComment(FbComment c) => fbPost('/${c.id}/likes', c.page.token, {});
+Future<void> hideComment(FbComment c, bool hide) => fbPost('/${c.id}', c.page.token, {'is_hidden': hide});
+
+/// Nhắn riêng cho người bình luận (mỗi bình luận chỉ một lần, trong 7 ngày).
+Future<void> privateReply(FbComment c, String text) => fbPost('/${c.page.id}/messages', c.page.token, {
+  'recipient': {'comment_id': c.id},
+  'message': {'text': text},
+});
+
+/// Số người theo dõi từng Page (Graph).
+Future<int?> pageFollowers(FbPage p) async => ((await fbGet('/${p.id}', p.token, {'fields': 'followers_count,fan_count'}))['followers_count'] as num?)?.toInt();

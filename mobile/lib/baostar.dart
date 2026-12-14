@@ -1,36 +1,83 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'cloud.dart';
 import 'main.dart';
 
-/// API key lưu mã hoá trên máy; lịch sử đơn lưu trong máy.
+/// API key Baostar lưu mã hoá trên máy (tự lấy từ web nếu đã nhập ở PC).
 class BaostarStore {
   static Future<Baostar> load() async => Baostar(await storage.read(key: 'baostarKey') ?? '', await storage.read(key: 'baostarUrl') ?? baostarDefaultUrl);
   static Future<void> save(String key, String url) async {
     await storage.write(key: 'baostarKey', value: key);
     await storage.write(key: 'baostarUrl', value: url);
   }
-
-  static Future<List<Map<String, dynamic>>> orders() async =>
-      ((jsonDecode((await SharedPreferences.getInstance()).getString('baostarOrders') ?? '[]') as List).cast<Map<String, dynamic>>());
-  static Future<void> saveOrders(List<Map<String, dynamic>> list) async =>
-      (await SharedPreferences.getInstance()).setString('baostarOrders', jsonEncode(list.take(200).toList()));
 }
 
 String money(num v) => '${v.round().toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.')}đ';
 
-class BaostarScreen extends StatefulWidget {
-  const BaostarScreen({super.key});
-  @override
-  State<BaostarScreen> createState() => _BaostarScreenState();
+/// "70k" → 70000, "1.200.000đ" → 1200000.
+int parseMoney(String s) {
+  final t = s.toLowerCase().replaceAll(RegExp(r'[\s.,đ]'), '');
+  final k = RegExp(r'^(\d+)k$').firstMatch(t);
+  return k != null ? int.parse(k[1]!) * 1000 : int.tryParse(t.replaceAll(RegExp(r'\D'), '')) ?? 0;
 }
 
-class _BaostarScreenState extends State<BaostarScreen> {
-  List<Map<String, dynamic>> orders = [];
-  String balance = '';
+const banks = {
+  '970436': 'Vietcombank', '970415': 'VietinBank', '970418': 'BIDV', '970405': 'Agribank', '970422': 'MBBank', '970407': 'Techcombank', //
+  '970416': 'ACB', '970432': 'VPBank', '970423': 'TPBank', '970403': 'Sacombank', '970437': 'HDBank', '970441': 'VIB', '970443': 'SHB',
+  '970431': 'Eximbank', '970426': 'MSB', '970448': 'OCB', '970440': 'SeABank', '970449': 'LPBank', '963388': 'Timo', '546034': 'CAKE',
+};
+
+Map get invoice => Cloud.part('svc')['invoice'] as Map? ?? {};
+
+/// Tạo đơn Baostar cho một dòng báo giá và lưu đơn vào dữ liệu chung với PC. Trả mã đơn Baostar.
+Future<String> placeLine(Map quote, Map line) async {
+  final b = await BaostarStore.load();
+  final svc = SmmService('${line['serviceId']}', '${line['serviceName']}', '', 0, 0, 0);
+  final id = await b.add(svc, '${line['link']}', (line['qty'] as num).toInt(), comments: '${line['comments'] ?? ''}');
+  final rec = orderRecord(providerOrderId: id, provider: Uri.parse(b.url).host, line: line, quote: quote);
+  await Cloud.saveList('orders', upsert: [rec]).catchError((_) {}); // đơn đã chạy trên Baostar: lỗi lưu chung không được chặn
+  return id;
+}
+
+/// Khách đã trả tiền: tạo đơn cho mọi dòng chưa tạo, rồi bỏ báo giá khỏi danh sách chờ.
+Future<List<String>> placeQuote(Map q) async {
+  q['state'] = 'paid';
+  q['paidAmount'] = q['sell'];
+  q['paidAt'] = now();
+  final ids = <String>[];
+  for (final l in (q['lines'] as List).whereType<Map>()) {
+    if (l['providerOrderId'] != null) continue;
+    l['providerOrderId'] = await placeLine(q, l);
+    ids.add('${l['providerOrderId']}');
+  }
+  await Cloud.saveList('quotes', remove: ['${q['id']}']);
+  return ids;
+}
+
+String quoteText(Map q) {
+  final inv = invoice;
+  final bank = inv['acc'] == null
+      ? ''
+      : '\n🏦 ${banks['${inv['bin']}'] ?? 'Ngân hàng'} · STK ${inv['acc']}${inv['holder'] != null ? ' · ${inv['holder']}' : ''}';
+  return '🧾 Báo giá: ${q['displayName']}\n'
+      'Số lượng: ${q['qty']}\n'
+      '💰 Thành tiền: ${money(quoteDue(q))}$bank\n'
+      'Nội dung chuyển khoản: ${q['payCode']}\n'
+      'Bạn chuyển khoản xong báo shop, shop chạy đơn ngay ạ ❤️';
+}
+
+/// Tab Đơn hàng: số liệu hôm nay/tháng, báo giá chờ thanh toán, đơn gần đây (chung với PC).
+class OrdersScreen extends StatefulWidget {
+  const OrdersScreen({super.key});
+  @override
+  State<OrdersScreen> createState() => _OrdersScreenState();
+}
+
+class _OrdersScreenState extends State<OrdersScreen> {
+  String balance = '', error = '';
+  bool loading = false;
+  final busy = <String>{};
 
   @override
   void initState() {
@@ -39,8 +86,15 @@ class _BaostarScreenState extends State<BaostarScreen> {
   }
 
   Future<void> reload() async {
-    orders = await BaostarStore.orders();
-    if (mounted) setState(() {});
+    if (session.token == null) return;
+    setState(() => loading = true);
+    try {
+      await Cloud.load(session.token!);
+      error = '';
+    } catch (e) {
+      error = 'Không đọc được dữ liệu chung: $e';
+    }
+    if (mounted) setState(() => loading = false);
     try {
       balance = await (await BaostarStore.load()).balance();
     } catch (e) {
@@ -49,61 +103,187 @@ class _BaostarScreenState extends State<BaostarScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> checkStatus() async {
-    final b = await BaostarStore.load();
-    for (final o in orders.take(20)) {
-      try {
-        o['status'] = await b.status('${o['id']}');
-      } catch (e) {
-        o['status'] = '$e';
-      }
+  Future<void> paid(Map q) async {
+    final ok = await confirm(
+      context,
+      'Đã nhận ${money(quoteDue(q))} từ ${q['customer']?['name'] ?? 'khách'}?',
+      'App sẽ tạo đơn Baostar cho báo giá ${q['payCode']}.',
+    );
+    if (!ok) return;
+    setState(() => busy.add('${q['id']}'));
+    try {
+      final ids = await placeQuote(q);
+      snack('Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}');
+    } catch (e) {
+      snack('Lỗi tạo đơn: $e');
     }
-    await BaostarStore.saveOrders(orders);
-    if (mounted) setState(() {});
+    busy.remove('${q['id']}');
+    reload();
+  }
+
+  Future<void> cancel(Map q) async {
+    if (!await confirm(context, 'Huỷ báo giá ${q['payCode']}?', 'Báo giá bị xoá ở cả app và PC.')) return;
+    await Cloud.saveList('quotes', remove: ['${q['id']}']).catchError((e) => snack('$e'));
+    reload();
+  }
+
+  Future<void> refreshStatus(List<Map> orders) async {
+    final b = await BaostarStore.load();
+    final changed = <Map>[];
+    for (final o
+        in orders
+            .where((o) => o['providerOrderId'] != null && !RegExp('Completed|Canceled|Refunded', caseSensitive: false).hasMatch('${o['svcStatus']}'))
+            .take(20)) {
+      try {
+        final st = (await b.status('${o['providerOrderId']}')).split(' ·').first;
+        if (st != o['svcStatus']) changed.add(o..['svcStatus'] = st);
+      } catch (_) {}
+    }
+    if (changed.isNotEmpty) await Cloud.saveList('orders', upsert: changed).catchError((_) {});
+    snack(changed.isEmpty ? 'Trạng thái đơn chưa đổi.' : 'Đã cập nhật ${changed.length} đơn.');
+    reload();
+  }
+
+  void snack(String m) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Đơn Baostar'),
-      actions: [IconButton(onPressed: checkStatus, tooltip: 'Cập nhật trạng thái', icon: const Icon(Icons.sync))],
-    ),
-    floatingActionButton: FloatingActionButton.extended(
-      onPressed: () async {
-        await Navigator.push(context, MaterialPageRoute(builder: (_) => const NewOrderScreen()));
-        reload();
-      },
-      icon: const Icon(Icons.add),
-      label: const Text('Tạo đơn'),
-    ),
-    body: RefreshIndicator(
-      onRefresh: reload,
-      child: ListView(
-        children: [
-          ListTile(leading: const Icon(Icons.account_balance_wallet_outlined), title: Text('Số dư: $balance')),
-          if (orders.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(32),
-              child: Center(child: Text('Chưa có đơn nào tạo từ app.')),
+  Widget build(BuildContext context) {
+    final quotes = Cloud.items('quotes').where((q) => !quoteExpired(q) || q['state'] == 'paid').toList()
+      ..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
+    final orders = Cloud.items('orders')..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
+    final t = DateTime.now(), day = DateTime(t.year, t.month, t.day).millisecondsSinceEpoch, month = DateTime(t.year, t.month).millisecondsSinceEpoch;
+    Widget stat(String label, int from) {
+      final os = orders.where((o) => ((o['at'] ?? 0) as num) >= from);
+      final sell = os.fold<num>(0, (s, o) => s + orderSell(o)), cost = os.fold<num>(0, (s, o) => s + orderCost(o));
+      return Expanded(
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: const TextStyle(color: Colors.black54)),
+                Text(money(sell), style: Theme.of(context).textTheme.titleLarge),
+                Text('${os.length} đơn · lãi ${money(sell - cost)}', style: const TextStyle(fontSize: 12)),
+              ],
             ),
-          for (final o in orders)
-            ListTile(
-              title: Text('#${o['id']} · ${o['service']}', maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: Text(
-                '${o['customer'] != null && '${o['customer']}'.isNotEmpty ? '${o['customer']} · ' : ''}${o['link']}\n'
-                'SL ${o['qty']} · gốc ${money(o['cost'] ?? 0)}${(o['price'] ?? 0) > 0 ? ' · bán ${money(o['price'])}' : ''} · ${o['status'] ?? 'mới tạo'}',
-              ),
-              isThreeLine: true,
-            ),
-        ],
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Đơn hàng'),
+        actions: [IconButton(onPressed: () => refreshStatus(orders), tooltip: 'Cập nhật trạng thái đơn', icon: const Icon(Icons.sync))],
+        bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
       ),
-    ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () async {
+          await Navigator.push(context, MaterialPageRoute(builder: (_) => const NewOrderScreen()));
+          reload();
+        },
+        icon: const Icon(Icons.add),
+        label: const Text('Tạo đơn'),
+      ),
+      body: RefreshIndicator(
+        onRefresh: reload,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 88),
+          children: [
+            Row(children: [stat('Hôm nay', day), stat('Tháng này', month)]),
+            ListTile(dense: true, leading: const Icon(Icons.account_balance_wallet_outlined), title: Text('Số dư Baostar: $balance')),
+            if (error.isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.warning_amber, color: Colors.orange),
+                title: Text(error),
+              ),
+            if (quotes.isNotEmpty) _header('Chờ thanh toán (${quotes.length})'),
+            for (final q in quotes)
+              Card(
+                child: ListTile(
+                  title: Text('${q['customer']?['name'] ?? 'Khách'} · ${money(quoteDue(q))}'),
+                  subtitle: Text(
+                    '${q['displayName']} · SL ${q['qty']}\n${q['payCode']} · ${q['pageName'] ?? ''}${q['state'] == 'paid' ? ' · đã thu, chưa tạo đơn' : ''}',
+                  ),
+                  isThreeLine: true,
+                  trailing: busy.contains('${q['id']}')
+                      ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+                      : PopupMenuButton<String>(
+                          onSelected: (v) => v == 'paid' ? paid(q) : cancel(q),
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(value: 'paid', child: Text('Đã nhận tiền → tạo đơn')),
+                            PopupMenuItem(value: 'cancel', child: Text('Huỷ báo giá')),
+                          ],
+                        ),
+                ),
+              ),
+            _header('Đơn gần đây'),
+            if (orders.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: Text('Chưa có đơn.')),
+              ),
+            for (final o in orders.take(100))
+              ListTile(
+                title: Text(
+                  '${o['customer']?['name'] ?? ''} · ${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  '${o['providerOrderId'] != null ? '#${o['providerOrderId']} · ' : ''}${money(orderSell(o))} · lãi ${money(orderSell(o) - orderCost(o))}'
+                  '${o['svcStatus'] != null ? ' · ${o['svcStatus']}' : ''}\n${shortDate(o['at'])}${o['link'] != null ? ' · ${o['link']}' : ''}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                isThreeLine: true,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _header(String s) => Padding(
+    padding: const EdgeInsets.fromLTRB(8, 16, 8, 4),
+    child: Text(s, style: Theme.of(context).textTheme.titleMedium),
   );
 }
 
+String shortDate(dynamic ms) {
+  if (ms is! num) return '';
+  final d = DateTime.fromMillisecondsSinceEpoch(ms.toInt());
+  return '${d.day}/${d.month} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+}
+
+Future<bool> confirm(BuildContext context, String title, String body) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Không')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Đồng ý')),
+        ],
+      ),
+    ) ==
+    true;
+
+/// Kết quả khi mở từ hội thoại: báo giá cần gửi cho khách, hoặc mã đơn vừa tạo.
+class OrderResult {
+  final Map? quote;
+  final String? orderId;
+  OrderResult({this.quote, this.orderId});
+}
+
 class NewOrderScreen extends StatefulWidget {
-  final String link, customer; // mở từ hội thoại: link khách gửi + tên khách
-  const NewOrderScreen({super.key, this.link = '', this.customer = ''});
+  final Conversation? conv; // mở từ hội thoại
+  final String link;
+  const NewOrderScreen({super.key, this.conv, this.link = ''});
   @override
   State<NewOrderScreen> createState() => _NewOrderScreenState();
 }
@@ -111,11 +291,8 @@ class NewOrderScreen extends StatefulWidget {
 class _NewOrderScreenState extends State<NewOrderScreen> {
   List<SmmService> all = [];
   SmmService? svc;
-  final search = TextEditingController(),
-      link = TextEditingController(),
-      qty = TextEditingController(),
-      comments = TextEditingController(),
-      price = TextEditingController();
+  final search = TextEditingController(), link = TextEditingController(), qty = TextEditingController(), comments = TextEditingController();
+  final price = TextEditingController();
   String msg = '';
   bool busy = false;
 
@@ -127,42 +304,55 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   }
 
   int get q => int.tryParse(qty.text.trim()) ?? 0;
+  int get sell => parseMoney(price.text);
 
-  Future<void> submit() async {
+  String? check() {
     final s = svc!;
-    if (!RegExp(r'^https?://').hasMatch(link.text.trim())) return setState(() => msg = 'Link phải bắt đầu bằng http(s)://');
-    if (q < s.min || q > s.max) return setState(() => msg = 'Số lượng phải từ ${s.min} đến ${s.max}.');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Tạo đơn Baostar?'),
-        content: Text('${s.name}\n${link.text.trim()}\nSL $q · tiền gốc ${money(s.cost(q))}'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Tạo đơn')),
-        ],
-      ),
-    );
-    if (ok != true) return;
+    if (!RegExp(r'^https?://').hasMatch(link.text.trim())) return 'Link phải bắt đầu bằng http(s)://';
+    if (q < s.min || q > s.max) return 'Số lượng phải từ ${s.min} đến ${s.max}.';
+    return null;
+  }
+
+  Map _quote() {
+    final c = widget.conv ?? Conversation(FbPage('', '', '', ''), '', '', '', 'Khách lẻ', DateTime.now(), 0);
+    return newQuote(svc: svc!, link: link.text.trim(), qty: q, sell: sell, comments: comments.text.trim(), c: c);
+  }
+
+  /// Báo giá: lưu (PC cũng thấy) rồi trả về để khung chat gửi cho khách kèm QR.
+  Future<void> sendQuote() async {
+    final err = check() ?? (sell <= 0 ? 'Nhập giá bán cho khách.' : null);
+    if (err != null) return setState(() => msg = err);
+    setState(() => busy = true);
+    try {
+      final quote = _quote()..['sentAt'] = now();
+      await Cloud.saveList('quotes', upsert: [quote]);
+      if (mounted) Navigator.pop(context, OrderResult(quote: quote));
+    } catch (e) {
+      setState(() => msg = 'Chưa lưu được báo giá: $e');
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  /// Tạo đơn ngay (khách đã trả / chốt riêng).
+  Future<void> placeNow() async {
+    final err = check();
+    if (err != null) return setState(() => msg = err);
+    final s = svc!;
+    if (!await confirm(
+      context,
+      'Tạo đơn Baostar?',
+      '${s.name}\n${link.text.trim()}\nSL $q · tiền gốc ${money(s.cost(q))}${sell > 0 ? ' · bán ${money(sell)}' : ''}',
+    )) {
+      return;
+    }
     setState(() {
       busy = true;
       msg = '';
     });
     try {
-      final id = await (await BaostarStore.load()).add(s, link.text.trim(), q, comments: comments.text.trim());
-      final list = await BaostarStore.orders();
-      list.insert(0, {
-        'id': id,
-        'service': s.name,
-        'link': link.text.trim(),
-        'qty': q,
-        'cost': s.cost(q),
-        'price': int.tryParse(price.text.replaceAll(RegExp(r'\D'), '')) ?? 0,
-        'customer': widget.customer,
-        'at': DateTime.now().toIso8601String(),
-      });
-      await BaostarStore.saveOrders(list);
-      if (mounted) Navigator.pop(context, id);
+      final quote = _quote()..addAll({'paidAmount': sell, 'paidAt': now(), 'payCode': ''});
+      final id = await placeLine(quote, (quote['lines'] as List).first as Map);
+      if (mounted) Navigator.pop(context, OrderResult(orderId: id));
     } catch (e) {
       setState(() => msg = '$e');
     }
@@ -173,8 +363,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   Widget build(BuildContext context) {
     final words = search.text.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
     final found = all.where((s) => words.every('${s.id} ${s.name} ${s.category}'.toLowerCase().contains)).take(50).toList();
+    final inChat = widget.conv != null;
     return Scaffold(
-      appBar: AppBar(title: const Text('Tạo đơn Baostar')),
+      appBar: AppBar(title: Text(inChat ? 'Đơn cho ${widget.conv!.customerName}' : 'Tạo đơn Baostar')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -213,8 +404,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             ),
             TextField(
               controller: price,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Giá bán cho khách (đ, không bắt buộc)'),
+              keyboardType: TextInputType.text,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Giá bán cho khách (vd 70k)',
+                helperText: sell > 0 && q > 0 ? '${money(sell)} · lãi ${money(sell - svc!.cost(q))}' : null,
+              ),
             ),
             if (svc!.needsComments)
               TextField(
@@ -223,7 +418,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 decoration: const InputDecoration(labelText: 'Bình luận (mỗi dòng 1 bình luận)'),
               ),
             const SizedBox(height: 16),
-            FilledButton(onPressed: busy ? null : submit, child: Text(busy ? 'Đang tạo…' : 'Tạo đơn')),
+            if (inChat) ...[
+              FilledButton.icon(onPressed: busy ? null : sendQuote, icon: const Icon(Icons.qr_code_2), label: const Text('Gửi báo giá + QR cho khách')),
+              const SizedBox(height: 8),
+              OutlinedButton(onPressed: busy ? null : placeNow, child: Text(busy ? 'Đang xử lý…' : 'Khách đã trả, tạo đơn ngay')),
+            ] else
+              FilledButton(onPressed: busy ? null : placeNow, child: Text(busy ? 'Đang tạo…' : 'Tạo đơn')),
           ],
           if (msg.isNotEmpty)
             Padding(

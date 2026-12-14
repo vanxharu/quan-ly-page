@@ -3,6 +3,7 @@
 //  - connect: đổi token Facebook của bạn thành token Page dài hạn, lưu vào page_tokens, đăng ký webhook cho Page;
 //  - profile: cài nút Bắt đầu, lời chào, menu cố định, câu hỏi gợi ý cho Messenger của Page;
 //  - status: Page đã kết nối và trạng thái đăng ký webhook.
+//  - bot, stats: app Android bật/tắt bot, tạm dừng bot với khách, số liệu 7 ngày (xác minh token Facebook).
 //  - inbox: app Android đọc danh sách hội thoại / tin nhắn từ CSDL (xác minh bằng token Facebook).
 //  - push_register: app Android gửi mã FCM (xác minh bằng token Facebook) để nhận thông báo tin khách mới.
 //  - long_token: đổi token đăng nhập ngắn hạn thành token 60 ngày + token Page không hết hạn (app khỏi phải đăng nhập lại mỗi 1–2 giờ).
@@ -161,16 +162,47 @@ async function push_register({ userToken, fcmToken }) {
 }
 // App Android: hộp thư đọc thẳng từ CSDL máy chủ bot (nhanh, có tên + ảnh khách), chỉ Page của đúng tài khoản Facebook đó.
 // Có pageId + psid → tin nhắn của một khách; không có → danh sách hội thoại mới nhất.
-async function inbox({ userToken, pageId, psid }) {
+async function userPages(userToken) {
   const id = await fbUser(userToken);
-  let ids = [...new Set(((await db(`push_devices?fb_user_id=eq.${id}&select=page_ids`)) || []).flatMap(r => r.page_ids || []))];
-  if (!ids.length) ids = await myPages(userToken);
+  const ids = [...new Set(((await db(`push_devices?fb_user_id=eq.${id}&select=page_ids`)) || []).flatMap(r => r.page_ids || []))];
+  return ids.length ? ids : myPages(userToken);
+}
+async function inbox({ userToken, pageId, psid }) {
+  const ids = await userPages(userToken);
   if (pageId) {
     if (!/^\d+$/.test(String(pageId)) || !/^\d+$/.test(String(psid)) || !ids.includes(String(pageId))) throw new Error('Không có quyền xem hội thoại này.');
     return { messages: await db(`messages?page_id=eq.${pageId}&psid=eq.${psid}&order=created_at.desc&limit=50&select=from_page,text,created_at`) };
   }
   if (!ids.length) return { conversations: [] };
-  return { conversations: await db(`conversations?page_id=in.(${ids.join(',')})&last_customer_at=not.is.null&order=last_at.desc&limit=200&select=page_id,psid,name,pic,last_text,last_at,unread`) };
+  return { conversations: await db(`conversations?page_id=in.(${ids.join(',')})&last_customer_at=not.is.null&order=last_at.desc&limit=300&select=page_id,psid,name,pic,last_text,last_at,unread,last_customer_at,bot_paused_until`) };
+}
+
+// App Android: bật/tắt bot từng Page, tạm dừng bot với một khách (minutes = 0 → bật lại ngay).
+async function bot({ userToken, pageId, enabled, psid, minutes }) {
+  const ids = await userPages(userToken);
+  if (pageId !== undefined && !ids.includes(String(pageId))) throw new Error('Không có quyền với Page này.');
+  if (pageId !== undefined && typeof enabled === 'boolean') await db(`page_settings?page_id=eq.${pageId}`, { method: 'PATCH', body: { bot_enabled: enabled, updated_at: new Date().toISOString() } });
+  if (pageId !== undefined && psid !== undefined) {
+    if (!/^\d+$/.test(String(psid))) throw new Error('Khách không hợp lệ.');
+    const until = Number(minutes) > 0 ? new Date(Date.now() + Math.min(Number(minutes), 7 * 1440) * 60e3).toISOString() : null;
+    await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { bot_paused_until: until } });
+  }
+  if (!ids.length) return { pages: [] };
+  return { pages: await db(`page_settings?page_id=in.(${ids.join(',')})&select=page_id,bot_enabled`) };
+}
+// App Android: số liệu 7 ngày từ CSDL máy chủ bot (tin khách, khách, giờ đông khách) cho các Page của người dùng.
+async function stats({ userToken, days = 7 }) {
+  const ids = await userPages(userToken);
+  if (!ids.length) return { pages: {}, hours: [] };
+  const since = new Date(Date.now() - Math.min(Number(days) || 7, 30) * 864e5).toISOString();
+  const rows = await db(`messages?page_id=in.(${ids.join(',')})&created_at=gte.${since}&select=page_id,psid,from_page,created_at&order=created_at.desc&limit=20000`);
+  const pages = {}, hours = Array(24).fill(0);
+  for (const r of rows || []) {
+    const p = (pages[r.page_id] ||= { inbound: 0, outbound: 0, customers: new Set() });
+    if (r.from_page) p.outbound++; else { p.inbound++; p.customers.add(r.psid); hours[(new Date(r.created_at).getUTCHours() + 7) % 24]++; }
+  }
+  for (const k in pages) pages[k].customers = pages[k].customers.size;
+  return { pages, hours };
 }
 
 async function serve(req) {
@@ -188,7 +220,8 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    if (peek.action === 'push_register' || peek.action === 'inbox') { try { return json(await (peek.action === 'inbox' ? inbox : push_register)(peek)); } catch (e) { return json({ error: e.message }, 400); } }
+    const appFn = { push_register, inbox, bot, stats }[peek.action];
+    if (appFn) { try { return json(await appFn(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
   // Chỉ tài khoản đã đăng nhập (chủ / nhân viên) mới gọi được.
