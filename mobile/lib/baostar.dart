@@ -1010,6 +1010,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   /// Báo giá: lưu (PC cũng thấy) rồi gửi khách tin báo giá + mã QR chuyển khoản cho tổng tiền.
   Future<void> sendQuote() async {
+    if (cust == null) await pickCustomer(); // báo giá phải gửi cho một khách
+    if (cust == null || !mounted) return;
     final lines = _lines();
     if (lines == null) return;
     if (lines.any((l) => (l['sell'] as num) <= 0)) return setState(() => msg = 'Nhập giá bán cho từng dòng.');
@@ -1449,26 +1451,26 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             ),
           ),
         const SizedBox(height: 12),
-        if (cust != null) ...[
-          FilledButton.icon(
-            onPressed: busy ? null : sendQuote,
-            icon: const Icon(Icons.send),
-            label: Text(busy ? 'Đang gửi…' : 'Gửi báo giá${n > 1 ? ' $n dòng' : ''} + QR cho khách'),
-            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-          ),
-          const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: busy ? null : sendQuote,
+          icon: const Icon(Icons.send),
+          label: Text(busy ? 'Đang gửi…' : 'Gửi báo giá${n > 1 ? ' $n dòng' : ''} + QR cho khách'),
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+        ),
+        const SizedBox(height: 8),
+        if (cust != null)
           OutlinedButton.icon(
             onPressed: busy ? null : placeNow,
             icon: const Icon(Icons.bolt),
             label: const Text('Khách đã trả: tạo đơn + báo khách'),
             style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-          ),
-        ] else
-          FilledButton.icon(
+          )
+        else
+          OutlinedButton.icon(
             onPressed: busy ? null : placeNow,
             icon: const Icon(Icons.bolt),
-            label: Text(busy ? 'Đang tạo…' : 'Tạo đơn ngay'),
-            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            label: Text(busy ? 'Đang tạo…' : 'Tạo đơn ngay (không báo giá)'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
           ),
         if (msg.isNotEmpty)
           Padding(
