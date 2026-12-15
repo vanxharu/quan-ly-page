@@ -6,6 +6,7 @@ import 'api.dart';
 import 'baostar.dart';
 import 'cloud.dart';
 import 'main.dart';
+import 'theme.dart';
 
 /// Hội thoại để nhắn khách của đơn/báo giá (Page + PSID đã lưu); null khi đơn tạo ở PC không có khách Messenger.
 Conversation? customerConv(Map o) {
@@ -30,7 +31,7 @@ Widget _row(String label, String value, {Widget? trailing}) => Padding(
     children: [
       SizedBox(
         width: 96,
-        child: Text(label, style: const TextStyle(color: Colors.black54)),
+        child: Text(label, style: const TextStyle(color: Bs.text2)),
       ),
       Expanded(child: SelectableText(value)),
       ?trailing,
@@ -179,7 +180,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
               Expanded(
                 child: Text(
                   [if (o['startCount'] != null) 'bắt đầu ${o['startCount']}', if (o['remains'] != null) 'còn ${o['remains']}'].join(' · '),
-                  style: const TextStyle(color: Colors.black54),
+                  style: const TextStyle(color: Bs.text2),
                 ),
               ),
             ],
@@ -194,7 +195,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             ),
           const SizedBox(height: 8),
           FilledButton.icon(onPressed: busy || conv == null ? null : tell, icon: const Icon(Icons.send), label: const Text('Nhắn khách trạng thái đơn')),
-          if (conv == null) const Text('Đơn không có khách Messenger (tạo ở PC hoặc khách lẻ).', style: TextStyle(fontSize: 12, color: Colors.black54)),
+          if (conv == null) const Text('Đơn không có khách Messenger (tạo ở PC hoặc khách lẻ).', style: TextStyle(fontSize: 12, color: Bs.text2)),
           if (hasId && o['refillable'] == true && o['status'] != 'cancelled') ...[
             const SizedBox(height: 8),
             OutlinedButton.icon(onPressed: busy ? null : refill, icon: const Icon(Icons.shield_outlined), label: const Text('Bảo hành (refill)')),
@@ -275,7 +276,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
               ),
             )
           else
-            const Text('Chưa có tài khoản ngân hàng trong Cài đặt hoá đơn (PC) nên không có QR.', style: TextStyle(color: Colors.black54)),
+            const Text('Chưa có tài khoản ngân hàng trong Cài đặt hoá đơn (PC) nên không có QR.', style: TextStyle(color: Bs.text2)),
           FilledButton.icon(
             onPressed: busy || conv == null ? null : () => resend(conv),
             icon: const Icon(Icons.send),
@@ -297,7 +298,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
               Expanded(
                 child: OutlinedButton(
                   onPressed: busy ? null : () => act(widget.onCancel),
-                  style: OutlinedButton.styleFrom(foregroundColor: Colors.red.shade700),
+                  style: OutlinedButton.styleFrom(foregroundColor: Bs.red),
                   child: const Text('Huỷ báo giá'),
                 ),
               ),

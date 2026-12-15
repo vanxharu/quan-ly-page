@@ -9,6 +9,7 @@ import 'api.dart';
 import 'baostar.dart';
 import 'crm.dart';
 import 'main.dart';
+import 'theme.dart';
 import 'push.dart';
 
 /// Hộp thư chung mọi Page. Hiện ngay bản lưu trên máy + máy chủ bot, rồi cập nhật từ Facebook ở nền.
@@ -183,8 +184,14 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         .toList();
     final unread = convs.where((c) => c.unread > 0).length, labels = Crm.all();
     return Scaffold(
+      backgroundColor: Bs.surface,
       appBar: AppBar(
-        title: Text(unread > 0 ? 'Tin nhắn ($unread chưa đọc)' : 'Tin nhắn'),
+        title: Row(
+          children: [
+            const Text('Hộp thư'),
+            if (unread > 0) ...[const SizedBox(width: 8), Badge(label: Text('$unread'), largeSize: 20, padding: const EdgeInsets.symmetric(horizontal: 7))],
+          ],
+        ),
         actions: [if (session.pages.length > 1) _pagePicker()],
         bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
       ),
@@ -194,18 +201,17 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
                 child: SearchBar(
                   hintText: 'Tìm khách hoặc nội dung',
-                  leading: const Icon(Icons.search),
-                  elevation: const WidgetStatePropertyAll(0),
+                  leading: const Icon(Icons.search, color: Bs.text2, size: 20),
                   onChanged: (v) => setState(() => search = v),
                 ),
               ),
             ),
             SliverToBoxAdapter(
               child: SizedBox(
-                height: 34,
+                height: 36,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -217,7 +223,6 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                           visualDensity: VisualDensity.compact,
                           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                          labelStyle: const TextStyle(fontSize: 12),
                           showCheckmark: false,
                           label: Text(e.key == 'unread' && unread > 0 ? '${e.value} ($unread)' : e.value),
                           selected: mode == e.key,
@@ -234,34 +239,47 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                   height: 44,
                   child: ListView(
                     scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                     children: [
                       for (final l in labels)
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
-                          child: FilterChip(label: Text(l), selected: labelFilter == l, onSelected: (v) => setState(() => labelFilter = v ? l : null)),
+                          child: FilterChip(
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            avatar: const Icon(Icons.sell_outlined, size: 14),
+                            label: Text(l),
+                            selected: labelFilter == l,
+                            onSelected: (v) => setState(() => labelFilter = v ? l : null),
+                          ),
                         ),
                     ],
                   ),
                 ),
               ),
-            for (final e in errors)
-              SliverToBoxAdapter(
-                child: ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.warning_amber, color: Colors.orange),
-                  title: Text(e),
-                ),
-              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 8)),
+            for (final e in errors) SliverToBoxAdapter(child: errorBanner(e, margin: const EdgeInsets.fromLTRB(12, 0, 12, 8))),
+            const SliverToBoxAdapter(child: Divider()),
             if (shown.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(
-                  child: Text(
-                    loading
-                        ? 'Đang tải…'
-                        : '${session.pages.isEmpty && session.error.isNotEmpty ? '${session.error}\n' : ''}Chưa có hội thoại. Kéo xuống để tải lại.',
-                    textAlign: TextAlign.center,
+                  child: Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const BsIcon(Icons.forum_outlined, size: 56),
+                        const SizedBox(height: 12),
+                        Text(
+                          loading
+                              ? 'Đang tải…'
+                              : '${session.pages.isEmpty && session.error.isNotEmpty ? '${session.error}\n' : ''}Chưa có hội thoại. Kéo xuống để tải lại.',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Bs.text2),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -304,11 +322,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       child: Container(
         margin: const EdgeInsets.only(right: 12),
         padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
-        decoration: BoxDecoration(
-          color: cur == null ? null : Theme.of(context).colorScheme.primaryContainer,
-          border: Border.all(color: Colors.black12),
-          borderRadius: BorderRadius.circular(20),
-        ),
+        decoration: BoxDecoration(color: cur == null ? Bs.bg : Bs.blueSoft, borderRadius: BorderRadius.circular(20)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -328,6 +342,8 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   Widget _tile(Conversation c) {
     final bold = c.unread > 0;
     return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+      tileColor: bold ? const Color(0xFFF5F9FF) : null,
       leading: customerAvatar(c, onBroken: () => _picBroken(c)),
       title: Row(
         children: [
@@ -336,10 +352,13 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
               c.customerName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontWeight: bold ? FontWeight.bold : null),
+              style: TextStyle(fontSize: 15, fontWeight: bold ? FontWeight.w700 : FontWeight.w500),
             ),
           ),
-          Text(ago(c.updated), style: TextStyle(fontSize: 12, color: bold ? Theme.of(context).colorScheme.primary : Colors.black54)),
+          Text(
+            ago(c.updated),
+            style: TextStyle(fontSize: 12, fontWeight: bold ? FontWeight.w600 : null, color: bold ? Bs.blue : Bs.text3),
+          ),
         ],
       ),
       subtitle: Row(
@@ -349,17 +368,15 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
               c.snippet,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontWeight: bold ? FontWeight.w600 : null, color: bold ? Colors.black87 : null),
+              style: TextStyle(fontWeight: bold ? FontWeight.w600 : null, color: bold ? Bs.text : Bs.text2),
             ),
           ),
-          for (final l in Crm.of(c).labels.take(2))
-            Container(
-              margin: const EdgeInsets.only(left: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(color: Colors.blue.shade50, borderRadius: BorderRadius.circular(8)),
-              child: Text(l, style: const TextStyle(fontSize: 11)),
+          for (final l in Crm.of(c).labels.take(2)) Padding(padding: const EdgeInsets.only(left: 4), child: BsTag(l)),
+          if (bold)
+            Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: Badge(backgroundColor: Bs.blue, label: Text('${c.unread}')),
             ),
-          if (bold) Badge(label: Text('${c.unread}')),
         ],
       ),
       onTap: () async {
@@ -390,7 +407,7 @@ Widget customerAvatar(Conversation c, {double r = 24, VoidCallback? onBroken}) =
         Positioned(
           right: 0,
           bottom: 0,
-          child: CircleAvatar(radius: 10, backgroundColor: Colors.white, child: avatar(c.page.picture, c.page.name, r: 8.5)),
+          child: CircleAvatar(radius: 10, backgroundColor: Bs.surface, child: avatar(c.page.picture, c.page.name, r: 8.5)),
         ),
     ],
   ),
@@ -553,7 +570,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Trạng thái tin của Page: đang gửi → đã gửi (✓) → đã nhận (✓✓) → đã xem (✓✓ xanh).
   Widget _status(Message m) {
     final (IconData icon, Color color, String tip) = failed.containsKey(m)
-        ? (Icons.error_outline, Colors.red.shade100, 'Chưa gửi được, chạm để gửi lại')
+        ? (Icons.error_outline, const Color(0xFFFFCDD5), 'Chưa gửi được, chạm để gửi lại')
         : pending.contains(m)
         ? (Icons.schedule, Colors.white70, 'Đang gửi')
         : readAt != null && !m.at.isAfter(readAt!)
@@ -663,6 +680,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _lastFromCustomer = latestAt(msgs.where((x) => x.fromId != c.page.id));
     final seenAt = readAt == null ? null : latestAt(all.where((x) => x.fromId == c.page.id && !x.at.isAfter(readAt!)));
     return Scaffold(
+      backgroundColor: Bs.surface,
       appBar: AppBar(
         titleSpacing: 0,
         title: Row(
@@ -673,15 +691,27 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(c.customerName, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  Text(c.page.name, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                  Text(
+                    c.customerName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    c.page.name,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: Bs.text2),
+                  ),
                 ],
               ),
             ),
           ],
         ),
         actions: [
-          IconButton(onPressed: createOrder, tooltip: 'Báo giá / tạo đơn', icon: const Icon(Icons.add_shopping_cart)),
+          IconButton(
+            onPressed: createOrder,
+            tooltip: 'Báo giá / tạo đơn',
+            icon: const Icon(Icons.add_shopping_cart, color: Bs.blue),
+          ),
           PopupMenuButton<String>(
             onSelected: menu,
             itemBuilder: (_) => [
@@ -719,7 +749,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         margin: const EdgeInsets.symmetric(vertical: 3),
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         constraints: BoxConstraints(maxWidth: maxW),
-                        decoration: BoxDecoration(color: mine ? primary : const Color(0xFFF0F0F3), borderRadius: BorderRadius.circular(18)),
+                        decoration: BoxDecoration(color: mine ? primary : Bs.bubbleIn, borderRadius: BorderRadius.circular(18)),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
@@ -733,7 +763,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                     height: 200,
                                     cacheHeight: imgH, // giải mã ở cỡ hiển thị, không phải ảnh gốc vài nghìn px
                                     // Link ảnh Facebook hết hạn sau vài ngày (tin lưu trên máy): hiện chỗ trống nhỏ thay vì ảnh vỡ.
-                                    errorBuilder: (_, _, _) => Text('[ảnh]', style: TextStyle(color: mine ? Colors.white70 : Colors.black45)),
+                                    errorBuilder: (_, _, _) => Text('[ảnh]', style: TextStyle(color: mine ? Colors.white70 : Bs.text3)),
                                     loadingBuilder: (_, w, p) => p == null
                                         ? w
                                         : const SizedBox(width: 150, height: 200, child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
@@ -752,7 +782,7 @@ class _ChatScreenState extends State<ChatScreen> {
                               children: [
                                 Text(
                                   bad ? 'Chưa gửi được · chạm để gửi lại' : (sending ? 'Đang gửi…' : hm(m.at)),
-                                  style: TextStyle(fontSize: 11, color: mine ? Colors.white70 : Colors.black45),
+                                  style: TextStyle(fontSize: 11, color: mine ? Colors.white70 : Bs.text2),
                                 ),
                                 if (mine) ...[const SizedBox(width: 4), _status(m)],
                               ],
@@ -789,7 +819,7 @@ class _ChatScreenState extends State<ChatScreen> {
           if (error.isNotEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Text(error, style: const TextStyle(color: Colors.red)),
+              child: Text(error, style: const TextStyle(color: Bs.red)),
             ),
           // Gõ phím chỉ vẽ lại gợi ý mẫu + nút gửi, không vẽ lại cả khung chat.
           ValueListenableBuilder(
@@ -818,36 +848,50 @@ class _ChatScreenState extends State<ChatScreen> {
               title: const Text('Ảnh kèm tin mẫu, gửi sau chữ'),
               trailing: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => tplImage = null)),
             ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  IconButton(onPressed: pickImage, tooltip: 'Gửi ảnh', icon: const Icon(Icons.image_outlined)),
-                  IconButton(onPressed: openTemplates, tooltip: 'Tin mẫu', icon: const Icon(Icons.bolt)),
-                  Expanded(
-                    child: TextField(
-                      controller: box,
-                      minLines: 1,
-                      maxLines: 5,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: InputDecoration(
-                        hintText: 'Nhắn tin, gõ / để chọn mẫu',
-                        filled: true,
-                        isDense: true,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+          DecoratedBox(
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: Bs.divider)),
+            ),
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    IconButton(
+                      onPressed: pickImage,
+                      tooltip: 'Gửi ảnh',
+                      icon: const Icon(Icons.image_outlined, color: Bs.blue),
+                    ),
+                    IconButton(
+                      onPressed: openTemplates,
+                      tooltip: 'Tin mẫu',
+                      icon: const Icon(Icons.bolt, color: Bs.blue),
+                    ),
+                    Expanded(
+                      child: TextField(
+                        controller: box,
+                        minLines: 1,
+                        maxLines: 5,
+                        textCapitalization: TextCapitalization.sentences,
+                        decoration: InputDecoration(
+                          hintText: 'Nhắn tin, gõ / để chọn mẫu',
+                          fillColor: Bs.bg,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
+                          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
+                          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
+                        ),
                       ),
                     ),
-                  ),
-                  ValueListenableBuilder(
-                    valueListenable: box,
-                    builder: (_, v, _) => IconButton(
-                      onPressed: v.text.trim().isEmpty && tplImage == null ? null : sendText,
-                      icon: Icon(Icons.send, color: primary),
+                    ValueListenableBuilder(
+                      valueListenable: box,
+                      builder: (_, v, _) => IconButton(
+                        onPressed: v.text.trim().isEmpty && tplImage == null ? null : sendText,
+                        icon: Icon(Icons.send, color: primary),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

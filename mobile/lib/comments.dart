@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'inbox.dart';
 import 'main.dart';
+import 'theme.dart';
 
 /// Bình luận mới trên các bài gần đây của mọi Page: trả lời, thích, ẩn, nhắn riêng.
 class CommentsScreen extends StatefulWidget {
@@ -139,22 +140,24 @@ class CommentsScreenState extends State<CommentsScreen> {
         onRefresh: refresh,
         child: ListView(
           children: [
-            for (final e in errors)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.warning_amber, color: Colors.orange),
-                title: Text(e),
-              ),
+            for (final e in errors) errorBanner(e),
             if (loaded && shown.isEmpty)
               const Padding(
-                padding: EdgeInsets.all(32),
-                child: Center(child: Text('Chưa có bình luận mới.')),
+                padding: EdgeInsets.all(48),
+                child: Column(
+                  children: [
+                    BsIcon(Icons.mode_comment_outlined, size: 56),
+                    SizedBox(height: 12),
+                    Text('Chưa có bình luận mới.', style: TextStyle(color: Bs.text2)),
+                  ],
+                ),
               ),
+            const SizedBox(height: 6),
             for (final c in shown)
               Card(
-                margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 4, 4),
+                  padding: const EdgeInsets.fromLTRB(14, 12, 6, 4),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -167,7 +170,7 @@ class CommentsScreenState extends State<CommentsScreen> {
                               '${c.page.name} · ${c.postText.isEmpty ? 'bài viết' : c.postText}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, color: Colors.black54),
+                              style: const TextStyle(fontSize: 12, color: Bs.text2),
                             ),
                           ),
                         ],
@@ -175,19 +178,34 @@ class CommentsScreenState extends State<CommentsScreen> {
                       const SizedBox(height: 4),
                       Row(
                         children: [
-                          avatar(c.fromId.isEmpty ? '' : '$graph/${c.fromId}/picture?type=small&access_token=${c.page.token}', c.fromName, r: 16),
-                          const SizedBox(width: 8),
+                          avatar(c.fromId.isEmpty ? '' : '$graph/${c.fromId}/picture?type=small&access_token=${c.page.token}', c.fromName, r: 18),
+                          const SizedBox(width: 10),
                           Expanded(
-                            child: Text('${c.fromName} · ${ago(c.at)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(c.fromName, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                                Text(ago(c.at), style: const TextStyle(fontSize: 12, color: Bs.text3)),
+                              ],
+                            ),
                           ),
+                          if (c.hidden)
+                            const Padding(
+                              padding: EdgeInsets.only(right: 8),
+                              child: BsTag('Đã ẩn', color: Bs.orange),
+                            ),
                         ],
                       ),
-                      Text(c.message, style: TextStyle(color: c.hidden ? Colors.black38 : null)),
+                      const SizedBox(height: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Text(c.message, style: TextStyle(fontSize: 15, color: c.hidden ? Bs.text3 : null)),
+                      ),
+                      const SizedBox(height: 4),
+                      const Divider(endIndent: 8),
                       Row(
                         children: [
-                          if (c.hidden) const Text('Đã ẩn', style: TextStyle(fontSize: 12, color: Colors.orange)),
-                          if (c.hidden && c.replies > 0) const SizedBox(width: 8),
-                          if (c.replies > 0) Text('${c.replies} trả lời', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                          if (c.replies > 0) Text('${c.replies} trả lời', style: const TextStyle(fontSize: 12, color: Bs.text2)),
                           const Spacer(),
                           IconButton(
                             tooltip: 'Thích',

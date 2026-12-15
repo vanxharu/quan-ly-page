@@ -14,6 +14,7 @@ import 'more.dart';
 import 'inbox.dart';
 import 'push.dart';
 import 'testsend.dart';
+import 'theme.dart';
 import 'update.dart';
 
 const storage = FlutterSecureStorage();
@@ -147,13 +148,7 @@ class App extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     navigatorKey: navKey,
     title: 'Quản lý Page',
-    theme: ThemeData(
-      colorSchemeSeed: const Color(0xFF1877F2),
-      useMaterial3: true,
-      scaffoldBackgroundColor: Colors.white,
-      appBarTheme: const AppBarTheme(backgroundColor: Colors.white, surfaceTintColor: Colors.white, centerTitle: false),
-      navigationBarTheme: const NavigationBarThemeData(backgroundColor: Colors.white, indicatorColor: Color(0xFFE7F0FD)),
-    ),
+    theme: Bs.theme(),
     home: ListenableBuilder(
       listenable: session,
       builder: (_, __) => session.loading
@@ -199,39 +194,95 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          const SizedBox(height: 48),
-          const Icon(Icons.forum, size: 72, color: Color(0xFF6D28D9)),
-          const SizedBox(height: 12),
-          Text('Quản lý Page', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 32),
-          FilledButton.icon(onPressed: fbLogin, icon: const Icon(Icons.facebook), label: const Text('Đăng nhập Facebook')),
-          if (msg.isNotEmpty || session.error.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(msg.isNotEmpty ? msg : session.error, style: const TextStyle(color: Colors.red)),
+  Widget build(BuildContext context) {
+    final err = msg.isNotEmpty ? msg : session.error;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.all(16),
+              children: [
+                Center(
+                  child: Container(
+                    width: 64,
+                    height: 64,
+                    decoration: BoxDecoration(color: Bs.blue, borderRadius: BorderRadius.circular(16)),
+                    child: const Icon(Icons.storefront_rounded, size: 36, color: Colors.white),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text('Quản lý Page', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
+                const SizedBox(height: 6),
+                const Text(
+                  'Tin nhắn, bình luận và đơn hàng của mọi Page ở một nơi',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 15, color: Bs.text2),
+                ),
+                const SizedBox(height: 24),
+                BsGroup(
+                  margin: EdgeInsets.zero,
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    const Text('Đăng nhập', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 4),
+                    const Text('Dùng tài khoản Facebook đang quản lý Page của bạn.', style: TextStyle(color: Bs.text2)),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(onPressed: fbLogin, icon: const Icon(Icons.facebook), label: const Text('Tiếp tục với Facebook')),
+                    if (err.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(color: Bs.redSoft, borderRadius: BorderRadius.circular(6)),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.error_outline, size: 18, color: Bs.red),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(err, style: const TextStyle(color: Bs.red)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 12),
+                BsGroup(
+                  margin: EdgeInsets.zero,
+                  children: [
+                    ExpansionTile(
+                      leading: const Icon(Icons.key_outlined),
+                      title: const Text('Dán token thủ công', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+                      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      children: [
+                        TextField(
+                          controller: tokenBox,
+                          decoration: const InputDecoration(labelText: 'Token người dùng Facebook'),
+                          maxLines: 3,
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton(
+                            onPressed: () => tokenBox.text.trim().isEmpty ? null : session.signIn(tokenBox.text.trim()),
+                            child: const Text('Dùng token này'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
             ),
-          const SizedBox(height: 32),
-          ExpansionTile(
-            title: const Text('Dán token thủ công'),
-            children: [
-              TextField(
-                controller: tokenBox,
-                decoration: const InputDecoration(labelText: 'Token người dùng Facebook'),
-                maxLines: 3,
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton(onPressed: () => tokenBox.text.trim().isEmpty ? null : session.signIn(tokenBox.text.trim()), child: const Text('Dùng token này')),
-            ],
           ),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class Home extends StatefulWidget {
@@ -253,18 +304,23 @@ class _HomeState extends State<Home> {
         const MoreScreen(),
       ],
     ), // OrdersScreen không const: đổi tab là vẽ lại từ Cloud.items
-    bottomNavigationBar: NavigationBar(
-      selectedIndex: tab,
-      onDestinationSelected: (i) {
-        if (i == 1 && tab != 1) commentsKey.currentState?.refresh();
-        setState(() => tab = i);
-      },
-      destinations: const [
-        NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Tin nhắn'),
-        NavigationDestination(icon: Icon(Icons.comment_outlined), label: 'Bình luận'),
-        NavigationDestination(icon: Icon(Icons.receipt_long_outlined), label: 'Đơn hàng'),
-        NavigationDestination(icon: Icon(Icons.menu), label: 'Thêm'),
-      ],
+    bottomNavigationBar: DecoratedBox(
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: Bs.divider)),
+      ),
+      child: NavigationBar(
+        selectedIndex: tab,
+        onDestinationSelected: (i) {
+          if (i == 1 && tab != 1) commentsKey.currentState?.refresh();
+          setState(() => tab = i);
+        },
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: 'Hộp thư'),
+          NavigationDestination(icon: Icon(Icons.mode_comment_outlined), selectedIcon: Icon(Icons.mode_comment), label: 'Bình luận'),
+          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Đơn hàng'),
+          NavigationDestination(icon: Icon(Icons.menu), selectedIcon: Icon(Icons.menu_open), label: 'Menu'),
+        ],
+      ),
     ),
   );
 }
@@ -322,68 +378,92 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Cài đặt')),
     body: ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.only(bottom: 24),
       children: [
-        Text('Baostar', style: Theme.of(context).textTheme.titleMedium),
-        TextField(
-          controller: key,
-          obscureText: true,
-          decoration: const InputDecoration(labelText: 'API key'),
+        const SectionHeader('Baostar'),
+        BsGroup(
+          padding: const EdgeInsets.all(16),
+          children: [
+            TextField(
+              controller: key,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'API key'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: url,
+              decoration: const InputDecoration(labelText: 'URL API'),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: save, child: const Text('Lưu và kiểm tra')),
+            if (msg.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(msg, style: const TextStyle(color: Bs.text2)),
+              ),
+          ],
         ),
-        TextField(
-          controller: url,
-          decoration: const InputDecoration(labelText: 'URL API'),
+        const SectionHeader('Thông báo'),
+        BsGroup(
+          children: [
+            ValueListenableBuilder(
+              valueListenable: Push.status,
+              builder: (_, s, _) => ListTile(leading: const BsIcon(Icons.notifications_none), title: const Text('Trạng thái'), subtitle: Text(s)),
+            ),
+            ValueListenableBuilder(
+              valueListenable: Push.battery,
+              builder: (_, ok, _) => ListTile(
+                leading: BsIcon(Icons.battery_charging_full, color: ok == true ? Bs.green : Bs.orange),
+                title: const Text('Chạy nền không giới hạn pin'),
+                subtitle: Text(ok == true ? 'Đã bật: tắt màn hình vẫn nhận tin khách ngay' : 'Chưa bật: máy có thể chặn thông báo khi app chạy nền'),
+                trailing: ok == true
+                    ? const Icon(Icons.check_circle, color: Bs.green)
+                    : FilledButton(
+                        style: FilledButton.styleFrom(minimumSize: const Size(56, 36)),
+                        onPressed: () async {
+                          await Push.askBattery();
+                        },
+                        child: const Text('Bật'),
+                      ),
+              ),
+            ),
+            ListTile(
+              leading: const BsIcon(Icons.alarm),
+              title: const Text('Nhắc khách chưa chuyển khoản'),
+              subtitle: const Text('Bot tự nhắn 1 lần khi khách im sau báo giá'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FollowupScreen())),
+            ),
+            ListTile(
+              leading: const BsIcon(Icons.troubleshoot),
+              title: const Text('Kiểm tra nhận tin nhắn'),
+              subtitle: const Text('Xem tin khách mắc ở đâu: Facebook → máy chủ → điện thoại'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DiagScreen())),
+            ),
+          ],
         ),
-        const SizedBox(height: 8),
-        FilledButton(onPressed: save, child: const Text('Lưu và kiểm tra')),
-        if (msg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(msg)),
-        const Divider(height: 32),
-        Text('Thông báo', style: Theme.of(context).textTheme.titleMedium),
-        ValueListenableBuilder(valueListenable: Push.status, builder: (_, s, __) => Text(s)),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.alarm),
-          title: const Text('Nhắc khách chưa chuyển khoản'),
-          subtitle: const Text('Bot tự nhắn 1 lần khi khách im sau báo giá'),
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FollowupScreen())),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Text('Chỉ báo tin của Page đã "Kết nối Page" với máy chủ bot trên trang web.', style: TextStyle(fontSize: 12, color: Bs.text2)),
         ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.troubleshoot),
-          title: const Text('Kiểm tra nhận tin nhắn'),
-          subtitle: const Text('Xem tin khách mắc ở đâu: Facebook → máy chủ → điện thoại'),
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DiagScreen())),
-        ),
-        ValueListenableBuilder(
-          valueListenable: Push.battery,
-          builder: (_, ok, _) => ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Chạy nền không giới hạn pin'),
-            subtitle: Text(ok == true ? 'Đã bật: tắt màn hình vẫn nhận tin khách ngay' : 'Chưa bật: máy có thể chặn thông báo khi app chạy nền'),
-            trailing: ok == true
-                ? const Icon(Icons.check_circle, color: Colors.green)
-                : FilledButton(
-                    onPressed: () async {
-                      await Push.askBattery();
-                    },
-                    child: const Text('Bật'),
-                  ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        const Text('Chỉ báo tin của Page đã "Kết nối Page" với máy chủ bot trên trang web.', style: TextStyle(color: Colors.black54)),
-        const Divider(height: 32),
-        Text('Phiên bản', style: Theme.of(context).textTheme.titleMedium),
-        const UpdateTile(),
-        const Divider(height: 32),
-        Text('${session.pages.length} Page', style: Theme.of(context).textTheme.titleMedium),
-        for (final p in session.pages) ListTile(dense: true, leading: avatar(p.picture, p.name), title: Text(p.name)),
-        const SizedBox(height: 16),
-        OutlinedButton(
-          onPressed: () async {
-            if (await confirm(context, 'Đăng xuất?', 'Phải đăng nhập Facebook lại; API key Baostar trên máy sẽ bị xoá.')) session.signOut();
-          },
-          child: const Text('Đăng xuất Facebook'),
+        const SectionHeader('Phiên bản'),
+        const BsGroup(children: [UpdateTile()]),
+        SectionHeader('Page đang quản lý (${session.pages.length})'),
+        BsGroup(
+          children: [
+            for (final p in session.pages) ListTile(leading: avatar(p.picture, p.name), title: Text(p.name)),
+            ListTile(
+              leading: const BsIcon(Icons.logout, color: Bs.red),
+              title: const Text(
+                'Đăng xuất Facebook',
+                style: TextStyle(color: Bs.red, fontWeight: FontWeight.w600),
+              ),
+              onTap: () async {
+                if (await confirm(context, 'Đăng xuất?', 'Phải đăng nhập Facebook lại; API key Baostar trên máy sẽ bị xoá.')) session.signOut();
+              },
+            ),
+          ],
         ),
       ],
     ),
@@ -392,10 +472,15 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
 
 Widget avatar(String url, String name, {double r = 18, VoidCallback? onBroken}) => CircleAvatar(
   radius: r,
+  backgroundColor: Bs.blueSoft,
+  foregroundColor: Bs.blue,
   // ảnh lỗi/hết hạn → vẫn thấy chữ cái đầu. Giải mã ở cỡ hiển thị (×3 cho màn nét): ảnh khách gốc tới vài trăm px, cuộn hộp thư khỏi giật.
   foregroundImage: url.isEmpty ? null : ResizeImage(NetworkImage(url), width: (r * 6).round(), height: (r * 6).round(), policy: ResizeImagePolicy.fit),
   onForegroundImageError: url.isEmpty ? null : (_, _) => onBroken?.call(),
-  child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(), style: TextStyle(fontSize: r * .8)),
+  child: Text(
+    name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+    style: TextStyle(fontSize: r * .8, fontWeight: FontWeight.w600),
+  ),
 );
 
 /// Kiểm tra từng mắt xích nhận tin: webhook của app trên Facebook, đăng ký từng Page, tin khách cuối máy chủ lưu, máy nhận thông báo.
@@ -444,7 +529,7 @@ class _DiagScreenState extends State<DiagScreen> {
   }
 
   Widget _row(bool ok, String title, String sub) => ListTile(
-    leading: Icon(ok ? Icons.check_circle : Icons.error, color: ok ? Colors.green : Colors.red),
+    leading: Icon(ok ? Icons.check_circle : Icons.error, color: ok ? Bs.green : Bs.red),
     title: Text(title),
     subtitle: Text(sub),
   );
@@ -464,42 +549,51 @@ class _DiagScreenState extends State<DiagScreen> {
           : r == null
           ? const Center(child: CircularProgressIndicator())
           : ListView(
+              padding: const EdgeInsets.only(top: 12, bottom: 24),
               children: [
-                _row(
-                  app['active'] == true && fields.contains('messages'),
-                  'Webhook của app trên Facebook',
-                  app['error'] != null
-                      ? 'Lỗi: ${app['error']}'
-                      : app['active'] == true
-                      ? 'Đang bật: ${fields.join(', ')}${fields.contains('messages') ? '' : ' (THIẾU messages)'}'
-                      : 'Đang TẮT: vào developers.facebook.com › app VNPAGE › Webhooks › Page, bật lại',
+                BsGroup(
+                  children: [
+                    _row(
+                      app['active'] == true && fields.contains('messages'),
+                      'Webhook của app trên Facebook',
+                      app['error'] != null
+                          ? 'Lỗi: ${app['error']}'
+                          : app['active'] == true
+                          ? 'Đang bật: ${fields.join(', ')}${fields.contains('messages') ? '' : ' (THIẾU messages)'}'
+                          : 'Đang TẮT: vào developers.facebook.com › app VNPAGE › Webhooks › Page, bật lại',
+                    ),
+                    _row(
+                      devices.isNotEmpty,
+                      'Máy nhận thông báo',
+                      devices.isEmpty
+                          ? 'Chưa có máy nào: bật quyền thông báo cho app'
+                          : '${devices.length} máy, mới nhất đăng ký ${_ago('${devices.first['updated_at']}')}',
+                    ),
+                    _row(
+                      Push.battery.value != false,
+                      'Chạy nền không giới hạn pin',
+                      Push.battery.value == false ? 'Chưa bật: máy có thể chặn thông báo' : 'Đã bật',
+                    ),
+                  ],
                 ),
-                _row(
-                  devices.isNotEmpty,
-                  'Máy nhận thông báo',
-                  devices.isEmpty
-                      ? 'Chưa có máy nào: bật quyền thông báo cho app'
-                      : '${devices.length} máy, mới nhất đăng ký ${_ago('${devices.first['updated_at']}')}',
+                const SectionHeader('Từng Page'),
+                BsGroup(
+                  children: [
+                    for (final p in (r?['pages'] as List? ?? []).whereType<Map>())
+                      _row(
+                        p['token'] == true && p['fields'] is List && (p['fields'] as List).contains('messages'),
+                        '${p['name']}',
+                        [
+                          p['token'] != true
+                              ? 'Máy chủ chưa có quyền Page'
+                              : (p['fields'] is List ? 'Đăng ký: ${(p['fields'] as List).join(', ')}' : '${p['fields']}'),
+                          'Tin khách cuối máy chủ nhận: ${_ago(p['lastCustomerAt'] as String?)}',
+                          if (p['lastError'] is Map)
+                            'Lỗi gần nhất (${_ago('${p['lastError']['created_at']}')}): ${(p['lastError']['detail'] as Map?)?['message'] ?? ''}',
+                        ].join('\n'),
+                      ),
+                  ],
                 ),
-                _row(
-                  Push.battery.value != false,
-                  'Chạy nền không giới hạn pin',
-                  Push.battery.value == false ? 'Chưa bật: máy có thể chặn thông báo' : 'Đã bật',
-                ),
-                const Divider(),
-                for (final p in (r?['pages'] as List? ?? []).whereType<Map>())
-                  _row(
-                    p['token'] == true && p['fields'] is List && (p['fields'] as List).contains('messages'),
-                    '${p['name']}',
-                    [
-                      p['token'] != true
-                          ? 'Máy chủ chưa có quyền Page'
-                          : (p['fields'] is List ? 'Đăng ký: ${(p['fields'] as List).join(', ')}' : '${p['fields']}'),
-                      'Tin khách cuối máy chủ nhận: ${_ago(p['lastCustomerAt'] as String?)}',
-                      if (p['lastError'] is Map)
-                        'Lỗi gần nhất (${_ago('${p['lastError']['created_at']}')}): ${(p['lastError']['detail'] as Map?)?['message'] ?? ''}',
-                    ].join('\n'),
-                  ),
                 const Padding(
                   padding: EdgeInsets.all(16),
                   child: Text(
@@ -559,44 +653,50 @@ class _FollowupScreenState extends State<FollowupScreen> {
     body: loading
         ? const Center(child: CircularProgressIndicator())
         : ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.only(top: 12, bottom: 24),
             children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Bật nhắc tự động'),
-                subtitle: const Text('Báo giá chưa thanh toán, khách không nhắn gì thêm → bot gửi 1 tin nhắc'),
-                value: enabled,
-                onChanged: (v) => setState(() => enabled = v),
-              ),
-              Row(
+              BsGroup(
+                padding: const EdgeInsets.all(16),
                 children: [
-                  const Expanded(child: Text('Nhắc sau khi báo giá')),
-                  DropdownButton<int>(
-                    value: hours,
-                    items: [
-                      for (final h in [1, 2, 3, 6, 12]) DropdownMenuItem(value: h, child: Text('$h giờ')),
-                    ],
-                    onChanged: (v) => setState(() => hours = v ?? 3),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Bật nhắc tự động'),
+                    subtitle: const Text('Báo giá chưa thanh toán, khách không nhắn gì thêm → bot gửi 1 tin nhắc'),
+                    value: enabled,
+                    onChanged: (v) => setState(() => enabled = v),
                   ),
+                  Row(
+                    children: [
+                      const Expanded(child: Text('Nhắc sau khi báo giá')),
+                      DropdownButton<int>(
+                        value: hours,
+                        items: [
+                          for (final h in [1, 2, 3, 6, 12]) DropdownMenuItem(value: h, child: Text('$h giờ')),
+                        ],
+                        onChanged: (v) => setState(() => hours = v ?? 3),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: text,
+                    maxLines: 4,
+                    maxLength: 600,
+                    decoration: const InputDecoration(
+                      labelText: 'Nội dung nhắc',
+                      helperText: '{tên} = tên khách, {mã} = mã báo giá, {tiền} = số tiền còn thiếu',
+                      helperMaxLines: 2,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    style: TextStyle(fontSize: 13, color: Bs.text2),
+                    'Facebook chỉ cho Page nhắn trong 24 giờ kể từ tin cuối của khách, nên chỉ nhắc khi còn trong khoảng đó. Mỗi báo giá nhắc tối đa 1 lần.',
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(onPressed: saving ? null : save, child: Text(saving ? 'Đang lưu…' : 'Lưu')),
                 ],
               ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: text,
-                maxLines: 4,
-                maxLength: 600,
-                decoration: const InputDecoration(
-                  labelText: 'Nội dung nhắc',
-                  helperText: '{tên} = tên khách, {mã} = mã báo giá, {tiền} = số tiền còn thiếu',
-                  helperMaxLines: 2,
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Facebook chỉ cho Page nhắn trong 24 giờ kể từ tin cuối của khách, nên chỉ nhắc khi còn trong khoảng đó. Mỗi báo giá nhắc tối đa 1 lần.',
-              ),
-              const SizedBox(height: 16),
-              FilledButton(onPressed: saving ? null : save, child: Text(saving ? 'Đang lưu…' : 'Lưu')),
             ],
           ),
   );
