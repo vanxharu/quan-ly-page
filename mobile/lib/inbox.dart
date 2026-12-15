@@ -648,6 +648,7 @@ class _ChatScreenState extends State<ChatScreen> {
         for (final m in msgs.reversed.where((m) => (m.fromId == c.page.id) == mine)) ...linksIn(m.text),
     ].toSet().toList();
     if (pick != null) links..remove(pick)..insert(0, pick);
+    FocusManager.instance.primaryFocus?.unfocus(); // đóng bàn phím của ô nhắn trước khi mở tấm trượt
     // Báo giá ngay trong hội thoại: mở dạng tấm trượt lên, khung chat vẫn ở phía sau.
     // Không vuốt xuống để đóng (dễ mất các dòng đã thêm); chạm ra ngoài / nút back vẫn hỏi trước khi bỏ.
     final r = await showModalBottomSheet<OrderResult>(
@@ -662,6 +663,7 @@ class _ChatScreenState extends State<ChatScreen> {
         child: NewOrderScreen(conv: c, link: links.firstOrNull ?? '', links: links),
       ),
     );
+    FocusManager.instance.primaryFocus?.unfocus(); // đóng tấm trượt: không để con trỏ / bàn phím sót lại
     if (r == null || !mounted) return;
     final note = r.error ?? r.note ?? (r.orderId != null ? 'Đã tạo đơn ${r.orderId}' : (r.quote != null ? 'Đã gửi báo giá ${r.quote!['payCode']}' : null));
     if (note != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(note)));

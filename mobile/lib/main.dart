@@ -149,6 +149,7 @@ class App extends StatelessWidget {
     navigatorKey: navKey,
     title: 'Quản lý Page',
     theme: Bs.theme(),
+    builder: (_, child) => KeyboardInsetFix(child: child!),
     home: ListenableBuilder(
       listenable: session,
       builder: (_, __) => session.loading
@@ -158,6 +159,45 @@ class App extends StatelessWidget {
           : const Home(),
     ),
   );
+}
+
+/// Sửa lỗi Android: bàn phím đã ẩn mà Flutter vẫn giữ khoảng chừa cho bàn phím (ô nhắn tin kẹt giữa màn hình,
+/// danh sách hộp thư bị cắt nửa dưới), hay gặp khi bàn phím đóng lúc đang mở tấm trượt / chuyển màn.
+/// Không có ô chữ nào đang được chọn thì không thể có bàn phím: bỏ khoảng chừa đó.
+class KeyboardInsetFix extends StatefulWidget {
+  final Widget child;
+  const KeyboardInsetFix({super.key, required this.child});
+  @override
+  State<KeyboardInsetFix> createState() => _KeyboardInsetFixState();
+}
+
+class _KeyboardInsetFixState extends State<KeyboardInsetFix> {
+  bool typing = false;
+
+  void _focus() {
+    final ctx = FocusManager.instance.primaryFocus?.context;
+    final t = ctx != null && ctx.mounted && (ctx.widget is EditableText || ctx.findAncestorWidgetOfExactType<EditableText>() != null);
+    if (t != typing && mounted) setState(() => typing = t);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_focus);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_focus);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    if (typing || mq.viewInsets.bottom == 0) return widget.child;
+    return MediaQuery(data: mq.copyWith(viewInsets: mq.viewInsets.copyWith(bottom: 0)), child: widget.child);
+  }
 }
 
 class LoginScreen extends StatefulWidget {
