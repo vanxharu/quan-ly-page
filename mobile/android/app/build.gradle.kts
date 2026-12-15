@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.vanxharu.quanlypage"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37 // flutter_local_notifications / androidx.core mới cần SDK 37 để biên dịch (targetSdk giữ nguyên)
     ndkVersion = flutter.ndkVersion
 
     buildFeatures { resValues = true }

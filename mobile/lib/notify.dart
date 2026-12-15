@@ -1,6 +1,7 @@
 // Thông báo tin khách do app tự hiện (máy chủ gửi tin chỉ có dữ liệu): có ô Trả lời và nút Đã đọc ngay trên thông báo,
 // chạy cả khi app đã tắt (Firebase đánh thức app ở chế độ nền).
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -26,7 +27,7 @@ int notifId(Map d) => '${d['pageId']}_${d['psid']}'.hashCode & 0x7fffffff;
 Future<void> initNotify() async {
   if (_ready) return;
   await _plugin.initialize(
-    settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+    settings: const InitializationSettings(android: AndroidInitializationSettings('ic_stat_msg')),
     onDidReceiveNotificationResponse: _onResponse,
     onDidReceiveBackgroundNotificationResponse: notifyBackgroundResponse,
   );
@@ -49,13 +50,27 @@ Map<String, dynamic>? _decode(String? p) {
   }
 }
 
-/// Hiện thông báo tin khách: kênh "messages" mức cao (hiện nổi), ô Trả lời + nút Đã đọc.
+/// Ảnh khách (tròn trong thông báo, như Business Suite). Lỗi / chậm thì bỏ qua, không giữ thông báo.
+Future<Uint8List?> _avatar(String url) async {
+  if (!url.startsWith('http')) return null;
+  try {
+    final r = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 3));
+    return r.statusCode == 200 && r.bodyBytes.isNotEmpty ? r.bodyBytes : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Hiện thông báo tin khách giống Business Suite: ảnh khách, "Đến <Page>", tên khách, nội dung; ô Trả lời + nút Đã đọc.
 Future<void> showMessage(Map<String, dynamic> d) async {
   await initNotify();
-  final text = '${d['text'] ?? ''}';
+  final text = '${d['text'] ?? ''}', name = '${d['name'] ?? ''}'.isEmpty ? 'Khách' : '${d['name']}';
+  final page = '${d['pageName'] ?? ''}';
+  final pic = await _avatar('${d['pic'] ?? ''}');
+  final who = Person(key: '${d['psid']}', name: name, icon: pic == null ? null : ByteArrayAndroidIcon(pic));
   await _plugin.show(
     id: notifId(d),
-    title: '${d['title'] ?? d['name'] ?? 'Khách'}',
+    title: page.isEmpty ? name : 'Đến $page',
     body: text,
     payload: jsonEncode(d),
     notificationDetails: NotificationDetails(
@@ -65,7 +80,13 @@ Future<void> showMessage(Map<String, dynamic> d) async {
         importance: Importance.max,
         priority: Priority.high,
         category: AndroidNotificationCategory.message,
-        styleInformation: BigTextStyleInformation(text),
+        largeIcon: pic == null ? null : ByteArrayAndroidBitmap(pic),
+        styleInformation: MessagingStyleInformation(
+          const Person(name: 'Bạn'),
+          conversationTitle: page.isEmpty ? null : 'Đến $page',
+          groupConversation: page.isNotEmpty,
+          messages: [Message(text, DateTime.tryParse('${d['at']}')?.toLocal() ?? DateTime.now(), who)],
+        ),
         actions: const [
           AndroidNotificationAction('reply', 'Trả lời', inputs: [AndroidNotificationActionInput(label: 'Nhập tin trả lời…')], allowGeneratedReplies: true),
           AndroidNotificationAction('read', 'Đã đọc', cancelNotification: true),
