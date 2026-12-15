@@ -57,12 +57,14 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     Push.incoming.removeListener(_onIncoming);
     WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
+    if (_saveTimer != null) _writeCache();
     super.dispose();
   }
 
   // Quay lại app (từ nền / màn khoá): lấy tin mới ngay, khỏi phải bấm tải lại.
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.paused && _saveTimer != null) _writeCache(); // sắp vào nền: lưu ngay, máy có thể tắt app
     if (s == AppLifecycleState.resumed) Push.batteryOk(); // quay về từ bảng cho phép chạy nền
     if (s == AppLifecycleState.resumed && session.token != null && !loading) serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
   }
@@ -84,10 +86,29 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     if (mounted && convs.isEmpty) setState(() => convs = list);
   }
 
-  Future<void> _saveCache() async => (await SharedPreferences.getInstance()).setString('convCache', jsonEncode([for (final c in convs.take(300)) c.toRow()]));
+  // Gom các lần lưu sát nhau (mỗi tin đẩy về, mỗi lượt ảnh khách) thành một lần mã hoá 300 hội thoại.
+  Timer? _saveTimer;
+  void _saveCache() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(seconds: 2), _writeCache);
+  }
 
+  Future<void> _writeCache() async {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    await (await SharedPreferences.getInstance()).setString('convCache', jsonEncode([for (final c in convs.take(300)) c.toRow()]));
+  }
+
+  String _sig = '';
+  DateTime _drawn = DateTime(2000);
   void _merge(Iterable<Conversation> fresh) {
-    if (mounted) setState(() => convs = mergeConversations(convs, fresh));
+    if (!mounted) return;
+    final next = mergeConversations(convs, fresh), sig = convSignature(next);
+    // Hỏi lại 15 giây/lần mà không có gì mới: khỏi vẽ lại cả hộp thư (vẫn vẽ mỗi phút để "x phút" đúng giờ).
+    if (sig == _sig && DateTime.now().difference(_drawn) < const Duration(minutes: 1)) return;
+    _sig = sig;
+    _drawn = DateTime.now();
+    setState(() => convs = next);
   }
 
   Future<void> refresh() async {
@@ -113,7 +134,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         ),
       );
       await Future.wait([fromServer, fromGraph]);
-      await _saveCache();
+      _saveCache();
     } finally {
       // Lỗi gì cũng phải mở khoá, không thì tự tải lại (15 giây / khi quay lại app) dừng hẳn.
       if (mounted) setState(() => loading = false);
@@ -157,7 +178,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
               (q.isEmpty || '${c.customerName} ${c.snippet}'.toLowerCase().contains(q)),
         )
         .toList();
-    final unread = convs.where((c) => c.unread > 0).length;
+    final unread = convs.where((c) => c.unread > 0).length, labels = Crm.all();
     return Scaffold(
       appBar: AppBar(
         title: Text(unread > 0 ? 'Tin nhắn ($unread chưa đọc)' : 'Tin nhắn'),
@@ -195,9 +216,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                           labelPadding: const EdgeInsets.symmetric(horizontal: 4),
                           labelStyle: const TextStyle(fontSize: 12),
                           showCheckmark: false,
-                          label: Text(
-                            e.key == 'unread' && convs.any((c) => c.unread > 0) ? '${e.value} (${convs.where((c) => c.unread > 0).length})' : e.value,
-                          ),
+                          label: Text(e.key == 'unread' && unread > 0 ? '${e.value} ($unread)' : e.value),
                           selected: mode == e.key,
                           onSelected: (_) => setState(() => mode = e.key),
                         ),
@@ -206,7 +225,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                 ),
               ),
             ),
-            if (Crm.all().isNotEmpty)
+            if (labels.isNotEmpty)
               SliverToBoxAdapter(
                 child: SizedBox(
                   height: 44,
@@ -214,7 +233,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     children: [
-                      for (final l in Crm.all())
+                      for (final l in labels)
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: FilterChip(label: Text(l), selected: labelFilter == l, onSelected: (v) => setState(() => labelFilter = v ? l : null)),
@@ -411,7 +430,6 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    box.addListener(() => setState(() {}));
     Push.incoming.addListener(_onIncoming);
     ChatOpen.key = c.key;
     _fromCache();
@@ -537,7 +555,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ? (Icons.schedule, Colors.white70, 'Đang gửi')
         : readAt != null && !m.at.isAfter(readAt!)
         ? (Icons.done_all, const Color(0xFF9BE7FF), 'Đã xem')
-        : msgs.any((x) => x.fromId != c.page.id && x.at.isAfter(m.at)) || (lastCustomer?.isAfter(m.at) ?? false)
+        : (_lastFromCustomer?.isAfter(m.at) ?? false) || (lastCustomer?.isAfter(m.at) ?? false)
         ? (Icons.done_all, Colors.white70, 'Đã nhận')
         : (Icons.done, Colors.white70, 'Đã gửi');
     return AnimatedSwitcher(
@@ -552,6 +570,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Template? tplImage; // mẫu vừa chọn có ảnh: gửi ảnh sau chữ
+  DateTime? _lastFromCustomer; // tin mới nhất của khách trong khung chat (tính một lần mỗi lần vẽ)
 
   Future<void> sendText() async {
     final text = box.text.trim(), img = tplImage;
@@ -577,7 +596,7 @@ class _ChatScreenState extends State<ChatScreen> {
   String _fill(Template t) => fillTemplate(t.content, c.customerName, session.vault?.vars ?? const {});
 
   void _useTemplate(Template t) {
-    tplImage = t.imageBytes != null ? t : null;
+    setState(() => tplImage = t.imageBytes != null ? t : null);
     box.text = _fill(t);
     box.selection = TextSelection.collapsed(offset: box.text.length);
   }
@@ -635,9 +654,11 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final all = [...msgs, ...pending];
-    final slash = box.text.startsWith('/') && !box.text.contains('\n') ? box.text.substring(1).toLowerCase() : null;
-    final suggest = slash == null ? const <Template>[] : _templates.where((t) => '${t.shortcut} ${t.title}'.toLowerCase().contains(slash)).take(5).toList();
-    final primary = Theme.of(context).colorScheme.primary;
+    final primary = Theme.of(context).colorScheme.primary, maxW = MediaQuery.sizeOf(context).width * .78;
+    final imgH = (200 * MediaQuery.devicePixelRatioOf(context)).round();
+    // Tính một lần thay vì quét cả danh sách cho từng bong bóng (cuộn khung chat dài khỏi giật).
+    _lastFromCustomer = latestAt(msgs.where((x) => x.fromId != c.page.id));
+    final seenAt = readAt == null ? null : latestAt(all.where((x) => x.fromId == c.page.id && !x.at.isAfter(readAt!)));
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
@@ -686,12 +707,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 itemBuilder: (_, i) {
                   final m = all[all.length - 1 - i], mine = m.fromId == c.page.id, sending = pending.contains(m), bad = failed.containsKey(m);
                   // Tin mới nhất khách đã xem: hiện ảnh nhỏ của khách bên dưới như Messenger.
-                  final seenHere =
-                      mine &&
-                      !sending &&
-                      readAt != null &&
-                      !m.at.isAfter(readAt!) &&
-                      !all.any((x) => x != m && x.fromId == c.page.id && x.at.isAfter(m.at) && !x.at.isAfter(readAt!));
+                  final seenHere = mine && !sending && seenAt != null && m.at == seenAt;
                   final bubble = Align(
                     alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
                     child: Opacity(
@@ -699,7 +715,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       child: Container(
                         margin: const EdgeInsets.symmetric(vertical: 3),
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * .78),
+                        constraints: BoxConstraints(maxWidth: maxW),
                         decoration: BoxDecoration(color: mine ? primary : const Color(0xFFF0F0F3), borderRadius: BorderRadius.circular(18)),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
@@ -712,6 +728,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                   child: Image.network(
                                     u,
                                     height: 200,
+                                    cacheHeight: imgH, // giải mã ở cỡ hiển thị, không phải ảnh gốc vài nghìn px
                                     // Link ảnh Facebook hết hạn sau vài ngày (tin lưu trên máy): hiện chỗ trống nhỏ thay vì ảnh vỡ.
                                     errorBuilder: (_, _, _) => Text('[ảnh]', style: TextStyle(color: mine ? Colors.white70 : Colors.black45)),
                                     loadingBuilder: (_, w, p) => p == null
@@ -771,14 +788,26 @@ class _ChatScreenState extends State<ChatScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               child: Text(error, style: const TextStyle(color: Colors.red)),
             ),
-          for (final t in suggest)
-            ListTile(
-              dense: true,
-              leading: tplThumb(t, size: 36) ?? const Icon(Icons.bolt),
-              title: Text(t.shortcut.isEmpty ? t.title : '/${t.shortcut} · ${t.title}'),
-              subtitle: Text(t.content, maxLines: 1, overflow: TextOverflow.ellipsis),
-              onTap: () => _useTemplate(t),
-            ),
+          // Gõ phím chỉ vẽ lại gợi ý mẫu + nút gửi, không vẽ lại cả khung chat.
+          ValueListenableBuilder(
+            valueListenable: box,
+            builder: (_, v, _) {
+              final slash = v.text.startsWith('/') && !v.text.contains('\n') ? v.text.substring(1).toLowerCase() : null;
+              if (slash == null) return const SizedBox.shrink();
+              return Column(
+                children: [
+                  for (final t in _templates.where((t) => '${t.shortcut} ${t.title}'.toLowerCase().contains(slash)).take(5))
+                    ListTile(
+                      dense: true,
+                      leading: tplThumb(t, size: 36) ?? const Icon(Icons.bolt),
+                      title: Text(t.shortcut.isEmpty ? t.title : '/${t.shortcut} · ${t.title}'),
+                      subtitle: Text(t.content, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      onTap: () => _useTemplate(t),
+                    ),
+                ],
+              );
+            },
+          ),
           if (tplImage != null)
             ListTile(
               dense: true,
@@ -808,9 +837,12 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                     ),
                   ),
-                  IconButton(
-                    onPressed: box.text.trim().isEmpty && tplImage == null ? null : sendText,
-                    icon: Icon(Icons.send, color: primary),
+                  ValueListenableBuilder(
+                    valueListenable: box,
+                    builder: (_, v, _) => IconButton(
+                      onPressed: v.text.trim().isEmpty && tplImage == null ? null : sendText,
+                      icon: Icon(Icons.send, color: primary),
+                    ),
                   ),
                 ],
               ),

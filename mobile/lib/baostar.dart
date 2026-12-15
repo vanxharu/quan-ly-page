@@ -153,6 +153,8 @@ String quoteText(Map q) {
 }
 
 /// Tab Đơn hàng: số liệu hôm nay/tháng, báo giá chờ thanh toán, đơn gần đây (chung với PC).
+final _cancelled = RegExp('cancel|refund', caseSensitive: false);
+
 class OrdersScreen extends StatefulWidget {
   const OrdersScreen({super.key});
   @override
@@ -387,9 +389,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final t = DateTime.now(), day = DateTime(t.year, t.month, t.day).millisecondsSinceEpoch, month = DateTime(t.year, t.month).millisecondsSinceEpoch;
     Widget stat(String label, int from, List<Color> colors) {
       // Như PC: đơn huỷ / hoàn tiền không tính doanh thu, lãi.
-      final os = orders.where(
-        (o) => ((o['at'] ?? 0) as num) >= from && o['status'] != 'cancelled' && !RegExp('cancel|refund', caseSensitive: false).hasMatch('${o['svcStatus']}'),
-      );
+      final os = orders.where((o) => ((o['at'] ?? 0) as num) >= from && o['status'] != 'cancelled' && !_cancelled.hasMatch('${o['svcStatus']}'));
       final sell = os.fold<num>(0, (s, o) => s + orderSell(o)), cost = os.fold<num>(0, (s, o) => s + orderCost(o));
       const white = TextStyle(color: Colors.white);
       return Expanded(

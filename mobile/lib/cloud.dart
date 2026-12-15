@@ -2,11 +2,16 @@
 // báo giá dịch vụ (quotes), đơn hàng (orders), cài đặt dịch vụ (svc: tài khoản ngân hàng…), nhãn/ghi chú khách (crmApp).
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
+
+// Hàm ngoài cùng, không async: closure gửi sang luồng phụ chỉ mang theo đúng dữ liệu, không kéo theo trạng thái await.
+Future<dynamic> _decodeOff(String s) => Isolate.run(() => jsonDecode(s));
+Future<String> _encodeOff(Object d) => Isolate.run(() => jsonEncode(d));
 
 int now() => DateTime.now().millisecondsSinceEpoch;
 num _stamp(Map x) => (x['updatedAt'] ?? x['at'] ?? 0) as num;
@@ -60,16 +65,23 @@ class Cloud {
 
   static Future<Map> _readCache(String userToken) async {
     try {
-      return jsonDecode(await (await _cacheFile(userToken)).readAsString()) as Map;
+      final raw = await (await _cacheFile(userToken)).readAsString();
+      // Kho có ảnh tin mẫu vài MB: giải mã ở luồng phụ để màn hình không khựng lúc mở app.
+      return (raw.length > 100000 ? await _decodeOff(raw) : jsonDecode(raw)) as Map;
     } catch (_) {
       return {};
     }
   }
 
-  static Future<void> _writeCache(String userToken) async {
-    try {
-      await (await _cacheFile(userToken)).writeAsString(jsonEncode(data));
-    } catch (_) {}
+  // Ghi lần lượt: mã hoá ở luồng phụ có thể xong lệch thứ tự, bản cũ không được đè bản mới.
+  static Future<void> _writing = Future.value();
+  static Future<void> _writeCache(String userToken) {
+    final d = data;
+    return _writing = _writing.then((_) async {
+      try {
+        await (await _cacheFile(userToken)).writeAsString(await _encodeOff(d));
+      } catch (_) {}
+    });
   }
 
   /// Đăng xuất: xoá bản sao kho trên máy.
