@@ -191,4 +191,26 @@ void main() {
     expect(orderStatusMsg(o), contains('HOÀN THÀNH'));
     expect(orderStatusMsg({'status': 'cancelled'}), contains('huỷ'));
   });
+
+  test('reaction family and split like PC', () {
+    final all = [
+      SmmService('1', 'Like gốc', 'FB like', 10000, 50, 5000),
+      SmmService('2', 'Love', 'FB like', 12000, 50, 5000),
+      SmmService('3', 'Care', 'FB like', 12000, 50, 5000),
+      SmmService('9', 'Khác', 'FB like', 10000, 50, 5000),
+    ];
+    final t = treeOf({
+      'list': [
+        {'id': '2', 'parent': '1', 'child': 'Love'},
+        {'id': '3', 'parent': '1', 'child': 'Care'},
+      ],
+    });
+    expect(reactionFamily(all, all[1], t).map((x) => x.id), ['1', '2', '3']);
+    expect(reactionFamily(all, all[3], t), isEmpty);
+    expect(rxLabel(all[0], t), 'Mặc định');
+    final even = splitReactions([all[1], all[2]], 1001, false, t);
+    expect(even.map((p) => p.$2), [501, 500]);
+    final nat = splitReactions([all[1], all[2]], 700, true, t); // Love 25 : Care 10
+    expect(nat.map((p) => p.$2), [500, 200]);
+  });
 }
