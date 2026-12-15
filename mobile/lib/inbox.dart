@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -446,6 +447,10 @@ class _ChatScreenState extends State<ChatScreen> {
   final failed = <Message, Future<void> Function()>{}; // gửi lỗi: chạm để gửi lại
   DateTime? readAt, lastCustomer; // khách đã xem tới mốc nào / lần cuối khách nhắn
   final box = TextEditingController();
+  final boxFocus = FocusNode();
+  Message? replyTo; // đang trả lời tin này (bấm giữ tin › Trả lời)
+  // Lưu trên máy theo mid: cảm xúc Page đã thả, và tin trả lời trích tin nào (Facebook không trả lại khi tải tin).
+  final reactions = <String, String>{}, quotes = <String, String>{};
   String error = '';
   bool fromGraph = false;
 
@@ -480,11 +485,102 @@ class _ChatScreenState extends State<ChatScreen> {
   bool loaded = false;
   Future<void> _fromCache() async {
     if (c.snippet.isNotEmpty) msgs = [Message(c.snippet, c.customerId, c.updated, const [])];
-    final raw = (await SharedPreferences.getInstance()).getString('msgs_${c.key}');
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      final x = jsonDecode(prefs.getString('chatx_${c.key}') ?? '{}') as Map;
+      reactions.addAll({for (final e in (x['r'] as Map? ?? {}).entries) '${e.key}': '${e.value}'});
+      quotes.addAll({for (final e in (x['q'] as Map? ?? {}).entries) '${e.key}': '${e.value}'});
+    } catch (_) {}
+    final raw = prefs.getString('msgs_${c.key}');
+    if (mounted) setState(() {});
     if (raw == null || !mounted || loaded) return;
     try {
       setState(() => msgs = [for (final j in jsonDecode(raw) as List) Message.fromJson(j as Map)]);
     } catch (_) {}
+  }
+
+  Future<void> _saveExtras() async {
+    // Giữ gọn: chỉ 200 mục mới nhất mỗi loại.
+    Map<String, String> tail(Map<String, String> m) => m.length > 200 ? Map.fromEntries(m.entries.skip(m.length - 200)) : m;
+    (await SharedPreferences.getInstance()).setString('chatx_${c.key}', jsonEncode({'r': tail(reactions), 'q': tail(quotes)}));
+  }
+
+  static const reactEmojis = ['❤️', '👍', '😆', '😮', '😢', '😠'];
+  static String quoteOf(Message m) => m.text.isNotEmpty ? m.text : '[ảnh]';
+
+  /// Thả / đổi / gỡ cảm xúc ([emoji] null = gỡ). Hiện ngay, lỗi thì trả lại như cũ.
+  Future<void> react(Message m, String? emoji) async {
+    final before = reactions[m.id];
+    setState(() => emoji == null ? reactions.remove(m.id) : reactions[m.id] = emoji);
+    try {
+      await reactTo(c, m.id, emoji);
+      _saveExtras();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => before == null ? reactions.remove(m.id) : reactions[m.id] = before);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa thả cảm xúc được: $e')));
+    }
+  }
+
+  void startReply(Message m) {
+    setState(() => replyTo = m);
+    boxFocus.requestFocus();
+  }
+
+  /// Bấm giữ một tin: hàng cảm xúc như Messenger, rồi Trả lời / Sao chép.
+  Future<void> messageActions(Message m) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final ok = m.id.isNotEmpty, cur = reactions[m.id];
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (ok)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    for (final e in reactEmojis)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(24),
+                        onTap: () => Navigator.pop(ctx, 'r:$e'),
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(color: e == cur ? Bs.bubbleIn : null, shape: BoxShape.circle),
+                          child: Text(e, style: const TextStyle(fontSize: 30)),
+                        ),
+                      ),
+                  ],
+                ),
+              )
+            else
+              const ListTile(
+                dense: true,
+                leading: Icon(Icons.hourglass_empty),
+                title: Text('Đang tải tin từ Facebook, lát nữa mới thả cảm xúc / trả lời được tin này'),
+              ),
+            if (ok && cur != null) ListTile(leading: const Icon(Icons.close), title: Text('Gỡ cảm xúc $cur'), onTap: () => Navigator.pop(ctx, 'unreact')),
+            if (ok) ListTile(leading: const Icon(Icons.reply), title: const Text('Trả lời'), onTap: () => Navigator.pop(ctx, 'reply')),
+            if (m.text.isNotEmpty) ListTile(leading: const Icon(Icons.copy), title: const Text('Sao chép'), onTap: () => Navigator.pop(ctx, 'copy')),
+          ],
+        ),
+      ),
+    );
+    if (v == null || !mounted) return;
+    if (v == 'reply') return startReply(m);
+    if (v == 'unreact') return react(m, null);
+    if (v == 'copy') {
+      await Clipboard.setData(ClipboardData(text: m.text));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã sao chép')));
+      return;
+    }
+    // Chạm lại cảm xúc đang thả = gỡ, như Messenger.
+    final e = v.substring(2);
+    react(m, e == cur ? null : e);
   }
 
   Future<void> _saveMsgs() async {
@@ -506,6 +602,7 @@ class _ChatScreenState extends State<ChatScreen> {
     Push.incoming.removeListener(_onIncoming);
     _poll?.cancel();
     if (ChatOpen.key == c.key) ChatOpen.key = null;
+    boxFocus.dispose();
     super.dispose();
   }
 
@@ -598,12 +695,24 @@ class _ChatScreenState extends State<ChatScreen> {
   static DateTime? _later(DateTime? a, DateTime? b) => a == null ? b : (b == null || a.isAfter(b) ? a : b);
 
   Future<void> sendText() async {
-    final text = box.text.trim(), img = tplImage;
+    final text = box.text.trim(), img = tplImage, reply = text.isEmpty ? null : replyTo;
     if (text.isEmpty && img == null) return;
     box.clear();
-    setState(() => tplImage = null);
-    final shown = Message(text, c.page.id, DateTime.now(), const []);
-    if (text.isNotEmpty) await _send(shown, () => sendTextTo(c, text));
+    setState(() {
+      tplImage = null;
+      if (reply != null) replyTo = null;
+    });
+    final quote = reply == null ? null : quoteOf(reply);
+    final shown = Message(text, c.page.id, DateTime.now(), const [], replyText: quote);
+    if (text.isNotEmpty) {
+      await _send(shown, () async {
+        final mid = await sendTextTo(c, text, replyTo: reply?.id);
+        if (quote != null && mid.isNotEmpty) {
+          quotes[mid] = quote;
+          _saveExtras();
+        }
+      });
+    }
     final bytes = img?.imageBytes;
     // Chữ gửi lỗi: không gửi ảnh một mình (khách nhận ảnh không lời).
     if (bytes != null && !failed.containsKey(shown)) _send(Message('', c.page.id, DateTime.now(), const []), () => sendImage(c, bytes, 'mau.jpg'));
@@ -775,6 +884,22 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
+                            if (m.replyText ?? quotes[m.id] case final q?)
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 6),
+                                padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                                decoration: BoxDecoration(
+                                  color: (mine ? Colors.white : Colors.black).withValues(alpha: .12),
+                                  border: Border(left: BorderSide(color: mine ? Colors.white70 : Bs.blue, width: 3)),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  q,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 13, color: mine ? Colors.white70 : Bs.text2),
+                                ),
+                              ),
                             for (final u in m.images)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 4),
@@ -792,11 +917,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                   ),
                                 ),
                               ),
-                            // Tin lỗi: chữ thường để chạm vào chữ cũng gửi lại (SelectableText nuốt cú chạm).
-                            if (m.text.isNotEmpty)
-                              bad
-                                  ? Text(m.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15))
-                                  : SelectableText(m.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15)),
+                            // Chữ thường (SelectableText nuốt cú chạm / bấm giữ): bấm giữ tin có mục Sao chép.
+                            if (m.text.isNotEmpty) Text(m.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15)),
                             // Như PC: link khách gửi có nút Tạo đơn ngay cạnh, bấm là mở tạo đơn với link đó.
                             if (!mine)
                               for (final l in linksIn(m.text).take(3))
@@ -837,7 +959,29 @@ class _ChatScreenState extends State<ChatScreen> {
                   final item = Column(
                     crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                     children: [
-                      bad ? GestureDetector(onTap: () => _send(m, failed[m]!), child: bubble) : bubble,
+                      bad
+                          ? GestureDetector(onTap: () => _send(m, failed[m]!), child: bubble)
+                          : sending
+                          ? bubble
+                          : GestureDetector(onLongPress: () => messageActions(m), child: bubble),
+                      // Cảm xúc Page đã thả: nằm đè mép dưới bong bóng như Messenger; chạm để đổi / gỡ.
+                      if (reactions[m.id] case final r? when m.id.isNotEmpty)
+                        Transform.translate(
+                          offset: const Offset(0, -8),
+                          child: GestureDetector(
+                            onTap: () => messageActions(m),
+                            child: Container(
+                              margin: const EdgeInsets.symmetric(horizontal: 10),
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Bs.divider),
+                              ),
+                              child: Text(r, style: const TextStyle(fontSize: 14)),
+                            ),
+                          ),
+                        ),
                       if (seenHere)
                         Padding(
                           padding: const EdgeInsets.only(top: 1, bottom: 4, right: 2),
@@ -887,6 +1031,37 @@ class _ChatScreenState extends State<ChatScreen> {
               );
             },
           ),
+          if (replyTo case final r?)
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+              decoration: const BoxDecoration(
+                border: Border(top: BorderSide(color: Bs.divider)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.reply, color: Bs.blue, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          r.fromId == c.page.id ? 'Đang trả lời chính mình' : 'Đang trả lời ${c.customerName}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          quoteOf(r),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13, color: Bs.text2),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(tooltip: 'Bỏ trả lời', icon: const Icon(Icons.close, size: 20), onPressed: () => setState(() => replyTo = null)),
+                ],
+              ),
+            ),
           if (tplImage != null)
             ListTile(
               dense: true,
@@ -917,6 +1092,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     Expanded(
                       child: TextField(
                         controller: box,
+                        focusNode: boxFocus,
                         minLines: 1,
                         maxLines: 5,
                         textCapitalization: TextCapitalization.sentences,
