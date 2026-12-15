@@ -821,6 +821,20 @@ SvcTree svcTreeOf(List<SmmService> all, Map part) {
       t.putIfAbsent(root.id, () => ('', ''));
     }
   }
+  // Không có máy chủ gốc (chỉ có "X (like)", "X (love)"…): gộp các máy chủ cùng tên gốc, lấy bản like (hoặc bản đầu) làm gốc.
+  final orphans = <String, List<(SmmService, String)>>{};
+  for (final s in all) {
+    if (t.containsKey(s.id)) continue;
+    final m = _childName.firstMatch(s.name.trim());
+    if (m != null) (orphans[m[1]!.replaceAll(RegExp(r'[\s|:\-(]+$'), '').toLowerCase()] ??= []).add((s, m[2]!));
+  }
+  for (final g in orphans.values.where((g) => g.length > 1)) {
+    final h = g.firstWhere((x) => x.$2.toLowerCase() == 'like', orElse: () => g.first);
+    t[h.$1.id] = ('', h.$2);
+    for (final x in g.where((x) => x != h)) {
+      t[x.$1.id] = (h.$1.id, x.$2);
+    }
+  }
   return t;
 }
 
@@ -832,6 +846,31 @@ List<SmmService> reactionFamily(List<SmmService> all, SmmService s, SvcTree t) {
   final fam = [root, ...all.where((x) => t[x.id]?.$1 == rootId)];
   final rc = t[root.id]?.$2 ?? '';
   return fam.length > 1 && (rc.isEmpty || _reaction.hasMatch(rc)) && fam.skip(1).every((x) => _reaction.hasMatch(t[x.id]?.$2 ?? '')) ? fam : [];
+}
+
+/// Tên hiển thị của máy chủ ở bước chọn: máy chủ gốc có cảm xúc thì bỏ đuôi "(like)" / "- love".
+String svcTitle(SmmService s, SvcTree t) {
+  if (!t.values.any((v) => v.$1 == s.id)) return s.name.trim();
+  final m = _childName.firstMatch(s.name.trim());
+  return m == null ? s.name.trim() : m[1]!.replaceAll(RegExp(r'[\s|:\-(]+$'), '');
+}
+
+/// Máy chủ hay dùng: đếm theo đơn + báo giá (chung với PC), nhiều nhất trước.
+List<String> usedServiceIds(List<Map> orders, List<Map> quotes, SvcTree t) {
+  final n = <String, int>{};
+  void add(Object? id) {
+    final k = '${id ?? ''}', root = (t[k]?.$1 ?? '').isNotEmpty ? t[k]!.$1 : k;
+    if (root.isNotEmpty) n[root] = (n[root] ?? 0) + 1;
+  }
+  for (final o in orders) {
+    add(o['serviceId']);
+  }
+  for (final q in quotes) {
+    for (final l in linesOf(q)) {
+      add(l['serviceId']);
+    }
+  }
+  return (n.keys.toList()..sort((a, b) => n[b]!.compareTo(n[a]!)));
 }
 
 String rxLabel(SmmService x, SvcTree t) => (t[x.id]?.$2 ?? '').isEmpty ? 'Mặc định' : t[x.id]!.$2;
@@ -1130,15 +1169,22 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   // ── Bước 1: chọn dịch vụ: máy chủ Baostar xếp theo nhóm ──
   Widget _picker() {
     final cs = Theme.of(context).colorScheme;
-    final words = search.text.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+    final words = foldVi(search.text).split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
     bool platOk(String text) => platform == null || platformOf(text)?.$1 == platform;
+    bool match(SmmService s) => platOk('${s.category} ${s.name}') && words.every(foldVi('${s.id} ${s.name} ${s.category}').contains);
     final groups = <String, List<SmmService>>{};
     final ids = {for (final s in all) s.id};
     // Máy chủ con (cảm xúc) gộp vào máy chủ gốc như PC; chọn cảm xúc ở bước sau.
     bool head(SmmService s) => !ids.contains(tree[s.id]?.$1 ?? '');
-    for (final s in all.where((s) => head(s) && platOk('${s.category} ${s.name}') && words.every('${s.id} ${s.name} ${s.category}'.toLowerCase().contains))) {
+    for (final s in all.where((s) => head(s) && match(s))) {
       (groups[s.category.isEmpty ? 'Khác' : s.category] ??= []).add(s);
     }
+    // Hay dùng: máy chủ đã lên đơn / báo giá nhiều nhất, chọn 1 chạm khỏi mở nhóm.
+    final byId = {for (final s in all) s.id: s};
+    final used = [
+      for (final id in usedServiceIds(Cloud.items('orders'), Cloud.items('quotes'), tree))
+        if (byId[id] case final s? when head(s) && match(s)) s,
+    ].take(6).toList();
     final have = {for (final s in all) platformOf('${s.category} ${s.name}')?.$1, platform}.whereType<String>().toSet();
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
@@ -1196,6 +1242,14 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             padding: const EdgeInsets.only(top: 8),
             child: Text(msg, style: const TextStyle(color: Bs.red)),
           ),
+        if (used.isNotEmpty) ...[
+          _section('Hay dùng', Icons.history),
+          Card(
+            margin: const EdgeInsets.only(bottom: 6),
+            clipBehavior: Clip.antiAlias,
+            child: Column(children: [for (final s in used) _svcTile(s, logo: true)]),
+          ),
+        ],
         if (groups.isNotEmpty) _section('Máy chủ Baostar (${groups.length} nhóm)', Icons.dns_outlined),
         for (final e in groups.entries.take(80))
           Card(
@@ -1213,14 +1267,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               ),
               subtitle: Text('${e.value.length} máy chủ · từ ${money(e.value.map((s) => s.rate).reduce(min))}/1.000', style: const TextStyle(fontSize: 12)),
               children: [
-                for (final s in e.value..sort((a, b) => a.rate.compareTo(b.rate)))
-                  ListTile(
-                    dense: true,
-                    title: Text(s.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-                    subtitle: Text('#${s.id} · ${count(s.min)}–${count(s.max)}'),
-                    trailing: _pill('${money(s.rate)}/1.000', Bs.text2),
-                    onTap: () => _pick(s),
-                  ),
+                for (final s in e.value..sort((a, b) => a.rate.compareTo(b.rate))) _svcTile(s),
               ],
             ),
           ),
@@ -1230,6 +1277,23 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             child: Center(child: Text('Không có dịch vụ phù hợp.')),
           ),
       ],
+    );
+  }
+
+  /// Một máy chủ: tên gọn (bỏ đuôi cảm xúc, bỏ tên nhóm lặp lại), số cảm xúc chọn được, giá gốc.
+  Widget _svcTile(SmmService s, {bool logo = false}) {
+    final nRx = tree.values.where((v) => v.$1 == s.id).length;
+    var name = svcTitle(s, tree);
+    if (!logo && s.category.isNotEmpty && name.toLowerCase().startsWith(s.category.toLowerCase()) && name.length > s.category.length + 2) {
+      name = name.substring(s.category.length).replaceFirst(RegExp(r'^[\s|:\-]+'), '');
+    }
+    return ListTile(
+      dense: true,
+      leading: logo ? platformLogo('${s.category} ${s.name}', size: 28) : null,
+      title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+      subtitle: Text('#${s.id} · ${count(s.min)}–${count(s.max)}${nRx > 0 ? ' · ${nRx + 1} cảm xúc' : ''}'),
+      trailing: _pill('${money(s.rate)}/1.000', Bs.text2),
+      onTap: () => _pick(s),
     );
   }
 

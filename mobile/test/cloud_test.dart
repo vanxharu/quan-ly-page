@@ -221,4 +221,14 @@ void main() {
     expect(reactionFamily(all, all[3], t), isEmpty);
     expect(rxLabel(all[2], t), 'Care');
   });
+  test('reaction family without a root server: group "X( like )", "X( love )"…', () {
+    SmmService sv(String id, String n) => SmmService(id, n, 'Like', 1, 10, 1000);
+    final all = [sv('1', 'FB Tây - Cực rẻ( wow )'), sv('2', 'FB Tây - Cực rẻ( like )'), sv('3', 'FB Tây - Cực rẻ( love )'), sv('4', 'S46 - like TÂY( love )')];
+    final t = svcTreeOf(all, {});
+    expect(reactionFamily(all, all[0], t).map((x) => x.id), ['2', '1', '3']);
+    expect(svcTitle(all[1], t), 'FB Tây - Cực rẻ');
+    expect(svcTitle(all[3], t), 'S46 - like TÂY( love )');
+    expect(reactionFamily(all, all[3], t), isEmpty);
+    expect(usedServiceIds([{'serviceId': '3'}, {'serviceId': '4'}, {'serviceId': '1'}], [], t), ['2', '4']);
+  });
 }
