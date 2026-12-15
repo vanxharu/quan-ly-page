@@ -19,9 +19,21 @@ abstract final class Bs {
   static const greenSoft = Color(0xFFE6F4EA);
   static const red = Color(0xFFE41E3F);
   static const redSoft = Color(0xFFFDE8EB);
-  static const orange = Color(0xFFE07800);
-  static const orangeSoft = Color(0xFFFFF1E0);
+  static const amber = Color(0xFFC99A00); // cảnh báo, chờ trả: vàng (không dùng cam)
+  static const amberSoft = Color(0xFFFFF6D6);
   static const bubbleIn = Color(0xFFE4E6EB); // bong bóng tin khách
+  static const teal = Color(0xFF00A3A3);
+  static const cyan = Color(0xFF1FB6FF);
+
+  /// Màu riêng cho mỗi tên (ảnh đại diện chữ cái, nhãn khách): cùng tên luôn cùng màu.
+  static const palette = [blue, cyan, teal, green, Color(0xFF1565C0), Color(0xFF00838F), Color(0xFF2E7D32), Color(0xFF0277BD)];
+  static Color tint(String name) => palette[name.codeUnits.fold<int>(0, (h, c) => (h * 31 + c) & 0x7fffffff) % palette.length];
+
+  /// Nền chuyển màu cho thẻ số liệu nổi bật.
+  static const gradBlue = [Color(0xFF0866FF), Color(0xFF1FB6FF)];
+  static const gradTeal = [Color(0xFF00897B), Color(0xFF26C6DA)];
+  static const gradGreen = [Color(0xFF2E9E4F), Color(0xFF7ACB5A)];
+  static const gradMoney = [Color(0xFF1B7A43), Color(0xFF2E9E4F)]; // tiền, doanh thu (đậm hơn gradGreen)
 
   static final radius = BorderRadius.circular(8);
   static final shape = RoundedRectangleBorder(borderRadius: radius);
@@ -85,21 +97,21 @@ abstract final class Bs {
         shape: Border(bottom: BorderSide(color: divider)),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: surface,
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         indicatorColor: blueSoft,
-        indicatorShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        height: 64,
+        indicatorShape: const StadiumBorder(),
+        height: 62,
         elevation: 0,
         labelTextStyle: WidgetStateProperty.resolveWith(
           (s) => TextStyle(
             fontFamily: _font,
-            fontSize: 12,
-            fontWeight: s.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w500,
-            color: s.contains(WidgetState.selected) ? blue : text2,
+            fontSize: 11.5,
+            fontWeight: s.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w400,
+            color: s.contains(WidgetState.selected) ? blue : text3,
           ),
         ),
-        iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(size: 24, color: s.contains(WidgetState.selected) ? blue : text2)),
+        iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(size: 22, color: s.contains(WidgetState.selected) ? blue : text3)),
       ),
       cardTheme: CardThemeData(
         color: surface,
@@ -360,10 +372,10 @@ class BsTag extends StatelessWidget {
 }
 
 /// Dòng cảnh báo có nền nhạt (lỗi tải, thiếu quyền…).
-Widget errorBanner(String text, {Color color = Bs.orange, EdgeInsetsGeometry margin = const EdgeInsets.fromLTRB(12, 8, 12, 0)}) => Container(
+Widget errorBanner(String text, {Color color = Bs.amber, EdgeInsetsGeometry margin = const EdgeInsets.fromLTRB(12, 8, 12, 0)}) => Container(
   margin: margin,
   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-  decoration: BoxDecoration(color: color == Bs.red ? Bs.redSoft : Bs.orangeSoft, borderRadius: Bs.radius),
+  decoration: BoxDecoration(color: color == Bs.red ? Bs.redSoft : Bs.amberSoft, borderRadius: Bs.radius),
   child: Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -373,5 +385,33 @@ Widget errorBanner(String text, {Color color = Bs.orange, EdgeInsetsGeometry mar
         child: Text(text, style: const TextStyle(fontSize: 13, color: Bs.text)),
       ),
     ],
+  ),
+);
+
+/// Nút lọc có màu riêng: chưa chọn = chấm màu trên nền trắng, đang chọn = nền đặc màu đó, chữ trắng.
+Widget colorChip(String label, Color color, bool selected, VoidCallback onTap) => Material(
+  color: selected ? color : Bs.surface,
+  shape: StadiumBorder(side: BorderSide(color: selected ? color : Bs.divider)),
+  clipBehavior: Clip.antiAlias,
+  child: InkWell(
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: selected ? Colors.white : color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: selected ? Colors.white : Bs.text),
+          ),
+        ],
+      ),
+    ),
   ),
 );

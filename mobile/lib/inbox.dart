@@ -219,14 +219,13 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                     for (final e in modes.entries)
                       Padding(
                         padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          visualDensity: VisualDensity.compact,
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                          showCheckmark: false,
-                          label: Text(e.key == 'unread' && unread > 0 ? '${e.value} ($unread)' : e.value),
-                          selected: mode == e.key,
-                          onSelected: (_) => setState(() => mode = e.key),
+                        child: Center(
+                          child: colorChip(
+                            e.key == 'unread' && unread > 0 ? '${e.value} ($unread)' : e.value,
+                            modeColors[e.key] ?? Bs.blue,
+                            mode == e.key,
+                            () => setState(() => mode = e.key),
+                          ),
                         ),
                       ),
                   ],
@@ -290,6 +289,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     );
   }
 
+  static const modeColors = {'all': Bs.blue, 'unread': Bs.red, 'unanswered': Bs.amber, 'open24': Bs.green};
   static const modes = {'all': 'Tất cả', 'unread': 'Chưa đọc', 'unanswered': 'Chưa trả lời', 'open24': 'Còn nhắn được (24h)'};
   bool _modeOk(Conversation c) => switch (mode) {
     'unread' => c.unread > 0,
@@ -371,7 +371,11 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
               style: TextStyle(fontWeight: bold ? FontWeight.w600 : null, color: bold ? Bs.text : Bs.text2),
             ),
           ),
-          for (final l in Crm.of(c).labels.take(2)) Padding(padding: const EdgeInsets.only(left: 4), child: BsTag(l)),
+          for (final l in Crm.of(c).labels.take(2))
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: BsTag(l, color: Bs.tint(l)),
+            ),
           if (bold)
             Padding(
               padding: const EdgeInsets.only(left: 6),

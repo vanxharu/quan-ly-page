@@ -80,8 +80,18 @@ class CommentsScreenState extends State<CommentsScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ListTile(leading: const Icon(Icons.chat_outlined), title: const Text('Mở hội thoại'), subtitle: Text('Khách ${c.fromName} đã nhắn Page'), onTap: () => Navigator.pop(ctx, 'chat')),
-              ListTile(leading: const Icon(Icons.send_outlined), title: const Text('Nhắn riêng từ bình luận'), subtitle: const Text('Gửi được cả khi khách nhắn đã quá 24 giờ'), onTap: () => Navigator.pop(ctx, 'private')),
+              ListTile(
+                leading: const Icon(Icons.chat_outlined),
+                title: const Text('Mở hội thoại'),
+                subtitle: Text('Khách ${c.fromName} đã nhắn Page'),
+                onTap: () => Navigator.pop(ctx, 'chat'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.send_outlined),
+                title: const Text('Nhắn riêng từ bình luận'),
+                subtitle: const Text('Gửi được cả khi khách nhắn đã quá 24 giờ'),
+                onTap: () => Navigator.pop(ctx, 'private'),
+              ),
             ],
           ),
         ),
@@ -254,7 +264,7 @@ class CommentsScreenState extends State<CommentsScreen> {
                           if (c.hidden)
                             const Padding(
                               padding: EdgeInsets.only(right: 8),
-                              child: BsTag('Đã ẩn', color: Bs.orange),
+                              child: BsTag('Đã ẩn', color: Bs.amber),
                             ),
                         ],
                       ),
@@ -271,7 +281,7 @@ class CommentsScreenState extends State<CommentsScreen> {
                           const Spacer(),
                           IconButton(
                             tooltip: 'Thích',
-                            icon: Icon(c.liked ? Icons.thumb_up : Icons.thumb_up_outlined, size: 20),
+                            icon: Icon(c.liked ? Icons.thumb_up : Icons.thumb_up_outlined, size: 20, color: Bs.blue),
                             onPressed: c.liked
                                 ? null
                                 : () => act(c, () async {
@@ -279,17 +289,21 @@ class CommentsScreenState extends State<CommentsScreen> {
                                     c.liked = true;
                                   }, 'Đã thích'),
                           ),
-                          IconButton(tooltip: 'Trả lời', icon: const Icon(Icons.reply, size: 20), onPressed: () => reply(c)),
+                          IconButton(
+                            tooltip: 'Trả lời',
+                            icon: const Icon(Icons.reply, size: 20, color: Bs.green),
+                            onPressed: () => reply(c),
+                          ),
                           IconButton(
                             tooltip: 'Nhắn tin',
                             icon: opening.contains(c.id)
                                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                                : const Icon(Icons.send_outlined, size: 20),
+                                : const Icon(Icons.send_outlined, size: 20, color: Bs.cyan),
                             onPressed: () => message(c),
                           ),
                           IconButton(
                             tooltip: c.hidden ? 'Hiện lại' : 'Ẩn',
-                            icon: Icon(c.hidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20),
+                            icon: Icon(c.hidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20, color: Bs.amber),
                             onPressed: () => act(c, () async {
                               await hideComment(c, !c.hidden);
                               c.hidden = !c.hidden;

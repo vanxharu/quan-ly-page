@@ -510,7 +510,20 @@ class FbComment {
   bool hidden, liked, privateSent = false;
   final bool canPrivate; // Facebook còn cho nhắn riêng (bình luận chưa quá 7 ngày, chưa nhắn)
   int replies;
-  FbComment(this.page, this.id, this.postId, this.postText, this.fromId, this.fromName, this.message, this.at, this.hidden, this.liked, this.replies, [this.canPrivate = true]);
+  FbComment(
+    this.page,
+    this.id,
+    this.postId,
+    this.postText,
+    this.fromId,
+    this.fromName,
+    this.message,
+    this.at,
+    this.hidden,
+    this.liked,
+    this.replies, [
+    this.canPrivate = true,
+  ]);
   bool get byPage => fromId == page.id;
 }
 
@@ -549,10 +562,11 @@ Future<void> likeComment(FbComment c) => fbPost('/${c.id}/likes', c.page.token, 
 Future<void> hideComment(FbComment c, bool hide) => fbPost('/${c.id}', c.page.token, {'is_hidden': hide});
 
 /// Nhắn riêng cho người bình luận (mỗi bình luận chỉ một lần, trong 7 ngày). Trả PSID khách ('' nếu Facebook không trả).
-Future<String> privateReply(FbComment c, String text) async => '${(await fbPost('/${c.page.id}/messages', c.page.token, {
-  'recipient': {'comment_id': c.id},
-  'message': {'text': text},
-}))['recipient_id'] ?? ''}';
+Future<String> privateReply(FbComment c, String text) async =>
+    '${(await fbPost('/${c.page.id}/messages', c.page.token, {
+          'recipient': {'comment_id': c.id},
+          'message': {'text': text},
+        }))['recipient_id'] ?? ''}';
 
 /// Hội thoại Messenger sẵn có với người bình luận, null nếu khách chưa từng nhắn Page.
 /// Mã người bình luận thường khác PSID Messenger, nên thử theo mã trước rồi theo tên

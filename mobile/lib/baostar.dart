@@ -185,6 +185,7 @@ int orderQty(Map o) => (num.tryParse('${(o['items'] as List?)?.firstOrNull?['qty
 
 /// Bộ lọc tab Đơn hàng. 'quote' = báo giá chờ trả; còn lại theo trạng thái chung của đơn (như PC).
 const orderFilters = {'all': 'Tất cả', 'quote': 'Chờ trả', 'run': 'Đang chạy', 'done': 'Xong', 'cancel': 'Huỷ'};
+const filterColors = {'all': Bs.blue, 'quote': Bs.amber, 'run': Bs.cyan, 'done': Bs.green, 'cancel': Bs.red};
 bool inFilter(Map o, String f, {required bool quote}) => switch (f) {
   'quote' => quote,
   'run' => !quote && ['new', 'shipping'].contains(o['status'] ?? 'new'),
@@ -293,7 +294,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
   /// Thẻ đơn/báo giá: ảnh khách (góc có ảnh Page chốt đơn), logo nền tảng, màu theo trạng thái.
   String _pic(Map o) => pics['${o['psid'] ?? ''}'] ?? pics['${o['customerKey'] ?? ''}'] ?? '';
 
-  Widget _card(Map o, {required String amount, required String status, required Color color, String extra = '', Widget? trailing, VoidCallback? onTap}) {
+  Widget _card(
+    Map o, {
+    required String amount,
+    required String status,
+    required Color color,
+    String extra = '',
+    num? profit,
+    Widget? trailing,
+    VoidCallback? onTap,
+  }) {
     final name = '${o['customer']?['name'] ?? 'Khách'}';
     final page = session.pages.where((p) => p.id == '${o['pageKey'] ?? ''}').firstOrNull;
     final pagePic = '${o['pageAvatar'] ?? ''}'.isNotEmpty ? '${o['pageAvatar']}' : page?.picture ?? '';
@@ -340,7 +350,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                           ),
                         ),
-                        Text(amount, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                        Text(
+                          amount,
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: color),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 4),
@@ -357,6 +370,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         BsTag(status, color: color),
+                        if (profit != null)
+                          Text(
+                            'lãi ${money(profit)}',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: profit >= 0 ? Bs.green : Bs.red),
+                          ),
                         if (extra.isNotEmpty) Text(extra, style: const TextStyle(fontSize: 12, color: Bs.text2)),
                       ],
                     ),
@@ -475,45 +493,44 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final quotes = allQuotes.where((q) => inFilter(q, filter, quote: true) && orderMatches(q, search)).toList();
     final shown = orders.where((o) => inFilter(o, filter, quote: false) && orderMatches(o, search)).toList();
     final t = DateTime.now(), day = DateTime(t.year, t.month, t.day).millisecondsSinceEpoch, month = DateTime(t.year, t.month).millisecondsSinceEpoch;
-    Widget stat(IconData icon, String label, int from) {
+    Widget stat(IconData icon, String label, int from, List<Color> colors) {
       // Như PC: đơn huỷ / hoàn tiền không tính doanh thu, lãi.
       final os = orders.where((o) => ((o['at'] ?? 0) as num) >= from && o['status'] != 'cancelled' && !_cancelled.hasMatch('${o['svcStatus']}'));
       final sell = os.fold<num>(0, (s, o) => s + orderSell(o)), cost = os.fold<num>(0, (s, o) => s + orderCost(o));
+      const white = TextStyle(color: Colors.white);
       return Expanded(
-        child: BsGroup(
+        child: Container(
           margin: const EdgeInsets.all(4),
           padding: const EdgeInsets.all(14),
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 18, color: Bs.text2),
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Bs.text2),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(money(sell), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-            ),
-            const SizedBox(height: 2),
-            Text.rich(
-              TextSpan(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight),
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: [BoxShadow(color: colors.first.withValues(alpha: .25), blurRadius: 10, offset: const Offset(0, 4))],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  TextSpan(text: '${os.length} đơn · lãi '),
-                  TextSpan(
-                    text: money(sell - cost),
-                    style: TextStyle(fontWeight: FontWeight.w600, color: sell >= cost ? Bs.green : Bs.red),
+                  Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(color: Colors.white.withValues(alpha: .22), borderRadius: BorderRadius.circular(8)),
+                    child: Icon(icon, size: 16, color: Colors.white),
                   ),
+                  const SizedBox(width: 8),
+                  Text(label, style: white.copyWith(fontSize: 13, fontWeight: FontWeight.w600)),
                 ],
               ),
-              style: const TextStyle(fontSize: 12, color: Bs.text2),
-            ),
-          ],
+              const SizedBox(height: 10),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(money(sell), style: white.copyWith(fontSize: 22, fontWeight: FontWeight.w700)),
+              ),
+              const SizedBox(height: 2),
+              Text('${os.length} đơn · lãi ${money(sell - cost)}', style: white.copyWith(fontSize: 12, color: Colors.white.withValues(alpha: .9))),
+            ],
+          ),
         ),
       );
     }
@@ -542,7 +559,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(8, 8, 8, 88),
           children: [
-            Row(children: [stat(Icons.today_outlined, 'Hôm nay', day), stat(Icons.calendar_month_outlined, 'Tháng này', month)]),
+            Row(children: [stat(Icons.today_outlined, 'Hôm nay', day, Bs.gradGreen), stat(Icons.calendar_month_outlined, 'Tháng này', month, Bs.gradMoney)]),
             BsGroup(
               margin: const EdgeInsets.all(4),
               children: [
@@ -550,7 +567,14 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   dense: true,
                   leading: const BsIcon(Icons.account_balance_wallet_outlined, color: Bs.green, size: 32),
                   title: const Text('Số dư Baostar'),
-                  trailing: Text('$balance', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                  // Lỗi (chưa nhập API key…) dài: xuống dòng dưới tiêu đề, không ép tiêu đề thành cột chữ dọc.
+                  subtitle: balance.length > 24 ? Text(balance, style: const TextStyle(color: Bs.amber)) : null,
+                  trailing: balance.length > 24
+                      ? null
+                      : Text(
+                          balance,
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Bs.green),
+                        ),
                 ),
               ],
             ),
@@ -573,25 +597,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   for (final e in orderFilters.entries)
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        showCheckmark: false,
-                        backgroundColor: Bs.surface,
-                        side: const BorderSide(color: Bs.divider),
-                        label: Text(e.value),
-                        selected: filter == e.key,
-                        onSelected: (_) => setState(() => filter = e.key),
-                      ),
+                      child: colorChip(e.value, filterColors[e.key] ?? Bs.blue, filter == e.key, () => setState(() => filter = e.key)),
                     ),
                 ],
               ),
             ),
-            if (quotes.isNotEmpty) _header('Chờ thanh toán (${quotes.length})'),
+            if (quotes.isNotEmpty) _header('Chờ thanh toán (${quotes.length})', Bs.amber),
             for (final q in quotes)
               _card(
                 q,
                 amount: money(quoteDue(q) > 0 ? quoteDue(q) : (q['sell'] ?? 0) as num),
                 status: q['state'] == 'paid' ? 'Đã thu, chưa tạo đơn' : (quoteExpired(q) ? 'Hết hạn' : 'Chờ chuyển khoản'),
-                color: q['state'] == 'paid' ? Bs.blue : (quoteExpired(q) ? Bs.text3 : Bs.orange),
+                color: q['state'] == 'paid' ? Bs.blue : (quoteExpired(q) ? Bs.text3 : Bs.amber),
                 extra: '${linesOf(q).length > 1 ? '${linesOf(q).length} dịch vụ' : 'SL ${count((q['qty'] ?? 0) as num)}'} · ${q['payCode']}',
                 onTap: () => Navigator.push(
                   context,
@@ -613,7 +630,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         ],
                       ),
               ),
-            if (filter != 'quote') _header('Đơn gần đây'),
+            if (filter != 'quote') _header('Đơn gần đây', Bs.blue),
             if (filter != 'quote' && shown.isEmpty)
               const Padding(
                 padding: EdgeInsets.all(24),
@@ -625,7 +642,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 amount: money(orderSell(o)),
                 status: statusVi('${o['svcStatus'] ?? o['status'] ?? ''}'),
                 color: statusColor('${o['svcStatus'] ?? o['status'] ?? ''}'),
-                extra: '${o['providerOrderId'] != null ? '#${o['providerOrderId']} · ' : ''}lãi ${money(orderSell(o) - orderCost(o))} · ${shortDate(o['at'])}',
+                profit: orderSell(o) - orderCost(o),
+                extra: '${o['providerOrderId'] != null ? '#${o['providerOrderId']} · ' : ''}${shortDate(o['at'])}',
                 onTap: () async {
                   await Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(o, _pic(o))));
                   if (mounted) setState(() {});
@@ -637,9 +655,19 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
   }
 
-  Widget _header(String s) => Padding(
+  Widget _header(String s, Color c) => Padding(
     padding: const EdgeInsets.fromLTRB(8, 16, 8, 4),
-    child: Text(s, style: Theme.of(context).textTheme.titleMedium),
+    child: Row(
+      children: [
+        Container(
+          width: 4,
+          height: 18,
+          decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(2)),
+        ),
+        const SizedBox(width: 8),
+        Text(s, style: Theme.of(context).textTheme.titleMedium),
+      ],
+    ),
   );
 }
 
@@ -657,9 +685,9 @@ String statusVi(String s) => switch (s.toLowerCase()) {
 Color statusColor(String s) => switch (s.toLowerCase()) {
   'completed' || 'done' => Bs.green,
   'in progress' || 'processing' || 'shipping' => Bs.blue,
-  'partial' => Colors.amber.shade800,
+  'partial' => Bs.amber,
   'canceled' || 'cancelled' || 'refunded' => Bs.red,
-  _ => Bs.orange,
+  _ => Bs.amber,
 };
 
 String shortDate(dynamic ms) {
@@ -932,28 +960,15 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   List<Map> _newLines() {
     final ps = parts;
     if (ps.isEmpty) {
-      return [
-        newLine(
-          svc: svc!,
-          link: link.text.trim(),
-          qty: q,
-          sell: sell,
-          comments: svc!.needsComments ? comments.text.trim() : '',
-        ),
-      ];
+      return [newLine(svc: svc!, link: link.text.trim(), qty: q, sell: sell, comments: svc!.needsComments ? comments.text.trim() : '')];
     }
     final label = svc!.category.isEmpty ? svc!.name : svc!.category;
     final shares = [for (final (_, k) in ps) (sell * k / q).round()];
     shares[shares.length - 1] = sell - shares.take(shares.length - 1).fold<int>(0, (a, b) => a + b); // dòng cuối nhận phần lẻ
     return [
       for (var i = 0; i < ps.length; i++)
-        newLine(
-          svc: ps[i].$1,
-          link: link.text.trim(),
-          qty: ps[i].$2,
-          sell: shares[i],
-          displayName: '$label (${rxLabel(ps[i].$1, tree)})',
-        )..['reaction'] = rxLabel(ps[i].$1, tree),
+        newLine(svc: ps[i].$1, link: link.text.trim(), qty: ps[i].$2, sell: shares[i], displayName: '$label (${rxLabel(ps[i].$1, tree)})')
+          ..['reaction'] = rxLabel(ps[i].$1, tree),
     ];
   }
 
@@ -1129,10 +1144,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
       children: [
         // Link trong hội thoại ngay ở bước chọn dịch vụ: chạm để lấy link và lọc theo nền tảng của link.
-        if (_links.isNotEmpty) ...[
-          _linkChips(onPick: (l) => platform = platformOf(l)?.$1 ?? platform),
-          const SizedBox(height: 8),
-        ],
+        if (_links.isNotEmpty) ...[_linkChips(onPick: (l) => platform = platformOf(l)?.$1 ?? platform), const SizedBox(height: 8)],
         SizedBox(
           height: 82,
           child: ListView(
@@ -1251,10 +1263,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 : platformLogo(l, size: 16),
             label: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 220),
-              child: Text(
-                l == profile ? 'Nick khách' : (l == _pageLink ? 'Trang ${cust!.page.name}' : _shortLink(l)),
-                overflow: TextOverflow.ellipsis,
-              ),
+              child: Text(l == profile ? 'Nick khách' : (l == _pageLink ? 'Trang ${cust!.page.name}' : _shortLink(l)), overflow: TextOverflow.ellipsis),
             ),
             selected: link.text.trim() == l,
             onSelected: (_) => setState(() {
@@ -1548,7 +1557,7 @@ Future<void> showCustomerHistory(BuildContext context, Conversation c) async {
                                 ? (x['state'] == 'paid' ? 'Đã thu, chưa tạo đơn' : (quoteExpired(x) ? 'Báo giá hết hạn' : 'Chờ chuyển khoản'))
                                 : statusVi('${x['svcStatus'] ?? x['status'] ?? ''}');
                             final color = quote
-                                ? (x['state'] == 'paid' ? Bs.blue : (quoteExpired(x) ? Bs.text3 : Bs.orange))
+                                ? (x['state'] == 'paid' ? Bs.blue : (quoteExpired(x) ? Bs.text3 : Bs.amber))
                                 : statusColor('${x['svcStatus'] ?? x['status'] ?? ''}');
                             final name = '${x['displayName'] ?? x['serviceName'] ?? (x['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
                             return ListTile(
