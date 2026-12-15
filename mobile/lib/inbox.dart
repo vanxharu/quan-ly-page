@@ -97,6 +97,31 @@ class _InboxScreenState extends State<InboxScreen> {
     await Future.wait([fromServer, fromGraph]);
     await _saveCache();
     if (mounted) setState(() => loading = false);
+    _fillPics();
+  }
+
+  // Hội thoại lấy từ Facebook không kèm ảnh khách: hỏi Graph từng khách (6 khách một lượt), mỗi khách một lần.
+  final _picTried = <String>{}, _picRetried = <String>{};
+  Future<void> _fillPics() async {
+    final todo = convs.where((c) => c.pic.isEmpty && _picTried.add(c.key)).take(100).toList();
+    for (var i = 0; i < todo.length; i += 6) {
+      await Future.wait(
+        todo.skip(i).take(6).map((c) async {
+          final p = await profilePic(c);
+          if (p.isNotEmpty) c.pic = p;
+        }),
+      );
+      if (mounted) setState(() {});
+    }
+    if (todo.isNotEmpty) _saveCache();
+  }
+
+  // Link ảnh Facebook hết hạn sau vài ngày → lấy link mới (một lần mỗi khách).
+  void _picBroken(Conversation c) {
+    if (!_picRetried.add(c.key)) return;
+    c.pic = '';
+    _picTried.remove(c.key);
+    _fillPics();
   }
 
   @override
@@ -192,7 +217,7 @@ class _InboxScreenState extends State<InboxScreen> {
   Widget _tile(Conversation c) {
     final bold = c.unread > 0;
     return ListTile(
-      leading: customerAvatar(c),
+      leading: customerAvatar(c, onBroken: () => _picBroken(c)),
       title: Row(
         children: [
           Expanded(
@@ -236,12 +261,12 @@ class _InboxScreenState extends State<InboxScreen> {
 }
 
 /// Ảnh khách + ảnh Page nhỏ ở góc (biết tin thuộc Page nào).
-Widget customerAvatar(Conversation c, {double r = 24}) => SizedBox(
+Widget customerAvatar(Conversation c, {double r = 24, VoidCallback? onBroken}) => SizedBox(
   width: r * 2 + 4,
   height: r * 2 + 4,
   child: Stack(
     children: [
-      avatar(c.pic, c.customerName, r: r),
+      avatar(c.pic, c.customerName, r: r, onBroken: onBroken),
       if (session.pages.length > 1)
         Positioned(
           right: 0,

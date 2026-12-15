@@ -281,8 +281,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   );
 }
 
-Widget avatar(String url, String name, {double r = 18}) => CircleAvatar(
+Widget avatar(String url, String name, {double r = 18, VoidCallback? onBroken}) => CircleAvatar(
   radius: r,
   backgroundImage: url.isEmpty ? null : NetworkImage(url),
+  onBackgroundImageError: url.isEmpty ? null : (_, _) => onBroken?.call(),
   child: url.isEmpty ? Text(name.isEmpty ? '?' : name.characters.first.toUpperCase()) : null,
 );
