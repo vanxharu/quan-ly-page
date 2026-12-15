@@ -169,7 +169,25 @@ const SVC_FINAL = /^(completed|partial|canceled|cancelled|refunded)$/i;
 const svcMap = s => /^(completed|partial)$/i.test(s) ? 'done' : /^(canceled|cancelled|refunded)$/i.test(s) ? 'cancelled' : /progress|processing/i.test(s) ? 'shipping' : 'new';
 const isVip = o => !!(o?.vipEnd || o?.termMonths) || /vip\s*(like|comment|cmt|bình luận)|theo tháng/i.test(`${o?.displayName || ''} ${o?.serviceName || ''}`);
 const qtyOfOrder = o => Number(o.qty ?? o.items?.[0]?.qty ?? 0) || 0;
-const svcName = o => String(o.displayName || o.serviceName || 'dịch vụ').replace(/\s*·\s*\d[\d.,]*\s*$/, '');
+// Tên dịch vụ cho khách: không lộ tên máy chủ Baostar (S46, KBH, "Tài nguyên page"…), đuôi "(love)" thành icon (như custLabel của app).
+const RX = { like: '👍', 'mặc định': '👍', love: '❤️', tim: '❤️', 'thả tim': '❤️', care: '🥰', 'thương thương': '🥰', haha: '😆', wow: '😮', sad: '😢', angry: '😡' };
+const PLAT_PREFIX = /^\s*(facebook|fb|instagram|ig|tiktok|tik tok|youtube|yt|shopee|threads|telegram|twitter|google)\b\s*[-|:·]?\s*/i;
+const RAW_NAME = /\||\bS\d+\b|\bKBH\b|\bBH\b|tài nguyên|server|\bsv\s?\d|#\d|\bmc\s?\d/i;
+const PLATS = [['Facebook', /facebook|\bfb\b|fanpage/i], ['Instagram', /instagram|\big\b/i], ['TikTok', /tiktok|tik tok/i], ['YouTube', /youtube|\byt\b/i], ['Shopee', /shopee/i], ['Threads', /threads/i], ['Telegram', /telegram/i], ['X', /twitter|\bx\.com/i], ['Google', /google|map/i]];
+function guessService(t) {
+  const p = (PLATS.find(([, re]) => re.test(t)) || [''])[0], l = String(t).toLowerCase(), has = re => re.test(l);
+  const kind = has(/comment|bình luận|\bcmt\b/) ? 'Bình luận' : has(/share|chia sẻ/) ? 'Chia sẻ' : has(/member|thành viên|mem nhóm/) ? 'Thành viên nhóm'
+    : has(/follow|theo dõi|\bsub|đăng ký/) ? (p === 'YouTube' ? 'Đăng ký kênh' : 'Theo dõi') : has(/like page|thích trang|like fanpage/) ? 'Like trang'
+    : has(/mắt|livestream|\blive\b/) ? 'Mắt xem live' : has(/view|lượt xem/) ? 'Lượt xem' : has(/like|cảm xúc|\btim\b|love|reaction/) ? 'Like bài viết' : 'Tương tác';
+  return p ? `${kind} ${p}` : kind;
+}
+function svcName(o) {
+  const raw = String(o.serviceName || ''), d = String(o.displayName || '').replace(/\s*·\s*\d[\d.,]*\s*$/, '').trim(), tail = /\s*\(\s*([^()]+?)\s*\)\s*$/;
+  const m = d.match(tail) || raw.match(tail), emo = m && RX[m[1].toLowerCase()];
+  let base = d.replace(tail, '').replace(PLAT_PREFIX, '').trim();
+  if (!base || d === raw || RAW_NAME.test(base)) base = guessService(`${d} ${raw}`);
+  return emo ? `${base} ${emo}` : base;
+}
 const vn = n => Number(n || 0).toLocaleString('vi-VN');
 async function smmCall(svc, action, params) {
   const r = await fetch(svc.apiUrl || 'https://smm.baostar.net/api/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: svc.apiKey, action, ...params }) });
@@ -322,12 +340,10 @@ async function saveScheduled(uid, q, made, done, now) {
   await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, data: d, updated_at: new Date(now).toISOString() } });
 }
 // Tin báo khách đơn đã lên theo giờ hẹn: từng dịch vụ · số lượng · mã đơn, link, tiền đã nhận (như orderDoneText của app).
-const RX = { like: '👍', love: '❤️', tim: '❤️', care: '🥰', haha: '😆', wow: '😮', sad: '😢', angry: '😡' };
 function placedText(q, made) {
   const links = [...new Set(made.map(o => o.link).filter(Boolean))], paid = Number(q.paidAmount) > 0 ? Number(q.paidAmount) : Number(q.sell || 0);
-  const name = o => String(o.displayName || o.serviceName || 'Dịch vụ').replace(/\s*\(([^()]+)\)$/, (m, k) => RX[k.trim().toLowerCase()] ? ' ' + RX[k.trim().toLowerCase()] : m);
   return ['Dạ shop đã lên đơn cho mình đúng giờ hẹn rồi ạ ✅',
-    ...made.map(o => `• ${name(o)} · ${vn(o.items?.[0]?.qty)} · đơn #${o.providerOrderId}${links.length > 1 ? `\n   ${o.link}` : ''}`),
+    ...made.map(o => `• ${svcName(o)} · ${vn(o.items?.[0]?.qty)} · đơn #${o.providerOrderId}${links.length > 1 ? `\n   ${o.link}` : ''}`),
     ...(links.length === 1 ? [`🔗 ${links[0]}`] : []),
     ...(paid > 0 ? [`💰 Đã nhận: ${vn(paid)}đ${q.payCode ? ` (mã ${q.payCode})` : ''}`] : []),
     '⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️'].join('\n');
@@ -621,4 +637,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, serve };
+if (typeof module !== 'undefined') module.exports = { long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };

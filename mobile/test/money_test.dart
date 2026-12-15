@@ -263,4 +263,11 @@ void main() {
       '🔗 https://fb.com/p/1\n💰 Đã nhận: 20.000đ (mã AB12)\n⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️',
     );
   });
+  test('customer-facing service names hide the Baostar server name', () {
+    const raw = 'Facebook like VN | Chọn cảm xúc like,love,care,wow,haha | Tài nguyên page | KBH( like )';
+    expect(custLabel({'displayName': raw, 'serviceName': raw}), 'Like bài viết Facebook 👍');
+    expect(custLabel({'displayName': 'Tăng like bài viết (love)', 'serviceName': 'S46 - Facebook like TÂY( love )'}), 'Tăng like bài viết ❤️');
+    expect(friendlyName(SmmService('1', raw, 'Facebook-Tăng like bài viết', 1, 10, 100)), 'Tăng like bài viết');
+    expect(friendlyName(SmmService('2', 'S12 Follow TikTok nhanh', 'TikTok | S12', 1, 10, 100)), 'Theo dõi TikTok');
+  });
 }
