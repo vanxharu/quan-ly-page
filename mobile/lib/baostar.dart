@@ -1270,6 +1270,97 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     return q;
   }
 
+  // Các bước đang chạy khi gửi báo giá / tạo đơn (hiện ở thanh dưới thay cho 2 nút).
+  List<String> stepNames = [];
+  int stepAt = -1;
+  bool stepFailed = false;
+
+  void _startSteps(List<String> names) => setState(() {
+    busy = true;
+    msg = '';
+    stepNames = names;
+    stepAt = 0;
+    stepFailed = false;
+  });
+
+  void _advance() {
+    if (mounted) setState(() => stepAt++);
+  }
+
+  /// Xong hết (✓ cả loạt) hoặc lỗi ở bước đang chạy (đỏ): dừng một chút cho thấy kết quả rồi mới đóng / quay lại.
+  Future<void> _finish({bool failed = false}) async {
+    if (!mounted) return;
+    setState(() {
+      if (failed) {
+        stepFailed = true;
+      } else {
+        stepAt = stepNames.length;
+      }
+    });
+    await Future.delayed(Duration(milliseconds: failed ? 1500 : 700));
+  }
+
+  void _resetSteps() {
+    if (mounted) {
+      setState(() {
+        busy = false;
+        stepNames = [];
+        stepAt = -1;
+        stepFailed = false;
+      });
+    }
+  }
+
+  Widget _progressView() => Column(
+    key: const ValueKey('steps'),
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ClipRRect(
+        borderRadius: BorderRadius.circular(4),
+        child: LinearProgressIndicator(
+          value: stepNames.isEmpty ? null : (stepAt.clamp(0, stepNames.length) + (stepAt < stepNames.length && !stepFailed ? .5 : 0)) / stepNames.length,
+          minHeight: 6,
+          color: stepFailed ? Bs.red : (stepAt >= stepNames.length ? Bs.green : null),
+        ),
+      ),
+      const SizedBox(height: 8),
+      for (var i = 0; i < stepNames.length; i++)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 20,
+                height: 20,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 250),
+                  transitionBuilder: (w, a) => ScaleTransition(scale: a, child: w),
+                  child: i < stepAt
+                      ? const Icon(Icons.check_circle, key: ValueKey('ok'), color: Bs.green, size: 20)
+                      : i == stepAt && stepFailed
+                      ? const Icon(Icons.error, key: ValueKey('err'), color: Bs.red, size: 20)
+                      : i == stepAt
+                      ? const Padding(key: ValueKey('run'), padding: EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 2.4))
+                      : const Icon(Icons.radio_button_unchecked, key: ValueKey('wait'), color: Bs.text3, size: 20),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  stepNames[i],
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: i == stepAt ? FontWeight.w600 : FontWeight.normal,
+                    color: i == stepAt && stepFailed ? Bs.red : (i > stepAt ? Bs.text3 : Bs.text),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+    ],
+  );
+
   /// Bỏ con trỏ khỏi ô đang gõ trước khi bấm nút: hộp xác nhận đóng lại thì Flutter trả con trỏ về ô cũ (thường là ô giá) và bật bàn phím.
   void _hideKeyboard() => FocusManager.instance.primaryFocus?.unfocus();
 
@@ -1301,23 +1392,27 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     if (lines == null) return;
     if (lines.any((l) => (l['sell'] as num) <= 0)) return setState(() => msg = 'Nhập giá bán cho từng dòng.');
     if (!await _dupOk(lines) || !mounted) return;
-    setState(() => busy = true);
-    Map? quote;
+    final quote = _quote(lines)..['sentAt'] = now();
+    final qr = qrUrl(invoice, quote);
+    _startSteps(['Lưu báo giá (PC cũng thấy)', 'Gửi tin báo giá cho ${cust!.customerName}', if (qr.isNotEmpty) 'Gửi mã QR chuyển khoản ${money(quoteDue(quote))}']);
+    var saved = false;
     try {
-      quote = _quote(lines)..['sentAt'] = now();
       await Cloud.saveList('quotes', upsert: [quote]);
+      saved = true;
+      _advance();
       await sendTextTo(cust!, quoteText(quote));
-      final qr = qrUrl(invoice, quote);
+      _advance();
       if (qr.isNotEmpty) await sendImageUrl(cust!, qr);
+      await _finish();
       if (mounted) Navigator.pop(context, OrderResult(quote: quote));
     } catch (e) {
+      await _finish(failed: true);
       // Đã lưu báo giá mà gửi lỗi: đóng màn để không tạo trùng báo giá khi bấm lại.
-      if (mounted)
-        quote == null
-            ? setState(() => msg = 'Chưa lưu được báo giá: $e')
-            : Navigator.pop(context, OrderResult(quote: quote, error: 'Đã lưu báo giá nhưng gửi khách lỗi: $e'));
+      if (!mounted) return;
+      if (saved) return Navigator.pop(context, OrderResult(quote: quote, error: 'Đã lưu báo giá nhưng gửi khách lỗi: $e'));
+      _resetSteps();
+      setState(() => msg = 'Chưa lưu được báo giá: $e');
     }
-    if (mounted) setState(() => busy = false);
   }
 
   /// Khách đã trả, hẹn giờ lên đơn: lưu báo giá đã thu kèm giờ hẹn (máy chủ tạo đơn đúng giờ, kể cả khi tắt app), báo khách giờ lên đơn.
@@ -1333,7 +1428,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         )) {
       return;
     }
-    setState(() => busy = true);
+    _startSteps(['Lưu hẹn giờ lên đơn lúc $when', if (cust != null) 'Nhắn ${cust!.customerName} giờ lên đơn']);
     quote
       ..['state'] = 'paid'
       ..['paidAmount'] = quote['sell']
@@ -1341,20 +1436,20 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       ..['sentAt'] = now();
     try {
       await Cloud.saveList('quotes', upsert: [quote]);
+      _advance();
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          busy = false;
-          msg = 'Chưa lưu được: $e';
-        });
-      }
+      await _finish(failed: true);
+      _resetSteps();
+      if (mounted) setState(() => msg = 'Chưa lưu được: $e');
       return;
     }
     var told = '';
     try {
       if (cust != null) await sendTextTo(cust!, 'Dạ shop đã nhận ạ, đơn của mình sẽ lên lúc $when, chạy xong shop báo mình nhé ❤️');
+      await _finish();
     } catch (e) {
       told = ' (nhắn khách lỗi: $e)';
+      await _finish(failed: true);
     }
     if (mounted) Navigator.pop(context, OrderResult(note: 'Đã hẹn lên đơn lúc $when$told'));
   }
@@ -1377,10 +1472,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         )) {
       return;
     }
-    setState(() {
-      busy = true;
-      msg = '';
-    });
+    _startSteps([
+      'Lưu báo giá đã thu tiền',
+      lines.length > 1 ? 'Tạo ${lines.length} đơn trên Baostar' : 'Tạo đơn trên Baostar',
+      if (cust != null) 'Nhắn ${cust!.customerName} đơn đã chạy',
+    ]);
     // Lưu như báo giá đã thu rồi tạo đơn qua placeQuote: dòng lỗi còn ở "Đã thu, chưa tạo đơn" (app + PC) để thử lại, đơn giữ mã thanh toán.
     quote
       ..['state'] = 'paid'
@@ -1389,12 +1485,16 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       ..['sentAt'] = now();
     try {
       await Cloud.saveList('quotes', upsert: [quote]);
+      _advance();
       final ids = await placeQuote(quote);
+      _advance();
       var told = '';
       try {
         if (cust != null) await sendTextTo(cust!, orderDoneText(quote, ids));
+        await _finish();
       } catch (e) {
         told = ' (nhắn khách lỗi: $e)';
+        await _finish(failed: true);
       }
       if (mounted)
         Navigator.pop(
@@ -1403,6 +1503,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         );
     } catch (e) {
       // Có thể đã lưu báo giá / đã có đơn chạy (tiền thật): đóng màn để bấm lại không tạo trùng; thử lại ở tab Đơn hàng.
+      await _finish(failed: true);
       if (mounted) Navigator.pop(context, OrderResult(error: 'Lỗi tạo đơn: $e. Xem báo giá ${quote['payCode']} ở tab Đơn hàng trước khi tạo lại.'));
     }
     if (mounted) setState(() => busy = false);
@@ -1894,7 +1995,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Row(
+                  // Đang làm: thay 2 nút bằng các bước (xong ✓ / đang chạy / chờ), để biết app đang làm gì.
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 200),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 250),
+                      child: stepNames.isNotEmpty ? _progressView() : Row(
                     children: [
                       Expanded(
                         child: OutlinedButton(
@@ -1918,7 +2024,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                       ),
                     ],
                   ),
-                  if (!hasBank)
+                    ),
+                  ),
+                  if (!hasBank && stepNames.isEmpty)
                     const Padding(
                       padding: EdgeInsets.only(top: 4),
                       child: Text('Chưa có tài khoản ngân hàng ở PC nên chưa kèm QR.', style: TextStyle(fontSize: 11, color: Bs.text2)),
