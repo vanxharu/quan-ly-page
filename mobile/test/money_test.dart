@@ -360,4 +360,7 @@ void main() {
     expect(linkState('https://fb.com/p/3', orders: orders, quotes: quotes), ('done', '92'));
     expect(linkState('https://fb.com/p/4', orders: orders, quotes: quotes), ('', ''));
   });
+  test('unitCost shows the price of one unit', () {
+    expect([unitCost(6620), unitCost(450), unitCost(250000), unitCost(3690)], ['6,62đ', '0,45đ', '250đ', '3,69đ']);
+  });
 }

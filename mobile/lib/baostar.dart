@@ -19,6 +19,14 @@ class BaostarStore {
   }
 }
 
+/// Giá gốc 1 đơn vị từ giá /1.000 của Baostar: 6620 → "6,62đ", 450 → "0,45đ", 250000 → "250đ".
+String unitCost(num per1000) {
+  final v = per1000 / 1000;
+  if (v >= 100) return money(v);
+  final t = v.toStringAsFixed(v < 1 ? 3 : 2).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+  return '${t.replaceAll('.', ',')}đ';
+}
+
 String money(num v) => '${v.round().toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.')}đ';
 
 /// "70k" → 70000, "1,5k" → 1500, "1tr"/"1.2tr"/"2m"/"2 triệu" → triệu, "1tr2" → 1200000, "500 nghìn" → 500000,
@@ -1996,7 +2004,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
-              subtitle: Text('${e.value.length} máy chủ · từ ${money(e.value.map((s) => s.rate).reduce(min))}/1.000', style: const TextStyle(fontSize: 12)),
+              subtitle: Text('${e.value.length} máy chủ · từ ${unitCost(e.value.map((s) => s.rate).reduce(min))}/đv', style: const TextStyle(fontSize: 12)),
               children: [for (final s in e.value..sort((a, b) => a.rate.compareTo(b.rate))) _svcTile(s)],
             ),
           ),
@@ -2021,7 +2029,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       leading: logo ? platformLogo('${s.category} ${s.name}', size: 28) : null,
       title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
       subtitle: Text('#${s.id} · ${count(s.min)}–${count(s.max)}${nRx > 0 ? ' · ${nRx + 1} cảm xúc' : ''}'),
-      trailing: _pill('${money(s.rate)}/1.000', Bs.text2),
+      trailing: _pill('${unitCost(s.rate)}/đv', Bs.text2),
       onTap: () => _pick(s),
     );
   }
@@ -2120,7 +2128,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  subtitle: Text('Giá gốc ${money(s.rate)}/1.000 · #${s.id}', style: const TextStyle(fontSize: 12)),
+                  subtitle: Text('Giá gốc ${unitCost(s.rate)}/đv · #${s.id}', style: const TextStyle(fontSize: 12)),
                   trailing: TextButton(onPressed: () => setState(() => svc = null), child: const Text('Đổi')),
                 ),
               ),
