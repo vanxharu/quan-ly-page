@@ -449,3 +449,12 @@ Future<void> privateReply(FbComment c, String text) => fbPost('/${c.page.id}/mes
 
 /// Số người theo dõi từng Page (Graph).
 Future<int?> pageFollowers(FbPage p) async => ((await fbGet('/${p.id}', p.token, {'fields': 'followers_count,fan_count'}))['followers_count'] as num?)?.toInt();
+
+/// Ảnh đại diện khách qua Graph (quyền Business Asset User Profile Access). Lỗi → ''.
+Future<String> profilePic(Conversation c) async {
+  try {
+    return '${(await fbGet('/${c.customerId}', c.page.token, {'fields': 'profile_pic'}))['profile_pic'] ?? ''}';
+  } catch (_) {
+    return '';
+  }
+}
