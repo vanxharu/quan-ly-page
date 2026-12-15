@@ -45,10 +45,10 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
-        <!-- Cập nhật trong app (ota_update): tải APK vào bộ nhớ riêng rồi mở trình cài đặt -->
+        <!-- Cập nhật trong app: APK tải về filesDir/updates, mở trình cài đặt qua FileProvider -->
         <provider
-            android:name="sk.fourq.otaupdate.OtaUpdateFileProvider"
-            android:authorities="${applicationId}.ota_update_provider"
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.update_provider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

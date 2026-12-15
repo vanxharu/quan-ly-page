@@ -112,7 +112,7 @@ async function pushNewMessage(pageId, psid, name, text, pic = '') {
   }
 }
 
-async function onMessaging(pageId, token, settings, ev) {
+async function onMessaging(pageId, token, settings, ev, noBot = false) {
   // Khách đã xem tin của Page (message_reads): chỉ lưu mốc thời gian, không chạy bot.
   if (ev.read?.watermark) {
     const psid = String(ev.sender?.id || ''), at = new Date(Number(ev.read.watermark));
@@ -155,7 +155,7 @@ async function onMessaging(pageId, token, settings, ev) {
   await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: shown, last_at: now, last_customer_at: now, unread: (conv.unread || 0) + 1 } });
   await pushNewMessage(pageId, psid, conv.name, shown, conv.pic).catch(e => log(pageId, 'error', { where: 'push', message: e.message }));
 
-  if (!settings.bot_enabled) return;
+  if (noBot || !settings.bot_enabled) return;
   if (conv.bot_paused_until && new Date(conv.bot_paused_until) > new Date()) return;
   const ctx = { pageId, psid, token, name: conv.name };
   // 1) Nút bấm / Bắt đầu
@@ -241,13 +241,21 @@ async function handle(body) {
     for (const ev of entry.messaging || []) await onMessaging(String(entry.id), token, settings, ev).catch(dropTokenOn(entry.id)).catch(e => log(entry.id, 'error', { where: 'message', message: e.message }));
     // App không phải ứng dụng nhận tin mặc định → Facebook chỉ gửi bản "standby". Thử lấy quyền hội thoại (Facebook cho phép khi
     // hội thoại đang rảnh); được thì xử lý như tin thường, không được thì ghi Nhật ký một lần.
-    for (const ev of (entry.standby || []).filter(ev => ev.message && !ev.message.is_echo && ev.sender?.id)) {
-      if (!settings.bot_enabled) break;
-      const took = await fb(`/${entry.id}/take_thread_control`, token, { recipient: { id: ev.sender.id }, metadata: BOT_TAG }).then(() => true, () => false);
-      if (took) { await onMessaging(String(entry.id), token, settings, ev).catch(dropTokenOn(entry.id)).catch(e => log(entry.id, 'error', { where: 'message', message: e.message })); continue; }
-      if (!standbyWarned.has(String(entry.id))) {
+    // Hội thoại đang do app khác giữ (vd AI của Meta trả lời): vẫn lưu tin + báo điện thoại; bot bật thì thử lấy quyền để tự trả lời.
+    for (const ev of entry.standby || []) {
+      if (ev.message?.is_echo) {
+        // Câu trả lời của app kia (AI của Meta): lưu để app/trang web thấy, không làm bot im lặng.
+        const psid = String(ev.recipient?.id || ''); if (!psid) continue;
+        await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: entry.id, psid, from_page: true, mid: ev.message.mid, text: ev.message.text || '' } }).catch(() => {});
+        await db(`conversations?page_id=eq.${entry.id}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: ev.message.text || '', last_at: new Date().toISOString() } }).catch(() => {});
+        continue;
+      }
+      if (!(ev.message || ev.postback) || !ev.sender?.id) continue;
+      const took = settings.bot_enabled && await fb(`/${entry.id}/take_thread_control`, token, { recipient: { id: ev.sender.id }, metadata: BOT_TAG }).then(() => true, () => false);
+      await onMessaging(String(entry.id), token, settings, ev, !took).catch(dropTokenOn(entry.id)).catch(e => log(entry.id, 'error', { where: 'message', message: e.message }));
+      if (!took && settings.bot_enabled && !standbyWarned.has(String(entry.id))) {
         standbyWarned.add(String(entry.id));
-        await log(entry.id, 'error', { where: 'standby', message: 'VNPAGE chưa là ứng dụng nhận tin mặc định của Page nên Facebook không chuyển tin cho bot. Đặt VNPAGE làm mặc định ở facebook.com/settings?tab=msgr_conversation_routing (dùng Facebook với tư cách Page).' });
+        await log(entry.id, 'error', { where: 'standby', message: 'Hội thoại đang do ứng dụng khác (vd AI của Meta) giữ nên bot không trả lời; tin vẫn được lưu và báo điện thoại. Muốn bot trả lời: đặt VNPAGE làm ứng dụng nhận tin mặc định ở facebook.com/settings?tab=msgr_conversation_routing.' });
       }
     }
     for (const ch of entry.changes || []) if (ch.field === 'feed') await onComment(String(entry.id), token, settings, ch.value || {}).catch(dropTokenOn(entry.id)).catch(e => log(entry.id, 'error', { where: 'comment', message: e.message }));
