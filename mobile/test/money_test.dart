@@ -288,4 +288,17 @@ void main() {
     expect(lastServerFor(rows, kind: 'Theo dõi', platform: 'TikTok'), '3');
     expect(lastServerFor(rows, kind: 'Lượt xem', platform: 'Facebook'), isNull);
   });
+  test('suggestServer: right kind + platform, fits qty, priced first then cheapest', () {
+    final all = [
+      SmmService('1', 'Like VN rẻ', 'Facebook like bài viết', 5000, 50, 500),
+      SmmService('2', 'Like VN', 'Facebook like bài viết', 8000, 50, 100000),
+      SmmService('3', 'Like Tây', 'Facebook like bài viết', 9000, 50, 100000),
+      SmmService('4', 'Follow', 'TikTok follow', 1000, 10, 100000),
+    ];
+    expect(suggestServer(all, {}, kind: 'Like bài viết', platform: 'Facebook', qty: 1000)?.id, '2');
+    expect(suggestServer(all, {}, kind: 'Like bài viết', platform: 'Facebook', qty: 100)?.id, '1');
+    expect(suggestServer(all, {}, kind: 'Like bài viết', platform: 'Facebook', qty: 1000, prices: {'3': 20})?.id, '3');
+    expect(suggestServer(all, {}, kind: 'Theo dõi', platform: 'TikTok')?.id, '4');
+    expect(suggestServer(all, {}, kind: null, platform: 'Facebook'), isNull);
+  });
 }

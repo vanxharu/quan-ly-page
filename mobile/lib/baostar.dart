@@ -267,6 +267,26 @@ String guessService(String text) {
   return (kind, qty);
 }
 
+/// Chưa có máy chủ dùng lần trước: chọn máy chủ gốc hợp loại + nền tảng, nhận được số lượng khách cần;
+/// ưu tiên máy chủ shop đã đặt giá bán ở PC, rồi rẻ nhất. Không có loại → null.
+SmmService? suggestServer(List<SmmService> all, SvcTree tree, {String? kind, String? platform, int? qty, Map prices = const {}}) {
+  if (kind == null) return null;
+  final ids = {for (final s in all) s.id};
+  final ok = all.where((s) {
+    final t = '${s.category} ${s.name}';
+    return !ids.contains(tree[s.id]?.$1 ?? '') && // máy chủ gốc (cảm xúc chọn sau)
+        kindOf(t) == kind &&
+        (platform == null || platformOf(t)?.$1 == platform) &&
+        s.rate > 0 &&
+        (qty == null || (qty >= s.min && qty <= s.max));
+  }).toList();
+  ok.sort((a, b) {
+    final pa = prices.containsKey(a.id) ? 0 : 1, pb = prices.containsKey(b.id) ? 0 : 1;
+    return pa != pb ? pa - pb : a.rate.compareTo(b.rate);
+  });
+  return ok.firstOrNull;
+}
+
 /// Máy chủ dùng gần nhất cho cùng loại + nền tảng: đơn / báo giá của chính khách này trước, rồi của mọi khách.
 /// rows: {serviceId, serviceName, displayName, link, at, psid, customerKey} (đơn + dòng báo giá).
 String? lastServerFor(List<Map> rows, {String? kind, String? platform, String psid = '', String key = ''}) {
@@ -1111,7 +1131,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final id = lastServerFor(rows, kind: kind, platform: plat, psid: c.customerId, key: crmKey(c.page.id, c.customerName));
     final byId = {for (final s in all) s.id: s};
     final root = id == null ? null : ((tree[id]?.$1 ?? '').isNotEmpty ? tree[id]!.$1 : id);
-    final s = byId[root] ?? byId[id];
+    // Chưa từng dùng: tự chọn máy chủ hợp loại + nền tảng (khách không nói loại thì mặc định like bài viết).
+    final guess = byId[root] ?? byId[id];
+    final s =
+        guess ??
+        suggestServer(all, tree, kind: kind ?? (plat != null ? 'Like bài viết' : null), platform: plat, qty: n, prices: Cloud.part('svc')['prices'] as Map? ?? const {});
     if (s == null) return;
     if (n != null) qty.text = '$n';
     _pick(s);
@@ -1134,7 +1158,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       '${added + 1} link',
       friendlyName(s),
       if (n != null) 'SL ${count(n)}',
-      'máy chủ #${s.id} dùng lần trước',
+      guess != null ? 'máy chủ #${s.id} dùng lần trước' : 'máy chủ #${s.id} tự chọn (đổi được)',
     ].join(' · ');
   }
 
