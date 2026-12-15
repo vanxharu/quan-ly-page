@@ -845,7 +845,32 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Future<void> createOrder([String? pick]) async {
+  final picked = <String>{}; // link khách gửi đã tick để tạo đơn hàng loạt
+
+  /// Thanh dưới khi đã tick link: tạo đơn hàng loạt cho các link đã chọn.
+  Widget _pickedBar() => picked.isEmpty
+      ? const SizedBox.shrink()
+      : Material(
+          color: Colors.blue.shade50,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('Đã chọn ${picked.length} link', style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+                TextButton(onPressed: () => setState(picked.clear), child: const Text('Bỏ chọn')),
+                FilledButton(
+                  onPressed: () => createOrder(null, picked.toList()),
+                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                  child: Text('Tạo đơn ${picked.length} link'),
+                ),
+              ],
+            ),
+          ),
+        );
+
+  Future<void> createOrder([String? pick, List<String>? picks]) async {
     // Link trong hội thoại (bài viết, trang cá nhân, video…): link khách gửi trước, rồi link Page đã nhắn; mới nhất trước.
     final links = [
       for (final mine in [false, true])
@@ -859,7 +884,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final mineAt = msgs.where((m) => m.fromId != c.page.id).map((m) => m.at).fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
     final recent = mineAt == null ? <Message>[] : msgs.where((m) => m.fromId != c.page.id && mineAt.difference(m.at).inHours < 6).toList();
     final asks = [for (final m in recent.reversed) m.text].where((t) => t.trim().isNotEmpty).take(20).toList();
-    final batch = pick != null ? [pick] : [for (final m in recent) ...orderLinksIn(m.text).take(1)].toSet().take(10).toList();
+    final batch = picks ?? (pick != null ? [pick] : [for (final m in recent) ...orderLinksIn(m.text).take(1)].toSet().take(10).toList());
     FocusManager.instance.primaryFocus?.unfocus(); // đóng bàn phím của ô nhắn trước khi mở tấm trượt
     // Báo giá ngay trong hội thoại: mở dạng tấm trượt lên, khung chat vẫn ở phía sau.
     // Không vuốt xuống để đóng (dễ mất các dòng đã thêm); chạm ra ngoài / nút back vẫn hỏi trước khi bỏ.
@@ -876,6 +901,7 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
     FocusManager.instance.primaryFocus?.unfocus(); // đóng tấm trượt: không để con trỏ / bàn phím sót lại
+    if (picks != null && r != null && mounted) setState(picked.clear);
     if (r == null || !mounted) return;
     final note = r.error ?? r.note ?? (r.orderId != null ? 'Đã tạo đơn ${r.orderId}' : (r.quote != null ? 'Đã gửi báo giá ${r.quote!['payCode']}' : null));
     if (note != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(note)));
@@ -960,6 +986,7 @@ class _ChatScreenState extends State<ChatScreen> {
         children: [
           if (!loaded) const LinearProgressIndicator(minHeight: 2),
           _quoteBar(),
+          _pickedBar(),
           Expanded(
             child: RefreshIndicator(
               onRefresh: load,
@@ -1026,26 +1053,43 @@ class _ChatScreenState extends State<ChatScreen> {
                                   // Nhãn nhỏ (link đã hiện trong tin): ✓ #mã đã chạy · báo giá chưa chạy · + Tạo đơn.
                                   Padding(
                                     padding: const EdgeInsets.only(top: 4),
-                                    child: InkWell(
-                                      onTap: () => createOrder(l),
-                                      borderRadius: BorderRadius.circular(10),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: st == 'done'
-                                              ? Colors.green.shade50
-                                              : (st == 'quote' ? Colors.amber.shade50 : Colors.black.withValues(alpha: .05)),
-                                          borderRadius: BorderRadius.circular(10),
-                                        ),
-                                        child: Text(
-                                          st == 'done' ? '✓ Đã chạy${ref.isNotEmpty ? ' #$ref' : ''}' : (st == 'quote' ? '⏳ Báo giá $ref' : '+ Tạo đơn'),
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w600,
-                                            color: st == 'done' ? Colors.green.shade800 : (st == 'quote' ? Colors.amber.shade900 : Bs.blue),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        // Ô tick: chọn nhiều link rồi tạo đơn hàng loạt ở thanh dưới.
+                                        SizedBox(
+                                          width: 24,
+                                          height: 22,
+                                          child: Checkbox(
+                                            value: picked.contains(l),
+                                            visualDensity: VisualDensity.compact,
+                                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                            onChanged: (v) => setState(() => v == true ? picked.add(l) : picked.remove(l)),
                                           ),
                                         ),
-                                      ),
+                                        const SizedBox(width: 4),
+                                        InkWell(
+                                          onTap: () => createOrder(l),
+                                          borderRadius: BorderRadius.circular(10),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: st == 'done'
+                                                  ? Colors.green.shade50
+                                                  : (st == 'quote' ? Colors.amber.shade50 : Colors.black.withValues(alpha: .05)),
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                            child: Text(
+                                              st == 'done' ? '✓ Đã chạy${ref.isNotEmpty ? ' #$ref' : ''}' : (st == 'quote' ? '⏳ Báo giá $ref' : '+ Tạo đơn'),
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: st == 'done' ? Colors.green.shade800 : (st == 'quote' ? Colors.amber.shade900 : Bs.blue),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                             if (sending && m.text.isEmpty) const Text('Đang gửi ảnh…', style: TextStyle(color: Colors.white)),
