@@ -625,14 +625,22 @@ class _ChatScreenState extends State<ChatScreen> {
         .expand((m) => RegExp(r'https?://\S+').allMatches(m.text).map((x) => x[0]!))
         .toSet()
         .toList();
-    final r = await Navigator.push<OrderResult>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => NewOrderScreen(conv: c, link: links.firstOrNull ?? '', links: links),
+    // Báo giá ngay trong hội thoại: mở dạng tấm trượt lên, khung chat vẫn ở phía sau.
+    // Không vuốt xuống để đóng (dễ mất các dòng đã thêm); chạm ra ngoài / nút back vẫn hỏi trước khi bỏ.
+    final r = await showModalBottomSheet<OrderResult>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      enableDrag: false,
+      clipBehavior: Clip.antiAlias,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (_) => FractionallySizedBox(
+        heightFactor: .92,
+        child: NewOrderScreen(conv: c, link: links.firstOrNull ?? '', links: links),
       ),
     );
     if (r == null || !mounted) return;
-    final note = r.error ?? (r.orderId != null ? 'Đã tạo đơn ${r.orderId}' : null);
+    final note = r.error ?? (r.orderId != null ? 'Đã tạo đơn ${r.orderId}' : (r.quote != null ? 'Đã gửi báo giá ${r.quote!['payCode']}' : null));
     if (note != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(note)));
     await load();
   }
@@ -826,6 +834,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 children: [
                   IconButton(onPressed: pickImage, tooltip: 'Gửi ảnh', icon: const Icon(Icons.image_outlined)),
                   IconButton(onPressed: openTemplates, tooltip: 'Tin mẫu', icon: const Icon(Icons.bolt)),
+                  IconButton(onPressed: createOrder, tooltip: 'Báo giá', icon: const Icon(Icons.request_quote_outlined)),
                   Expanded(
                     child: TextField(
                       controller: box,
