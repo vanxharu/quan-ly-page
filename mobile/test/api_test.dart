@@ -129,6 +129,24 @@ void main() {
     expect(mergeConversations([opened], [newer]).first.unread, 1);
   });
 
+  test('convSignature: same poll result = same signature, any visible change differs', () {
+    final p = FbPage('P', 'Shop', 't', '');
+    Conversation conv([int unread = 0, String text = 'hi']) => Conversation(p, 't_1', text, 'U', 'Lan', DateTime.parse('2026-12-14T11:00:00Z'), unread);
+    final base = [conv()], sig = convSignature(base);
+    expect(convSignature(mergeConversations(base, [conv()])), sig);
+    expect(convSignature([conv(2)]), isNot(sig));
+    expect(convSignature([conv(0, 'mới')]), isNot(sig));
+    expect(convSignature([conv()..pic = 'a.jpg']), isNot(sig));
+    final two = [conv(), Conversation(p, '', 'x', 'V', 'Minh', DateTime(2026), 0)];
+    expect(convSignature(two), isNot(convSignature(two.reversed)));
+  });
+
+  test('latestAt', () {
+    expect(latestAt(const []), null);
+    final a = DateTime(2026, 1, 2), b = DateTime(2026, 1, 3);
+    expect(latestAt([Message('', 'x', b, const []), Message('', 'x', a, const [])]), b);
+  });
+
   test('vault templates, variables, Baostar key', () {
     final v = Vault.fromData({
       'tpl': {
@@ -218,5 +236,22 @@ void main() {
     expect(fbProfileLink('https://m.facebook.com/nguyen.van/'), 'https://www.facebook.com/nguyen.van');
     expect(fbProfileLink('https://www.facebook.com/groups'), '');
     expect(fbProfileLink('http://evil.com/x'), '');
+  });
+
+  test('Baostar status info and refill', () async {
+    final sent = <Map>[];
+    client = MockClient((r) async {
+      final b = jsonDecode(r.body) as Map;
+      sent.add(b);
+      return http.Response(
+        jsonEncode(b['action'] == 'status' ? {'status': 'In progress', 'start_count': '100', 'remains': '40'} : {'refill': b['order'] == 1 ? 9 : 0}),
+        200,
+      );
+    });
+    expect((await Baostar('K').statusInfo('5'))['remains'], '40');
+    expect(await Baostar('K').status('5'), 'In progress · còn 40');
+    expect(await Baostar('K').refill('1'), '9');
+    expect(sent.last, {'key': 'K', 'action': 'refill', 'order': 1});
+    expect(() => Baostar('K').refill('2'), throwsA(isA<ApiError>()));
   });
 }

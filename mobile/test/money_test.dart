@@ -1,0 +1,234 @@
+// Đường tiền thật: tạo đơn Baostar cho báo giá (không trùng đơn, không tạo cho báo giá đã huỷ / đang tạo ở PC).
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:quanlypage/api.dart';
+import 'package:quanlypage/baostar.dart';
+import 'package:quanlypage/cloud.dart';
+
+/// Kho giả (fb-admin vault_get / vault_set). failRemove: lưu có xoá báo giá thì lỗi mạng.
+Map<String, dynamic> store = {};
+bool failRemove = false;
+
+Map<String, dynamic> part(List<Map> items, [Map gone = const {}]) => {
+  'at': now(),
+  'value': {'items': items, 'gone': gone},
+};
+
+Future<void> setVault({List<Map> quotes = const [], List<Map> orders = const [], Map gone = const {}}) async {
+  store = jsonDecode(jsonEncode({'quotes': part(quotes, gone), 'orders': part(orders)})) as Map<String, dynamic>;
+  Cloud.data = {};
+  await Cloud.load('tok');
+}
+
+List<Map> vaultItems(String k) => ((store[k]?['value']?['items'] as List?) ?? []).whereType<Map>().toList();
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() {
+    failRemove = false;
+    client = MockClient((req) async {
+      final b = jsonDecode(req.body) as Map;
+      if (b['action'] == 'vault_set') {
+        final parts = b['parts'] as Map;
+        final gone = (parts['quotes']?['value']?['gone'] as Map?) ?? {};
+        if (failRemove && gone.isNotEmpty) return http.Response(jsonEncode({'error': 'mạng lỗi'}), 200);
+        store.addAll(jsonDecode(jsonEncode(parts)) as Map<String, dynamic>);
+      }
+      return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+    });
+  });
+
+  Map quote(String code, {List<Map>? lines, Map extra = const {}}) => {
+    'id': 'q_$code',
+    'payCode': code,
+    'state': 'quote',
+    'at': now(),
+    'sell': 100000,
+    'paidAmount': 0,
+    'pageKey': '',
+    'lines': ?lines,
+    ...extra,
+  };
+  Map line(String id, [Map extra = const {}]) => {
+    'id': id,
+    'serviceId': '1',
+    'serviceName': 'Like',
+    'link': 'https://fb.com/p/$id',
+    'qty': 100,
+    'sell': 50000,
+    ...extra,
+  };
+
+  /// Baostar giả: ghi lại các dòng được tạo đơn; lỗi cho dòng trong failIds.
+  List<String> placed = [];
+  Future<String> Function(Map, Map) fakePlace({Set<String> failIds = const {}}) => (q, l) async {
+    if (failIds.contains(l['id'])) throw ApiError('Không đủ số dư');
+    placed.add('${q['payCode']}|${l['id']}');
+    return '9${placed.length}';
+  };
+  setUp(() => placed = []);
+
+  test('linesOf: old single-service PC quote becomes one line l1', () {
+    final ls = linesOf({'serviceId': '7', 'serviceName': 'Follow', 'displayName': 'Tăng follow', 'link': 'https://x', 'qty': 500, 'sell': 70000, 'cost': 9000});
+    expect(ls, hasLength(1));
+    expect(ls.first, containsPair('id', 'l1'));
+    expect(ls.first, containsPair('qty', 500));
+    expect(ls.first, containsPair('comments', ''));
+    final two = [line('a'), line('b')];
+    expect(linesOf({'lines': two}), two);
+  });
+
+  test('quoteBlock: gone, PC lock < 3 min, wrong state', () {
+    final t = now();
+    expect(quoteBlock(null, t), contains('huỷ'));
+    expect(quoteBlock({'state': 'quote', 'creatingAt': t - 60000}, t), contains('PC đang tạo đơn'));
+    expect(quoteBlock({'state': 'paid', 'creatingAt': t - 200000}, t), isNull);
+    expect(quoteBlock({'state': 'quote'}, t), isNull);
+    expect(quoteBlock({'state': 'done'}, t), isNotNull);
+  });
+
+  test('placedId: PC l.done, app providerOrderId, order by payCode + line', () {
+    final q = {'payCode': 'DV1'};
+    expect(
+      placedId(
+        q,
+        {
+          'id': 'a',
+          'done': {'providerOrderId': 5},
+        },
+        [],
+        multi: true,
+      ),
+      '5',
+    );
+    expect(placedId(q, {'id': 'a', 'providerOrderId': '6'}, [], multi: true), '6');
+    final orders = [
+      {'payCode': 'DV1', 'quoteLineId': 'b', 'providerOrderId': 7},
+    ];
+    expect(placedId(q, {'id': 'b'}, orders, multi: true), '7');
+    expect(placedId(q, {'id': 'a'}, orders, multi: true), isNull, reason: 'other line of the same quote');
+    expect(placedId(q, {'id': 'l1'}, orders, multi: false), '7', reason: 'old single-line quote: any order with the pay code');
+    expect(placedId({'payCode': ''}, {'id': 'b'}, orders, multi: true), isNull);
+  });
+
+  test('placeQuote: quote cancelled on PC → no Baostar order', () async {
+    await setVault(gone: {'q_DVGONE': now()});
+    await expectLater(placeQuote(quote('DVGONE', lines: [line('a')]), place: fakePlace()), throwsA(predicate((e) => '$e'.contains('huỷ'))));
+    expect(placed, isEmpty);
+  });
+
+  test('placeQuote: PC creating orders right now → wait, no order', () async {
+    await setVault(
+      quotes: [
+        quote('DVLOCK', lines: [line('a')], extra: {'creatingAt': now() - 30000}),
+      ],
+    );
+    await expectLater(placeQuote(quote('DVLOCK'), place: fakePlace()), throwsA(predicate((e) => '$e'.contains('PC đang tạo đơn'))));
+    expect(placed, isEmpty);
+    expect(vaultItems('quotes').single['state'], 'quote', reason: 'not marked paid');
+  });
+
+  test('placeQuote: skips lines PC already created, returns every id, removes quote', () async {
+    final q = quote(
+      'DVSKIP',
+      lines: [
+        line('a', {
+          'done': {'orderId': 'o1', 'providerOrderId': '111'},
+        }),
+        line('b'),
+      ],
+    );
+    await setVault(quotes: [q]);
+    final ids = await placeQuote(q, place: fakePlace());
+    expect(placed, ['DVSKIP|b']);
+    expect(ids, ['111', '91']);
+    expect(vaultItems('quotes'), isEmpty);
+  });
+
+  test('placeQuote: a line fails → quote stays paid with done marks; retry creates only the failed line', () async {
+    final q = quote('DVPART', lines: [line('a'), line('b')]);
+    await setVault(quotes: [q]);
+    final err = await placeQuote(q, place: fakePlace(failIds: {'b'})).then<Object?>((_) => null, onError: (Object e) => e);
+    expect(err, isA<PlaceError>());
+    expect((err as PlaceError).ids, ['91']);
+    final saved = vaultItems('quotes').single;
+    expect(saved['state'], 'paid');
+    expect(saved['creatingAt'], 0, reason: 'lock released so PC / app can retry');
+    final ls = (saved['lines'] as List).cast<Map>();
+    expect(ls[0]['done'], containsPair('providerOrderId', '91'), reason: 'PC reads l.done and skips the line');
+    expect(ls[1]['done'], isNull);
+    expect(ls[1]['error'], contains('số dư'));
+
+    final ids = await placeQuote(saved, place: fakePlace());
+    expect(placed, ['DVPART|a', 'DVPART|b']);
+    expect(ids, ['91', '92']);
+    expect(vaultItems('quotes'), isEmpty);
+  });
+
+  test('placeQuote: old single-line PC quote without lines; existing order with pay code is not duplicated', () async {
+    final old = {...quote('DVOLD'), 'serviceId': '3', 'serviceName': 'View', 'link': 'https://x', 'qty': 1000, 'cost': 1};
+    await setVault(quotes: [old]);
+    expect(await placeQuote(old, place: fakePlace()), ['91']);
+    expect(placed, ['DVOLD|l1']);
+
+    final again = {...quote('DVOLD2'), 'serviceId': '3', 'link': 'https://x', 'qty': 1000};
+    await setVault(
+      quotes: [again],
+      orders: [
+        {'id': 'o9', 'payCode': 'DVOLD2', 'providerOrderId': '555'},
+      ],
+    );
+    expect(await placeQuote(again, place: fakePlace()), ['555']);
+    expect(placed, ['DVOLD|l1'], reason: 'no second Baostar order');
+  });
+
+  test('placeQuote: all orders done but removing the quote fails → no error', () async {
+    final q = quote('DVRM', lines: [line('a')]);
+    await setVault(quotes: [q]);
+    failRemove = true;
+    expect(await placeQuote(q, place: fakePlace()), ['91']);
+  });
+
+  test('parseMoney: Vietnamese shorthands', () {
+    expect(parseMoney('1tr2'), 1200000);
+    expect(parseMoney('1tr25'), 1250000);
+    expect(parseMoney('1tr05'), 1050000);
+    expect(parseMoney('2 triệu'), 2000000);
+    expect(parseMoney('1,5 triệu'), 1500000);
+    expect(parseMoney('500 nghìn'), 500000);
+    expect(parseMoney('500 ngàn'), 500000);
+    expect(parseMoney('500n'), 500000);
+    expect(parseMoney('70000 vnđ'), 70000);
+    expect(parseMoney('70k nhé'), 0, reason: 'unknown words → 0 so the price check stops the send');
+  });
+
+  test('dupOf: same link + service in cart, recent order or quote', () {
+    final l = line('x');
+    expect(dupOf(l, cart: [l], orders: [], quotes: []), '');
+    expect(dupOf(l, cart: [l, line('x')], orders: [], quotes: []), contains('báo giá này'));
+    final o = {'at': now(), 'link': 'https://FB.com/p/x/?ref=1', 'serviceId': '1', 'providerOrderId': '42'};
+    expect(dupOf(l, orders: [o], quotes: []), contains('#42'));
+    expect(
+      dupOf(l, orders: [o..['at'] = now() - 2 * 86400000], quotes: []),
+      '',
+      reason: 'older than 24h',
+    );
+    expect(
+      dupOf(
+        l,
+        orders: [],
+        quotes: [
+          quote('DVQ', lines: [line('x')]),
+        ],
+      ),
+      contains('DVQ'),
+    );
+  });
+
+  test('foldVi: search without accents', () {
+    expect(foldVi('Lân Đặng'), 'lan dang');
+  });
+}

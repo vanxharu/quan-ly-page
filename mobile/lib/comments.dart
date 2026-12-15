@@ -36,6 +36,8 @@ class CommentsScreenState extends State<CommentsScreen> {
     }
   }
 
+  String lastError = ''; // lỗi lần gửi trước, hiện trong bảng trả lời mở lại (bảng che mất snack)
+
   Future<bool> act(FbComment c, Future<void> Function() f, String done) async {
     try {
       await f();
@@ -45,13 +47,14 @@ class CommentsScreenState extends State<CommentsScreen> {
     } catch (e) {
       // (#200) thiếu quyền: tài khoản đăng nhập từ bản cũ chưa cấp quyền bình luận.
       final hint = '$e'.contains('(#200)') ? '\nĐăng xuất rồi đăng nhập lại để cấp quyền bình luận.' : '';
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: $e$hint')));
+      lastError = 'Lỗi: $e$hint';
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(lastError)));
       return false;
     }
   }
 
   /// initial: chữ đã gõ khi gửi lỗi (mở lại để gửi tiếp, không phải gõ lại).
-  Future<void> reply(FbComment c, {bool private = false, String? initial}) async {
+  Future<void> reply(FbComment c, {bool private = false, String? initial, String? error}) async {
     final box = TextEditingController(text: initial ?? (private ? 'Chào ${c.fromName}, shop nhắn riêng cho bạn nè ❤️' : ''));
     final text = await showModalBottomSheet<String>(
       context: context,
@@ -65,7 +68,13 @@ class CommentsScreenState extends State<CommentsScreen> {
           children: [
             Text(private ? 'Nhắn riêng cho ${c.fromName}' : 'Trả lời ${c.fromName}', style: Theme.of(ctx).textTheme.titleMedium),
             const SizedBox(height: 8),
-            TextField(controller: box, autofocus: true, minLines: 2, maxLines: 6),
+            TextField(
+              controller: box,
+              autofocus: true,
+              minLines: 2,
+              maxLines: 6,
+              decoration: InputDecoration(errorText: error, errorMaxLines: 4),
+            ),
             const SizedBox(height: 8),
             FilledButton(onPressed: () => Navigator.pop(ctx, box.text.trim()), child: const Text('Gửi')),
           ],
@@ -91,7 +100,8 @@ class CommentsScreenState extends State<CommentsScreen> {
           }, 'Đã trả lời');
     if (ok || !mounted) return;
     if (private && c.privateSent) return setState(() {}); // đã nhắn riêng trước đó: khoá nút
-    await reply(c, private: private, initial: text);
+    if (lastError.contains('(#200)')) return; // thiếu quyền: gửi lại vẫn lỗi, để snack hướng dẫn hiện ra
+    await reply(c, private: private, initial: text, error: lastError);
   }
 
   @override

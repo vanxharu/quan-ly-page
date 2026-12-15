@@ -160,6 +160,12 @@ List<Conversation> mergeConversations(Iterable<Conversation> base, Iterable<Conv
   return by.values.toList()..sort((a, b) => b.updated.compareTo(a.updated));
 }
 
+/// Dấu vân tay những gì hộp thư hiện (thứ tự, chữ, giờ, chưa đọc, ảnh…): giống nhau = khỏi vẽ lại.
+String convSignature(Iterable<Conversation> list) => [
+  for (final c in list)
+    '${c.key}|${c.id}|${c.customerName}|${c.snippet}|${c.updated.microsecondsSinceEpoch}|${c.unread}|${c.pic}|${c.lastCustomer}|${c.botPaused}',
+].join('\n');
+
 /// Hộp thư từ máy chủ bot: một lời gọi cho mọi Page (chỉ Page đã "Kết nối Page" với máy chủ).
 Future<List<Conversation>> serverConversations(String userToken, List<FbPage> pages) async {
   final byId = {for (final p in pages) p.id: p};
@@ -213,6 +219,9 @@ class Message {
     for (final u in j['i'] as List? ?? const []) '$u',
   ]);
 }
+
+/// Mốc giờ muộn nhất trong các tin (null khi không có tin).
+DateTime? latestAt(Iterable<Message> list) => list.isEmpty ? null : list.map((m) => m.at).reduce((a, b) => a.isAfter(b) ? a : b);
 
 Future<List<Message>> loadMessages(Conversation c) async {
   if (c.id.isEmpty) c.id = (await findConversation(c.page, c.customerId))?.id ?? '';
@@ -437,11 +446,24 @@ class Baostar {
     return '$id';
   }
 
-  Future<String> status(String order) async {
+  /// Trạng thái một đơn như API SMM v2: {status, start_count, remains, charge, …}.
+  Future<Map> statusInfo(String order) async {
     final j = await call('status', {'order': order}, httpTimeout);
-    if (j is! Map) return '$j';
+    return j is Map ? j : {'status': '$j'};
+  }
+
+  Future<String> status(String order) async {
+    final j = await statusInfo(order);
     final rem = j['remains'] != null ? ' · còn ${j['remains']}' : '';
     return '${j['status'] ?? '?'}$rem';
+  }
+
+  /// Bảo hành (bù số lượng tụt) như requestRefill của PC: action=refill&order=ID → mã yêu cầu.
+  Future<String> refill(String order) async {
+    final j = await call('refill', {'order': int.tryParse(order) ?? order});
+    final id = j is Map ? '${j['refill'] ?? j['id'] ?? j['refill_id'] ?? ''}' : '';
+    if (id.isEmpty || id == '0') throw ApiError('Web dịch vụ không nhận yêu cầu bảo hành (máy chủ có thể không hỗ trợ hoặc chưa đến lúc bảo hành).');
+    return id;
   }
 }
 

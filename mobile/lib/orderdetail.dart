@@ -1,0 +1,310 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'api.dart';
+import 'baostar.dart';
+import 'cloud.dart';
+import 'main.dart';
+
+/// Hội thoại để nhắn khách của đơn/báo giá (Page + PSID đã lưu); null khi đơn tạo ở PC không có khách Messenger.
+Conversation? customerConv(Map o) {
+  final page = session.pages.where((p) => p.id == '${o['pageKey'] ?? ''}').firstOrNull, psid = '${o['psid'] ?? ''}';
+  return page == null || psid.isEmpty ? null : Conversation(page, '', '', psid, '${o['customer']?['name'] ?? ''}', DateTime.now(), 0);
+}
+
+Widget _who(Map o, String pic) {
+  final name = '${o['customer']?['name'] ?? ''}'.isEmpty ? 'Khách' : '${o['customer']['name']}';
+  final page = '${o['pageName'] ?? ''}';
+  return ListTile(
+    contentPadding: EdgeInsets.zero,
+    leading: avatar(pic, name, r: 26),
+    title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 17)),
+    subtitle: page.isEmpty ? null : Text('Chốt ở $page'),
+  );
+}
+
+Widget _row(String label, String value, {Widget? trailing}) => Padding(
+  padding: const EdgeInsets.symmetric(vertical: 4),
+  child: Row(
+    children: [
+      SizedBox(
+        width: 96,
+        child: Text(label, style: const TextStyle(color: Colors.black54)),
+      ),
+      Expanded(child: SelectableText(value)),
+      ?trailing,
+    ],
+  ),
+);
+
+void _copy(BuildContext context, String text) {
+  Clipboard.setData(ClipboardData(text: text));
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Đã chép: $text')));
+}
+
+Widget _linkRow(BuildContext context, String link) => _row(
+  'Link',
+  link,
+  trailing: Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      IconButton(tooltip: 'Chép link', icon: const Icon(Icons.copy, size: 20), onPressed: () => _copy(context, link)),
+      if (Uri.tryParse(link)?.hasScheme == true)
+        IconButton(
+          tooltip: 'Mở link',
+          icon: const Icon(Icons.open_in_new, size: 20),
+          onPressed: () => launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication),
+        ),
+    ],
+  ),
+);
+
+/// Chi tiết một đơn Baostar: khách, dịch vụ, tiền, trạng thái; cập nhật trạng thái, nhắn khách, bảo hành.
+class OrderDetailScreen extends StatefulWidget {
+  final Map o;
+  final String pic;
+  const OrderDetailScreen(this.o, this.pic, {super.key});
+  @override
+  State<OrderDetailScreen> createState() => _OrderDetailScreenState();
+}
+
+class _OrderDetailScreenState extends State<OrderDetailScreen> {
+  bool busy = false;
+  Map get o => widget.o;
+
+  void snack(String m) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  }
+
+  Future<void> run(Future<String> Function() f) async {
+    setState(() => busy = true);
+    try {
+      snack(await f());
+    } catch (e) {
+      snack('Lỗi: $e');
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<String> updateStatus() async {
+    final b = await BaostarStore.load();
+    if (!applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) return 'Trạng thái chưa đổi.';
+    await Cloud.saveList('orders', upsert: [o]);
+    return 'Đã cập nhật: ${statusVi('${o['svcStatus']}')}';
+  }
+
+  Future<void> tell() async {
+    final c = customerConv(o)!, text = TextEditingController(text: orderStatusMsg(o));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Nhắn khách'),
+        content: TextField(controller: text, maxLines: 6, minLines: 3),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Gửi')),
+        ],
+      ),
+    );
+    if (ok == true) await run(() async => sendTextTo(c, text.text).then((_) => 'Đã nhắn khách.'));
+  }
+
+  // Như requestRefill của PC: không gửi khi yêu cầu trước chưa xong; lưu refills[] để PC theo dõi kết quả.
+  Future<void> refill() async {
+    final last = (o['refills'] as List?)?.lastOrNull;
+    if (last is Map && !RegExp(r'^(completed|rejected|canceled|cancelled|error)$', caseSensitive: false).hasMatch('${last['status'] ?? ''}')) {
+      return snack('Đơn này đang có yêu cầu bảo hành chưa xong.');
+    }
+    if (!await confirm(context, 'Bảo hành đơn #${o['providerOrderId']}?', 'Gửi yêu cầu Baostar bù số lượng tụt (miễn phí).\n\n${o['link'] ?? ''}')) return;
+    await run(() async {
+      final id = await (await BaostarStore.load()).refill('${o['providerOrderId']}');
+      o['refills'] = [
+        ...(o['refills'] as List? ?? []),
+        {'id': id, 'at': now(), 'status': 'Pending'},
+      ];
+      await Cloud.saveList('orders', upsert: [o]).catchError((_) {});
+      return 'Đã gửi yêu cầu bảo hành (mã $id).';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = '${o['svcStatus'] ?? o['status'] ?? ''}', color = statusColor(st), sell = orderSell(o), cost = orderCost(o);
+    final service = '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
+    final hasId = o['providerOrderId'] != null, conv = customerConv(o), refills = (o['refills'] as List? ?? []).whereType<Map>();
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(hasId ? 'Đơn #${o['providerOrderId']}' : 'Chi tiết đơn'),
+        bottom: busy ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          _who(o, widget.pic),
+          Row(
+            children: [
+              platformLogo('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}', size: 24),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(service, style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if ('${o['link'] ?? ''}'.isNotEmpty) _linkRow(context, '${o['link']}'),
+          _row('Số lượng', count(orderQty(o))),
+          _row('Bán / gốc', '${money(sell)} / ${money(cost)}'),
+          _row('Lãi', money(sell - cost)),
+          if (hasId)
+            _row(
+              'Mã Baostar',
+              '#${o['providerOrderId']}',
+              trailing: IconButton(icon: const Icon(Icons.copy, size: 20), onPressed: () => _copy(context, '${o['providerOrderId']}')),
+            ),
+          if ('${o['payCode'] ?? ''}'.isNotEmpty) _row('Mã CK', '${o['payCode']}'),
+          _row('Ngày tạo', shortDate(o['at'])),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(12)),
+                child: Text(
+                  statusVi(st),
+                  style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  [if (o['startCount'] != null) 'bắt đầu ${o['startCount']}', if (o['remains'] != null) 'còn ${o['remains']}'].join(' · '),
+                  style: const TextStyle(color: Colors.black54),
+                ),
+              ),
+            ],
+          ),
+          for (final r in refills) _row('Bảo hành', 'Mã ${r['id']} · ${r['status'] ?? ''} · ${shortDate(r['at'])}'),
+          const SizedBox(height: 16),
+          if (hasId)
+            FilledButton.tonalIcon(
+              onPressed: busy ? null : () => run(updateStatus).then((_) => mounted ? setState(() {}) : null),
+              icon: const Icon(Icons.sync),
+              label: const Text('Cập nhật trạng thái'),
+            ),
+          const SizedBox(height: 8),
+          FilledButton.icon(onPressed: busy || conv == null ? null : tell, icon: const Icon(Icons.send), label: const Text('Nhắn khách trạng thái đơn')),
+          if (conv == null) const Text('Đơn không có khách Messenger (tạo ở PC hoặc khách lẻ).', style: TextStyle(fontSize: 12, color: Colors.black54)),
+          if (hasId && o['refillable'] == true && o['status'] != 'cancelled') ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(onPressed: busy ? null : refill, icon: const Icon(Icons.shield_outlined), label: const Text('Bảo hành (refill)')),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Chi tiết báo giá: các dòng, tổng, mã CK, QR to để gửi lại; nhận tiền / gia hạn / huỷ dùng hàm của tab Đơn hàng.
+class QuoteDetailScreen extends StatefulWidget {
+  final Map q;
+  final String pic;
+  final Future<void> Function(Map) onPaid, onExtend, onCancel;
+  const QuoteDetailScreen(this.q, this.pic, {required this.onPaid, required this.onExtend, required this.onCancel, super.key});
+  @override
+  State<QuoteDetailScreen> createState() => _QuoteDetailScreenState();
+}
+
+class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
+  bool busy = false;
+
+  Future<void> resend(Conversation c) async {
+    setState(() => busy = true);
+    try {
+      await sendTextTo(c, quoteText(widget.q));
+      final qr = qrUrl(invoice, widget.q);
+      if (qr.isNotEmpty) await sendImageUrl(c, qr);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã gửi lại báo giá cho khách.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gửi lỗi: $e')));
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  void act(Future<void> Function(Map) f) {
+    Navigator.pop(context);
+    f(widget.q);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = widget.q, qr = qrUrl(invoice, q), conv = customerConv(q);
+    final lines = (q['lines'] as List? ?? []).whereType<Map>();
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Báo giá ${q['payCode'] ?? ''}'),
+        bottom: busy ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          _who(q, widget.pic),
+          for (final l in lines)
+            Card(
+              child: ListTile(
+                leading: platformLogo('${l['displayName']} ${l['serviceName']} ${l['link']}'),
+                title: Text('${l['displayName'] ?? l['serviceName']}'),
+                subtitle: Text('SL ${count((l['qty'] ?? 0) as num)} · ${l['link'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                trailing: Text(money((l['sell'] ?? 0) as num), style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            ),
+          const SizedBox(height: 8),
+          _row('Cần trả', money(quoteDue(q))),
+          if (((q['paidAmount'] ?? 0) as num) > 0) _row('Đã trả', money(q['paidAmount'] as num)),
+          _row(
+            'Mã CK',
+            '${q['payCode']}',
+            trailing: IconButton(icon: const Icon(Icons.copy, size: 20), onPressed: () => _copy(context, '${q['payCode']}')),
+          ),
+          _row('Hết hạn', quoteExpired(q) ? 'Đã hết hạn' : shortDate(q['expiresAt'])),
+          if (qr.isNotEmpty)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Image.network(qr, width: 280, height: 280, errorBuilder: (_, _, _) => const Text('Không tải được ảnh QR.')),
+              ),
+            )
+          else
+            const Text('Chưa có tài khoản ngân hàng trong Cài đặt hoá đơn (PC) nên không có QR.', style: TextStyle(color: Colors.black54)),
+          FilledButton.icon(
+            onPressed: busy || conv == null ? null : () => resend(conv),
+            icon: const Icon(Icons.send),
+            label: const Text('Gửi lại báo giá + QR cho khách'),
+          ),
+          const SizedBox(height: 8),
+          FilledButton.tonalIcon(
+            onPressed: busy ? null : () => act(widget.onPaid),
+            icon: const Icon(Icons.payments_outlined),
+            label: const Text('Đã nhận tiền → tạo đơn'),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(onPressed: busy ? null : () => act(widget.onExtend), child: const Text('Gia hạn 24h')),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: busy ? null : () => act(widget.onCancel),
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.red.shade700),
+                  child: const Text('Huỷ báo giá'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

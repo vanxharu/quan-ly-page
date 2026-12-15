@@ -73,8 +73,22 @@ Future<Uint8List?> _get(String url) async {
   }
 }
 
-/// Ảnh thật của khách, cắt tròn như Business Suite: ảnh máy chủ gửi kèm, không có thì hỏi Facebook bằng token Page.
+// Khách nhắn liền nhiều tin: ảnh đã cắt tròn dùng lại ngay, thông báo sau không phải chờ tải ảnh.
+final _avatars = <String, Uint8List>{};
+
+/// Ảnh khách cho thông báo, chờ tối đa 3 giây: quá thì báo ngay không ảnh (tin tới nhanh quan trọng hơn ảnh).
 Future<Uint8List?> _avatar(Map d) async {
+  final k = '${d['pageId']}_${d['psid']}';
+  final hit = _avatars[k];
+  if (hit != null) return hit;
+  final b = await _fetchAvatar(d).timeout(const Duration(seconds: 3), onTimeout: () => null);
+  if (b != null) _avatars[k] = b;
+  if (_avatars.length > 50) _avatars.remove(_avatars.keys.first); // giữ ít, mỗi ảnh vài chục KB
+  return b;
+}
+
+/// Ảnh thật của khách, cắt tròn như Business Suite: ảnh máy chủ gửi kèm, không có thì hỏi Facebook bằng token Page.
+Future<Uint8List?> _fetchAvatar(Map d) async {
   var bytes = '${d['pic'] ?? ''}'.startsWith('http') ? await _get('${d['pic']}') : null;
   if (bytes == null) {
     final token = await _pageToken('${d['pageId']}');
