@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'baostar.dart';
+import 'cloud.dart';
 import 'crm.dart';
 import 'main.dart';
 import 'theme.dart';
@@ -750,6 +751,100 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   /// Mở báo giá / tạo đơn; [pick] = link vừa bấm 'Tạo đơn' cạnh link trong tin (điền sẵn, chọn sẵn nền tảng).
+  String payStep = ''; // đang tạo đơn từ báo giá trong hội thoại: "Đang tạo 3/10 đơn…"
+
+  /// Đã nhận tiền báo giá ngay trong hội thoại → tạo đơn Baostar (hẹn giờ thì chỉ ghi đã thu, đơn lên đúng giờ) và nhắn khách.
+  Future<void> payQuote(Map q) async {
+    final later = scheduledLater(q);
+    if (!await confirm(
+      context,
+      'Đã nhận ${money(quoteDue(q))} từ ${c.customerName}?',
+      later
+          ? 'Báo giá hẹn lên lúc ${whenText(scheduleOf(q))}: app ghi đã thu, đơn tự lên đúng giờ.'
+          : 'App tạo đơn Baostar cho ${q['payCode']} rồi nhắn khách đơn đã chạy.',
+    )) {
+      return;
+    }
+    void say(String t) => mounted ? ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t))) : null;
+    setState(() => payStep = 'Đang ghi nhận…');
+    try {
+      if (later) {
+        q
+          ..['state'] = 'paid'
+          ..['paidAmount'] = q['sell']
+          ..['paidAt'] = now()
+          ..['updatedAt'] = now();
+        await Cloud.saveList('quotes', upsert: [q]);
+        say('Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}');
+      } else {
+        final ids = await placeWithProgress(context, q, onProgress: (d, n) => mounted ? setState(() => payStep = 'Đang tạo đơn $d/$n…') : null);
+        var told = '';
+        try {
+          await sendTextTo(c, orderDoneText(q, ids));
+        } catch (e) {
+          told = ' (nhắn khách lỗi: $e)';
+        }
+        say('Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}$told');
+      }
+    } catch (e) {
+      say('Lỗi tạo đơn: $e');
+    }
+    if (mounted) setState(() => payStep = '');
+  }
+
+  /// Thanh báo giá đang chờ của khách: chờ trả / đã thu, gợi ý khi khách báo đã chuyển, nút xác nhận + chạy đơn.
+  Widget _quoteBar() {
+    final qs = openQuotesOf(c);
+    if (qs.isEmpty) return const SizedBox.shrink();
+    final q = qs.first;
+    final paid = q['state'] == 'paid';
+    final hint = !paid && customerSaysPaid(q, msgs.where((m) => m.fromId != c.page.id));
+    return Material(
+      color: hint ? Colors.green.shade50 : Colors.amber.shade50,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+        child: Row(
+          children: [
+            Icon(hint ? Icons.payments : Icons.receipt_long, color: hint ? Colors.green.shade800 : Colors.amber.shade900),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${q['payCode']} · ${money(quoteDue(q))}${qs.length > 1 ? ' · +${qs.length - 1} báo giá' : ''}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  Text(
+                    payStep.isNotEmpty
+                        ? payStep
+                        : paid
+                        ? 'Đã thu, chưa tạo đơn'
+                        : hint
+                        ? 'Khách có vẻ đã chuyển khoản (nhắn / gửi ảnh), kiểm tra tài khoản'
+                        : 'Chờ khách chuyển khoản',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            payStep.isNotEmpty
+                ? const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  )
+                : FilledButton(
+                    onPressed: () => payQuote(q),
+                    style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                    child: Text(paid ? 'Tạo đơn' : 'Đã nhận tiền'),
+                  ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> createOrder([String? pick]) async {
     // Link trong hội thoại (bài viết, trang cá nhân, video…): link khách gửi trước, rồi link Page đã nhắn; mới nhất trước.
     final links = [
@@ -864,6 +959,7 @@ class _ChatScreenState extends State<ChatScreen> {
       body: Column(
         children: [
           if (!loaded) const LinearProgressIndicator(minHeight: 2),
+          _quoteBar(),
           Expanded(
             child: RefreshIndicator(
               onRefresh: load,
