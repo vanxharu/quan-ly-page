@@ -1,6 +1,8 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'inbox.dart';
@@ -60,6 +62,7 @@ class Push {
       }
       final r = await server('push_register', {'userToken': fbToken, 'fcmToken': token});
       status.value = 'Đang bật cho ${r['pages']} Page.';
+      _offerBattery();
     } catch (e) {
       status.value = 'Lỗi bật thông báo: $e';
     }
@@ -71,6 +74,39 @@ class Push {
     status.value = 'Chưa bật';
     if (!_started) return;
     await FirebaseMessaging.instance.deleteToken().catchError((_) {});
+  }
+
+  static const _ch = MethodChannel('quanlypage/update');
+  static final battery = ValueNotifier<bool?>(null); // true = được chạy nền không giới hạn
+
+  static Future<bool> batteryOk() async {
+    final ok = await _ch.invokeMethod<bool>('batteryOk').catchError((_) => true) ?? true;
+    battery.value = ok;
+    return ok;
+  }
+
+  static Future<void> askBattery() => _ch.invokeMethod('batteryAsk').catchError((_) => null);
+
+  /// Hỏi một lần sau khi bật thông báo: máy đang tiết kiệm pin cho app thì xin chạy nền không giới hạn.
+  static Future<void> _offerBattery() async {
+    if (await batteryOk()) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('askedBattery') == true) return;
+    await prefs.setBool('askedBattery', true);
+    final ctx = navKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    final go = await showDialog<bool>(
+      context: ctx,
+      builder: (c) => AlertDialog(
+        title: const Text('Cho app chạy nền'),
+        content: const Text('Để không lỡ tin khách khi tắt màn hình, cho Quản lý Page "không giới hạn pin". Bấm Cho phép rồi chọn Cho phép ở bảng tiếp theo.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Để sau')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Cho phép')),
+        ],
+      ),
+    );
+    if (go == true) await askBattery();
   }
 
   static void _foreground(RemoteMessage m) {

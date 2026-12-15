@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 
 import 'package:flutter/material.dart';
 
@@ -19,12 +20,20 @@ class Release {
   Release(this.build, this.name, this.apk);
 }
 
-/// Bản Android mới nhất trên GitHub Releases (tag android-1.0.N, N = số build).
-Release? latestRelease(List releases) {
+/// Đuôi tệp APK hợp với máy này (APK tách theo loại chip: arm64-v8a / armeabi-v7a / x86_64).
+String get deviceAbi => switch (Abi.current()) {
+  Abi.androidArm => 'armeabi-v7a',
+  Abi.androidX64 => 'x86_64',
+  _ => 'arm64-v8a',
+};
+
+/// Bản Android mới nhất trên GitHub Releases (tag android-1.0.N, N = số build). Có APK riêng cho loại máy thì lấy tệp đó.
+Release? latestRelease(List releases, [String? abi]) {
   Release? best;
   for (final r in releases.whereType<Map>()) {
     final m = RegExp(r'^android-\d+\.\d+\.(\d+)$').firstMatch('${r['tag_name']}');
-    final apk = (r['assets'] as List? ?? []).whereType<Map>().map((a) => '${a['browser_download_url']}').where((u) => u.endsWith('.apk')).firstOrNull;
+    final apks = (r['assets'] as List? ?? []).whereType<Map>().map((a) => '${a['browser_download_url']}').where((u) => u.endsWith('.apk'));
+    final apk = apks.where((u) => abi != null && u.endsWith('-$abi.apk')).firstOrNull ?? apks.firstOrNull;
     if (m == null || apk == null || r['draft'] == true) continue;
     final b = int.parse(m[1]!);
     if (best == null || b > best.build) best = Release(b, '${r['tag_name']}'.replaceFirst('android-', ''), apk);
@@ -44,8 +53,9 @@ class Updater {
         Uri.parse('https://api.github.com/repos/vanxharu/quan-ly-page/releases?per_page=30'),
         headers: {'accept': 'application/vnd.github+json'},
       );
-      final latest = latestRelease(jsonDecode(r.body) as List);
-      final mine = int.tryParse(info.buildNumber) ?? 0;
+      final latest = latestRelease(jsonDecode(r.body) as List, deviceAbi);
+      // APK tách theo loại máy có mã phiên bản = 1000 × loại + số build.
+      final mine = (int.tryParse(info.buildNumber) ?? 0) % 1000;
       if (latest != null && latest.build > mine) {
         available = latest;
         state.value = 'Có bản mới ${latest.name} (đang dùng ${info.version})';

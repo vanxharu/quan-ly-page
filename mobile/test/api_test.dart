@@ -177,6 +177,17 @@ void main() {
     ])!;
     expect([r.build, r.name, r.apk], [12, '1.0.12', 'https://g/a12.apk']);
     expect(latestRelease([]), isNull);
+    final split = [
+      {
+        'tag_name': 'android-1.0.40',
+        'assets': [
+          {'browser_download_url': 'https://g/QuanLyPage-1.0.40-arm64-v8a.apk'},
+          {'browser_download_url': 'https://g/QuanLyPage-1.0.40-armeabi-v7a.apk'},
+        ],
+      },
+    ];
+    expect(latestRelease(split, 'armeabi-v7a')!.apk, 'https://g/QuanLyPage-1.0.40-armeabi-v7a.apk');
+    expect(latestRelease(split, 'x86_64')!.apk, 'https://g/QuanLyPage-1.0.40-arm64-v8a.apk');
   });
 
   test('test menu fits Facebook limits', () {

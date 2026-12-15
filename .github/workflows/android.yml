@@ -48,9 +48,11 @@ jobs:
             defs+=(--dart-define=FIREBASE_SENDER_ID="$(g '.project_info.project_number')")
             defs+=(--dart-define=FIREBASE_PROJECT_ID="$(g '.project_info.project_id')")
           else echo "::warning::Chưa có GOOGLE_SERVICES_JSON: APK không có thông báo tin nhắn."; fi
-          flutter build apk --release --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }} "${defs[@]}"
-          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}.apk"
+          # Tách APK theo loại chip: mỗi tệp ~1/3 cỡ bản gộp. arm64 đứng đầu vì app cũ lấy tệp .apk đầu tiên.
+          flutter build apk --release --split-per-abi --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }} "${defs[@]}"
+          for abi in arm64-v8a armeabi-v7a x86_64; do cp "build/app/outputs/flutter-apk/app-$abi-release.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-$abi.apk"; done
+          ls -la build/app/outputs/flutter-apk/
       # latest=false: bản "mới nhất" của kho là app Windows (bộ tự cập nhật Windows đọc bản đó).
       - if: github.event_name != 'pull_request'
-        run: gh release create android-1.0.${{ github.run_number }} "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}.apk" --target ${{ github.sha }} --title "App Android 1.0.${{ github.run_number }}" --notes "Tải tệp .apk bên dưới về điện thoại Android rồi mở để cài." --latest=false
+        run: gh release create android-1.0.${{ github.run_number }} "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-arm64-v8a.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-armeabi-v7a.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-x86_64.apk" --target ${{ github.sha }} --title "App Android 1.0.${{ github.run_number }}" --notes "Cài tay thì đa số điện thoại tải tệp arm64-v8a, máy rất cũ tải armeabi-v7a. Trong app bấm Cập nhật thì app tự chọn đúng tệp." --latest=false
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }

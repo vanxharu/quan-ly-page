@@ -101,6 +101,7 @@ class Session extends ChangeNotifier {
     navKey.currentState?.popUntil((r) => r.isFirst);
     vault = null;
     Cloud.data = {};
+    Cloud.clearCache();
     Cloud.token = null;
     await Push.unregister();
     for (final k in ['fbToken', 'pages', 'baostarKey', 'baostarUrl']) {
@@ -262,6 +263,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    Push.batteryOk();
     BaostarStore.load().then((b) {
       if (mounted) {
         setState(() {
@@ -306,6 +308,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const Divider(height: 32),
         Text('Thông báo', style: Theme.of(context).textTheme.titleMedium),
         ValueListenableBuilder(valueListenable: Push.status, builder: (_, s, __) => Text(s)),
+        ValueListenableBuilder(
+          valueListenable: Push.battery,
+          builder: (_, ok, _) => ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Chạy nền không giới hạn pin'),
+            subtitle: Text(ok == true ? 'Đã bật: tắt màn hình vẫn nhận tin khách ngay' : 'Chưa bật: máy có thể chặn thông báo khi app chạy nền'),
+            trailing: ok == true
+                ? const Icon(Icons.check_circle, color: Colors.green)
+                : FilledButton(
+                    onPressed: () async {
+                      await Push.askBattery();
+                    },
+                    child: const Text('Bật'),
+                  ),
+          ),
+        ),
         const SizedBox(height: 4),
         const Text('Chỉ báo tin của Page đã "Kết nối Page" với máy chủ bot trên trang web.', style: TextStyle(color: Colors.black54)),
         const Divider(height: 32),

@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -40,6 +41,17 @@ class MainActivity : FlutterActivity() {
                     } catch (e: Exception) {
                         result.error("install", e.toString(), null)
                     }
+                }
+                // Tiết kiệm pin của máy có thể chặn thông báo khi app chạy nền: xin "không giới hạn pin".
+                "batteryOk" -> result.success(
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.M || getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+                )
+                "batteryAsk" -> try {
+                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                    result.success(true)
+                } catch (e: Exception) {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    result.success(false)
                 }
                 else -> result.notImplemented()
             }

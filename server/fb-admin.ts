@@ -135,20 +135,22 @@ async function fbUser(userToken) {
   if (!d.is_valid || String(d.app_id) !== APP_ID || !/^\d+$/.test(String(d.user_id || ''))) throw new Error('Token Facebook không hợp lệ.');
   return cacheSet(userCache, userToken, String(d.user_id), Number(d.expires_at) ? Number(d.expires_at) * 1000 : Infinity);
 }
-async function vault_get({ userToken }) {
+// have = { phần: at } máy đã có: chỉ trả phần đổi (app điện thoại giữ bản sao, khỏi tải lại vài MB ảnh tin mẫu mỗi lần).
+const changedParts = (data, have) => !have || typeof have !== 'object' ? data : Object.fromEntries(Object.entries(data).filter(([k, v]) => have[k] !== v?.at));
+async function vault_get({ userToken, have }) {
   const id = await fbUser(userToken);
   const row = (await db(`user_vault?fb_user_id=eq.${id}&select=data,updated_at`))?.[0];
-  return { user: id, data: row?.data || {}, updated_at: row?.updated_at || null };
+  return { user: id, data: changedParts(row?.data || {}, have), updated_at: row?.updated_at || null };
 }
 // Ghi từng phần (parts: { tên: { at, value } }); phần nào trên máy chủ mới hơn thì giữ (2 máy sửa cùng lúc không đè nhau).
-async function vault_set({ userToken, parts }) {
+async function vault_set({ userToken, parts, have }) {
   const id = await fbUser(userToken);
   if (!parts || typeof parts !== 'object') throw new Error('Thiếu dữ liệu.');
   if (JSON.stringify(parts).length > 15e6) throw new Error('Dữ liệu quá lớn (tối đa 15MB, thường do ảnh trong tin mẫu).');
   const cur = (await db(`user_vault?fb_user_id=eq.${id}&select=data`))?.[0]?.data || {};
   for (const [k, v] of Object.entries(parts)) if (v && typeof v.at === 'number' && (!cur[k] || v.at >= (cur[k].at || 0))) cur[k] = { at: v.at, value: v.value };
   await db('user_vault?on_conflict=fb_user_id', { method: 'POST', body: { fb_user_id: id, data: cur, updated_at: new Date().toISOString() }, prefer: 'resolution=merge-duplicates' });
-  return { user: id, data: cur };
+  return { user: id, data: changedParts(cur, have) };
 }
 
 // Đổi token đăng nhập ngắn hạn (1–2 giờ) của app thành token 60 ngày, kèm token Page lấy từ đó (không hết hạn).

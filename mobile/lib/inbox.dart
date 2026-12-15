@@ -65,6 +65,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   // Quay lại app (từ nền / màn khoá): lấy tin mới ngay, khỏi phải bấm tải lại.
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) Push.batteryOk(); // quay về từ bảng cho phép chạy nền
     if (s == AppLifecycleState.resumed && session.token != null && !loading) serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
   }
 
@@ -354,7 +355,8 @@ Widget? tplThumb(Template t, {double size = 44}) => t.imageBytes == null
     ? null
     : ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: Image.memory(Uint8List.fromList(t.imageBytes!), width: size, height: size, fit: BoxFit.cover),
+        // cacheWidth: giải mã ảnh ở cỡ hiển thị (ảnh tin mẫu gốc vài MB).
+        child: Image.memory(t.imageBytes!, width: size, height: size, fit: BoxFit.cover, cacheWidth: (size * 3).round(), gaplessPlayback: true),
       );
 
 /// Ảnh khách + ảnh Page nhỏ ở góc (biết tin thuộc Page nào).
