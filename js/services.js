@@ -2247,6 +2247,13 @@
     keep.push({ id, key, kind, ref, at: Date.now() }); await DB.set(NUDGES, keep);
     App.inbox?.orderChanged?.();
   }
+  // Đã gửi tin "hoàn thành" từ PC: ghi doneSentAt lên đơn để máy chủ không tự nhắn khách lần nữa.
+  async function markDoneSent(n) {
+    if (n?.kind !== 'done') return;
+    const all = await DB.get(ORDERS, []), pc = String(n.ref || '').startsWith('pc:') ? String(n.ref).slice(3) : '';
+    let ch = 0; for (const o of all) if ((pc ? o.payCode === pc : o.id === n.ref) && !o.doneSentAt) { o.doneSentAt = Date.now(); o.updatedAt = Date.now(); ch++; }
+    if (ch) { await DB.set(ORDERS, all); ping(); }
+  }
   async function dropNudge(id, key) { await DB.set(NUDGES, (await nudges()).filter(n => !(n.id === id && n.key === key))); App.inbox?.orderChanged?.(); }
   const shortSvc = o => String(o.displayName || o.serviceName || 'dịch vụ').replace(/\s*·\s*\d[\d.,]*\s*$/, '');
   const doneOf = o => o.startCount != null && o.remains != null ? Math.max(0, qtyOf(o) - num(o.remains)) : null;
@@ -2293,6 +2300,8 @@
     const o = group[0], qs = n.kind === 'paid' ? (await quotes()).find(q => q.id === n.ref) : null;
     if (n.kind === 'paid') return qs ? { text: `Dạ em đã nhận được ${money(qs.paidAmount || qs.sell)} của mình rồi ạ 🙏 Cảm ơn mình đã tin tưởng shop! Em lên đơn ${shortSvc(qs)} cho mình ngay đây ạ.` } : null;
     if (!o) return null;
+    // Máy chủ đã tự nhắn khách đơn hoàn thành (orderWatch): bỏ gợi ý để không báo 2 lần.
+    if (n.kind === 'done' && group.every(x => x.status !== 'done' || x.doneSentAt)) return null;
     const q = qtyOf(o), d = doneOf(o), name = shortSvc(o), link = o.link ? `\n• Link: ${o.link}` : '';
     const prog = () => d != null ? `đã lên ${d.toLocaleString('vi-VN')}/${q.toLocaleString('vi-VN')} (${Math.min(100, Math.round(d / q * 100))}%)` : 'đang chạy';
     const progImg = async () => { try { const inv = (await settings()).invoice || {}; return await invoiceImage(group.length > 1 && o.payCode ? await groupOf(o.payCode) : o, inv, o.status === 'done' ? 'done' : 'progress'); } catch { return null; } };
@@ -2342,7 +2351,7 @@
       const full = m.hasImage ? await nudgeText(n, true).catch(() => m) || m : m;
       if (btn) { btn.disabled = false; btn.textContent = old; }
       const r = await App.inbox.compose({ key, text: full.text, image: full.image || '', autoSend: auto });
-      if (r === true) { await dropNudge(n.id, key); if (auto) toast('Đã gửi: ' + NUDGE_TITLE[n.kind].replace(/^\S+ /, ''), 4000); } else toast(r, 6000); };
+      if (r === true) { await markDoneSent(n).catch(() => {}); await dropNudge(n.id, key); if (auto) toast('Đã gửi: ' + NUDGE_TITLE[n.kind].replace(/^\S+ /, ''), 4000); } else toast(r, 6000); };
     return h('div', { className: 'nudge-card' },
       h('div', { className: 'nudge-head' }, h('strong', { textContent: '📣 Gợi ý: ' + NUDGE_TITLE[n.kind] }), list.length > 1 ? h('span', { className: 'hint', textContent: ` · còn ${list.length - 1} gợi ý` }) : null),
       h('div', { className: 'nudge-text', textContent: m.text + (m.hasImage ? '\n[+ ảnh phiếu' + (window.metaDesktop?.svcSnap ? ' + ảnh thực tế chụp link khách]' : ']') : '') }),
@@ -3240,7 +3249,7 @@
   // Gợi ý đơn đang chờ gửi (đã bắt đầu / xong / đã nhận tiền / bảo hành xong…) → nội dung đầy đủ (kèm ảnh) để gửi tự động.
   const autoNudgeList = async () => (await nudges()).filter(n => n.key && Date.now() - n.at < 3 * 864e5);
   async function autoNudgeFull(n) { const m = await nudgeText(n, true).catch(() => null); if (!m) { await dropNudge(n.id, n.key); return null; } return { ...m, title: NUDGE_TITLE[n.kind] || n.kind }; }
-  const autoNudgeDone = n => dropNudge(n.id, n.key);
+  const autoNudgeDone = async n => { await markDoneSent(n).catch(() => {}); return dropNudge(n.id, n.key); };
 
   // ── Điều khiển từ xa (Telegram) ──
   const remote = {
