@@ -1173,46 +1173,57 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       for (final q in Cloud.items('quotes'))
         for (final l in linesOf(q)) {...l, 'at': q['at'], 'psid': q['psid'], 'customerKey': q['customerKey']},
     ];
-    final id = lastServerFor(rows, kind: kind, platform: plat, psid: c.customerId, key: crmKey(c.page.id, c.customerName));
     final byId = {for (final s in all) s.id: s};
-    final root = id == null ? null : ((tree[id]?.$1 ?? '').isNotEmpty ? tree[id]!.$1 : id);
-    // Chưa từng dùng: tự chọn máy chủ hợp loại + nền tảng (khách không nói loại thì mặc định like bài viết).
-    final guess = byId[root] ?? byId[id];
-    final s =
+    // Máy chủ cho 1 nền tảng: dùng lần trước (cùng loại + nền tảng) hoặc tự chọn (khách không nói loại thì like bài viết).
+    (SmmService?, bool) serverFor(String? p) {
+      final id = lastServerFor(rows, kind: kind, platform: p, psid: c.customerId, key: crmKey(c.page.id, c.customerName));
+      final root = id == null ? null : ((tree[id]?.$1 ?? '').isNotEmpty ? tree[id]!.$1 : id);
+      final guess = byId[root] ?? byId[id];
+      return (
         guess ??
-        suggestServer(
-          all,
-          tree,
-          kind: kind ?? (plat != null ? 'Like bài viết' : null),
-          platform: plat,
-          qty: n,
-          prices: Cloud.part('svc')['prices'] as Map? ?? const {},
-        );
+            suggestServer(
+              all,
+              tree,
+              kind: kind ?? (p != null ? 'Like bài viết' : null),
+              platform: p,
+              qty: n,
+              prices: Cloud.part('svc')['prices'] as Map? ?? const {},
+            ),
+        guess != null,
+      );
+    }
+
+    final (s, used) = serverFor(plat);
     if (s == null) return;
     if (n != null) qty.text = '$n';
     _pick(s);
-    final links = [
-      for (final l in widget.batch)
-        if (dupOf({'link': l, 'serviceId': s.id}, orders: Cloud.items('orders'), quotes: Cloud.items('quotes')).isEmpty) l,
-    ];
     var added = 0;
-    // Nhiều link: mỗi link 1 dòng trong báo giá, ô nhập link lẻ thu gọn lại (giá cuối sửa ở thanh dưới).
-    // Chưa có giá thì không điền hàng loạt: để link đầu ở ô nhập cho nhập giá.
-    if (links.length > 1 && sell > 0 && check() == null) {
-      for (final l in links) {
+    final names = <String>{};
+    // Nhiều link (có thể khác nền tảng): mỗi link 1 dòng, máy chủ theo nền tảng của link đó; số lượng khách nói,
+    // ngoài giới hạn máy chủ thì lấy mức gần nhất. Tự điền chỉ chạy 1 lần lúc mở, Văn sửa sau đó thì giữ nguyên.
+    if (widget.batch.length > 1) {
+      for (final l in widget.batch) {
+        final x = serverFor(platformOf(l)?.$1).$1;
+        if (x == null || dupOf({'link': l, 'serviceId': x.id}, orders: Cloud.items('orders'), quotes: Cloud.items('quotes')).isNotEmpty) continue;
+        _pick(x);
+        qty.text = '${(n ?? (x.min > 1000 || x.max < 1000 ? x.min : 1000)).clamp(x.min, x.max)}';
+        priceTouched = false;
+        _autoPrice();
         link.text = l;
-        if (check() != null) continue;
+        if (sell <= 0 || check() != null) continue; // chưa có giá / link lỗi: để Văn tự thêm
         cart.addAll(_newLines());
+        names.add(friendlyName(x));
         added++;
       }
-      link.text = added > 0 ? '' : links.first;
+      if (cart.isNotEmpty) _pick(byId['${cart.first['serviceId']}'] ?? s);
+      link.text = added > 0 ? '' : widget.batch.first;
     }
     more = false;
     filled = [
       '${added > 0 ? added : 1} link',
-      friendlyName(s),
+      added > 0 ? names.join(', ') : friendlyName(s),
       if (n != null) 'SL ${count(n)}',
-      guess != null ? 'máy chủ #${s.id} dùng lần trước' : 'máy chủ #${s.id} tự chọn (đổi được)',
+      if (added == 0) used ? 'máy chủ #${s.id} dùng lần trước' : 'máy chủ #${s.id} tự chọn (đổi được)',
     ].join(' · ');
   }
 
@@ -1348,19 +1359,20 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     _hideKeyboard();
     if (v == null || !mounted) return;
     final n = parseMoney(v); // 1k = 1000, 1.000 = 1000
-    final targets = only != null ? [only] : [...cart];
-    for (final l in targets) {
-      final s = all.where((x) => x.id == '${l['serviceId']}').firstOrNull;
-      if (n <= 0 || s != null && (n < s.min || n > s.max)) {
-        return setState(() => msg = n <= 0 ? 'Số lượng không hợp lệ.' : '${l['displayName']}: số lượng phải từ ${count(s!.min)} đến ${count(s.max)}.');
-      }
-    }
+    if (n <= 0) return setState(() => msg = 'Số lượng không hợp lệ.');
+    // Hàng loạt: dòng nào máy chủ không nhận số này (khác nền tảng, ngoài min/max) thì giữ nguyên và báo lại.
+    final skipped = <String>[];
     setState(() {
-      for (final l in targets) {
+      for (final l in only != null ? [only] : [...cart]) {
+        final s = all.where((x) => x.id == '${l['serviceId']}').firstOrNull;
+        if (s != null && (n < s.min || n > s.max)) {
+          skipped.add('${_shortLink('${l['link']}')} (${count(s.min)}–${count(s.max)})');
+          continue;
+        }
         cart[cart.indexOf(l)] = withQty(l, n);
+        finalTotal = null;
       }
-      finalTotal = null;
-      msg = '';
+      msg = skipped.isEmpty ? '' : 'Giữ nguyên số lượng cũ vì ngoài giới hạn máy chủ: ${skipped.join(', ')}.';
     });
   }
 
