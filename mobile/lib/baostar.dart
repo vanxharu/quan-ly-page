@@ -1866,7 +1866,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(hintText: 'Dán link, hoặc chạm link bên dưới', prefixIcon: Icon(Icons.link)),
               ),
-              if (_links.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: _linkChips()),
+              // Lên đơn hàng loạt (đã có dòng trong báo giá): không hiện chip link, đỡ rối.
+              if (_links.isNotEmpty && cart.isEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: _linkChips()),
               _step(
                 ++step,
                 'Số lượng',
