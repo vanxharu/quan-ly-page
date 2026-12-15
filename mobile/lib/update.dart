@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:ota_update/ota_update.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -60,7 +61,7 @@ class Updater {
       context: ctx,
       builder: (c) => AlertDialog(
         title: const Text('Có bản cập nhật'),
-        content: Text('Bản ${r.name} đã sẵn sàng. Tải về rồi mở tệp để cài đè, dữ liệu vẫn giữ nguyên.'),
+        content: Text('Bản ${r.name} đã sẵn sàng. App tự tải rồi mở trình cài đặt, dữ liệu vẫn giữ nguyên.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Để sau')),
           FilledButton(
@@ -75,8 +76,42 @@ class Updater {
     );
   }
 
-  /// Mở tệp APK bằng trình duyệt: tải xong bấm vào để cài đè.
-  static Future<void> install(Release r) => launchUrl(Uri.parse(r.apk), mode: LaunchMode.externalApplication);
+  /// Tải APK ngay trong app (hiện %), xong mở trình cài đặt của Android để cài đè. Lỗi → mở link tải như cũ.
+  static Future<void> install(Release r) async {
+    if (state.value.startsWith('Đang tải')) return;
+    final ctx = navKey.currentContext;
+    if (ctx != null) {
+      showDialog(
+        context: ctx,
+        builder: (c) => AlertDialog(
+          title: Text('Cập nhật ${r.name}'),
+          content: ValueListenableBuilder(valueListenable: state, builder: (_, s, _) => Text(s)),
+          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Ẩn'))],
+        ),
+      );
+    }
+    state.value = 'Đang tải bản ${r.name}… 0%';
+    try {
+      await for (final e in OtaUpdate().execute(r.apk, destinationFilename: 'QuanLyPage.apk')) {
+        switch (e.status) {
+          case OtaStatus.DOWNLOADING:
+            state.value = 'Đang tải bản ${r.name}… ${e.value ?? 0}%';
+          case OtaStatus.INSTALLING:
+          case OtaStatus.INSTALLATION_DONE:
+            state.value = 'Đã tải xong, bấm Cài đặt để cập nhật';
+          case OtaStatus.ALREADY_RUNNING_ERROR:
+            break;
+          case OtaStatus.PERMISSION_NOT_GRANTED_ERROR:
+            state.value = 'Cần cho phép app cài ứng dụng (Cài đặt › Cài ứng dụng không rõ nguồn), rồi bấm Cập nhật lại';
+          default:
+            throw Exception('${e.status} ${e.value ?? ''}');
+        }
+      }
+    } catch (e) {
+      state.value = 'Không tải được trong app ($e), mở link tải…';
+      await launchUrl(Uri.parse(r.apk), mode: LaunchMode.externalApplication);
+    }
+  }
 }
 
 class UpdateTile extends StatelessWidget {
