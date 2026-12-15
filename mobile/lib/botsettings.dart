@@ -9,6 +9,7 @@ import 'baostar.dart';
 import 'cloud.dart';
 import 'inbox.dart';
 import 'main.dart';
+import 'testsend.dart';
 
 Future<Map<String, dynamic>> botSettings([Map<String, dynamic> body = const {}]) => server('bot_settings', {'userToken': session.token, ...body});
 
@@ -139,6 +140,112 @@ class _PageBotScreenState extends State<PageBotScreen> {
     if (mounted) setState(() => loading = false);
   }
 
+  /// Áp cài đặt của Page này cho nhiều Page khác (chọn Page + phần cần chép). Từ khoá: thay toàn bộ từ khoá cũ của Page đích.
+  Future<void> copyToPages() async {
+    final others = session.pages.where((p) => p.id != pid).toList();
+    final picked = <String>{for (final p in others) p.id};
+    var general = true, keywords = true, menuToo = true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: const Text('Áp dụng cho Page khác'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Chép phần nào:', style: TextStyle(fontWeight: FontWeight.w600)),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Chung (bật bot, ẩn/thích bình luận, trả lời mặc định)'),
+                  value: general,
+                  onChanged: (v) => set(() => general = v!),
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Từ khoá (${rules.length}, thay từ khoá cũ)'),
+                  value: keywords,
+                  onChanged: (v) => set(() => keywords = v!),
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Lời chào, menu, câu hỏi gợi ý'),
+                  value: menuToo,
+                  onChanged: (v) => set(() => menuToo = v!),
+                ),
+                const Divider(),
+                const Text('Cho Page:', style: TextStyle(fontWeight: FontWeight.w600)),
+                for (final p in others)
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    secondary: avatar(p.picture, p.name, r: 14),
+                    title: Text(p.name),
+                    value: picked.contains(p.id),
+                    onChanged: (v) => set(() => v! ? picked.add(p.id) : picked.remove(p.id)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Thôi')),
+            FilledButton(
+              onPressed: picked.isEmpty || !(general || keywords || menuToo) ? null : () => Navigator.pop(c, true),
+              child: Text('Áp dụng (${picked.length})'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    setState(() => saving = true);
+    final failed = <String>[];
+    try {
+      final all = await botSettings();
+      final oldRules = (all['rules'] as List? ?? []).whereType<Map>();
+      for (final p in others.where((p) => picked.contains(p.id))) {
+        try {
+          await botSettings({
+            'pageId': p.id,
+            'set': {
+              if (general) ...{
+                for (final k in ['bot_enabled', 'pause_minutes', 'fallback_text', 'hide_phone', 'hide_link', 'like_comments'])
+                  if (s.containsKey(k)) k: s[k],
+              },
+              if (menuToo) ...{
+                for (final k in ['greeting', 'persistent_menu', 'ice_breakers'])
+                  if (s.containsKey(k)) k: s[k],
+              },
+            },
+            if (keywords)
+              'rules': {
+                'remove': [for (final r in oldRules.where((r) => r['page_id'] == p.id)) r['id']],
+                'upsert': [
+                  for (final r in rules)
+                    {
+                      for (final k in ['name', 'keywords', 'match', 'reply', 'enabled', 'priority'])
+                        if (r.containsKey(k)) k: r[k],
+                    },
+                ],
+              },
+            'apply': menuToo,
+          });
+        } catch (e) {
+          failed.add(p.name);
+        }
+      }
+    } catch (e) {
+      failed.add('$e');
+    }
+    if (!mounted) return;
+    setState(() => saving = false);
+    snack(context, failed.isEmpty ? 'Đã áp dụng cho ${picked.length} Page' : 'Chưa áp được cho: ${failed.join(', ')}');
+  }
+
   Future<void> save(Map<String, dynamic> body, [String done = 'Đã lưu']) async {
     setState(() => saving = true);
     try {
@@ -187,16 +294,21 @@ class _PageBotScreenState extends State<PageBotScreen> {
               decoration: const InputDecoration(labelText: 'Trả lời khi không khớp từ khoá nào', helperText: 'Để trống = không trả lời'),
             ),
             const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: saving
-                    ? null
-                    : () => save({
-                        'set': {'pause_minutes': int.tryParse(pause.text.trim()) ?? 30, 'fallback_text': fallback.text.trim()},
-                      }),
-                child: const Text('Lưu'),
-              ),
+            Row(
+              children: [
+                TestButton(page: widget.page, send: (me) => sendToPsid(widget.page, me.customerId, fallback.text.trim())),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: saving
+                        ? null
+                        : () => save({
+                            'set': {'pause_minutes': int.tryParse(pause.text.trim()) ?? 30, 'fallback_text': fallback.text.trim()},
+                          }),
+                    child: const Text('Lưu'),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -241,9 +353,14 @@ class _PageBotScreenState extends State<PageBotScreen> {
                 decoration: const InputDecoration(labelText: 'Bot trả lời'),
               ),
               const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
+              Row(
+                children: [
+                  TestButton(page: widget.page, send: (me) => sendToPsid(widget.page, me.customerId, reply.text.trim())),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
+                  ),
+                ],
               ),
             ],
           ),
@@ -299,15 +416,25 @@ class _PageBotScreenState extends State<PageBotScreen> {
                         },
                       }),
               ),
-              trailing: IconButton(
-                icon: const Icon(Icons.delete_outline),
-                onPressed: saving
-                    ? null
-                    : () => save({
-                        'rules': {
-                          'remove': [r['id']],
-                        },
-                      }, 'Đã xoá'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Gửi thử',
+                    icon: const Icon(Icons.send_to_mobile_outlined),
+                    onPressed: () => TestSend.run(context, widget.page, (me) => sendToPsid(widget.page, me.customerId, '${r['reply']}')),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: saving
+                        ? null
+                        : () => save({
+                            'rules': {
+                              'remove': [r['id']],
+                            },
+                          }, 'Đã xoá'),
+                  ),
+                ],
               ),
               onTap: () => editRule(r),
             ),
@@ -330,6 +457,13 @@ class _PageBotScreenState extends State<PageBotScreen> {
         maxLines: 3,
         decoration: const InputDecoration(labelText: 'Lời chào', helperText: 'Hiện trước khi khách bắt đầu nhắn. {{user_first_name}} = tên khách'),
       ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TestButton(
+          page: widget.page,
+          send: (me) => sendToPsid(widget.page, me.customerId, greeting.text.trim().replaceAll('{{user_first_name}}', me.customerName.split(' ').last)),
+        ),
+      ),
       const SizedBox(height: 8),
       Text('Menu cố định', style: Theme.of(context).textTheme.titleMedium),
       for (final m in menu) _itemRow(m, menu, isMenu: true),
@@ -338,6 +472,22 @@ class _PageBotScreenState extends State<PageBotScreen> {
         icon: const Icon(Icons.add),
         label: const Text('Thêm mục menu'),
       ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TestButton(
+          page: widget.page,
+          send: (me) async {
+            final items = [
+              for (final m in menu)
+                if ('${m['title']}'.trim().isNotEmpty && '${m['value']}'.trim().isNotEmpty) m,
+            ];
+            if (items.isEmpty) throw Exception('Chưa có mục menu nào đủ tên và nội dung');
+            for (final msg in menuMessages(items)) {
+              await sendMessageTo(me, msg);
+            }
+          },
+        ),
+      ),
       const SizedBox(height: 8),
       Text('Câu hỏi gợi ý (tối đa 4)', style: Theme.of(context).textTheme.titleMedium),
       for (final q in ice) _itemRow(q, ice, isMenu: false),
@@ -345,6 +495,20 @@ class _PageBotScreenState extends State<PageBotScreen> {
         onPressed: ice.length >= 4 ? null : () => setState(() => ice.add({'question': '', 'text': ''})),
         icon: const Icon(Icons.add),
         label: const Text('Thêm câu hỏi'),
+      ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TestButton(
+          page: widget.page,
+          send: (me) async {
+            final qs = [
+              for (final q in ice)
+                if ('${q['question']}'.trim().isNotEmpty) q,
+            ];
+            if (qs.isEmpty) throw Exception('Chưa có câu hỏi nào');
+            await sendMessageTo(me, iceMessage(qs));
+          },
+        ),
       ),
       const SizedBox(height: 12),
       FilledButton.icon(
@@ -414,6 +578,10 @@ class _PageBotScreenState extends State<PageBotScreen> {
     child: Scaffold(
       appBar: AppBar(
         title: Text(widget.page.name),
+        actions: [
+          if (session.pages.length > 1)
+            IconButton(tooltip: 'Áp dụng cho Page khác', icon: const Icon(Icons.copy_all_outlined), onPressed: loading || saving ? null : copyToPages),
+        ],
         bottom: TabBar(
           tabs: const [
             Tab(text: 'Chung'),
@@ -456,6 +624,30 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
       if (mounted) snack(context, 'Chưa lưu được: $e');
     }
     if (mounted) setState(() => saving = false);
+  }
+
+  /// Gửi thử mẫu (chữ đã điền tên bạn + ảnh) qua Page bạn chọn.
+  Future<void> testTemplate(Map t) async {
+    final page = session.pages.length == 1
+        ? session.pages.first
+        : await showModalBottomSheet<FbPage>(
+            context: context,
+            showDragHandle: true,
+            builder: (ctx) => ListView(
+              shrinkWrap: true,
+              children: [
+                const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('Gửi thử qua Page nào?')),
+                for (final p in session.pages) ListTile(leading: avatar(p.picture, p.name), title: Text(p.name), onTap: () => Navigator.pop(ctx, p)),
+              ],
+            ),
+          );
+    if (page == null || !mounted) return;
+    final tpl = Template('${t['title']}', '', '${t['content'] ?? ''}', '${t['imageData'] ?? ''}');
+    await TestSend.run(context, page, (me) async {
+      final text = fillTemplate(tpl.content, me.customerName, session.vault?.vars ?? const {});
+      if (text.trim().isNotEmpty) await sendToPsid(page, me.customerId, text);
+      if (tpl.imageBytes != null) await sendImage(me, tpl.imageBytes!, 'mau.jpg');
+    });
   }
 
   Future<void> edit([Map? t]) async {
@@ -559,17 +751,23 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
               title: Text('${t['title']}${'${t['shortcut'] ?? ''}'.isEmpty ? '' : '  /${'${t['shortcut']}'.replaceFirst('/', '')}'}'),
               subtitle: Text('${t['content'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis),
               onTap: saving ? null : () => edit(t),
-              trailing: IconButton(
-                icon: const Icon(Icons.delete_outline),
-                onPressed: saving
-                    ? null
-                    : () async {
-                        if (await confirm(context, 'Xoá mẫu?', '${t['title']}'))
-                          _save([
-                            for (final x in l)
-                              if (x['id'] != t['id']) x,
-                          ]);
-                      },
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(tooltip: 'Gửi thử', icon: const Icon(Icons.send_to_mobile_outlined), onPressed: () => testTemplate(t)),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            if (await confirm(context, 'Xoá mẫu?', '${t['title']}'))
+                              _save([
+                                for (final x in l)
+                                  if (x['id'] != t['id']) x,
+                              ]);
+                          },
+                  ),
+                ],
               ),
             ),
         ],

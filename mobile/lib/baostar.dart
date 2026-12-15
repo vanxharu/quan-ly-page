@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'cloud.dart';
@@ -78,11 +81,125 @@ class _OrdersScreenState extends State<OrdersScreen> {
   String balance = '', error = '';
   bool loading = false;
   final busy = <String>{};
+  Map<String, String> pics = {}; // ảnh khách theo psid và theo crmKey, lấy từ hộp thư đã lưu trên máy
 
   @override
   void initState() {
     super.initState();
+    _loadPics();
     reload();
+  }
+
+  Future<void> _loadPics() async {
+    try {
+      final rows = jsonDecode((await SharedPreferences.getInstance()).getString('convCache') ?? '[]') as List;
+      final m = <String, String>{};
+      for (final r in rows.whereType<Map>()) {
+        final pic = '${r['pic'] ?? ''}';
+        if (pic.isEmpty) continue;
+        m['${r['psid']}'] = pic;
+        m[crmKey('${r['page_id']}', '${r['name'] ?? ''}')] = pic;
+      }
+      if (mounted) setState(() => pics = m);
+    } catch (_) {}
+  }
+
+  /// Thẻ đơn/báo giá: ảnh khách (góc có ảnh Page chốt đơn), logo nền tảng, màu theo trạng thái.
+  Widget _card(Map o, {required String amount, required String status, required Color color, String extra = '', Widget? trailing}) {
+    final name = '${o['customer']?['name'] ?? 'Khách'}';
+    final page = session.pages.where((p) => p.id == '${o['pageKey'] ?? ''}').firstOrNull;
+    final pagePic = '${o['pageAvatar'] ?? ''}'.isNotEmpty ? '${o['pageAvatar']}' : page?.picture ?? '';
+    final pageName = '${o['pageName'] ?? ''}'.isNotEmpty ? '${o['pageName']}' : page?.name ?? '';
+    final pic = pics['${o['psid'] ?? ''}'] ?? pics['${o['customerKey'] ?? ''}'] ?? '';
+    final service = '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      clipBehavior: Clip.antiAlias,
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: color, width: 4)),
+        ),
+        padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 48,
+              height: 48,
+              child: Stack(
+                children: [
+                  avatar(pic, name, r: 22),
+                  if (pagePic.isNotEmpty || pageName.isNotEmpty)
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: CircleAvatar(radius: 10, backgroundColor: Colors.white, child: avatar(pagePic, pageName, r: 8.5)),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Text(
+                        amount,
+                        style: TextStyle(fontWeight: FontWeight.w700, color: color),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      platformLogo('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}', size: 18),
+                      const SizedBox(width: 6),
+                      Expanded(child: Text(service, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(10)),
+                        child: Text(
+                          status,
+                          style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (extra.isNotEmpty) Text(extra, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                    ],
+                  ),
+                  if (pageName.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      'Chốt ở $pageName',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: Colors.black45),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            ?trailing,
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> reload() async {
@@ -202,23 +319,24 @@ class _OrdersScreenState extends State<OrdersScreen> {
               ),
             if (quotes.isNotEmpty) _header('Chờ thanh toán (${quotes.length})'),
             for (final q in quotes)
-              Card(
-                child: ListTile(
-                  title: Text('${q['customer']?['name'] ?? 'Khách'} · ${money(quoteDue(q))}'),
-                  subtitle: Text(
-                    '${q['displayName']} · SL ${q['qty']}\n${q['payCode']} · ${q['pageName'] ?? ''}${q['state'] == 'paid' ? ' · đã thu, chưa tạo đơn' : ''}',
-                  ),
-                  isThreeLine: true,
-                  trailing: busy.contains('${q['id']}')
-                      ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
-                      : PopupMenuButton<String>(
-                          onSelected: (v) => v == 'paid' ? paid(q) : cancel(q),
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(value: 'paid', child: Text('Đã nhận tiền → tạo đơn')),
-                            PopupMenuItem(value: 'cancel', child: Text('Huỷ báo giá')),
-                          ],
-                        ),
-                ),
+              _card(
+                q,
+                amount: money(quoteDue(q) > 0 ? quoteDue(q) : (q['sell'] ?? 0) as num),
+                status: q['state'] == 'paid' ? 'Đã thu, chưa tạo đơn' : 'Chờ chuyển khoản',
+                color: q['state'] == 'paid' ? Colors.blue.shade700 : Colors.orange.shade800,
+                extra: 'SL ${q['qty']} · ${q['payCode']}',
+                trailing: busy.contains('${q['id']}')
+                    ? const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                      )
+                    : PopupMenuButton<String>(
+                        onSelected: (v) => v == 'paid' ? paid(q) : cancel(q),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'paid', child: Text('Đã nhận tiền → tạo đơn')),
+                          PopupMenuItem(value: 'cancel', child: Text('Huỷ báo giá')),
+                        ],
+                      ),
               ),
             _header('Đơn gần đây'),
             if (orders.isEmpty)
@@ -227,19 +345,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 child: Center(child: Text('Chưa có đơn.')),
               ),
             for (final o in orders.take(100))
-              ListTile(
-                title: Text(
-                  '${o['customer']?['name'] ?? ''} · ${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  '${o['providerOrderId'] != null ? '#${o['providerOrderId']} · ' : ''}${money(orderSell(o))} · lãi ${money(orderSell(o) - orderCost(o))}'
-                  '${o['svcStatus'] != null ? ' · ${o['svcStatus']}' : ''}\n${shortDate(o['at'])}${o['link'] != null ? ' · ${o['link']}' : ''}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                isThreeLine: true,
+              _card(
+                o,
+                amount: money(orderSell(o)),
+                status: statusVi('${o['svcStatus'] ?? o['status'] ?? ''}'),
+                color: statusColor('${o['svcStatus'] ?? o['status'] ?? ''}'),
+                extra: '${o['providerOrderId'] != null ? '#${o['providerOrderId']} · ' : ''}lãi ${money(orderSell(o) - orderCost(o))} · ${shortDate(o['at'])}',
               ),
           ],
         ),
@@ -252,6 +363,25 @@ class _OrdersScreenState extends State<OrdersScreen> {
     child: Text(s, style: Theme.of(context).textTheme.titleMedium),
   );
 }
+
+/// Trạng thái đơn Baostar → chữ Việt + màu.
+String statusVi(String s) => switch (s.toLowerCase()) {
+  'completed' || 'done' => 'Hoàn thành',
+  'pending' || 'new' => 'Chờ chạy',
+  'in progress' || 'processing' || 'shipping' => 'Đang chạy',
+  'partial' => 'Chạy một phần',
+  'canceled' || 'cancelled' => 'Đã huỷ',
+  'refunded' => 'Hoàn tiền',
+  '' => 'Đơn',
+  _ => s,
+};
+Color statusColor(String s) => switch (s.toLowerCase()) {
+  'completed' || 'done' => Colors.green.shade700,
+  'in progress' || 'processing' || 'shipping' => Colors.blue.shade700,
+  'partial' => Colors.amber.shade800,
+  'canceled' || 'cancelled' || 'refunded' => Colors.red.shade700,
+  _ => Colors.orange.shade800,
+};
 
 String shortDate(dynamic ms) {
   if (ms is! num) return '';

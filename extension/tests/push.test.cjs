@@ -11,6 +11,9 @@ const assert=require('assert'),crypto=require('crypto');
     else if(url.includes('fcm.googleapis.com')){const t=JSON.parse(o.body).message.token;if(t==='dead'){status=404;out={error:{status:'NOT_FOUND',details:[{errorCode:'UNREGISTERED'}]}};}else out={name:'x'};}
     else if(url.includes('/rest/v1/push_devices')&&method==='GET')out=[{token:'live'},{token:'dead'}];
     else if(url.includes('/rest/v1/pages'))out=[{name:'Shop A'}];
+    else if(url.includes('/rest/v1/page_tokens'))out=[{token:'PT'}];
+    else if(url.includes('/rest/v1/page_settings'))out=[{page_id:'123',bot_enabled:false}];
+    else if(url.includes('/rest/v1/conversations')&&method==='GET')out=[{page_id:'123',psid:'U9',name:'Lan',unread:0}];
     return {ok:status<300,status,text:async()=>JSON.stringify(out),json:async()=>out};
   };
   const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const wh=require('../../server/fb-webhook.ts');require.extensions['.ts']=ext;
@@ -22,6 +25,16 @@ const assert=require('assert'),crypto=require('crypto');
   assert.equal(m.notification.title,'Lan · Shop A');assert.equal(m.notification.body,'Còn hàng không?');assert.deepEqual({...m.data,at:''},{pageId:'123',psid:'U9',name:'Lan',pic:'',text:'Còn hàng không?',at:''});assert.ok(Date.parse(m.data.at),'data carries the message so the app shows it without refetching');
   assert.ok(req.some(r=>r.method==='DELETE'&&r.url.includes('push_devices?token=eq.dead')),'unregistered token removed');
   assert.ok(!req.some(r=>r.method==='DELETE'&&r.url.includes('token=eq.live')));
+  // AI của Meta đang giữ hội thoại → Facebook chỉ gửi "standby": vẫn lưu tin + báo điện thoại, lưu cả câu AI trả lời.
+  req.length=0;
+  await wh.handle({object:'page',entry:[{id:'123',standby:[
+    {sender:{id:'U9'},recipient:{id:'123'},message:{mid:'m1',text:'Giá sao shop?'}},
+    {sender:{id:'123'},recipient:{id:'U9'},message:{mid:'m2',text:'Dạ giá 50k ạ',is_echo:true}}]}]});
+  const pushed=req.filter(r=>r.url.includes('fcm.googleapis.com'));
+  assert.ok(pushed.length>0&&JSON.parse(pushed[0].body).message.notification.body==='Giá sao shop?','standby customer message still notifies');
+  const saved=req.filter(r=>r.method==='POST'&&r.url.endsWith('/rest/v1/messages')).map(r=>JSON.parse(r.body));
+  assert.deepEqual(saved.map(m=>[m.text,!!m.from_page]),[['Giá sao shop?',false],['Dạ giá 50k ạ',true]],'customer + AI reply stored');
+  assert.ok(!req.some(r=>r.url.includes('take_thread_control')),'bot off: never takes the thread from Meta AI');
   delete process.env.FCM_SERVICE_ACCOUNT;req.length=0;
   await wh.pushNewMessage('123','U9','Lan','x');
   assert.equal(req.length,0,'no secret → no push, no calls');

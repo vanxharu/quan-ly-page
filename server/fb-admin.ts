@@ -12,6 +12,9 @@
 const GRAPH = 'https://graph.facebook.com/v25.0';
 const APP_ID = '1062977306762250';
 const FIELDS = 'messages,messaging_postbacks,message_echoes,message_reads,feed';
+// standby: tin khách khi app khác (vd AI của Meta) đang giữ hội thoại → vẫn lưu + báo điện thoại. App chưa bật trường này thì đăng ký không có nó.
+const subscribe = (pageId, token) => fb(`/${pageId}/subscribed_apps`, token, { subscribed_fields: FIELDS + ',standby' })
+  .catch(() => fb(`/${pageId}/subscribed_apps`, token, { subscribed_fields: FIELDS }));
 const env = k => (globalThis.Deno ? Deno.env.get(k) : process.env[k]) || '';
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
@@ -47,7 +50,7 @@ async function connect({ userToken, pageIds }) {
       await db('pages', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { id: p.id, name: p.name, picture: p.picture?.data?.url || '' } });
       await db('page_tokens', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { page_id: p.id, token: p.access_token, updated_at: new Date().toISOString() } });
       await db('page_settings', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: p.id } });
-      await fb(`/${p.id}/subscribed_apps`, p.access_token, { subscribed_fields: FIELDS });
+      await subscribe(p.id, p.access_token);
     } catch (e) { row.ok = false; row.error = e.message; }
     out.push(row);
   }
@@ -158,6 +161,8 @@ async function push_register({ userToken, fcmToken }) {
   if (!/^[\w:-]{20,4096}$/.test(String(fcmToken || ''))) throw new Error('Mã thông báo không hợp lệ.');
   const ids = await myPages(userToken);
   await db('push_devices?on_conflict=token', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { token: fcmToken, fb_user_id: id, page_ids: ids, updated_at: new Date().toISOString() } });
+  // Page đã kết nối từ trước: đăng ký thêm "standby" (một lần mỗi lần mở app, lỗi thì bỏ qua).
+  await Promise.all(ids.map(async pid => { const t = await pageToken(pid).catch(() => ''); if (t) await subscribe(pid, t).catch(() => {}); }));
   return { ok: true, pages: ids.length };
 }
 // App Android: hộp thư đọc thẳng từ CSDL máy chủ bot (nhanh, có tên + ảnh khách), chỉ Page của đúng tài khoản Facebook đó.

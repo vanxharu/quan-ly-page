@@ -141,7 +141,15 @@ class _CommentsScreenState extends State<CommentsScreen> {
                         ],
                       ),
                       const SizedBox(height: 4),
-                      Text('${c.fromName} · ${ago(c.at)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                      Row(
+                        children: [
+                          avatar(c.fromId.isEmpty ? '' : '$graph/${c.fromId}/picture?type=small&access_token=${c.page.token}', c.fromName, r: 16),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text('${c.fromName} · ${ago(c.at)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                          ),
+                        ],
+                      ),
                       Text(c.message, style: TextStyle(color: c.hidden ? Colors.black38 : null)),
                       Row(
                         children: [

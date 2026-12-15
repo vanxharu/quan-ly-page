@@ -283,7 +283,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
 Widget avatar(String url, String name, {double r = 18, VoidCallback? onBroken}) => CircleAvatar(
   radius: r,
-  backgroundImage: url.isEmpty ? null : NetworkImage(url),
-  onBackgroundImageError: url.isEmpty ? null : (_, _) => onBroken?.call(),
-  child: url.isEmpty ? Text(name.isEmpty ? '?' : name.characters.first.toUpperCase()) : null,
+  // ảnh lỗi/hết hạn → vẫn thấy chữ cái đầu
+  foregroundImage: url.isEmpty ? null : NetworkImage(url),
+  onForegroundImageError: url.isEmpty ? null : (_, _) => onBroken?.call(),
+  child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(), style: TextStyle(fontSize: r * .8)),
 );

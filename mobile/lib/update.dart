@@ -1,7 +1,11 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:ota_update/ota_update.dart';
+
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -76,9 +80,16 @@ class Updater {
     );
   }
 
-  /// Tải APK ngay trong app (hiện %), xong mở trình cài đặt của Android để cài đè. Lỗi → mở link tải như cũ.
+  static const _ch = MethodChannel('quanlypage/update');
+  static bool _busy = false;
+
+  /// Tệp APK đã tải xong của bản này (giữ lại: thoát ra rồi bấm Cập nhật lại thì cài ngay, khỏi tải lại).
+  static Future<File> _file(Release r) async => File('${await _ch.invokeMethod<String>('dir')}/QuanLyPage-${r.build}.apk');
+
+  /// Tải APK trong app (hiện %), xong mở trình cài đặt của Android. Lỗi → mở link tải như cũ.
   static Future<void> install(Release r) async {
-    if (state.value.startsWith('Đang tải')) return;
+    if (_busy) return;
+    _busy = true;
     final ctx = navKey.currentContext;
     if (ctx != null) {
       showDialog(
@@ -90,26 +101,37 @@ class Updater {
         ),
       );
     }
-    state.value = 'Đang tải bản ${r.name}… 0%';
     try {
-      await for (final e in OtaUpdate().execute(r.apk, destinationFilename: 'QuanLyPage.apk')) {
-        switch (e.status) {
-          case OtaStatus.DOWNLOADING:
-            state.value = 'Đang tải bản ${r.name}… ${e.value ?? 0}%';
-          case OtaStatus.INSTALLING:
-          case OtaStatus.INSTALLATION_DONE:
-            state.value = 'Đã tải xong, bấm Cài đặt để cập nhật';
-          case OtaStatus.ALREADY_RUNNING_ERROR:
-            break;
-          case OtaStatus.PERMISSION_NOT_GRANTED_ERROR:
-            state.value = 'Cần cho phép app cài ứng dụng (Cài đặt › Cài ứng dụng không rõ nguồn), rồi bấm Cập nhật lại';
-          default:
-            throw Exception('${e.status} ${e.value ?? ''}');
+      final f = await _file(r);
+      if (!await f.exists()) {
+        // Xoá bản cũ đã tải, tải vào .part rồi mới đổi tên: tệp dở dang không bị coi là xong.
+        for (final old in f.parent.listSync().whereType<File>()) {
+          old.deleteSync();
         }
+        final part = File('${f.path}.part');
+        final res = await http.Client().send(http.Request('GET', Uri.parse(r.apk)));
+        if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
+        final total = res.contentLength ?? 0;
+        var got = 0;
+        final sink = part.openWrite();
+        await for (final chunk in res.stream) {
+          sink.add(chunk);
+          got += chunk.length;
+          state.value = total > 0 ? 'Đang tải bản ${r.name}… ${got * 100 ~/ total}%' : 'Đang tải bản ${r.name}… ${got ~/ 1048576} MB';
+        }
+        await sink.close();
+        if (total > 0 && got != total) throw Exception('tải thiếu dữ liệu');
+        await part.rename(f.path);
+      }
+      state.value = 'Đã tải xong bản ${r.name}, bấm Cài đặt để cập nhật';
+      if (await _ch.invokeMethod<String>('install', f.path) == 'permission') {
+        state.value = 'Bật "Cho phép từ nguồn này" cho Quản lý Page, quay lại rồi bấm Cập nhật lần nữa (không phải tải lại)';
       }
     } catch (e) {
       state.value = 'Không tải được trong app ($e), mở link tải…';
       await launchUrl(Uri.parse(r.apk), mode: LaunchMode.externalApplication);
+    } finally {
+      _busy = false;
     }
   }
 }

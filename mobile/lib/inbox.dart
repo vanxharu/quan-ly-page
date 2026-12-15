@@ -142,6 +142,7 @@ class _InboxScreenState extends State<InboxScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(unread > 0 ? 'Tin nhắn ($unread chưa đọc)' : 'Tin nhắn'),
+        actions: [if (session.pages.length > 1) _pagePicker()],
         bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
       ),
       body: RefreshIndicator(
@@ -161,7 +162,7 @@ class _InboxScreenState extends State<InboxScreen> {
             ),
             SliverToBoxAdapter(
               child: SizedBox(
-                height: 44,
+                height: 34,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -170,6 +171,11 @@ class _InboxScreenState extends State<InboxScreen> {
                       Padding(
                         padding: const EdgeInsets.only(right: 6),
                         child: ChoiceChip(
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                          labelStyle: const TextStyle(fontSize: 12),
+                          showCheckmark: false,
                           label: Text(
                             e.key == 'unread' && convs.any((c) => c.unread > 0) ? '${e.value} (${convs.where((c) => c.unread > 0).length})' : e.value,
                           ),
@@ -181,20 +187,6 @@ class _InboxScreenState extends State<InboxScreen> {
                 ),
               ),
             ),
-            if (session.pages.length > 1)
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  height: 48,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    children: [
-                      _chip(null, 'Tất cả'),
-                      for (final p in session.pages) _chip(p.id, p.name, pic: p.picture),
-                    ],
-                  ),
-                ),
-              ),
             if (Crm.all().isNotEmpty)
               SliverToBoxAdapter(
                 child: SizedBox(
@@ -238,15 +230,49 @@ class _InboxScreenState extends State<InboxScreen> {
     _ => true,
   };
 
-  Widget _chip(String? id, String label, {String pic = ''}) => Padding(
-    padding: const EdgeInsets.only(right: 6),
-    child: ChoiceChip(
-      avatar: pic.isEmpty ? null : CircleAvatar(backgroundImage: NetworkImage(pic)),
-      label: Text(label, overflow: TextOverflow.ellipsis),
-      selected: pageFilter == id,
-      onSelected: (_) => setState(() => pageFilter = id),
-    ),
-  );
+  /// Ô nhỏ trên cùng: Page đang lọc, bấm để chọn Page.
+  Widget _pagePicker() {
+    final cur = session.pages.where((p) => p.id == pageFilter).firstOrNull;
+    return PopupMenuButton<String>(
+      tooltip: 'Lọc theo Page',
+      onSelected: (v) => setState(() => pageFilter = v.isEmpty ? null : v),
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: '', child: Text('Tất cả Page')),
+        for (final p in session.pages)
+          PopupMenuItem(
+            value: p.id,
+            child: Row(
+              children: [
+                avatar(p.picture, p.name, r: 12),
+                const SizedBox(width: 8),
+                Flexible(child: Text(p.name, overflow: TextOverflow.ellipsis)),
+              ],
+            ),
+          ),
+      ],
+      child: Container(
+        margin: const EdgeInsets.only(right: 12),
+        padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
+        decoration: BoxDecoration(
+          color: cur == null ? null : Theme.of(context).colorScheme.primaryContainer,
+          border: Border.all(color: Colors.black12),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            cur == null ? const Icon(Icons.layers_outlined, size: 20) : avatar(cur.picture, cur.name, r: 10),
+            const SizedBox(width: 4),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 90),
+              child: Text(cur?.name ?? 'Tất cả', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+            ),
+            const Icon(Icons.arrow_drop_down, size: 18),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _tile(Conversation c) {
     final bold = c.unread > 0;
