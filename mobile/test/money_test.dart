@@ -363,4 +363,34 @@ void main() {
   test('unitCost shows the price of one unit', () {
     expect([unitCost(6620), unitCost(450), unitCost(250000), unitCost(3690)], ['6,62đ', '0,45đ', '250đ', '3,69đ']);
   });
+  test('tellDoneOrders groups by customer, skips sent/no-psid, marks doneSentAt', () async {
+    final sent = <String>[];
+    final os = <Map>[
+      {'id': 'a', 'status': 'done', 'pageKey': '1', 'psid': 'p1', 'serviceName': 'Like', 'qty': 100, 'link': 'L1'},
+      {'id': 'b', 'status': 'done', 'pageKey': '1', 'customerKey': 'k1', 'serviceName': 'Like', 'qty': 50, 'link': 'L2'},
+      {'id': 'c', 'status': 'done', 'pageKey': '1', 'psid': 'p2', 'doneSentAt': 5},
+      {'id': 'd', 'status': 'shipping', 'pageKey': '1', 'psid': 'p2'},
+      {'id': 'e', 'status': 'done', 'pageKey': '1'},
+    ];
+    final n = await tellDoneOrders(
+      os,
+      psids: {'k1': 'p1'},
+      send: (o, text) async {
+        sent.add('${o['psid']}:$text');
+        return true;
+      },
+    );
+    expect(n, 2);
+    expect(sent.length, 1);
+    expect(sent.first, contains('L2'));
+    expect(os[0]['doneSentAt'], greaterThan(0));
+    expect(os[1]['doneSentAt'], greaterThan(0));
+    expect(os[2]['doneSentAt'], 5);
+    expect(os[4]['doneSentAt'], isNull);
+    final failed = <Map>[
+      {'id': 'f', 'status': 'done', 'pageKey': '1', 'psid': 'x'},
+    ];
+    expect(await tellDoneOrders(failed, send: (o, t) async => throw 'quá 24 giờ'), 0);
+    expect(failed.first['doneSentAt'], isNull);
+  });
 }
