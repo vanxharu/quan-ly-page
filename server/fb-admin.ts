@@ -7,6 +7,7 @@
 //  - inbox: app Android đọc danh sách hội thoại / tin nhắn từ CSDL (xác minh bằng token Facebook).
 //  - push_register: app Android gửi mã FCM (xác minh bằng token Facebook) để nhận thông báo tin khách mới.
 //  - orderWatch (pg_cron): theo dõi đơn dịch vụ qua API Baostar, tự nhắn khách khi đơn hoàn thành.
+//  - scheduledOrders (pg_cron): tới giờ hẹn thì tạo đơn Baostar cho báo giá đã thu tiền mà app hẹn giờ lên đơn.
 //  - long_token: đổi token đăng nhập ngắn hạn thành token 60 ngày + token Page không hết hạn (app khỏi phải đăng nhập lại mỗi 1–2 giờ).
 // Cần secret FB_APP_SECRET (dán ở Edge Functions › Secrets). Tắt "Verify JWT": hàm tự kiểm tra phiên đăng nhập qua /auth/v1/user.
 
@@ -291,6 +292,99 @@ async function orderWatch(now = Date.now()) {
   return out;
 }
 
+// ── Hẹn giờ lên đơn (pg_cron, mỗi phút) ──
+// Báo giá đã thu tiền có scheduleAt (app Android hẹn giờ): tới giờ máy chủ tạo đơn Baostar cho từng dòng như PC/app,
+// ghi đơn vào phần 'orders' (cùng dạng orderRecord của app), bỏ báo giá, nhắn khách nếu còn trong 24 giờ. Chạy cả khi PC và điện thoại tắt.
+// Mỗi lần hẹn chạy đúng 1 lần (khoá app_config 'sch:<id>:<giờ hẹn>'); dòng lỗi → bỏ hẹn giờ, ghi lỗi: báo giá ở "Đã thu, chưa tạo đơn" để tạo tay.
+const linesOfQ = q => q.lines?.length ? q.lines : [{ id: 'l1', serviceId: q.serviceId, serviceName: q.serviceName, displayName: q.displayName, packageId: q.packageId, link: q.link, qty: q.qty, sell: q.sell, cost: q.cost, comments: q.comments || '' }];
+const rid = p => `${p}_${Date.now().toString(36)}${Math.floor(Math.random() * 2 ** 30).toString(36)}`;
+function orderRec(providerOrderId, provider, l, q, now) {
+  const qty = Number(l.qty) || 0, sell = Number(l.sell || 0), cost = Number(l.cost || 0), n = Math.max(q.lines?.length || 0, 1);
+  const total = Number(q.sell || 0), share = total > 0 ? sell / total : 1 / n;
+  return { id: rid('ord'), at: now, source: 'service', provider, providerOrderId: String(providerOrderId), payCode: q.payCode || '', quoteLineId: l.id || '', groupSize: n,
+    paidAmount: q.paidAmount == null ? sell : Math.round(Number(q.paidAmount) * share), paidAt: q.paidAt || now,
+    serviceId: l.serviceId, serviceName: l.serviceName, displayName: l.displayName || l.serviceName, link: l.link, comments: l.comments || '',
+    customerKey: q.customerKey || '', psid: q.psid || '', pageKey: q.pageKey || '', pageName: q.pageName || '', pageAvatar: q.pageAvatar || '',
+    customer: { name: q.customer?.name || '', phone: '', address: '' },
+    items: [{ name: l.displayName || l.serviceName, qty, price: qty > 0 ? sell / qty : 0, cost: qty > 0 ? cost / qty : 0 }],
+    discount: 0, shipFee: 0, shipCost: 0, status: 'new', svcStatus: 'Pending', scheduled: true,
+    note: `Đơn dịch vụ #${providerOrderId} · ${q.payCode || ''} · lên theo giờ hẹn` };
+}
+// Ghi đơn mới + báo giá (sửa hoặc bỏ) vào kho, đọc lại bản mới nhất ngay trước khi ghi.
+async function saveScheduled(uid, q, made, done, now) {
+  const row = (await db(`user_vault?fb_user_id=eq.${uid}&select=data`))?.[0];
+  if (!row?.data) return;
+  const d = row.data, part = (k, value) => { d[k] = { at: Math.max(now, Number(d[k]?.at || 0) + 1), value }; };
+  const ov = d.orders?.value || { items: [], gone: {} }, qv = d.quotes?.value || { items: [], gone: {} };
+  if (made.length) part('orders', { ...ov, items: [...(ov.items || []), ...made] });
+  part('quotes', done ? { ...qv, items: (qv.items || []).filter(x => x.id !== q.id), gone: { ...(qv.gone || {}), [q.id]: now } }
+    : { ...qv, items: (qv.items || []).map(x => x.id === q.id ? { ...q, updatedAt: now } : x) });
+  await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, data: d, updated_at: new Date(now).toISOString() } });
+}
+// Tin báo khách đơn đã lên theo giờ hẹn: từng dịch vụ · số lượng · mã đơn, link, tiền đã nhận (như orderDoneText của app).
+const RX = { like: '👍', love: '❤️', tim: '❤️', care: '🥰', haha: '😆', wow: '😮', sad: '😢', angry: '😡' };
+function placedText(q, made) {
+  const links = [...new Set(made.map(o => o.link).filter(Boolean))], paid = Number(q.paidAmount) > 0 ? Number(q.paidAmount) : Number(q.sell || 0);
+  const name = o => String(o.displayName || o.serviceName || 'Dịch vụ').replace(/\s*\(([^()]+)\)$/, (m, k) => RX[k.trim().toLowerCase()] ? ' ' + RX[k.trim().toLowerCase()] : m);
+  return ['Dạ shop đã lên đơn cho mình đúng giờ hẹn rồi ạ ✅',
+    ...made.map(o => `• ${name(o)} · ${vn(o.items?.[0]?.qty)} · đơn #${o.providerOrderId}${links.length > 1 ? `\n   ${o.link}` : ''}`),
+    ...(links.length === 1 ? [`🔗 ${links[0]}`] : []),
+    ...(paid > 0 ? [`💰 Đã nhận: ${vn(paid)}đ${q.payCode ? ` (mã ${q.payCode})` : ''}`] : []),
+    '⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️'].join('\n');
+}
+async function scheduledOrders(now = Date.now()) {
+  const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,quotes:data->quotes,orders:data->orders&data->quotes->>value=like.*scheduleAt*`);
+  const out = { scheduled: 0, scheduleErrors: 0 };
+  for (const r of rows || []) {
+    const uid = String(r.fb_user_id || ''), svc = r.svc?.value || {}, gone = r.quotes?.value?.gone || {}, orders = r.orders?.value?.items || [];
+    if (!/^\d+$/.test(uid)) continue;
+    const due = (r.quotes?.value?.items || []).filter(q => q?.state === 'paid' && Number(q.scheduleAt) > 0 && Number(q.scheduleAt) <= now && !gone[q.id]
+      && now - Number(q.creatingAt || 0) >= 180e3 && /^[\w-]{1,80}$/.test(String(q.id)));
+    for (const q0 of due) {
+      if (out.scheduled + out.scheduleErrors >= 10) return out;
+      const claimed = await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { key: `sch:${q0.id}:${q0.scheduleAt}`, value: String(now) } });
+      if (!claimed?.length) continue;
+      const q = JSON.parse(JSON.stringify(q0)), multi = !!q.lines?.length, made = [], errs = [];
+      q.lines = linesOfQ(q);
+      if (now - Number(q.scheduleAt) > 2 * 864e5) errs.push('Quá giờ hẹn hơn 2 ngày nên máy chủ không tự tạo.');
+      else if (!svc.apiKey) errs.push('Chưa có API key dịch vụ trong kho chung (nhập ở PC, tab Dịch vụ).');
+      else {
+        const provider = (() => { try { return new URL(svc.apiUrl || 'https://smm.baostar.net/api/v2').host; } catch { return 'smm.baostar.net'; } })();
+        for (const l of q.lines) {
+          if (l.done?.providerOrderId) continue;
+          const dup = orders.find(o => q.payCode && o.payCode === q.payCode && (!multi || o.quoteLineId === l.id));
+          if (dup) { l.done = { orderId: dup.id, providerOrderId: dup.providerOrderId }; l.providerOrderId = dup.providerOrderId; continue; }
+          try {
+            const res = await smmCall(svc, 'add', { service: Number(l.serviceId), link: l.link, quantity: Number(l.qty), ...(String(l.comments || '').trim() ? { comments: l.comments } : {}) });
+            const id = res?.order ?? res?.order_id ?? res?.orderId ?? res?.id;
+            if (!id) throw new Error('Web dịch vụ không trả mã đơn.');
+            const rec = orderRec(id, provider, l, q, now);
+            made.push(rec); l.done = { orderId: rec.id, providerOrderId: String(id) }; l.providerOrderId = String(id); l.error = '';
+          } catch (e) { l.error = e.message; errs.push(e.message); }
+        }
+      }
+      const done = !errs.length;
+      if (!done) Object.assign(q, { scheduleAt: 0, lastError: `Hẹn giờ lên đơn lỗi: ${[...new Set(errs)].join('; ')}`.slice(0, 300) });
+      try { await saveScheduled(uid, q, made, done, now); }
+      catch (e) { await db('logs', { method: 'POST', body: { kind: 'error', detail: { where: 'schedule_save', user: uid, quote: q.id, made: made.map(o => o.providerOrderId), message: e.message } } }).catch(() => {}); }
+      if (done) out.scheduled++; else out.scheduleErrors++;
+      if (!made.length) { await db('logs', { method: 'POST', body: { kind: 'error', detail: { where: 'schedule', user: uid, quote: q.id, message: errs.join('; ') } } }).catch(() => {}); continue; }
+      // Báo khách đơn đã lên (chỉ khi còn trong 24 giờ Facebook cho nhắn).
+      const pid = String(q.pageKey || ''), psid = String(q.psid || '');
+      if (!/^\d+$/.test(pid) || !psid) continue;
+      try {
+        const conv = (await db(`conversations?page_id=eq.${pid}&psid=eq.${encodeURIComponent(psid)}&select=psid,last_customer_at`))?.[0];
+        const token = conv && now - (Date.parse(conv.last_customer_at || '') || 0) < 23.5 * 36e5 ? await pageToken(pid) : null;
+        if (!token) continue;
+        const msg = placedText(q, made);
+        const res = await fb('/me/messages', token, { recipient: { id: psid }, messaging_type: 'RESPONSE', message: { text: msg, metadata: 'mabot' } });
+        await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pid, psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { scheduled: true, mabot: true } } }).catch(() => {});
+      } catch (e) { await db('logs', { method: 'POST', body: { page_id: pid, kind: 'error', detail: { where: 'schedule_notify', message: e.message } } }).catch(() => {}); }
+    }
+  }
+  return out;
+}
+
 // ── Kho theo tài khoản Facebook: tin mẫu, gói bán, API key, tài khoản ngân hàng… ──
 // Xác minh token người dùng thuộc đúng app này (debug_token) rồi dùng user_id Facebook làm khoá; không cần đăng nhập máy chủ.
 // Lưu tạm 10 phút theo token: app hỏi máy chủ mỗi 10–15 giây, gọi debug_token mỗi lần sẽ hết hạn mức gọi Graph của app.
@@ -488,6 +582,7 @@ async function serve(req) {
     if (!want || cronKey !== want) return json({ error: 'Sai khoá.' }, 401);
     try {
       const out = await publish_due();
+      Object.assign(out, await scheduledOrders().catch(e => ({ scheduleError: e.message })));
       if (new Date().getUTCMinutes() % 5 === 0) Object.assign(out, await followups().catch(e => ({ followupError: e.message })));
       if (new Date().getUTCMinutes() % 3 === 0) Object.assign(out, await orderWatch().catch(e => ({ orderWatchError: e.message })));
       return json(out);
@@ -514,4 +609,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { followups, fillFollowup, orderWatch, doneMessage, statusPatch, serve };
+if (typeof module !== 'undefined') module.exports = { followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, serve };
