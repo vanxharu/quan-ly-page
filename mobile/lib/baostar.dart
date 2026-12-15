@@ -1295,6 +1295,13 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   /// Dòng đang nhập có tính không: đã có dòng thêm trước mà ô link để trống → bỏ qua.
   bool get _draft => cart.isEmpty || (more && link.text.trim().isNotEmpty);
 
+  /// Giá bán từng dòng đã thêm, sau khi chia theo giá bán cuối (nếu Văn sửa tổng) — để hiện đúng trên từng dòng.
+  List<num> get _cartSells {
+    if (finalTotal == null) return [for (final l in cart) (l['sell'] ?? 0) as num];
+    final ls = withTotal([...cart, if (_draft && svc != null && check() == null) ..._newLines()], finalTotal!);
+    return [for (final l in ls.take(cart.length)) l['sell'] as num];
+  }
+
   /// Mọi dòng của báo giá (đã thêm + đang nhập); lỗi → hiện lỗi, trả null.
   List<Map>? _lines() {
     final err = _draft ? check() : null;
@@ -1945,7 +1952,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                       label: const Text('Sửa số lượng hàng loạt'),
                     ),
                   ),
-                for (final l in cart)
+                for (final (l, sl) in [for (var i = 0; i < cart.length; i++) (cart[i], _cartSells[i])])
                   Card(
                     margin: const EdgeInsets.only(bottom: 4),
                     child: ListTile(
@@ -1957,7 +1964,14 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(money(l['sell'] as num), style: const TextStyle(fontWeight: FontWeight.w600)),
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text('Bán ${money(sl)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                              Text('Gốc ${money((l['cost'] ?? 0) as num)}', style: const TextStyle(fontSize: 11, color: Bs.text3)),
+                            ],
+                          ),
                           IconButton(
                             tooltip: 'Bỏ dòng này',
                             icon: const Icon(Icons.close, size: 18),
