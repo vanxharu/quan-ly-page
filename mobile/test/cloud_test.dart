@@ -133,7 +133,7 @@ void main() {
     expect(q['displayName'], '2 dịch vụ: Like, Follow');
     expect(q['customerKey'], '1|an');
     expect(qrUrl({'bin': '970422', 'acc': '1'}, q), contains('amount=120000'));
-    expect(quoteText(q), allOf(contains('Báo giá 2 dịch vụ'), contains('• Follow · SL 200 · 70.000đ')));
+    expect(quoteText(q), allOf(contains('Báo giá 2 dịch vụ'), contains('• Theo dõi · SL 200 · 70.000đ')));
   });
 
   test('customerHistory matches by psid or crmKey, newest first', () {

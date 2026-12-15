@@ -209,10 +209,54 @@ bool orderMatches(Map o, String q) {
   return foldVi(q).replaceAll('#', ' ').split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every(hay.contains);
 }
 
+final _platPrefix = RegExp(r'^\s*(facebook|fb|instagram|ig|tiktok|tik tok|youtube|yt|shopee|threads|telegram|twitter|google)\b\s*[-|:·]?\s*', caseSensitive: false);
+final _rawName = RegExp(r'\||\bS\d+\b|\bKBH\b|\bBH\b|tài nguyên|server|\bsv\s?\d|#\d|\bmc\s?\d', caseSensitive: false);
+
+/// Đoán tên dịch vụ cho khách từ tên máy chủ: loại (like, follow, view…) + nền tảng. Không lộ tên máy chủ.
+String guessService(String text) {
+  final p = platformOf(text)?.$1 ?? '', l = text.toLowerCase();
+  bool has(String re) => RegExp(re).hasMatch(l);
+  final kind = has(r'comment|bình luận|\bcmt\b')
+      ? 'Bình luận'
+      : has(r'share|chia sẻ')
+      ? 'Chia sẻ'
+      : has(r'member|thành viên|mem nhóm')
+      ? 'Thành viên nhóm'
+      : has(r'follow|theo dõi|\bsub|đăng ký')
+      ? (p == 'YouTube' ? 'Đăng ký kênh' : 'Theo dõi')
+      : has(r'like page|thích trang|like fanpage')
+      ? 'Like trang'
+      : has(r'mắt|livestream|\blive\b')
+      ? 'Mắt xem live'
+      : has(r'view|lượt xem')
+      ? 'Lượt xem'
+      : has(r'like|cảm xúc|\btim\b|love|reaction')
+      ? 'Like bài viết'
+      : 'Tương tác';
+  return p.isEmpty ? kind : '$kind $p';
+}
+
+/// Tên dịch vụ cho khách khi tạo đơn: nhóm dịch vụ (bỏ tên nền tảng đứng đầu) nếu gọn, không thì đoán từ tên máy chủ.
+String friendlyName(SmmService s) {
+  final cat = s.category.replaceFirst(_platPrefix, '').trim();
+  if (cat.length >= 4 && !_rawName.hasMatch(cat)) return cat[0].toUpperCase() + cat.substring(1);
+  return guessService('${s.category} ${s.name}');
+}
+
+/// Tên hiển thị cho khách của dòng / đơn: đuôi "(love)" thành icon; tên là tên máy chủ (đơn cũ) thì đổi sang tên đoán.
+String custLabel(Map o) {
+  final raw = '${o['serviceName'] ?? ''}', d = '${o['displayName'] ?? ''}'.trim();
+  final tail = RegExp(r'\s*\(\s*([^()]+?)\s*\)\s*$');
+  final m = tail.firstMatch(d) ?? tail.firstMatch(raw), emo = m == null ? null : rxEmoji[m[1]!.toLowerCase()];
+  var base = d.replaceFirst(tail, '').replaceFirst(_platPrefix, '').trim();
+  if (base.isEmpty || d == raw || _rawName.hasMatch(base)) base = guessService('$d $raw');
+  return emo == null ? base : '$base $emo';
+}
+
 /// Tin báo khách trạng thái một đơn.
 String orderStatusMsg(Map o) {
   final id = o['providerOrderId'] != null ? ' #${o['providerOrderId']}' : '';
-  final what = 'Dạ đơn$id (${o['displayName'] ?? o['serviceName'] ?? 'dịch vụ'}) của mình';
+  final what = 'Dạ đơn$id (${custLabel(o)}) của mình';
   final qty = orderQty(o), rem = num.tryParse('${o['remains'] ?? ''}');
   return switch (o['status']) {
     'done' => '$what đã HOÀN THÀNH rồi ạ ✅ Bạn kiểm tra giúp shop nhé, cần gì thêm cứ nhắn shop ạ ❤️',
@@ -239,8 +283,8 @@ String quoteText(Map q) {
       : '\n🏦 ${banks['${inv['bin']}'] ?? 'Ngân hàng'} · STK ${inv['acc']}${'${inv['holder'] ?? ''}'.isNotEmpty ? ' · ${inv['holder']}' : ''}';
   final lines = (q['lines'] as List? ?? []).whereType<Map>().toList();
   final what = lines.length > 1
-      ? '🧾 Báo giá ${lines.length} dịch vụ:\n${lines.map((l) => '• ${l['displayName']} · SL ${count(l['qty'] as num)} · ${money((l['sell'] ?? 0) as num)}').join('\n')}\n'
-      : '🧾 Báo giá: ${q['displayName']}\nSố lượng: ${count((q['qty'] ?? 0) as num)}\n';
+      ? '🧾 Báo giá ${lines.length} dịch vụ:\n${lines.map((l) => '• ${custLabel(l)} · SL ${count(l['qty'] as num)} · ${money((l['sell'] ?? 0) as num)}').join('\n')}\n'
+      : '🧾 Báo giá: ${custLabel(linesOf(q).first)}\nSố lượng: ${count((q['qty'] ?? 0) as num)}\n';
   return '$what'
       '💰 Thành tiền: ${money(quoteDue(q))}$bank\n'
       'Nội dung chuyển khoản: ${q['payCode']}\n'
@@ -822,14 +866,9 @@ num unitPriceOf(SmmService s) {
 String orderDoneText(Map q, List<String> ids) {
   final ls = linesOf(q), links = {for (final l in ls) '${l['link'] ?? ''}'}..remove('');
   final paid = ((q['paidAmount'] ?? 0) as num) > 0 ? q['paidAmount'] as num : ((q['sell'] ?? 0) as num);
-  // "Like bài viết (love)" → "Like bài viết ❤️".
-  String name(Map l) => '${l['displayName'] ?? l['serviceName'] ?? 'Dịch vụ'}'.replaceAllMapped(
-    RegExp(r'\s*\(([^()]+)\)$'),
-    (m) => rxEmoji[m[1]!.trim().toLowerCase()] != null ? ' ${rxEmoji[m[1]!.trim().toLowerCase()]}' : m[0]!,
-  );
   final rows = [
     for (var i = 0; i < ls.length; i++)
-      '• ${name(ls[i])} · ${count((ls[i]['qty'] ?? 0) as num)}'
+      '• ${custLabel(ls[i])} · ${count((ls[i]['qty'] ?? 0) as num)}'
           '${ids.length == ls.length ? ' · đơn #${ids[i]}' : ''}${links.length > 1 ? '\n   ${ls[i]['link']}' : ''}',
   ];
   return [
@@ -1048,9 +1087,18 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   List<Map> _newLines() {
     final ps = parts;
     if (ps.isEmpty) {
-      return [newLine(svc: svc!, link: link.text.trim(), qty: q, sell: sell, comments: svc!.needsComments ? comments.text.trim() : '')];
+      return [
+        newLine(
+          svc: svc!,
+          link: link.text.trim(),
+          qty: q,
+          sell: sell,
+          comments: svc!.needsComments ? comments.text.trim() : '',
+          displayName: friendlyName(svc!), // tên cho khách, không lộ tên máy chủ
+        ),
+      ];
     }
-    final label = svc!.category.isEmpty ? svc!.name : svc!.category;
+    final label = friendlyName(svc!);
     final shares = [for (final (_, k) in ps) (sell * k / q).round()];
     shares[shares.length - 1] = sell - shares.take(shares.length - 1).fold<int>(0, (a, b) => a + b); // dòng cuối nhận phần lẻ
     return [

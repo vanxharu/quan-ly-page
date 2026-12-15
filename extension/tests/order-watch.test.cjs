@@ -27,7 +27,7 @@ const assert=require('assert');
     if(url.includes('conversations?page_id=eq.1&psid=eq.8'))return res([{psid:'8',name:'Hùng',last_customer_at:new Date(now-30*H).toISOString()}]);
     if(url.includes('page_tokens'))return res([{token:'pt'}]);
     return res([]);};
-  const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const {orderWatch,doneMessage}=require('../../server/fb-admin.ts');require.extensions['.ts']=ext;
+  const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const {orderWatch,doneMessage,svcName}=require('../../server/fb-admin.ts');require.extensions['.ts']=ext;
   const by=id=>orders.value.items.find(o=>o.id===id);
 
   // Lượt 1: cập nhật trạng thái; o1 vừa xong → chưa báo (chờ 8 phút cho PC); o5 quá 24h → chờ.
@@ -55,5 +55,11 @@ const assert=require('assert');
 
   // Tin riêng.
   assert.equal(doneMessage([{status:'done',displayName:'Follow',qty:200,payCode:'X1'}],'Chào {tên}, {mã}:\n{đơn}','Trần Minh'),'Chào Minh, X1:\n• Follow · +200');
+  // Không lộ tên máy chủ Baostar với khách.
+  const raw='Facebook like VN | Chọn cảm xúc like,love,care,wow,haha | Tài nguyên page | KBH( like )';
+  assert.equal(svcName({displayName:raw,serviceName:raw}),'Like bài viết Facebook 👍');
+  assert.equal(svcName({displayName:'Facebook-Tăng like bài viết (love)',serviceName:'S46 - Facebook like TÂY( love )'}),'Tăng like bài viết ❤️');
+  assert.equal(svcName({displayName:'S12 Follow TikTok nhanh',serviceName:'S12 Follow TikTok nhanh'}),'Theo dõi TikTok');
+  assert.equal(svcName({displayName:'Gói 1K like',serviceName:'S1 | like'}),'Gói 1K like');
   console.log('order-watch ok');
 })().catch(e=>{console.error(e);process.exit(1);});
