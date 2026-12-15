@@ -22,6 +22,12 @@ const one = async path => (await db(path))?.[0] || null;
 const log = (page_id, kind, detail) => db('logs', { method: 'POST', body: { page_id, kind, detail } }).catch(() => {});
 
 // ── Graph API ──────────────────────────────────────────────
+// Có Page Graph không trả profile_pic (dù trả tên): lấy ảnh qua /{psid}/picture.
+async function picEdge(psid, token) {
+  const r = await fb(`/${psid}/picture?type=large&redirect=0`, token, null).catch(() => ({}));
+  return r?.data?.is_silhouette ? '' : r?.data?.url || '';
+}
+
 async function fb(path, token, body, method = body ? 'POST' : 'GET') {
   const url = new URL(GRAPH + path); url.searchParams.set('access_token', token);
   const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -154,15 +160,16 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
   const payload = ev.message?.quick_reply?.payload || ev.postback?.payload || '';
   const shown = ev.postback?.title || text || (ev.message?.attachments ? '[tệp đính kèm]' : '');
   let conv = await one(`conversations?page_id=eq.${pageId}&psid=eq.${psid}&select=*`);
-  if (conv && !conv.name) {
+  if (conv && (!conv.name || !conv.pic)) {
     // Hội thoại tạo trước từ sự kiện "đã xem": bổ sung tên/ảnh khi khách nhắn lần đầu.
     const prof = await fb(`/${psid}?fields=name,first_name,last_name,profile_pic`, token, null).catch(() => ({}));
-    const name = prof.name || [prof.first_name, prof.last_name].filter(Boolean).join(' ');
-    if (name || prof.profile_pic) { conv = { ...conv, name, pic: prof.profile_pic || conv.pic || '' }; await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { name, pic: conv.pic } }).catch(() => {}); }
+    const name = prof.name || [prof.first_name, prof.last_name].filter(Boolean).join(' ') || conv.name || '';
+    const pic = prof.profile_pic || (await picEdge(psid, token));
+    if (name || pic) { conv = { ...conv, name, pic: pic || conv.pic || '' }; await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { name, pic: conv.pic } }).catch(() => {}); }
   }
   if (!conv) {
     const prof = await fb(`/${psid}?fields=name,first_name,last_name,profile_pic`, token, null).catch(() => ({}));
-    conv = { page_id: pageId, psid, name: prof.name || [prof.first_name, prof.last_name].filter(Boolean).join(' '), pic: prof.profile_pic || '', unread: 0 };
+    conv = { page_id: pageId, psid, name: prof.name || [prof.first_name, prof.last_name].filter(Boolean).join(' '), pic: prof.profile_pic || (await picEdge(psid, token)), unread: 0 };
     await db('conversations', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: conv });
   }
   const now = new Date().toISOString();

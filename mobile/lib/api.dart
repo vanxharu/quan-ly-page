@@ -514,10 +514,15 @@ Future<void> privateReply(FbComment c, String text) => fbPost('/${c.page.id}/mes
 /// Số người theo dõi từng Page (Graph).
 Future<int?> pageFollowers(FbPage p) async => ((await fbGet('/${p.id}', p.token, {'fields': 'followers_count,fan_count'}))['followers_count'] as num?)?.toInt();
 
-/// Ảnh đại diện khách qua Graph (quyền Business Asset User Profile Access). Lỗi → ''.
+/// Ảnh đại diện khách qua Graph. Có Page không trả profile_pic → thử /{psid}/picture. Lỗi → ''.
 Future<String> profilePic(Conversation c) async {
   try {
-    return '${(await fbGet('/${c.customerId}', c.page.token, {'fields': 'profile_pic'}))['profile_pic'] ?? ''}';
+    final p = '${(await fbGet('/${c.customerId}', c.page.token, {'fields': 'profile_pic'}))['profile_pic'] ?? ''}';
+    if (p.isNotEmpty) return p;
+  } catch (_) {}
+  try {
+    final d = (await fbGet('/${c.customerId}/picture', c.page.token, {'type': 'large', 'redirect': '0'}))['data'] as Map?;
+    return d == null || d['is_silhouette'] == true ? '' : '${d['url'] ?? ''}';
   } catch (_) {
     return '';
   }
