@@ -6,6 +6,7 @@
 //  - bot, stats, bot_settings: app Android (cài đặt bot, câu trả lời từ khoá, menu Messenger) bật/tắt bot, tạm dừng bot với khách, số liệu 7 ngày (xác minh token Facebook).
 //  - inbox: app Android đọc danh sách hội thoại / tin nhắn từ CSDL (xác minh bằng token Facebook).
 //  - push_register: app Android gửi mã FCM (xác minh bằng token Facebook) để nhận thông báo tin khách mới.
+//  - orderWatch (pg_cron): theo dõi đơn dịch vụ qua API Baostar, tự nhắn khách khi đơn hoàn thành.
 //  - long_token: đổi token đăng nhập ngắn hạn thành token 60 ngày + token Page không hết hạn (app khỏi phải đăng nhập lại mỗi 1–2 giờ).
 // Cần secret FB_APP_SECRET (dán ở Edge Functions › Secrets). Tắt "Verify JWT": hàm tự kiểm tra phiên đăng nhập qua /auth/v1/user.
 
@@ -155,6 +156,139 @@ async function followups(now = Date.now()) {
     }
   }
   return { followups: sent };
+}
+
+// ── Theo dõi đơn dịch vụ qua API + tự báo khách khi đơn hoàn thành (pg_cron, 3 phút/lần) ──
+// Chạy cả khi PC và điện thoại đều tắt. Đơn: phần kho 'orders' (PC + app), API key: phần 'svc' (PC nhập ở tab Dịch vụ).
+// Cài đặt: phần kho 'donenotify' {enabled, text} (app Android ghi); chưa có = bật, dùng tin mặc định.
+// Mỗi đơn (hoặc cả báo giá nhiều dịch vụ cùng mã chuyển khoản) báo đúng 1 lần (khoá app_config 'od:<ref>').
+// Facebook chỉ cho Page nhắn trong 24 giờ từ tin cuối của khách (thẻ POST_PURCHASE_UPDATE đã bị Meta bỏ): quá hạn thì
+// đánh dấu doneWaitAt để thấy trên app/PC và tự gửi ngay khi khách nhắn lại (trong 7 ngày).
+const SVC_FINAL = /^(completed|partial|canceled|cancelled|refunded)$/i;
+const svcMap = s => /^(completed|partial)$/i.test(s) ? 'done' : /^(canceled|cancelled|refunded)$/i.test(s) ? 'cancelled' : /progress|processing/i.test(s) ? 'shipping' : 'new';
+const isVip = o => !!(o?.vipEnd || o?.termMonths) || /vip\s*(like|comment|cmt|bình luận)|theo tháng/i.test(`${o?.displayName || ''} ${o?.serviceName || ''}`);
+const qtyOfOrder = o => Number(o.qty ?? o.items?.[0]?.qty ?? 0) || 0;
+const svcName = o => String(o.displayName || o.serviceName || 'dịch vụ').replace(/\s*·\s*\d[\d.,]*\s*$/, '');
+const vn = n => Number(n || 0).toLocaleString('vi-VN');
+async function smmCall(svc, action, params) {
+  const r = await fetch(svc.apiUrl || 'https://smm.baostar.net/api/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: svc.apiKey, action, ...params }) });
+  const j = await r.json().catch(() => null);
+  if (!j) throw new Error(`API dịch vụ trả lỗi HTTP ${r.status}`);
+  if (j.error) throw new Error('API dịch vụ: ' + j.error);
+  // Baostar bọc kết quả { success, message, data }; API SMM chuẩn trả thẳng (như callRaw của PC).
+  if (typeof j === 'object' && !Array.isArray(j) && 'success' in j) {
+    if (j.success === false || j.success === 0 || j.success === 'false') throw new Error('API dịch vụ: ' + (j.message || j.msg || 'lỗi'));
+    return j.data ?? j;
+  }
+  return j;
+}
+// Hỏi trạng thái nhiều đơn (100 đơn/lần), như refreshStatus của PC. Trả { mã đơn: {status, start_count, remains, charge} }.
+async function svcStatuses(svc, ids) {
+  const out = {};
+  for (let i = 0; i < ids.length; i += 100) {
+    const part = ids.slice(i, i + 100);
+    let r = part.length === 1 ? { [part[0]]: await smmCall(svc, 'status', { order: Number(part[0]) }) } : await smmCall(svc, 'status', { orders: part.join(',') });
+    if (Array.isArray(r)) r = Object.fromEntries(r.map(x => [String(x.order ?? x.id ?? x.order_id), x]));
+    if (part.length > 1 && !part.some(id => r?.[id])) { r = {}; for (const id of part.slice(0, 20)) { try { r[id] = await smmCall(svc, 'status', { order: Number(id) }); } catch {} } }
+    Object.assign(out, r || {});
+  }
+  return out;
+}
+// Ghi kết quả trạng thái vào đơn như PC. Trả các trường đổi (rỗng = không đổi).
+function statusPatch(o, st, now) {
+  if (!st || typeof st !== 'object' || st.error) return {};
+  const p = {}, svcStatus = String(st.status || o.svcStatus || '');
+  if (svcStatus !== String(o.svcStatus || '')) p.svcStatus = svcStatus;
+  if (st.start_count != null && String(st.start_count) !== String(o.startCount)) p.startCount = st.start_count;
+  if (st.remains != null && String(st.remains) !== String(o.remains)) p.remains = st.remains;
+  const status = svcMap(svcStatus); if (status !== o.status) p.status = status;
+  if (SVC_FINAL.test(svcStatus) && status === 'done' && !o.completedAt) p.completedAt = now;
+  // Tiền Baostar trừ thật: chỉ nhận khi hợp lý so với giá gốc ước tính (0,2×–5×), như PC.
+  const charge = Number(String(st.charge ?? '').replace(/[^0-9.\-]/g, '')), q = o.items?.[0]?.qty || 0, est = (o.items?.[0]?.cost || 0) * q;
+  if (Number.isFinite(charge) && charge > 0 && q && charge !== o.charge && (!(est > 0) || o.charge || (charge >= est * 0.2 && charge <= est * 5))) {
+    p.items = [{ ...o.items[0], cost: charge / q }]; p.charge = charge;
+  }
+  return p;
+}
+// Tin báo hoàn thành. Mặc định giống gợi ý "Báo hoàn thành" của PC; tin riêng: {tên}, {đơn} (danh sách dịch vụ), {mã}.
+function doneMessage(group, text, name) {
+  const ok = group.filter(o => o.status === 'done');
+  const line = o => `• ${svcName(o)} · +${vn(qtyOfOrder(o))}${o.link ? ` · ${o.link}` : ''}`;
+  if (String(text || '').trim()) return String(text).replace(/\{tên\}/g, String(name || '').trim().split(/\s+/).pop() || 'bạn')
+    .replace(/\{đơn\}/g, ok.map(line).join('\n')).replace(/\{mã\}/g, group[0]?.payCode || group[0]?.providerOrderId || '');
+  if (ok.length > 1) return ['Dạ đơn của mình đã HOÀN THÀNH hết rồi ạ ✅', ...ok.map(line), '', 'Mình kiểm tra giúp shop nha. Cảm ơn mình đã tin tưởng và ủng hộ shop ạ 🙏❤️'].join('\n');
+  const o = ok[0], q = qtyOfOrder(o), start = o.startCount != null && o.startCount !== '' ? Number(o.startCount) : null;
+  return `Dạ đơn ${svcName(o)} của mình đã HOÀN THÀNH ✅${o.link ? `\n• Link: ${o.link}` : ''}\n• Đã tăng: ${vn(q)}${Number.isFinite(start) && start != null ? ` (từ ${vn(start)} → ${vn(start + q)})` : ''}\nMình kiểm tra giúp shop nha. Cảm ơn mình đã tin tưởng và ủng hộ shop ạ 🙏❤️`;
+}
+// Ghi các trường đã đổi vào phần 'orders' (đọc lại bản mới nhất ngay trước khi ghi: PC/app vừa sửa thì không mất).
+async function patchOrders(uid, patches, now) {
+  const row = (await db(`user_vault?fb_user_id=eq.${uid}&select=data`))?.[0];
+  if (!row?.data?.orders?.value) return;
+  const v = row.data.orders.value, items = (v.items || []).map(o => patches[o.id] ? { ...o, ...patches[o.id], updatedAt: now } : o);
+  row.data.orders = { at: Math.max(now, Number(row.data.orders.at || 0) + 1), value: { ...v, items } };
+  await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, data: row.data, updated_at: new Date(now).toISOString() } });
+}
+async function orderWatch(now = Date.now()) {
+  const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,orders:data->orders,dn:data->donenotify`);
+  const out = { checked: 0, updated: 0, notified: 0, waiting: 0 };
+  for (const r of rows || []) {
+    const uid = String(r.fb_user_id || ''), svc = r.svc?.value || {}, cfg = r.dn?.value || {}, gone = r.orders?.value?.gone || {};
+    if (!/^\d+$/.test(uid)) continue;
+    const items = (r.orders?.value?.items || []).filter(o => o?.id && !gone[o.id] && o.source === 'service');
+    const patches = {}, patch = (o, p) => { if (Object.keys(p).length) { patches[o.id] = { ...(patches[o.id] || {}), ...p }; Object.assign(o, p); } };
+    // 1. Hỏi API trạng thái đơn chưa xong (tạo trong 30 ngày).
+    const open = items.filter(o => o.providerOrderId && !SVC_FINAL.test(o.svcStatus || '') && now - Number(o.at || 0) < 30 * 864e5);
+    if (svc.apiKey && open.length) {
+      out.checked += open.length;
+      try {
+        const st = await svcStatuses(svc, open.map(o => String(o.providerOrderId)));
+        for (const o of open) patch(o, statusPatch(o, st[String(o.providerOrderId)], now));
+      } catch (e) { await db('logs', { method: 'POST', body: { kind: 'error', detail: { where: 'order_watch', user: uid, message: e.message } } }).catch(() => {}); }
+    }
+    // 2. Báo khách đơn đã hoàn thành (kể cả đơn PC/app thấy xong trước). Chỉ đơn xong sau khi bật tính năng: không nhắn lại đơn cũ.
+    if (cfg.enabled !== false) {
+      const startKey = `od-start:${uid}`;
+      let since = Number((await db(`app_config?key=eq.${encodeURIComponent(startKey)}&select=value`))?.[0]?.value || 0);
+      if (!since) { since = now; await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { key: startKey, value: String(now) } }); }
+      const groups = new Map();
+      for (const o of items) {
+        if (o.status !== 'done' || !/^completed$/i.test(o.svcStatus || '') || o.doneSentAt || o.warrantyFor || isVip(o) || !/^\d+$/.test(String(o.pageKey || ''))) continue;
+        const at = Number(o.completedAt || 0);
+        // Chờ 8 phút sau khi xong: PC đang bật kế hoạch tự động có thể đã gửi tin hoàn thành (kèm ảnh) và ghi doneSentAt.
+        if (!at || at < since || now - at < 8 * 60e3 || now - at > 7 * 864e5) continue;
+        const ref = o.payCode && Number(o.groupSize) > 1 ? 'pc:' + o.payCode : o.id;
+        if (!groups.has(ref)) groups.set(ref, ref.startsWith('pc:') ? items.filter(x => x.payCode === o.payCode) : [o]);
+      }
+      for (const [ref, group] of groups) {
+        if (!group.every(x => SVC_FINAL.test(x.svcStatus || ''))) continue; // báo giá nhiều dịch vụ: chờ xong hết rồi báo 1 tin
+        if (group.some(x => x.doneSentAt || now - Number(x.completedAt || 0) < 8 * 60e3)) continue; // đơn cuối cũng chờ 8 phút; PC đã báo 1 đơn trong nhóm thì thôi
+        if (!/^[\w:.-]{1,100}$/.test(ref) || out.notified >= 30) continue;
+        const o = group.find(x => x.status === 'done'), pid = String(o.pageKey), name = String(o.customer?.name || '');
+        const conv = o.psid ? (await db(`conversations?page_id=eq.${pid}&psid=eq.${encodeURIComponent(o.psid)}&select=psid,name,last_customer_at`))?.[0]
+          : name ? (await db(`conversations?page_id=eq.${pid}&name=ilike.${encodeURIComponent(name.replace(/[*,()]/g, ''))}&select=psid,name,last_customer_at&order=last_at.desc&limit=1`))?.[0] : null;
+        const lastCust = Date.parse(conv?.last_customer_at || '') || 0, token = conv ? await pageToken(pid) : null;
+        if (!conv || !token || now - lastCust > 23.5 * 36e5) { // quá 24 giờ / Page chưa nối máy chủ: chờ khách nhắn lại
+          for (const x of group) if (!x.doneWaitAt) patch(x, { doneWaitAt: now });
+          out.waiting++; continue;
+        }
+        // Giữ khoá trước khi gửi (2 lượt cron chạy chồng không gửi 2 lần); gửi lỗi thì trả khoá để thử lại lượt sau.
+        const claimed = await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { key: `od:${ref}`, value: String(now) } });
+        if (!claimed?.length) continue;
+        const msg = doneMessage(group, cfg.text, conv.name || name);
+        try {
+          const res = await fb('/me/messages', token, { recipient: { id: conv.psid }, messaging_type: 'RESPONSE', message: { text: msg.slice(0, 2000), metadata: 'mabot' } });
+          await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pid, psid: conv.psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { orderDone: true, mabot: true } } }).catch(() => {});
+          for (const x of group) patch(x, { doneSentAt: now, doneWaitAt: 0 });
+          out.notified++;
+        } catch (e) {
+          await db(`app_config?key=eq.${encodeURIComponent('od:' + ref)}`, { method: 'DELETE' }).catch(() => {});
+          await db('logs', { method: 'POST', body: { page_id: pid, kind: 'error', detail: { where: 'order_done', ref, message: e.message } } }).catch(() => {});
+        }
+      }
+    }
+    if (Object.keys(patches).length) { out.updated += Object.keys(patches).length; await patchOrders(uid, patches, now); }
+  }
+  return out;
 }
 
 // ── Kho theo tài khoản Facebook: tin mẫu, gói bán, API key, tài khoản ngân hàng… ──
@@ -355,6 +489,7 @@ async function serve(req) {
     try {
       const out = await publish_due();
       if (new Date().getUTCMinutes() % 5 === 0) Object.assign(out, await followups().catch(e => ({ followupError: e.message })));
+      if (new Date().getUTCMinutes() % 3 === 0) Object.assign(out, await orderWatch().catch(e => ({ orderWatchError: e.message })));
       return json(out);
     } catch (e) { return json({ error: e.message }, 500); }
   }
@@ -379,4 +514,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { followups, fillFollowup, serve };
+if (typeof module !== 'undefined') module.exports = { followups, fillFollowup, orderWatch, doneMessage, statusPatch, serve };

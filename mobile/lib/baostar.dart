@@ -220,6 +220,14 @@ String orderStatusMsg(Map o) {
   };
 }
 
+/// Máy chủ tự nhắn khách khi đơn hoàn thành (fb-admin orderWatch): đã báo lúc nào / đang chờ khách nhắn lại (quá 24 giờ).
+String? doneNote(Map o) {
+  final sent = (o['doneSentAt'] ?? 0) as num, wait = (o['doneWaitAt'] ?? 0) as num;
+  if (sent > 0) return 'Đã báo khách đơn hoàn thành · ${shortDate(sent)}';
+  if (wait > 0 && o['status'] == 'done') return 'Chưa báo được: quá 24 giờ từ tin cuối của khách. Khách nhắn lại thì tự báo, hoặc bấm Nhắn khách trạng thái đơn.';
+  return null;
+}
+
 String quoteText(Map q) {
   final inv = invoice;
   // PC lưu ô trống là '' (không phải null) → kiểm tra rỗng như PC.
