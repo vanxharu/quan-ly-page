@@ -2,8 +2,8 @@
 const assert=require('assert');
 (async()=>{
   process.env.SUPABASE_URL='db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';process.env.FB_APP_SECRET='s';
-  const req=[];
-  global.fetch=async(url,o={})=>{url=String(url);req.push(url);let out=[];
+  const req=[],bodies={};
+  global.fetch=async(url,o={})=>{url=String(url);req.push(url);if(o.body)bodies[url]=JSON.parse(o.body);let out=[];
     if(url.includes('debug_token'))out={data:{is_valid:true,app_id:'1062977306762250',user_id:'77'}};
     else if(url.includes('/rest/v1/push_devices'))out=[{page_ids:['1','2']},{page_ids:['2']}];
     else if(url.includes('/rest/v1/conversations'))out=[{page_id:'1',psid:'9',name:'Lan',read_watermark:'2026-12-14T05:00:00Z'}];
@@ -30,6 +30,13 @@ const assert=require('assert');
   assert.ok(Date.parse(pause)>Date.now()+59*60e3,'pause one hour');
   await call({action:'bot',pageId:'1',psid:'9',minutes:0});
   assert.equal(writes.at(-1)[1].bot_paused_until,null,'resume');
+  await call({action:'bot_settings',pageId:'1',set:{fallback_text:'Chào bạn',evil:1},rules:{upsert:[{name:'giá',keywords:['giá'],reply:'50k',page_id:'9'}],remove:['x;drop']}});
+  const sr=req.filter(u=>u.includes('page_settings?on_conflict')||u.endsWith('/rest/v1/rules'));
+  assert.equal(sr.length,2,'settings upsert + new rule');
+  const sb=bodies[sr[0]],rb=bodies[sr[1]];
+  assert.equal(sb.fallback_text,'Chào bạn');assert.equal(sb.evil,undefined,'unknown column dropped');assert.equal(sb.page_id,'1');
+  assert.equal(rb.page_id,'1','rule stays on the checked Page');assert.equal(rb.kind,'message');
+  assert.match((await call({action:'bot_settings',pageId:'5',set:{bot_enabled:false}})).error,/Không có quyền/);
   assert.match((await call({action:'bot',pageId:'5',enabled:true})).error,/Không có quyền/);
   const st=await call({action:'stats'});
   assert.deepEqual(st.pages['1'],{inbound:2,outbound:1,customers:1});

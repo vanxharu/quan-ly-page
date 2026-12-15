@@ -3,7 +3,7 @@
 //  - connect: đổi token Facebook của bạn thành token Page dài hạn, lưu vào page_tokens, đăng ký webhook cho Page;
 //  - profile: cài nút Bắt đầu, lời chào, menu cố định, câu hỏi gợi ý cho Messenger của Page;
 //  - status: Page đã kết nối và trạng thái đăng ký webhook.
-//  - bot, stats: app Android bật/tắt bot, tạm dừng bot với khách, số liệu 7 ngày (xác minh token Facebook).
+//  - bot, stats, bot_settings: app Android (cài đặt bot, câu trả lời từ khoá, menu Messenger) bật/tắt bot, tạm dừng bot với khách, số liệu 7 ngày (xác minh token Facebook).
 //  - inbox: app Android đọc danh sách hội thoại / tin nhắn từ CSDL (xác minh bằng token Facebook).
 //  - push_register: app Android gửi mã FCM (xác minh bằng token Facebook) để nhận thông báo tin khách mới.
 //  - long_token: đổi token đăng nhập ngắn hạn thành token 60 ngày + token Page không hết hạn (app khỏi phải đăng nhập lại mỗi 1–2 giờ).
@@ -183,6 +183,34 @@ async function inbox({ userToken, pageId, psid }) {
 }
 
 // App Android: bật/tắt bot từng Page, tạm dừng bot với một khách (minutes = 0 → bật lại ngay).
+// App Android: đọc/sửa cài đặt bot (page_settings), câu trả lời theo từ khoá (rules kind=message), menu Messenger.
+// set: chỉ nhận các cột dưới đây; rules: {upsert:[...], remove:[id]}; apply: đẩy lời chào/menu/câu hỏi gợi ý lên Messenger.
+const SETTING_KEYS = ['bot_enabled', 'pause_minutes', 'fallback_text', 'greeting', 'persistent_menu', 'ice_breakers', 'hide_phone', 'hide_link', 'like_comments'];
+const RULE_KEYS = ['name', 'keywords', 'match', 'reply', 'enabled', 'priority'];
+async function bot_settings({ userToken, pageId, set, rules, apply }) {
+  const ids = await userPages(userToken);
+  if (pageId !== undefined && !ids.includes(String(pageId))) throw new Error('Không có quyền với Page này.');
+  const pick = (o, keys) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => keys.includes(k)));
+  let applied = null;
+  if (pageId !== undefined) {
+    const row = pick(set, SETTING_KEYS);
+    if (Object.keys(row).length) await db('page_settings?on_conflict=page_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { ...row, page_id: String(pageId), updated_at: new Date().toISOString() } });
+    for (const r of rules?.upsert || []) {
+      const body = { ...pick(r, RULE_KEYS), kind: 'message', page_id: String(pageId) };
+      if (r.id) { if (!/^[0-9a-f-]{36}$/i.test(String(r.id))) throw new Error('Mã câu trả lời không hợp lệ.'); await db(`rules?id=eq.${r.id}&page_id=eq.${pageId}`, { method: 'PATCH', body }); }
+      else await db('rules', { method: 'POST', body });
+    }
+    for (const id of rules?.remove || []) if (/^[0-9a-f-]{36}$/i.test(String(id))) await db(`rules?id=eq.${id}&page_id=eq.${pageId}`, { method: 'DELETE' });
+    if (apply) applied = await profile({ pageId: String(pageId) });
+  }
+  if (!ids.length) return { settings: [], rules: [] };
+  const [settings, list] = await Promise.all([
+    db(`page_settings?page_id=in.(${ids.join(',')})&select=*`),
+    db(`rules?kind=eq.message&page_id=in.(${ids.join(',')})&select=id,page_id,${RULE_KEYS.join(',')},hits&order=priority.desc,created_at`),
+  ]);
+  return { settings, rules: list, applied };
+}
+
 async function bot({ userToken, pageId, enabled, psid, minutes }) {
   const ids = await userPages(userToken);
   if (pageId !== undefined && !ids.includes(String(pageId))) throw new Error('Không có quyền với Page này.');
@@ -225,7 +253,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    const appFn = { push_register, inbox, bot, stats }[peek.action];
+    const appFn = { push_register, inbox, bot, stats, bot_settings }[peek.action];
     if (appFn) { try { return json(await appFn(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
