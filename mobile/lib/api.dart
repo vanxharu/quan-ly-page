@@ -213,11 +213,22 @@ class Message {
   final String text, fromId;
   final DateTime at;
   final List<String> images;
-  Message(this.text, this.fromId, this.at, this.images);
-  Map toJson() => {'t': text, 'f': fromId, 'a': at.millisecondsSinceEpoch, 'i': images};
-  static Message fromJson(Map j) => Message('${j['t'] ?? ''}', '${j['f'] ?? ''}', DateTime.fromMillisecondsSinceEpoch((j['a'] as num?)?.toInt() ?? 0), [
-    for (final u in j['i'] as List? ?? const []) '$u',
-  ]);
+
+  /// Mã tin trên Messenger (mid): cần để thả cảm xúc / trả lời đúng tin. Tin từ máy chủ bot chưa có, tải từ Facebook mới có.
+  final String id;
+
+  /// Tin này trả lời tin nào: chữ của tin được trích (hiện phía trên bong bóng).
+  final String? replyText;
+  Message(this.text, this.fromId, this.at, this.images, {this.id = '', this.replyText});
+  Map toJson() => {'t': text, 'f': fromId, 'a': at.millisecondsSinceEpoch, 'i': images, if (id.isNotEmpty) 'id': id, if (replyText != null) 'r': replyText};
+  static Message fromJson(Map j) => Message(
+    '${j['t'] ?? ''}',
+    '${j['f'] ?? ''}',
+    DateTime.fromMillisecondsSinceEpoch((j['a'] as num?)?.toInt() ?? 0),
+    [for (final u in j['i'] as List? ?? const []) '$u'],
+    id: '${j['id'] ?? ''}',
+    replyText: j['r'] as String?,
+  );
 }
 
 /// Mốc giờ muộn nhất trong các tin (null khi không có tin).
@@ -238,7 +249,7 @@ List<String> linksIn(String text) => [
 Future<List<Message>> loadMessages(Conversation c) async {
   if (c.id.isEmpty) c.id = (await findConversation(c.page, c.customerId))?.id ?? '';
   if (c.id.isEmpty) return [];
-  final r = await fbGet('/${c.id}/messages', c.page.token, {'fields': 'message,from,created_time,attachments{image_data,name},shares{link}', 'limit': '40'});
+  final r = await fbGet('/${c.id}/messages', c.page.token, {'fields': 'id,message,from,created_time,attachments{image_data,name},shares{link}', 'limit': '40'});
   return (r['data'] as List? ?? [])
       .map((m) {
         final atts = (m['attachments']?['data'] as List? ?? []);
@@ -248,7 +259,7 @@ Future<List<Message>> loadMessages(Conversation c) async {
         final msg = '${m['message'] ?? ''}';
         final shared = (m['shares']?['data'] as List? ?? []).map((x) => '${x is Map ? x['link'] ?? '' : ''}').where((l) => l.isNotEmpty && !msg.contains(l));
         final text = [if (msg.isNotEmpty) msg, ...shared, ...files].join('\n');
-        return Message(text, '${m['from']?['id'] ?? ''}', DateTime.tryParse('${m['created_time']}')?.toLocal() ?? DateTime(2000), imgs);
+        return Message(text, '${m['from']?['id'] ?? ''}', DateTime.tryParse('${m['created_time']}')?.toLocal() ?? DateTime(2000), imgs, id: '${m['id'] ?? ''}');
       })
       .toList()
       .reversed
@@ -256,10 +267,23 @@ Future<List<Message>> loadMessages(Conversation c) async {
 }
 
 /// Page chỉ nhắn được trong 24 giờ kể từ tin cuối của khách (chính sách Messenger).
-Future<void> sendTextTo(Conversation c, String text) => fbPost('/${c.page.id}/messages', c.page.token, {
+/// [replyTo]: mid của tin cần trả lời (khách thấy tin trích như bấm Trả lời trên Messenger).
+/// Trả về mid của tin vừa gửi.
+Future<String> sendTextTo(Conversation c, String text, {String? replyTo}) async {
+  final r = await fbPost('/${c.page.id}/messages', c.page.token, {
+    'recipient': {'id': c.customerId},
+    'messaging_type': 'RESPONSE',
+    'message': {'text': text},
+    if (replyTo != null && replyTo.isNotEmpty) 'reply_to': {'mid': replyTo},
+  });
+  return '${r['message_id'] ?? ''}';
+}
+
+/// Thả cảm xúc vào một tin (Send API, sender_action react); [emoji] null = gỡ cảm xúc đã thả.
+Future<void> reactTo(Conversation c, String mid, String? emoji) => fbPost('/${c.page.id}/messages', c.page.token, {
   'recipient': {'id': c.customerId},
-  'messaging_type': 'RESPONSE',
-  'message': {'text': text},
+  'sender_action': emoji == null ? 'unreact' : 'react',
+  'payload': {'message_id': mid, 'reaction': ?emoji},
 });
 
 /// Gửi ảnh (tệp trên máy) cho khách. test: tin "Gửi thử", gắn mã bot để máy chủ không tưởng nhân viên trả lời tay rồi cho bot im lặng.
