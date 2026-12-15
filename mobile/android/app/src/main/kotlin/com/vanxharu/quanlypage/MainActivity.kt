@@ -1,5 +1,7 @@
 package com.vanxharu.quanlypage
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -14,6 +16,12 @@ class MainActivity : FlutterActivity() {
     // Cập nhật trong app: Dart tải APK vào filesDir/updates (giữ lại để lần sau khỏi tải), ở đây mở trình cài đặt.
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Kênh "Tin nhắn khách" mức cao: thông báo hiện nổi trên màn hình (kênh mặc định của FCM thì không).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel("messages", "Tin nhắn khách", NotificationManager.IMPORTANCE_HIGH)
+            )
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "quanlypage/update").setMethodCallHandler { call, result ->
             when (call.method) {
                 "dir" -> result.success(File(filesDir, "updates").apply { mkdirs() }.absolutePath)

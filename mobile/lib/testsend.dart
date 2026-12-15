@@ -26,7 +26,7 @@ List<Map> menuMessages(List<Map> items) => [
             for (final m in items.skip(i).take(3))
               m['type'] == 'url'
                   ? {'type': 'web_url', 'title': '${m['title']}', 'url': '${m['value']}'}
-                  : {'type': 'postback', 'title': '${m['title']}', 'payload': 'TEXT:${m['value']}'},
+                  : {'type': 'postback', 'title': '${m['title']}', 'payload': m['type'] == 'flow' ? 'FLOW:${m['value']}' : 'TEXT:${m['value']}'},
           ],
         },
       },
@@ -91,15 +91,24 @@ class TestSend {
   /// Gửi thử; lỗi ngoài 24 giờ thì nhắc nhắn Page một tin trước.
   static Future<void> run(BuildContext context, FbPage page, Future<void> Function(Conversation me) send, {bool pick = false}) async {
     final m = ScaffoldMessenger.of(context);
+    Conversation? me;
     try {
-      final me = await target(context, page, pick: pick);
+      me = await target(context, page, pick: pick);
       if (me == null) return;
       await send(me);
       m.showSnackBar(SnackBar(content: Text('Đã gửi thử tới ${me.customerName}. Mở Messenger để xem.')));
     } catch (e) {
       final outside = e is ApiError && (e.code == 10 || e.code == 551 || '$e'.contains('outside'));
       m.showSnackBar(
-        SnackBar(content: Text(outside ? 'Facebook chỉ cho Page nhắn trong 24 giờ: từ tài khoản cá nhân nhắn Page 1 tin rồi thử lại.' : 'Gửi thử lỗi: $e')),
+        SnackBar(
+          duration: const Duration(seconds: 8),
+          content: Text(
+            outside
+                ? 'Không gửi được tới ${me?.customerName ?? 'bạn'}: Facebook chỉ cho Page nhắn trong 24 giờ kể từ tin cuối người đó nhắn. Nhắn Page 1 tin rồi thử lại, hoặc đổi người nhận.'
+                : 'Gửi thử lỗi: $e',
+          ),
+          action: context.mounted ? SnackBarAction(label: 'Đổi người nhận', onPressed: () => run(context, page, send, pick: true)) : null,
+        ),
       );
     }
   }

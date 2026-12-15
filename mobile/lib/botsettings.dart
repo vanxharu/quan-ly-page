@@ -112,6 +112,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
   bool loading = true, saving = false;
   final fallback = TextEditingController(), pause = TextEditingController(), greeting = TextEditingController();
   List<Map> menu = [], ice = [];
+  List<Map> flows = []; // kịch bản tạo trên PC (id, name)
 
   String get pid => widget.page.id;
 
@@ -129,6 +130,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
     greeting.text = '${s['greeting'] ?? ''}';
     menu = [for (final m in s['persistent_menu'] as List? ?? []) Map.of(m as Map)];
     ice = [for (final q in s['ice_breakers'] as List? ?? []) Map.of(q as Map)];
+    if (r['flows'] is List) flows = (r['flows'] as List).whereType<Map>().toList();
   }
 
   Future<void> load() async {
@@ -251,8 +253,11 @@ class _PageBotScreenState extends State<PageBotScreen> {
     try {
       final r = await botSettings({'pageId': pid, ...body});
       _take(r);
-      final blocked = r['applied'] is Map && r['applied']['menuBlocked'] == true;
-      if (mounted) snack(context, blocked ? 'Đã lưu. Menu cố định chưa áp được: app cần là ứng dụng chính của Page.' : done);
+      final a = r['applied'] is Map ? r['applied'] as Map : const {};
+      final live = a['live'] is Map
+          ? ' Facebook đang có: menu ${a['live']['menu']} mục, ${a['live']['ice']} câu hỏi gợi ý. Messenger lưu tạm menu, thoát hẳn hội thoại rồi mở lại mới thấy; câu hỏi gợi ý chỉ hiện ở hội thoại mới.'
+          : '';
+      if (mounted) snack(context, (a['menuBlocked'] == true ? 'Đã lưu. Menu cố định chưa áp được: app cần là ứng dụng chính của Page.' : done) + live);
     } catch (e) {
       if (mounted) snack(context, 'Chưa lưu được: $e');
     }
@@ -552,21 +557,48 @@ class _PageBotScreenState extends State<PageBotScreen> {
               ),
               if (isMenu)
                 DropdownButton<String>(
-                  value: m['type'] == 'url' ? 'url' : 'text',
+                  value: m['type'] == 'url' || m['type'] == 'flow' ? m['type'] : 'text',
                   items: const [
                     DropdownMenuItem(value: 'text', child: Text('Trả lời')),
                     DropdownMenuItem(value: 'url', child: Text('Mở link')),
+                    DropdownMenuItem(value: 'flow', child: Text('Kịch bản')),
                   ],
-                  onChanged: (v) => setState(() => m['type'] = v),
+                  onChanged: (v) => setState(() {
+                    if ((m['type'] == 'flow') != (v == 'flow')) m['value'] = ''; // mã kịch bản ≠ câu trả lời
+                    m['type'] = v;
+                  }),
                 ),
               IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => list.remove(m))),
             ],
           ),
-          TextFormField(
-            initialValue: '${m[isMenu ? 'value' : 'text'] ?? ''}',
-            decoration: InputDecoration(labelText: isMenu && m['type'] == 'url' ? 'Link (https://…)' : 'Bot trả lời'),
-            onChanged: (v) => m[isMenu ? 'value' : 'text'] = v,
-          ),
+          if (isMenu && m['type'] == 'flow')
+            DropdownButtonFormField<String>(
+              key: ValueKey(m),
+              initialValue: flows.any((f) => '${f['id']}' == '${m['value']}') ? '${m['value']}' : null,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Chạy kịch bản (tạo trên PC)'),
+              items: [
+                for (final f in flows)
+                  DropdownMenuItem(
+                    value: '${f['id']}',
+                    child: Text('${f['name']}', overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (v) => setState(() => m['value'] = v ?? ''),
+            )
+          else if (!isMenu && m['flow_id'] != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text('Chạy kịch bản: ${flows.where((f) => '${f['id']}' == '${m['flow_id']}').map((f) => f['name']).firstOrNull ?? 'đã tạo trên PC'}'),
+            )
+          else
+            TextFormField(
+              key: ValueKey('${m['type']}'),
+              initialValue: '${m[isMenu ? 'value' : 'text'] ?? ''}',
+              decoration: InputDecoration(labelText: isMenu && m['type'] == 'url' ? 'Link (https://…)' : 'Bot trả lời'),
+              onChanged: (v) => m[isMenu ? 'value' : 'text'] = v,
+            ),
         ],
       ),
     ),
