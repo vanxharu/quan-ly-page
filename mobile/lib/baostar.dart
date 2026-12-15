@@ -1882,7 +1882,17 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               ),
           ],
         ),
-        body: svc == null ? _picker() : _form(inChat),
+        // Mở từ hội thoại có link khách gửi: chờ tải dịch vụ rồi tự điền, không hiện bước chọn link thoáng qua.
+        body: svc == null && all.isEmpty && msg.isEmpty && widget.conv != null && widget.batch.isNotEmpty
+            ? Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [const CircularProgressIndicator(), const SizedBox(height: 12), Text('Đang điền sẵn ${widget.batch.length} link…')],
+                ),
+              )
+            : svc == null
+            ? _picker()
+            : _form(inChat),
       ),
     );
   }
