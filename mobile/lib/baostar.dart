@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'cloud.dart';
 import 'main.dart';
+import 'orderdetail.dart';
 
 /// API key Baostar lưu mã hoá trên máy (tự lấy từ web nếu đã nhập ở PC).
 class BaostarStore {
@@ -94,6 +95,47 @@ Map setSvcStatus(Map o, String st) {
   return o;
 }
 
+/// Ghi kết quả action=status vào đơn như PC (start_count, remains). Trả true nếu có gì đổi.
+bool applyStatus(Map o, Map st) {
+  String sig() => '${o['svcStatus']}|${o['startCount']}|${o['remains']}';
+  final before = sig();
+  if (st['start_count'] != null) o['startCount'] = st['start_count'];
+  if (st['remains'] != null) o['remains'] = st['remains'];
+  setSvcStatus(o, '${st['status'] ?? o['svcStatus'] ?? ''}');
+  return before != sig();
+}
+
+int orderQty(Map o) => (num.tryParse('${(o['items'] as List?)?.firstOrNull?['qty'] ?? o['qty'] ?? 0}') ?? 0).toInt();
+
+/// Bộ lọc tab Đơn hàng. 'quote' = báo giá chờ trả; còn lại theo trạng thái chung của đơn (như PC).
+const orderFilters = {'all': 'Tất cả', 'quote': 'Chờ trả', 'run': 'Đang chạy', 'done': 'Xong', 'cancel': 'Huỷ'};
+bool inFilter(Map o, String f, {required bool quote}) => switch (f) {
+  'quote' => quote,
+  'run' => !quote && ['new', 'shipping'].contains(o['status'] ?? 'new'),
+  'done' => !quote && o['status'] == 'done',
+  'cancel' => !quote && o['status'] == 'cancelled',
+  _ => true,
+};
+
+/// Tìm theo tên khách / mã chuyển khoản / mã đơn (bỏ dấu #), mọi từ phải khớp.
+bool orderMatches(Map o, String q) {
+  final hay = '${o['customer']?['name'] ?? ''} ${o['payCode'] ?? ''} ${o['providerOrderId'] ?? ''}'.toLowerCase();
+  return q.toLowerCase().replaceAll('#', ' ').split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every(hay.contains);
+}
+
+/// Tin báo khách trạng thái một đơn.
+String orderStatusMsg(Map o) {
+  final id = o['providerOrderId'] != null ? ' #${o['providerOrderId']}' : '';
+  final what = 'Dạ đơn$id (${o['displayName'] ?? o['serviceName'] ?? 'dịch vụ'}) của mình';
+  final qty = orderQty(o), rem = num.tryParse('${o['remains'] ?? ''}');
+  return switch (o['status']) {
+    'done' => '$what đã HOÀN THÀNH rồi ạ ✅ Bạn kiểm tra giúp shop nhé, cần gì thêm cứ nhắn shop ạ ❤️',
+    'cancelled' => '$what bị hệ thống huỷ ạ ⛔ Shop sẽ chạy lại hoặc hoàn tiền cho bạn, bạn chờ shop chút nhé.',
+    'shipping' => '$what đang chạy ạ 🚀${rem != null && qty > 0 ? ' Đã lên ${count(max(0, qty - rem))}/${count(qty)}.' : ''} Bạn để ý giúp shop nhé ❤️',
+    _ => '$what đã lên hệ thống, đang chờ chạy ạ ⏳ Bạn để ý giúp shop nhé ❤️',
+  };
+}
+
 String quoteText(Map q) {
   final inv = invoice;
   // PC lưu ô trống là '' (không phải null) → kiểm tra rỗng như PC.
@@ -121,6 +163,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   String balance = '', error = '';
   bool loading = false, syncing = false;
   final busy = <String>{};
+  String filter = 'all', search = '';
   Map<String, String> pics = {}; // ảnh khách theo psid và theo crmKey, lấy từ hộp thư đã lưu trên máy
 
   @override
@@ -145,98 +188,103 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   /// Thẻ đơn/báo giá: ảnh khách (góc có ảnh Page chốt đơn), logo nền tảng, màu theo trạng thái.
-  Widget _card(Map o, {required String amount, required String status, required Color color, String extra = '', Widget? trailing}) {
+  String _pic(Map o) => pics['${o['psid'] ?? ''}'] ?? pics['${o['customerKey'] ?? ''}'] ?? '';
+
+  Widget _card(Map o, {required String amount, required String status, required Color color, String extra = '', Widget? trailing, VoidCallback? onTap}) {
     final name = '${o['customer']?['name'] ?? 'Khách'}';
     final page = session.pages.where((p) => p.id == '${o['pageKey'] ?? ''}').firstOrNull;
     final pagePic = '${o['pageAvatar'] ?? ''}'.isNotEmpty ? '${o['pageAvatar']}' : page?.picture ?? '';
     final pageName = '${o['pageName'] ?? ''}'.isNotEmpty ? '${o['pageName']}' : page?.name ?? '';
-    final pic = pics['${o['psid'] ?? ''}'] ?? pics['${o['customerKey'] ?? ''}'] ?? '';
+    final pic = _pic(o);
     final service = '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
       clipBehavior: Clip.antiAlias,
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: color, width: 4)),
-        ),
-        padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 48,
-              height: 48,
-              child: Stack(
-                children: [
-                  avatar(pic, name, r: 22),
-                  if (pagePic.isNotEmpty || pageName.isNotEmpty)
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: CircleAvatar(radius: 10, backgroundColor: Colors.white, child: avatar(pagePic, pageName, r: 8.5)),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(left: BorderSide(color: color, width: 4)),
+          ),
+          padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: Stack(
+                  children: [
+                    avatar(pic, name, r: 22),
+                    if (pagePic.isNotEmpty || pageName.isNotEmpty)
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: CircleAvatar(radius: 10, backgroundColor: Colors.white, child: avatar(pagePic, pageName, r: 8.5)),
                       ),
-                      Text(
-                        amount,
-                        style: TextStyle(fontWeight: FontWeight.w700, color: color),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      platformLogo('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}', size: 18),
-                      const SizedBox(width: 6),
-                      Expanded(child: Text(service, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(10)),
-                        child: Text(
-                          status,
-                          style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      if (extra.isNotEmpty) Text(extra, style: const TextStyle(fontSize: 12, color: Colors.black54)),
-                    ],
-                  ),
-                  if (pageName.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      'Chốt ở $pageName',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11, color: Colors.black45),
-                    ),
                   ],
-                ],
+                ),
               ),
-            ),
-            ?trailing,
-          ],
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        Text(
+                          amount,
+                          style: TextStyle(fontWeight: FontWeight.w700, color: color),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        platformLogo('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}', size: 18),
+                        const SizedBox(width: 6),
+                        Expanded(child: Text(service, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(10)),
+                          child: Text(
+                            status,
+                            style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        if (extra.isNotEmpty) Text(extra, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                      ],
+                    ),
+                    if (pageName.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Chốt ở $pageName',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11, color: Colors.black45),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              ?trailing,
+            ],
+          ),
         ),
       ),
     );
@@ -314,8 +362,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final changed = <Map>[];
     for (final o in orders.where((o) => o['providerOrderId'] != null && !_final.hasMatch('${o['svcStatus']}')).take(20)) {
       try {
-        final st = (await b.status('${o['providerOrderId']}')).split(' ·').first;
-        if (st != o['svcStatus']) changed.add(setSvcStatus(o, st));
+        if (applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) changed.add(o);
       } catch (_) {}
     }
     // Đơn bản cũ của app chỉ ghi svcStatus (PC không xem lại đơn đã xong) → sửa trạng thái chung cho đúng.
@@ -333,8 +380,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final quotes = Cloud.items('quotes')..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
+    final allQuotes = Cloud.items('quotes')..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
     final orders = Cloud.items('orders')..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
+    final quotes = allQuotes.where((q) => inFilter(q, filter, quote: true) && orderMatches(q, search)).toList();
+    final shown = orders.where((o) => inFilter(o, filter, quote: false) && orderMatches(o, search)).toList();
     final t = DateTime.now(), day = DateTime(t.year, t.month, t.day).millisecondsSinceEpoch, month = DateTime(t.year, t.month).millisecondsSinceEpoch;
     Widget stat(String label, int from, List<Color> colors) {
       // Như PC: đơn huỷ / hoàn tiền không tính doanh thu, lãi.
@@ -405,6 +454,31 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 leading: const Icon(Icons.warning_amber, color: Colors.orange),
                 title: Text(error),
               ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+              child: TextField(
+                decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.search),
+                  hintText: 'Tìm tên khách, mã chuyển khoản, mã đơn',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (v) => setState(() => search = v),
+              ),
+            ),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
+                children: [
+                  for (final e in orderFilters.entries)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(label: Text(e.value), selected: filter == e.key, onSelected: (_) => setState(() => filter = e.key)),
+                    ),
+                ],
+              ),
+            ),
             if (quotes.isNotEmpty) _header('Chờ thanh toán (${quotes.length})'),
             for (final q in quotes)
               _card(
@@ -413,6 +487,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 status: q['state'] == 'paid' ? 'Đã thu, chưa tạo đơn' : (quoteExpired(q) ? 'Hết hạn' : 'Chờ chuyển khoản'),
                 color: q['state'] == 'paid' ? Colors.blue.shade700 : (quoteExpired(q) ? Colors.grey.shade600 : Colors.orange.shade800),
                 extra: 'SL ${count((q['qty'] ?? 0) as num)} · ${q['payCode']}',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => QuoteDetailScreen(q, _pic(q), onPaid: paid, onExtend: extend, onCancel: cancel),
+                  ),
+                ),
                 trailing: busy.contains('${q['id']}')
                     ? const Padding(
                         padding: EdgeInsets.all(12),
@@ -427,19 +507,23 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         ],
                       ),
               ),
-            _header('Đơn gần đây'),
-            if (orders.isEmpty)
+            if (filter != 'quote') _header('Đơn gần đây'),
+            if (filter != 'quote' && shown.isEmpty)
               const Padding(
                 padding: EdgeInsets.all(24),
-                child: Center(child: Text('Chưa có đơn.')),
+                child: Center(child: Text('Không có đơn.')),
               ),
-            for (final o in orders.take(100))
+            for (final o in shown.take(100))
               _card(
                 o,
                 amount: money(orderSell(o)),
                 status: statusVi('${o['svcStatus'] ?? o['status'] ?? ''}'),
                 color: statusColor('${o['svcStatus'] ?? o['status'] ?? ''}'),
                 extra: '${o['providerOrderId'] != null ? '#${o['providerOrderId']} · ' : ''}lãi ${money(orderSell(o) - orderCost(o))} · ${shortDate(o['at'])}',
+                onTap: () async {
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(o, _pic(o))));
+                  if (mounted) setState(() {});
+                },
               ),
           ],
         ),

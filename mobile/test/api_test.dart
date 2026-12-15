@@ -219,4 +219,21 @@ void main() {
     expect(fbProfileLink('https://www.facebook.com/groups'), '');
     expect(fbProfileLink('http://evil.com/x'), '');
   });
+
+  test('Baostar status info and refill', () async {
+    final sent = <Map>[];
+    client = MockClient((r) async {
+      final b = jsonDecode(r.body) as Map;
+      sent.add(b);
+      return http.Response(
+        jsonEncode(b['action'] == 'status' ? {'status': 'In progress', 'start_count': '100', 'remains': '40'} : {'refill': b['order'] == 1 ? 9 : 0}),
+        200,
+      );
+    });
+    expect((await Baostar('K').statusInfo('5'))['remains'], '40');
+    expect(await Baostar('K').status('5'), 'In progress · còn 40');
+    expect(await Baostar('K').refill('1'), '9');
+    expect(sent.last, {'key': 'K', 'action': 'refill', 'order': 1});
+    expect(() => Baostar('K').refill('2'), throwsA(isA<ApiError>()));
+  });
 }

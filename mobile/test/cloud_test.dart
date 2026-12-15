@@ -150,4 +150,39 @@ void main() {
     );
     expect(h.map((x) => x['id']), ['o', 'q']);
   });
+
+  test('order filters, search, status apply and customer message', () {
+    final q = {
+      'payCode': 'DVAB12',
+      'customer': {'name': 'Lan Anh'},
+    };
+    final o = {
+      'providerOrderId': '777',
+      'displayName': 'Like FB',
+      'customer': {'name': 'Minh'},
+      'status': 'new',
+      'items': [
+        {'qty': 100},
+      ],
+    };
+    expect(inFilter(q, 'quote', quote: true), isTrue);
+    expect(inFilter(o, 'quote', quote: false), isFalse);
+    expect(inFilter(o, 'run', quote: false), isTrue);
+    expect(inFilter(o, 'done', quote: false), isFalse);
+    expect(inFilter(q, 'run', quote: true), isFalse);
+    expect(orderMatches(q, 'lan dvab'), isTrue);
+    expect(orderMatches(o, '#777'), isTrue);
+    expect(orderMatches(o, 'lan'), isFalse);
+    expect(orderMatches(o, ''), isTrue);
+
+    expect(applyStatus(o, {'status': 'In progress', 'start_count': 50, 'remains': 30}), isTrue);
+    expect([o['status'], o['startCount'], o['remains']], ['shipping', 50, 30]);
+    expect(applyStatus(o, {'status': 'In progress', 'remains': 30}), isFalse);
+    expect(orderStatusMsg(o), contains('Đã lên 70/100'));
+    applyStatus(o, {'status': 'Completed'});
+    expect(o['status'], 'done');
+    expect(inFilter(o, 'done', quote: false), isTrue);
+    expect(orderStatusMsg(o), contains('HOÀN THÀNH'));
+    expect(orderStatusMsg({'status': 'cancelled'}), contains('huỷ'));
+  });
 }
