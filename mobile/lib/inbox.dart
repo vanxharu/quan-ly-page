@@ -640,12 +640,14 @@ class _ChatScreenState extends State<ChatScreen> {
     if (t != null) _useTemplate(t);
   }
 
-  Future<void> createOrder() async {
+  /// Mở báo giá / tạo đơn; [pick] = link vừa bấm 'Tạo đơn' cạnh link trong tin (điền sẵn, chọn sẵn nền tảng).
+  Future<void> createOrder([String? pick]) async {
     // Link trong hội thoại (bài viết, trang cá nhân, video…): link khách gửi trước, rồi link Page đã nhắn; mới nhất trước.
     final links = [
       for (final mine in [false, true])
         for (final m in msgs.reversed.where((m) => (m.fromId == c.page.id) == mine)) ...linksIn(m.text),
     ].toSet().toList();
+    if (pick != null) links..remove(pick)..insert(0, pick);
     // Báo giá ngay trong hội thoại: mở dạng tấm trượt lên, khung chat vẫn ở phía sau.
     // Không vuốt xuống để đóng (dễ mất các dòng đã thêm); chạm ra ngoài / nút back vẫn hỏi trước khi bỏ.
     final r = await showModalBottomSheet<OrderResult>(
@@ -721,7 +723,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
         actions: [
           IconButton(
-            onPressed: createOrder,
+            onPressed: () => createOrder(),
             tooltip: 'Báo giá / tạo đơn',
             icon: const Icon(Icons.add_shopping_cart, color: Bs.blue),
           ),
@@ -788,6 +790,26 @@ class _ChatScreenState extends State<ChatScreen> {
                               bad
                                   ? Text(m.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15))
                                   : SelectableText(m.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15)),
+                            // Như PC: link khách gửi có nút Tạo đơn ngay cạnh, bấm là mở tạo đơn với link đó.
+                            if (!mine)
+                              for (final l in linksIn(m.text).take(3))
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: ActionChip(
+                                    avatar: const Icon(Icons.add_shopping_cart, size: 16),
+                                    label: ConstrainedBox(
+                                      constraints: BoxConstraints(maxWidth: maxW - 90),
+                                      child: Text(
+                                        'Tạo đơn · ${l.replaceFirst(RegExp(r'^https?://(www\.|m\.)?'), '')}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 13),
+                                      ),
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => createOrder(l),
+                                  ),
+                                ),
                             if (sending && m.text.isEmpty) const Text('Đang gửi ảnh…', style: TextStyle(color: Colors.white)),
                             const SizedBox(height: 2),
                             Row(
