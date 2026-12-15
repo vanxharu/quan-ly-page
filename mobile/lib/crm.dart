@@ -75,7 +75,13 @@ class Crm {
 /// Bảng sửa nhãn + ghi chú. Trả về true khi đã lưu.
 Future<bool> editCrm(BuildContext context, Conversation c) async {
   // Tải kho mới nhất trước: kho chưa tải được thì lưu sẽ ghi đè nhãn/ghi chú cũ của khách.
-  await Cloud.load(session.token!);
+  final m = ScaffoldMessenger.of(context);
+  final wait = m.showSnackBar(const SnackBar(content: Text('Đang tải nhãn & ghi chú…'), duration: Duration(minutes: 3)));
+  try {
+    await Cloud.load(session.token!);
+  } finally {
+    wait.close();
+  }
   if (!context.mounted) return false;
   final cur = Crm.of(c);
   final labels = [...cur.labels];
@@ -83,67 +89,84 @@ Future<bool> editCrm(BuildContext context, Conversation c) async {
   final notes = [...cur.notes];
   final add = TextEditingController();
   final suggestions = {...Crm.all(), 'Đã mua', 'Khách quen', 'Chờ chuyển khoản', 'Bom hàng'}.toList();
-  final ok = await showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, set) => Padding(
-        padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Nhãn & ghi chú · ${c.customerName}', style: Theme.of(ctx).textTheme.titleMedium),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (final l in suggestions)
-                    FilterChip(label: Text(l), selected: labels.contains(l), onSelected: (v) => set(() => v ? labels.add(l) : labels.remove(l))),
-                ],
-              ),
-              TextField(
-                controller: add,
-                decoration: const InputDecoration(hintText: 'Thêm nhãn mới…'),
-                onSubmitted: (v) => set(() {
-                  final t = v.trim();
-                  if (t.isNotEmpty && !labels.contains(t)) {
-                    labels.add(t);
-                    suggestions.add(t);
-                  }
-                  add.clear();
-                }),
-              ),
-              // Ghi chú đã có (PC hoặc app): chỉ xem, xoá được từng cái.
-              for (final n in notes)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('${n['text'] ?? ''}'),
-                  subtitle: n['at'] is num ? Text(ago(DateTime.fromMillisecondsSinceEpoch((n['at'] as num).toInt()))) : null,
-                  trailing: IconButton(tooltip: 'Xoá ghi chú', icon: const Icon(Icons.delete_outline), onPressed: () => set(() => notes.remove(n))),
+  // Lưu lỗi: mở lại bảng với chữ đang gõ (không mất ghi chú).
+  while (true) {
+    if (!context.mounted) return false;
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Nhãn & ghi chú · ${c.customerName}', style: Theme.of(ctx).textTheme.titleMedium),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final l in suggestions)
+                      FilterChip(label: Text(l), selected: labels.contains(l), onSelected: (v) => set(() => v ? labels.add(l) : labels.remove(l))),
+                  ],
                 ),
-              TextField(
-                controller: note,
-                minLines: 2,
-                maxLines: 5,
-                decoration: const InputDecoration(labelText: 'Ghi chú'),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
-              ),
-            ],
+                TextField(
+                  controller: add,
+                  decoration: const InputDecoration(hintText: 'Thêm nhãn mới…'),
+                  onSubmitted: (v) => set(() {
+                    final t = v.trim();
+                    if (t.isNotEmpty && !labels.contains(t)) {
+                      labels.add(t);
+                      suggestions.add(t);
+                    }
+                    add.clear();
+                  }),
+                ),
+                // Ghi chú đã có (PC hoặc app): chỉ xem, xoá được từng cái.
+                for (final n in notes)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('${n['text'] ?? ''}'),
+                    subtitle: n['at'] is num ? Text(ago(DateTime.fromMillisecondsSinceEpoch((n['at'] as num).toInt()))) : null,
+                    trailing: IconButton(tooltip: 'Xoá ghi chú', icon: const Icon(Icons.delete_outline), onPressed: () => set(() => notes.remove(n))),
+                  ),
+                TextField(
+                  controller: note,
+                  minLines: 2,
+                  maxLines: 5,
+                  decoration: const InputDecoration(labelText: 'Ghi chú'),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
-  if (ok != true) return false;
-  if (note.text.trim().isNotEmpty) notes.add({'text': note.text.trim(), 'at': now()});
-  await Crm.save(c, Crm(labels, notes, cur.raw));
-  return true;
+    );
+    if (ok != true) return false;
+    // Nhãn gõ dở chưa bấm Enter vẫn được lưu.
+    final t = add.text.trim();
+    if (t.isNotEmpty && !labels.contains(t)) labels.add(t);
+    if (t.isNotEmpty && !suggestions.contains(t)) suggestions.add(t);
+    add.clear();
+    final all = [
+      ...notes,
+      if (note.text.trim().isNotEmpty) {'text': note.text.trim(), 'at': now()},
+    ];
+    try {
+      await Crm.save(c, Crm(labels, all, cur.raw));
+      return true;
+    } catch (e) {
+      if (!context.mounted) return false;
+      m.showSnackBar(SnackBar(content: Text('Chưa lưu được: $e')));
+    }
+  }
 }

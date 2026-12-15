@@ -453,7 +453,10 @@ class _ChatScreenState extends State<ChatScreen> {
   void _onIncoming() {
     final d = Push.incoming.value;
     if (d == null || '${d['pageId']}_${d['psid']}' != c.key) return;
-    setState(() => msgs = [...msgs, Message('${d['text'] ?? ''}', c.customerId, DateTime.tryParse('${d['at']}')?.toLocal() ?? DateTime.now(), const [])]);
+    final m = Message('${d['text'] ?? ''}', c.customerId, DateTime.tryParse('${d['at']}')?.toLocal() ?? DateTime.now(), const []);
+    // Máy chủ lưu tin trước khi đẩy thông báo: lần tải/hỏi máy chủ có thể đã đưa tin này vào rồi.
+    if (msgs.any((x) => x.fromId != c.page.id && x.text == m.text && x.at.difference(m.at).abs() < const Duration(minutes: 2))) return;
+    setState(() => msgs = [...msgs, m]);
   }
 
   @override
@@ -508,8 +511,14 @@ class _ChatScreenState extends State<ChatScreen> {
       await action();
       c.snippet = shown.text.isEmpty ? '[ảnh]' : shown.text;
       c.updated = DateTime.now();
-      await load();
-      if (mounted) setState(() => pending.remove(shown));
+      // Đã gửi: đưa ngay vào khung chat, tải lại ở nền (tải lỗi vẫn giữ tin, không còn "Đang gửi…" chờ tải).
+      if (mounted) {
+        setState(() {
+          msgs = [...msgs, shown];
+          pending.remove(shown);
+        });
+      }
+      load();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -549,9 +558,11 @@ class _ChatScreenState extends State<ChatScreen> {
     if (text.isEmpty && img == null) return;
     box.clear();
     setState(() => tplImage = null);
-    if (text.isNotEmpty) await _send(Message(text, c.page.id, DateTime.now(), const []), () => sendTextTo(c, text));
+    final shown = Message(text, c.page.id, DateTime.now(), const []);
+    if (text.isNotEmpty) await _send(shown, () => sendTextTo(c, text));
     final bytes = img?.imageBytes;
-    if (bytes != null) _send(Message('', c.page.id, DateTime.now(), const []), () => sendImage(c, bytes, 'mau.jpg'));
+    // Chữ gửi lỗi: không gửi ảnh một mình (khách nhận ảnh không lời).
+    if (bytes != null && !failed.containsKey(shown)) _send(Message('', c.page.id, DateTime.now(), const []), () => sendImage(c, bytes, 'mau.jpg'));
   }
 
   Future<void> pickImage() async {
@@ -599,7 +610,8 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
     if (r == null || !mounted) return;
-    if (r.error != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.error!)));
+    final note = r.error ?? (r.orderId != null ? 'Đã tạo đơn #${r.orderId}' : null);
+    if (note != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(note)));
     await load();
   }
 
@@ -695,9 +707,24 @@ class _ChatScreenState extends State<ChatScreen> {
                             for (final u in m.images)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 4),
-                                child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.network(u, height: 200)),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Image.network(
+                                    u,
+                                    height: 200,
+                                    // Link ảnh Facebook hết hạn sau vài ngày (tin lưu trên máy): hiện chỗ trống nhỏ thay vì ảnh vỡ.
+                                    errorBuilder: (_, _, _) => Text('[ảnh]', style: TextStyle(color: mine ? Colors.white70 : Colors.black45)),
+                                    loadingBuilder: (_, w, p) => p == null
+                                        ? w
+                                        : const SizedBox(width: 150, height: 200, child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
+                                  ),
+                                ),
                               ),
-                            if (m.text.isNotEmpty) SelectableText(m.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15)),
+                            // Tin lỗi: chữ thường để chạm vào chữ cũng gửi lại (SelectableText nuốt cú chạm).
+                            if (m.text.isNotEmpty)
+                              bad
+                                  ? Text(m.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15))
+                                  : SelectableText(m.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15)),
                             if (sending && m.text.isEmpty) const Text('Đang gửi ảnh…', style: TextStyle(color: Colors.white)),
                             const SizedBox(height: 2),
                             Row(

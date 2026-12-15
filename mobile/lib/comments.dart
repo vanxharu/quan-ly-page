@@ -8,10 +8,13 @@ import 'main.dart';
 class CommentsScreen extends StatefulWidget {
   const CommentsScreen({super.key});
   @override
-  State<CommentsScreen> createState() => _CommentsScreenState();
+  State<CommentsScreen> createState() => CommentsScreenState();
 }
 
-class _CommentsScreenState extends State<CommentsScreen> {
+/// Home gọi refresh() khi chọn thẻ Bình luận (IndexedStack giữ màn từ lúc mở app).
+final commentsKey = GlobalKey<CommentsScreenState>();
+
+class CommentsScreenState extends State<CommentsScreen> {
   List<FbComment> list = [];
   final errors = <String>[];
   bool loading = false, loaded = false;
@@ -47,8 +50,9 @@ class _CommentsScreenState extends State<CommentsScreen> {
     }
   }
 
-  Future<void> reply(FbComment c, {bool private = false}) async {
-    final box = TextEditingController(text: private ? 'Chào ${c.fromName}, shop nhắn riêng cho bạn nè ❤️' : '');
+  /// initial: chữ đã gõ khi gửi lỗi (mở lại để gửi tiếp, không phải gõ lại).
+  Future<void> reply(FbComment c, {bool private = false, String? initial}) async {
+    final box = TextEditingController(text: initial ?? (private ? 'Chào ${c.fromName}, shop nhắn riêng cho bạn nè ❤️' : ''));
     final text = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -69,11 +73,25 @@ class _CommentsScreenState extends State<CommentsScreen> {
       ),
     );
     if (text == null || text.isEmpty) return;
-    if (private) {
-      await act(c, () => privateReply(c, text), 'Đã nhắn riêng cho ${c.fromName}');
-    } else {
-      if (await act(c, () => replyComment(c, text), 'Đã trả lời')) c.replies++; // lỗi thì không tăng số trả lời
-    }
+    final ok = private
+        ? await act(c, () async {
+            try {
+              await privateReply(c, text);
+            } on ApiError catch (e) {
+              // Facebook chỉ cho nhắn riêng 1 lần mỗi bình luận.
+              if (e.code != 10900 && !e.message.contains('already')) rethrow;
+              c.privateSent = true;
+              throw ApiError('Mỗi bình luận chỉ nhắn riêng được 1 lần', e.code);
+            }
+            c.privateSent = true;
+          }, 'Đã nhắn riêng cho ${c.fromName}')
+        : await act(c, () async {
+            await replyComment(c, text);
+            c.replies++; // lỗi thì không tăng số trả lời
+          }, 'Đã trả lời');
+    if (ok || !mounted) return;
+    if (private && c.privateSent) return setState(() {}); // đã nhắn riêng trước đó: khoá nút
+    await reply(c, private: private, initial: text);
   }
 
   @override
@@ -158,6 +176,7 @@ class _CommentsScreenState extends State<CommentsScreen> {
                       Row(
                         children: [
                           if (c.hidden) const Text('Đã ẩn', style: TextStyle(fontSize: 12, color: Colors.orange)),
+                          if (c.hidden && c.replies > 0) const SizedBox(width: 8),
                           if (c.replies > 0) Text('${c.replies} trả lời', style: const TextStyle(fontSize: 12, color: Colors.black54)),
                           const Spacer(),
                           IconButton(
@@ -171,7 +190,11 @@ class _CommentsScreenState extends State<CommentsScreen> {
                                   }, 'Đã thích'),
                           ),
                           IconButton(tooltip: 'Trả lời', icon: const Icon(Icons.reply, size: 20), onPressed: () => reply(c)),
-                          IconButton(tooltip: 'Nhắn riêng', icon: const Icon(Icons.send_outlined, size: 20), onPressed: () => reply(c, private: true)),
+                          IconButton(
+                            tooltip: c.privateSent ? 'Đã nhắn riêng' : 'Nhắn riêng',
+                            icon: const Icon(Icons.send_outlined, size: 20),
+                            onPressed: c.privateSent ? null : () => reply(c, private: true),
+                          ),
                           IconButton(
                             tooltip: c.hidden ? 'Hiện lại' : 'Ẩn',
                             icon: Icon(c.hidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20),

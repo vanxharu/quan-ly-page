@@ -11,6 +11,8 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import 'api.dart' show server;
+
 const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
 const _appId = String.fromEnvironment('FIREBASE_APP_ID');
 const _sender = String.fromEnvironment('FIREBASE_SENDER_ID');
@@ -91,6 +93,14 @@ Future<Uint8List?> _avatar(Map d) async {
   }
 }
 
+/// Vài tin gần nhất của mỗi thông báo (khách nhắn liền "a", "b", "c" → hiện cả 3, không chỉ "c").
+final _recent = <int, List<String>>{};
+
+const _actions = [
+  AndroidNotificationAction('reply', 'Trả lời', inputs: [AndroidNotificationActionInput(label: 'Nhập tin trả lời…')], allowGeneratedReplies: true),
+  AndroidNotificationAction('read', 'Đã đọc', cancelNotification: true),
+];
+
 String _esc(String s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 /// Thông báo tin khách giống Business Suite: 1 ảnh tròn của khách (+ huy hiệu app do Android tự gắn), "Đến <Page>", tên khách, nội dung.
@@ -98,9 +108,14 @@ Future<void> showMessage(Map<String, dynamic> d) async {
   await initNotify();
   final text = '${d['text'] ?? ''}', name = '${d['name'] ?? ''}'.isEmpty ? 'Khách' : '${d['name']}';
   final page = '${d['pageName'] ?? ''}', title = page.isEmpty ? name : 'Đến $page';
-  final pic = await _avatar(d);
+  final pic = await _avatar(d), id = notifId(d);
+  // Thông báo cũ đã bị vuốt/đọc → bắt đầu lại, không nối tin đã xem.
+  final open = await _plugin.getActiveNotifications().then((l) => l.any((n) => n.id == id), onError: (_) => false);
+  final lines = _recent[id] = [if (open) ...?_recent[id], text];
+  if (lines.length > 5) lines.removeAt(0);
+  final big = lines.map((t) => _esc(t).replaceAll('\n', '<br>')).join('<br>');
   await _plugin.show(
-    id: notifId(d),
+    id: id,
     title: title,
     body: page.isEmpty ? text : '$name\n$text',
     payload: jsonEncode(d),
@@ -113,15 +128,12 @@ Future<void> showMessage(Map<String, dynamic> d) async {
         category: AndroidNotificationCategory.message,
         largeIcon: pic == null ? null : ByteArrayAndroidBitmap(pic),
         styleInformation: BigTextStyleInformation(
-          page.isEmpty ? _esc(text) : '<b>${_esc(name)}</b><br>${_esc(text).replaceAll('\n', '<br>')}',
+          page.isEmpty ? big : '<b>${_esc(name)}</b><br>$big',
           htmlFormatBigText: true,
           contentTitle: _esc(title),
           htmlFormatContentTitle: true,
         ),
-        actions: const [
-          AndroidNotificationAction('reply', 'Trả lời', inputs: [AndroidNotificationActionInput(label: 'Nhập tin trả lời…')], allowGeneratedReplies: true),
-          AndroidNotificationAction('read', 'Đã đọc', cancelNotification: true),
-        ],
+        actions: _actions,
       ),
     ),
   );
@@ -148,10 +160,11 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
   WidgetsFlutterBinding.ensureInitialized();
   await initNotify();
   final id = notifId(d);
+  _recent.remove(id);
+  final text = (r.input ?? '').trim();
   try {
     final token = await _pageToken('${d['pageId']}');
     if (token.isEmpty) throw Exception('chưa đăng nhập Page này trong app');
-    final text = (r.input ?? '').trim();
     final body = r.actionId == 'reply'
         ? {
             'recipient': {'id': d['psid']},
@@ -175,20 +188,42 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
         body: 'Bạn: $text',
         payload: jsonEncode(d),
         notificationDetails: const NotificationDetails(
-          android: AndroidNotificationDetails('messages', 'Tin nhắn khách', importance: Importance.low, priority: Priority.low, timeoutAfter: 4000),
+          // Cùng kênh 'messages' (quan trọng cao): silent để xác nhận không reo/hiện nổi lại như tin mới.
+          android: AndroidNotificationDetails(
+            'messages',
+            'Tin nhắn khách',
+            importance: Importance.low,
+            priority: Priority.low,
+            timeoutAfter: 4000,
+            silent: true,
+            onlyAlertOnce: true,
+          ),
         ),
       );
     } else {
       await _plugin.cancel(id: id);
+      // Bỏ "chưa đọc" ở máy chủ luôn (mở hội thoại = đã đọc), để app không còn tô đậm. Lỗi: bỏ qua.
+      final user = await const FlutterSecureStorage().read(key: 'fbToken') ?? '';
+      if (user.isNotEmpty) {
+        await server('inbox', {'userToken': user, 'pageId': '${d['pageId']}', 'psid': '${d['psid']}'}).catchError((_) => <String, dynamic>{});
+      }
     }
   } catch (e) {
     await _plugin.show(
       id: id,
       title: 'Chưa gửi được cho ${d['name'] ?? 'khách'}',
-      body: '$e'.replaceFirst('Exception: ', ''),
+      // Giữ tin đã gõ + nút Trả lời để gửi lại.
+      body: '${'$e'.replaceFirst('Exception: ', '')}${text.isEmpty ? '' : '\nTin của bạn: $text'}',
       payload: jsonEncode(d),
       notificationDetails: const NotificationDetails(
-        android: AndroidNotificationDetails('messages', 'Tin nhắn khách', importance: Importance.max, priority: Priority.high),
+        android: AndroidNotificationDetails(
+          'messages',
+          'Tin nhắn khách',
+          importance: Importance.max,
+          priority: Priority.high,
+          onlyAlertOnce: true,
+          actions: _actions,
+        ),
       ),
     );
   }

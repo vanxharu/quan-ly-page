@@ -112,24 +112,55 @@ class TestSend {
   /// Gửi thử; lỗi ngoài 24 giờ thì nhắc nhắn Page một tin trước.
   static Future<void> run(BuildContext context, FbPage page, Future<void> Function(Conversation me) send, {bool pick = false}) async {
     final m = ScaffoldMessenger.of(context);
+    // Gọi từ bảng trượt (sửa từ khoá): snack nằm dưới bảng, không thấy → báo bằng hộp thoại.
+    final inSheet = ModalRoute.of(context) is! PageRoute;
+    void again() {
+      if (context.mounted) run(context, page, send, pick: true);
+    }
+
+    void show(String text, {bool retry = false}) {
+      if (inSheet && context.mounted) {
+        showDialog(
+          context: context,
+          builder: (c) => AlertDialog(
+            content: Text(text),
+            actions: [
+              if (retry)
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(c);
+                    again();
+                  },
+                  child: const Text('Đổi người nhận'),
+                ),
+              TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK')),
+            ],
+          ),
+        );
+        return;
+      }
+      m.showSnackBar(
+        SnackBar(
+          duration: Duration(seconds: retry ? 8 : 4),
+          content: Text(text),
+          action: retry ? SnackBarAction(label: 'Đổi người nhận', onPressed: again) : null,
+        ),
+      );
+    }
+
     Conversation? me;
     try {
       me = await target(context, page, pick: pick);
       if (me == null) return;
       await send(me);
-      m.showSnackBar(SnackBar(content: Text('Đã gửi thử tới ${me.customerName}. Mở Messenger để xem.')));
+      show('Đã gửi thử tới ${me.customerName}. Mở Messenger để xem.');
     } catch (e) {
       final outside = e is ApiError && (e.code == 10 || e.code == 551 || '$e'.contains('outside'));
-      m.showSnackBar(
-        SnackBar(
-          duration: const Duration(seconds: 8),
-          content: Text(
-            outside
-                ? 'Không gửi được tới ${me?.customerName ?? 'bạn'}: Facebook chỉ cho Page nhắn trong 24 giờ kể từ tin cuối người đó nhắn. Nhắn Page 1 tin rồi thử lại, hoặc đổi người nhận.'
-                : 'Gửi thử lỗi: $e',
-          ),
-          action: context.mounted ? SnackBarAction(label: 'Đổi người nhận', onPressed: () => run(context, page, send, pick: true)) : null,
-        ),
+      show(
+        outside
+            ? 'Không gửi được tới ${me?.customerName ?? 'bạn'}: Facebook chỉ cho Page nhắn trong 24 giờ kể từ tin cuối người đó nhắn. Nhắn Page 1 tin rồi thử lại, hoặc đổi người nhận.'
+            : 'Gửi thử lỗi: $e',
+        retry: true,
       );
     }
   }

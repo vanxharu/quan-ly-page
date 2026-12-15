@@ -130,6 +130,8 @@ class Conversation {
     'last_text': snippet,
     'last_at': updated.toUtc().toIso8601String(),
     'unread': unread,
+    'last_customer_at': lastCustomer?.toUtc().toIso8601String(),
+    'bot_paused_until': botPaused?.toUtc().toIso8601String(),
   };
 }
 
@@ -393,13 +395,15 @@ class Baostar {
   final String url, key;
   Baostar(this.key, [this.url = baostarDefaultUrl]);
 
-  Future<dynamic> call(String action, [Map<String, dynamic> params = const {}]) async {
-    if (key.isEmpty) throw ApiError('Chưa nhập API key Baostar (tab Cài đặt).');
-    final r = await client.post(
+  /// [timeout] chỉ cho lệnh chỉ đọc (status/balance); 'add' không đặt giới hạn.
+  Future<dynamic> call(String action, [Map<String, dynamic> params = const {}, Duration? timeout]) async {
+    if (key.isEmpty) throw ApiError('Chưa nhập API key Baostar (Thêm › Cài đặt).');
+    final req = client.post(
       Uri.parse(url),
       headers: {'content-type': 'application/json', 'accept': 'application/json'},
       body: jsonEncode({'key': key, 'action': action, ...params}),
-    ); // không đặt giới hạn giờ: đơn đã tạo mà báo lỗi thì dễ bấm tạo lại lần nữa
+    ); // 'add' không đặt giới hạn giờ: đơn đã tạo mà báo lỗi thì dễ bấm tạo lại lần nữa
+    final r = timeout == null ? await req : await req.timeout(timeout);
     dynamic j;
     try {
       j = jsonDecode(r.body);
@@ -416,7 +420,7 @@ class Baostar {
   }
 
   Future<String> balance() async {
-    final j = await call('balance');
+    final j = await call('balance', const {}, httpTimeout);
     return j is Map ? '${j['balance']} ${j['currency'] ?? ''}'.trim() : '$j';
   }
 
@@ -434,7 +438,7 @@ class Baostar {
   }
 
   Future<String> status(String order) async {
-    final j = await call('status', {'order': order});
+    final j = await call('status', {'order': order}, httpTimeout);
     if (j is! Map) return '$j';
     final rem = j['remains'] != null ? ' · còn ${j['remains']}' : '';
     return '${j['status'] ?? '?'}$rem';
@@ -466,7 +470,7 @@ class FbComment {
   final FbPage page;
   final String id, postId, postText, fromId, fromName, message;
   final DateTime at;
-  bool hidden, liked;
+  bool hidden, liked, privateSent = false;
   int replies;
   FbComment(this.page, this.id, this.postId, this.postText, this.fromId, this.fromName, this.message, this.at, this.hidden, this.liked, this.replies);
   bool get byPage => fromId == page.id;

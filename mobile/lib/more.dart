@@ -191,10 +191,7 @@ class _BulkScreenState extends State<BulkScreen> {
   Future<void> load() async {
     setState(() => loading = true);
     try {
-      all = (await serverConversations(
-        session.token!,
-        session.pages,
-      )).where((c) => c.lastCustomer != null && DateTime.now().difference(c.lastCustomer!) < const Duration(hours: 23, minutes: 50)).toList();
+      all = (await serverConversations(session.token!, session.pages)).where(_open).toList();
       status = '';
     } catch (e) {
       status = 'Không tải được khách: $e';
@@ -207,7 +204,10 @@ class _BulkScreenState extends State<BulkScreen> {
     }
   }
 
-  List<Conversation> get _list => all.where((c) => (pageId == null || c.page.id == pageId) && (label == null || Crm.of(c).labels.contains(label))).toList();
+  /// Còn trong 24 giờ được nhắn (chừa 10 phút); xét lại theo giờ hiện tại, màn mở lâu thì khách hết hạn tự rời danh sách.
+  static bool _open(Conversation c) => c.lastCustomer != null && DateTime.now().difference(c.lastCustomer!) < const Duration(hours: 23, minutes: 50);
+  List<Conversation> get _list =>
+      all.where((c) => _open(c) && (pageId == null || c.page.id == pageId) && (label == null || Crm.of(c).labels.contains(label))).toList();
   void _selectAll() => picked
     ..clear()
     ..addAll(_list.map((c) => c.key));
@@ -234,6 +234,7 @@ class _BulkScreenState extends State<BulkScreen> {
         if (bytes != null) await sendImage(c, bytes, 'mau.jpg', test: true);
         ok++;
         result[c.key] = true;
+        picked.remove(c.key); // bấm gửi lại (sau Dừng) không nhắn trùng khách đã nhận
       } on ApiError catch (e) {
         fail++;
         result[c.key] = false;
@@ -536,7 +537,10 @@ class _BulkScreenState extends State<BulkScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(color: (urgent ? Colors.red : Colors.green).withValues(alpha: .1), borderRadius: BorderRadius.circular(8)),
-      child: Text(h > 0 ? 'còn ${h}g' : 'còn ${left.inMinutes}p', style: TextStyle(fontSize: 11, color: urgent ? Colors.red.shade700 : Colors.green.shade800)),
+      child: Text(
+        left <= Duration.zero ? 'hết hạn' : (h > 0 ? 'còn ${h}g' : 'còn ${left.inMinutes}p'),
+        style: TextStyle(fontSize: 11, color: urgent ? Colors.red.shade700 : Colors.green.shade800),
+      ),
     );
   }
 }
