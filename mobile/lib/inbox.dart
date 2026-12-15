@@ -754,14 +754,14 @@ class _ChatScreenState extends State<ChatScreen> {
     // Link trong hội thoại (bài viết, trang cá nhân, video…): link khách gửi trước, rồi link Page đã nhắn; mới nhất trước.
     final links = [
       for (final mine in [false, true])
-        for (final m in msgs.reversed.where((m) => (m.fromId == c.page.id) == mine)) ...linksIn(m.text),
+        for (final m in msgs.reversed.where((m) => (m.fromId == c.page.id) == mine)) ...orderLinksIn(m.text),
     ].toSet().toList();
     if (pick != null) links..remove(pick)..insert(0, pick);
     // Lượt nhắn gần nhất của khách (6 giờ quanh tin cuối): tin để đoán dịch vụ + số lượng, link để điền sẵn mỗi link 1 dòng.
     final mineAt = msgs.where((m) => m.fromId != c.page.id).map((m) => m.at).fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
     final recent = mineAt == null ? <Message>[] : msgs.where((m) => m.fromId != c.page.id && mineAt.difference(m.at).inHours < 6).toList();
     final asks = [for (final m in recent.reversed) m.text].where((t) => t.trim().isNotEmpty).take(20).toList();
-    final batch = pick != null ? [pick] : [for (final m in recent) ...linksIn(m.text)].toSet().take(10).toList();
+    final batch = pick != null ? [pick] : [for (final m in recent) ...orderLinksIn(m.text)].toSet().take(10).toList();
     FocusManager.instance.primaryFocus?.unfocus(); // đóng bàn phím của ô nhắn trước khi mở tấm trượt
     // Báo giá ngay trong hội thoại: mở dạng tấm trượt lên, khung chat vẫn ở phía sau.
     // Không vuốt xuống để đóng (dễ mất các dòng đã thêm); chạm ra ngoài / nút back vẫn hỏi trước khi bỏ.
@@ -921,7 +921,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             if (m.text.isNotEmpty) Text(m.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15)),
                             // Như PC: link khách gửi có nút Tạo đơn ngay cạnh, bấm là mở tạo đơn với link đó.
                             if (!mine)
-                              for (final l in linksIn(m.text).take(3))
+                              for (final l in orderLinksIn(m.text).take(3))
                                 Padding(
                                   padding: const EdgeInsets.only(top: 6),
                                   child: ActionChip(

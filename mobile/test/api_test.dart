@@ -255,6 +255,18 @@ void main() {
     expect(() => Baostar('K').refill('2'), throwsA(isA<ApiError>()));
   });
 
+  test('orderLinksIn: link chia sẻ + link thật cùng bài trong 1 tin → 1 link', () {
+    expect(orderLinksIn('https://www.facebook.com/share/r/1GDdpGVMCz/?mibextid=wwXIfr\nhttps://www.facebook.com/reel/2881557124141651/'), [
+      'https://www.facebook.com/reel/2881557124141651/',
+    ]);
+    expect(orderLinksIn('https://www.facebook.com/share/v/1A8XESjnQ5/ https://www.facebook.com/reel/1658851535360349/'), [
+      'https://www.facebook.com/reel/1658851535360349/',
+    ]);
+    expect(orderLinksIn('https://www.facebook.com/share/p/1CPUyr/'), ['https://www.facebook.com/share/p/1CPUyr/']);
+    expect(orderLinksIn('fb.com/a/posts/1 fb.com/b/posts/2'), ['https://fb.com/a/posts/1', 'https://fb.com/b/posts/2']);
+    expect(orderLinksIn('vt.tiktok.com/ZS1/ https://www.facebook.com/reel/9/'), ['https://vt.tiktok.com/ZS1/', 'https://www.facebook.com/reel/9/']);
+  });
+
   test('linksIn: link có và thiếu https, bỏ dấu câu cuối', () {
     expect(linksIn('like giúp e bài này https://www.facebook.com/abc/posts/1, cảm ơn'), ['https://www.facebook.com/abc/posts/1']);
     expect(linksIn('fb.com/trang.ban (nick e) và vt.tiktok.com/ZS123/.'), ['https://fb.com/trang.ban', 'https://vt.tiktok.com/ZS123/']);
