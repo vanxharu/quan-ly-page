@@ -315,9 +315,8 @@ Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {D
   }
   final j = _json(r.body);
   if (j['error'] != null) {
-    // Máy chủ báo token sai / hết hạn → coi như mã 190 của Graph.
-    final msg = '${j['error']}',
-        bad = RegExp(r'Token Facebook không hợp lệ|Error validating access token|Invalid OAuth|\(#190\)', caseSensitive: false).hasMatch(msg);
+    // Máy chủ báo token người dùng sai / hết hạn → coi như mã 190. Lỗi token Page lưu trên máy chủ thì không đăng xuất (đăng nhập lại không sửa được).
+    final msg = '${j['error']}', bad = RegExp(r'Token Facebook không hợp lệ').hasMatch(msg);
     if (bad) onTokenExpired?.call();
     throw ApiError(msg, bad ? 190 : null);
   }
