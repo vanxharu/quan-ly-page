@@ -87,7 +87,17 @@ class _CommentsScreenState extends State<CommentsScreen> {
               onSelected: (v) => setState(() => pageFilter = v),
               itemBuilder: (_) => [
                 const PopupMenuItem(value: null, child: Text('Tất cả Page')),
-                for (final p in session.pages) PopupMenuItem(value: p.id, child: Text(p.name)),
+                for (final p in session.pages)
+                  PopupMenuItem(
+                    value: p.id,
+                    child: Row(
+                      children: [
+                        avatar(p.picture, p.name, r: 12),
+                        const SizedBox(width: 8),
+                        Flexible(child: Text(p.name)),
+                      ],
+                    ),
+                  ),
               ],
             ),
         ],
@@ -116,11 +126,19 @@ class _CommentsScreenState extends State<CommentsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        '${c.page.name} · ${c.postText.isEmpty ? 'bài viết' : c.postText}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12, color: Colors.black54),
+                      Row(
+                        children: [
+                          avatar(c.page.picture, c.page.name, r: 10),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '${c.page.name} · ${c.postText.isEmpty ? 'bài viết' : c.postText}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, color: Colors.black54),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 4),
                       Text('${c.fromName} · ${ago(c.at)}', style: const TextStyle(fontWeight: FontWeight.w600)),

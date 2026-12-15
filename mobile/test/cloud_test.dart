@@ -69,4 +69,12 @@ void main() {
     expect(Crm.of(conv('Bình')).notes.single['text'], 'cũ');
     expect(Crm.all(), ['VIP', 'Đã mua']);
   });
+
+  test('template image and platform logo', () {
+    expect(Template('a', '', '', 'data:image/png;base64,AAEC').imageBytes, [0, 1, 2]);
+    expect(Template('a', '', '').imageBytes, isNull);
+    expect(platformOf('Tăng like bài viết Facebook')?.$1, 'Facebook');
+    expect(platformOf('TikTok follow')?.$1, 'TikTok');
+    expect(platformOf('abc'), isNull);
+  });
 }

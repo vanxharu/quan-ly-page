@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -23,6 +24,7 @@ class _InboxScreenState extends State<InboxScreen> {
   List<Conversation> convs = [];
   final errors = <String>[];
   String? pageFilter, labelFilter;
+  String mode = 'all'; // all | unread | unanswered | open24
   String search = '';
   bool loading = false;
 
@@ -131,6 +133,7 @@ class _InboxScreenState extends State<InboxScreen> {
         .where(
           (c) =>
               (pageFilter == null || c.page.id == pageFilter) &&
+              _modeOk(c) &&
               (labelFilter == null || Crm.of(c).labels.contains(labelFilter)) &&
               (q.isEmpty || '${c.customerName} ${c.snippet}'.toLowerCase().contains(q)),
         )
@@ -153,6 +156,28 @@ class _InboxScreenState extends State<InboxScreen> {
                   leading: const Icon(Icons.search),
                   elevation: const WidgetStatePropertyAll(0),
                   onChanged: (v) => setState(() => search = v),
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  children: [
+                    for (final e in modes.entries)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text(
+                            e.key == 'unread' && convs.any((c) => c.unread > 0) ? '${e.value} (${convs.where((c) => c.unread > 0).length})' : e.value,
+                          ),
+                          selected: mode == e.key,
+                          onSelected: (_) => setState(() => mode = e.key),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -203,6 +228,15 @@ class _InboxScreenState extends State<InboxScreen> {
       ),
     );
   }
+
+  static const modes = {'all': 'Tất cả', 'unread': 'Chưa đọc', 'unanswered': 'Chưa trả lời', 'open24': 'Còn nhắn được (24h)'};
+  bool _modeOk(Conversation c) => switch (mode) {
+    'unread' => c.unread > 0,
+    // tin cuối là của khách: mốc khách nhắn gần như trùng mốc cập nhật hội thoại
+    'unanswered' => c.lastCustomer != null && !c.lastCustomer!.isBefore(c.updated.subtract(const Duration(seconds: 5))),
+    'open24' => c.lastCustomer != null && DateTime.now().difference(c.lastCustomer!) < const Duration(hours: 24),
+    _ => true,
+  };
 
   Widget _chip(String? id, String label, {String pic = ''}) => Padding(
     padding: const EdgeInsets.only(right: 6),
@@ -260,6 +294,13 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 }
 
+Widget? tplThumb(Template t, {double size = 44}) => t.imageBytes == null
+    ? null
+    : ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Image.memory(Uint8List.fromList(t.imageBytes!), width: size, height: size, fit: BoxFit.cover),
+      );
+
 /// Ảnh khách + ảnh Page nhỏ ở góc (biết tin thuộc Page nào).
 Widget customerAvatar(Conversation c, {double r = 24, VoidCallback? onBroken}) => SizedBox(
   width: r * 2 + 4,
@@ -303,6 +344,8 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   List<Message> msgs = [];
   final pending = <Message>[]; // tin đang gửi: hiện ngay
+  final failed = <Message, Future<void> Function()>{}; // gửi lỗi: chạm để gửi lại
+  DateTime? readAt, lastCustomer; // khách đã xem tới mốc nào / lần cuối khách nhắn
   final box = TextEditingController();
   String error = '';
   bool fromGraph = false;
@@ -315,7 +358,24 @@ class _ChatScreenState extends State<ChatScreen> {
     box.addListener(() => setState(() {}));
     Push.incoming.addListener(_onIncoming);
     ChatOpen.key = c.key;
+    _fromCache();
     load();
+  }
+
+  // Mở hội thoại: hiện ngay tin đã lưu lần trước (hoặc tin cuối trong danh sách), tải mới ở nền.
+  bool loaded = false;
+  Future<void> _fromCache() async {
+    if (c.snippet.isNotEmpty) msgs = [Message(c.snippet, c.customerId, c.updated, const [])];
+    final raw = (await SharedPreferences.getInstance()).getString('msgs_${c.key}');
+    if (raw == null || !mounted || loaded) return;
+    try {
+      setState(() => msgs = [for (final j in jsonDecode(raw) as List) Message.fromJson(j as Map)]);
+    } catch (_) {}
+  }
+
+  Future<void> _saveMsgs() async {
+    final last = msgs.length > 40 ? msgs.sublist(msgs.length - 40) : msgs;
+    (await SharedPreferences.getInstance()).setString('msgs_${c.key}', jsonEncode([for (final m in last) m.toJson()]));
   }
 
   void _onIncoming() {
@@ -333,10 +393,18 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> load() async {
     // Máy chủ bot trả nhanh (chỉ chữ) → hiện trước; Facebook có đủ ảnh/tệp → thay vào khi về.
-    if (!fromGraph && session.token != null) {
+    if (session.token != null) {
       serverMessages(session.token!, c)
-          .then((m) {
-            if (mounted && !fromGraph && m.isNotEmpty) setState(() => msgs = m);
+          .then((r) {
+            if (!mounted) return;
+            setState(() {
+              if (!fromGraph && r.messages.isNotEmpty) {
+                msgs = r.messages;
+                loaded = true;
+              }
+              readAt = r.readAt;
+              lastCustomer = r.lastCustomer;
+            });
           })
           .catchError((_) {});
     }
@@ -346,8 +414,10 @@ class _ChatScreenState extends State<ChatScreen> {
         setState(() {
           msgs = m;
           fromGraph = true;
+          loaded = true;
           error = '';
         });
+      _saveMsgs();
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     }
@@ -355,7 +425,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _send(Message shown, Future<void> Function() action) async {
     setState(() {
-      pending.add(shown);
+      failed.remove(shown);
+      if (!pending.contains(shown)) pending.add(shown);
       error = '';
     });
     try {
@@ -363,17 +434,49 @@ class _ChatScreenState extends State<ChatScreen> {
       c.snippet = shown.text.isEmpty ? '[ảnh]' : shown.text;
       c.updated = DateTime.now();
       await load();
+      if (mounted) setState(() => pending.remove(shown));
     } catch (e) {
-      if (mounted) setState(() => error = 'Chưa gửi được: $e');
+      if (mounted) {
+        setState(() {
+          failed[shown] = action;
+          error = 'Chưa gửi được: $e';
+        });
+      }
     }
-    if (mounted) setState(() => pending.remove(shown));
   }
 
-  void sendText() {
-    final text = box.text.trim();
-    if (text.isEmpty) return;
+  /// Trạng thái tin của Page: đang gửi → đã gửi (✓) → đã nhận (✓✓) → đã xem (✓✓ xanh).
+  Widget _status(Message m) {
+    final (IconData icon, Color color, String tip) = failed.containsKey(m)
+        ? (Icons.error_outline, Colors.red.shade100, 'Chưa gửi được, chạm để gửi lại')
+        : pending.contains(m)
+        ? (Icons.schedule, Colors.white70, 'Đang gửi')
+        : readAt != null && !m.at.isAfter(readAt!)
+        ? (Icons.done_all, const Color(0xFF9BE7FF), 'Đã xem')
+        : msgs.any((x) => x.fromId != c.page.id && x.at.isAfter(m.at)) || (lastCustomer?.isAfter(m.at) ?? false)
+        ? (Icons.done_all, Colors.white70, 'Đã nhận')
+        : (Icons.done, Colors.white70, 'Đã gửi');
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 250),
+      transitionBuilder: (w, a) => ScaleTransition(scale: a, child: w),
+      child: Tooltip(
+        key: ValueKey(tip),
+        message: tip,
+        child: Icon(icon, size: 14, color: color),
+      ),
+    );
+  }
+
+  Template? tplImage; // mẫu vừa chọn có ảnh: gửi ảnh sau chữ
+
+  Future<void> sendText() async {
+    final text = box.text.trim(), img = tplImage;
+    if (text.isEmpty && img == null) return;
     box.clear();
-    _send(Message(text, c.page.id, DateTime.now(), const []), () => sendTextTo(c, text));
+    setState(() => tplImage = null);
+    if (text.isNotEmpty) await _send(Message(text, c.page.id, DateTime.now(), const []), () => sendTextTo(c, text));
+    final bytes = img?.imageBytes;
+    if (bytes != null) _send(Message('', c.page.id, DateTime.now(), const []), () => sendImage(c, bytes, 'mau.jpg'));
   }
 
   Future<void> pickImage() async {
@@ -388,6 +491,7 @@ class _ChatScreenState extends State<ChatScreen> {
   String _fill(Template t) => fillTemplate(t.content, c.customerName, session.vault?.vars ?? const {});
 
   void _useTemplate(Template t) {
+    tplImage = t.imageBytes != null ? t : null;
     box.text = _fill(t);
     box.selection = TextSelection.collapsed(offset: box.text.length);
   }
@@ -488,6 +592,7 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       body: Column(
         children: [
+          if (!loaded) const LinearProgressIndicator(minHeight: 2),
           Expanded(
             child: RefreshIndicator(
               onRefresh: load,
@@ -496,11 +601,18 @@ class _ChatScreenState extends State<ChatScreen> {
                 padding: const EdgeInsets.all(12),
                 itemCount: all.length,
                 itemBuilder: (_, i) {
-                  final m = all[all.length - 1 - i], mine = m.fromId == c.page.id, sending = pending.contains(m);
-                  return Align(
+                  final m = all[all.length - 1 - i], mine = m.fromId == c.page.id, sending = pending.contains(m), bad = failed.containsKey(m);
+                  // Tin mới nhất khách đã xem: hiện ảnh nhỏ của khách bên dưới như Messenger.
+                  final seenHere =
+                      mine &&
+                      !sending &&
+                      readAt != null &&
+                      !m.at.isAfter(readAt!) &&
+                      !all.any((x) => x != m && x.fromId == c.page.id && x.at.isAfter(m.at) && !x.at.isAfter(readAt!));
+                  final bubble = Align(
                     alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
                     child: Opacity(
-                      opacity: sending ? .6 : 1,
+                      opacity: sending && !bad ? .75 : 1,
                       child: Container(
                         margin: const EdgeInsets.symmetric(vertical: 3),
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -517,11 +629,40 @@ class _ChatScreenState extends State<ChatScreen> {
                             if (m.text.isNotEmpty) SelectableText(m.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15)),
                             if (sending && m.text.isEmpty) const Text('Đang gửi ảnh…', style: TextStyle(color: Colors.white)),
                             const SizedBox(height: 2),
-                            Text(sending ? 'đang gửi…' : hm(m.at), style: TextStyle(fontSize: 11, color: mine ? Colors.white70 : Colors.black45)),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  bad ? 'Chưa gửi được · chạm để gửi lại' : (sending ? 'Đang gửi…' : hm(m.at)),
+                                  style: TextStyle(fontSize: 11, color: mine ? Colors.white70 : Colors.black45),
+                                ),
+                                if (mine) ...[const SizedBox(width: 4), _status(m)],
+                              ],
+                            ),
                           ],
                         ),
                       ),
                     ),
+                  );
+                  final item = Column(
+                    crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                    children: [
+                      bad ? GestureDetector(onTap: () => _send(m, failed[m]!), child: bubble) : bubble,
+                      if (seenHere) Padding(padding: const EdgeInsets.only(bottom: 4, right: 2), child: avatar(c.pic, c.customerName, r: 7)),
+                    ],
+                  );
+                  if (!sending) return item;
+                  // Tin vừa gửi: trượt lên + hiện dần.
+                  return TweenAnimationBuilder<double>(
+                    key: ObjectKey(m),
+                    tween: Tween(begin: 0, end: 1),
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, v, w) => Opacity(
+                      opacity: v,
+                      child: Transform.translate(offset: Offset(0, 16 * (1 - v)), child: w),
+                    ),
+                    child: item,
                   );
                 },
               ),
@@ -535,10 +676,17 @@ class _ChatScreenState extends State<ChatScreen> {
           for (final t in suggest)
             ListTile(
               dense: true,
-              leading: const Icon(Icons.bolt),
+              leading: tplThumb(t, size: 36) ?? const Icon(Icons.bolt),
               title: Text(t.shortcut.isEmpty ? t.title : '/${t.shortcut} · ${t.title}'),
               subtitle: Text(t.content, maxLines: 1, overflow: TextOverflow.ellipsis),
               onTap: () => _useTemplate(t),
+            ),
+          if (tplImage != null)
+            ListTile(
+              dense: true,
+              leading: tplThumb(tplImage!, size: 40),
+              title: const Text('Ảnh kèm tin mẫu, gửi sau chữ'),
+              trailing: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => tplImage = null)),
             ),
           SafeArea(
             child: Padding(
@@ -563,7 +711,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                   IconButton(
-                    onPressed: box.text.trim().isEmpty ? null : sendText,
+                    onPressed: box.text.trim().isEmpty && tplImage == null ? null : sendText,
                     icon: Icon(Icons.send, color: primary),
                   ),
                 ],
@@ -604,6 +752,7 @@ class TemplatePickerState extends State<TemplatePicker> {
             child: ListView.builder(
               itemCount: list.length,
               itemBuilder: (_, i) => ListTile(
+                leading: tplThumb(list[i]),
                 title: Text(list[i].shortcut.isEmpty ? list[i].title : '${list[i].title}  /${list[i].shortcut}'),
                 subtitle: Text(list[i].content, maxLines: 2, overflow: TextOverflow.ellipsis),
                 onTap: () => Navigator.pop(context, list[i]),

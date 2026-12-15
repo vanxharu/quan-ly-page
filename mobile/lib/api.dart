@@ -153,17 +153,23 @@ Future<List<Conversation>> serverConversations(String userToken, List<FbPage> pa
   ];
 }
 
-Future<List<Message>> serverMessages(String userToken, Conversation c) async {
-  final rows = (await server('inbox', {'userToken': userToken, 'pageId': c.page.id, 'psid': c.customerId}))['messages'] as List? ?? [];
-  return [
-    for (final r in rows.whereType<Map>().toList().reversed)
-      Message(
-        '${r['text'] ?? ''}',
-        r['from_page'] == true ? c.page.id : c.customerId,
-        DateTime.tryParse('${r['created_at']}')?.toLocal() ?? DateTime(2000),
-        const [],
-      ),
-  ];
+/// Tin nhắn từ máy chủ bot + mốc khách đã xem (readAt) và lần cuối khách nhắn (đã nhận tin trước đó).
+Future<({List<Message> messages, DateTime? readAt, DateTime? lastCustomer})> serverMessages(String userToken, Conversation c) async {
+  final j = await server('inbox', {'userToken': userToken, 'pageId': c.page.id, 'psid': c.customerId});
+  final rows = j['messages'] as List? ?? [];
+  return (
+    messages: [
+      for (final r in rows.whereType<Map>().toList().reversed)
+        Message(
+          '${r['text'] ?? ''}',
+          r['from_page'] == true ? c.page.id : c.customerId,
+          DateTime.tryParse('${r['created_at']}')?.toLocal() ?? DateTime(2000),
+          const [],
+        ),
+    ],
+    readAt: DateTime.tryParse('${j['readAt']}')?.toLocal(),
+    lastCustomer: DateTime.tryParse('${j['lastCustomerAt']}')?.toLocal(),
+  );
 }
 
 const _convFields = 'id,updated_time,snippet,unread_count,participants';
@@ -185,6 +191,10 @@ class Message {
   final DateTime at;
   final List<String> images;
   Message(this.text, this.fromId, this.at, this.images);
+  Map toJson() => {'t': text, 'f': fromId, 'a': at.millisecondsSinceEpoch, 'i': images};
+  static Message fromJson(Map j) => Message('${j['t'] ?? ''}', '${j['f'] ?? ''}', DateTime.fromMillisecondsSinceEpoch((j['a'] as num?)?.toInt() ?? 0), [
+    for (final u in j['i'] as List? ?? const []) '$u',
+  ]);
 }
 
 Future<List<Message>> loadMessages(Conversation c) async {
@@ -235,8 +245,17 @@ String fillTemplate(String text, String customer, Map vars) => text.replaceAllMa
 });
 
 class Template {
-  final String title, shortcut, content;
-  Template(this.title, this.shortcut, this.content);
+  final String title, shortcut, content, image; // image: ảnh đính kèm dạng data URL (PC: imageData), gửi sau chữ
+  Template(this.title, this.shortcut, this.content, [this.image = '']);
+  late final List<int>? imageBytes = () {
+    final i = image.indexOf('base64,');
+    if (i < 0) return null;
+    try {
+      return base64Decode(image.substring(i + 7));
+    } catch (_) {
+      return null;
+    }
+  }();
 }
 
 /// Kho theo tài khoản Facebook (web lưu ở máy chủ): tin mẫu, biến mẫu tin, API key Baostar.
@@ -250,7 +269,7 @@ class Vault {
     final t = (part('tpl')['templates'] as List? ?? []).whereType<Map>();
     final svc = part('svc');
     return Vault(
-      [for (final x in t) Template('${x['title'] ?? ''}', '${x['shortcut'] ?? ''}'.replaceFirst('/', ''), '${x['content'] ?? ''}')],
+      [for (final x in t) Template('${x['title'] ?? ''}', '${x['shortcut'] ?? ''}'.replaceFirst('/', ''), '${x['content'] ?? ''}', '${x['imageData'] ?? ''}')],
       part('vars'),
       '${svc['apiKey'] ?? ''}',
       '${svc['apiUrl'] ?? ''}',
@@ -260,11 +279,23 @@ class Vault {
 
 // ── Máy chủ bot ──
 Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body) async {
-  final r = await client.post(
+  Future<http.Response> post(http.Client cl) => cl.post(
     Uri.parse(fbAdmin),
     headers: {'content-type': 'application/json', 'apikey': supabaseKey, 'authorization': 'Bearer $supabaseKey'},
     body: jsonEncode({'action': action, ...body}),
   );
+  http.Response r;
+  try {
+    r = await post(client);
+  } on http.ClientException {
+    // Kết nối cũ bị máy chủ đóng giữa chừng ("Connection closed while receiving data"): mở kết nối mới, thử lại một lần.
+    final fresh = http.Client();
+    try {
+      r = await post(fresh);
+    } finally {
+      fresh.close();
+    }
+  }
   final j = _json(r.body);
   if (j['error'] != null) throw ApiError('${j['error']}');
   if (r.statusCode >= 400) throw ApiError('Máy chủ trả lỗi HTTP ${r.statusCode}');

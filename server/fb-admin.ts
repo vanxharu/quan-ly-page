@@ -171,7 +171,12 @@ async function inbox({ userToken, pageId, psid }) {
   const ids = await userPages(userToken);
   if (pageId) {
     if (!/^\d+$/.test(String(pageId)) || !/^\d+$/.test(String(psid)) || !ids.includes(String(pageId))) throw new Error('Không có quyền xem hội thoại này.');
-    return { messages: await db(`messages?page_id=eq.${pageId}&psid=eq.${psid}&order=created_at.desc&limit=50&select=from_page,text,created_at`) };
+    const [messages, conv] = await Promise.all([
+      db(`messages?page_id=eq.${pageId}&psid=eq.${psid}&order=created_at.desc&limit=50&select=from_page,text,created_at`),
+      db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}&select=read_watermark,last_customer_at&limit=1`).catch(() => []),
+    ]);
+    // readAt: khách đã xem mọi tin Page gửi trước mốc này (webhook message_reads).
+    return { messages, readAt: conv?.[0]?.read_watermark || null, lastCustomerAt: conv?.[0]?.last_customer_at || null };
   }
   if (!ids.length) return { conversations: [] };
   return { conversations: await db(`conversations?page_id=in.(${ids.join(',')})&last_customer_at=not.is.null&order=last_at.desc&limit=300&select=page_id,psid,name,pic,last_text,last_at,unread,last_customer_at,bot_paused_until`) };
