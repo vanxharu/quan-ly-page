@@ -24,7 +24,9 @@ int parseMoney(String s) {
   final t = s.toLowerCase().replaceAll(RegExp(r'[\sđ]'), '');
   final m = RegExp(r'^(\d+(?:[.,]\d+)?)(k|tr|m)$').firstMatch(t);
   if (m == null) return int.tryParse(t.replaceAll(RegExp(r'\D'), '')) ?? 0;
-  return (double.parse(m[1]!.replaceAll(',', '.')) * (m[2] == 'k' ? 1000 : 1000000)).round();
+  // "1.500k" = 1.500 nghìn (dấu chia nghìn); "1,5k" / "1.2tr" = số thập phân.
+  final n = RegExp(r'^\d{1,3}([.,]\d{3})+$').hasMatch(m[1]!) ? m[1]!.replaceAll(RegExp('[.,]'), '') : m[1]!.replaceAll(',', '.');
+  return (double.parse(n) * (m[2] == 'k' ? 1000 : 1000000)).round();
 }
 
 const banks = {

@@ -35,6 +35,9 @@ void main() {
 
   test('parseMoney / crmKey', () {
     expect(parseMoney('70k'), 70000);
+    expect(parseMoney('1.500k'), 1500000);
+    expect(parseMoney('1,5k'), 1500);
+    expect(parseMoney('1.2tr'), 1200000);
     expect(parseMoney('1.200.000'), 1200000);
     expect(parseMoney('1.200.000đ'), 1200000);
     expect(parseMoney('1tr'), 1000000);
