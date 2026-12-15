@@ -1,0 +1,46 @@
+// Hẹn giờ lên đơn: tới giờ máy chủ tạo đơn Baostar cho báo giá đã thu tiền, ghi đơn, bỏ báo giá, báo khách; chưa tới giờ / đã chạy thì không tạo lại.
+const assert=require('assert');
+(async()=>{
+  process.env.SUPABASE_URL='db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';process.env.FB_APP_SECRET='s';
+  const M=60e3,H=36e5,now=Date.parse('2026-12-15T10:00:00Z'),cfg=new Map(),sent=[],adds=[];
+  const line=(id,svc,link,qty,sell)=>({id,serviceId:svc,serviceName:'S'+svc,displayName:'Dịch vụ '+svc,link,qty,sell,cost:qty/100,comments:''});
+  const base={state:'paid',paidAmount:300,paidAt:now-H,sell:300,pageKey:'1',psid:'9',customer:{name:'Lan'},customerKey:'1|lan'};
+  let quotes={at:1,value:{gone:{},items:[
+    {...base,id:'q1',payCode:'AB12',scheduleAt:now-M,lines:[line('l1','11','https://fb.com/p/1',1000,100),line('l2','12','https://fb.com/p/1',500,200)]},
+    {...base,id:'q2',payCode:'CD34',scheduleAt:now+H,lines:[line('l1','11','https://fb.com/p/2',1000,100)]},            // chưa tới giờ
+    {...base,id:'q3',payCode:'EF56',scheduleAt:now-M,state:'quote',lines:[line('l1','11','https://fb.com/p/3',1000,100)]}, // chưa trả tiền
+    {...base,id:'q4',payCode:'GH78',scheduleAt:now-M,lines:[line('l1','99','https://fb.com/p/4',1000,100)]},             // API báo lỗi
+  ]}};
+  let orders={at:1,value:{gone:{},items:[]}};
+  const res=out=>({ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out});
+  global.fetch=async(url,o={})=>{url=String(url);
+    if(url.includes('baostar')){const b=JSON.parse(o.body);assert.equal(b.key,'K');assert.equal(b.action,'add');adds.push(b);
+      return res(b.service===99?{error:'Máy chủ bảo trì'}:{success:true,data:{order:5000+adds.length}});}
+    if(url.includes('/me/messages')){sent.push(JSON.parse(o.body));return res({message_id:'m'});}
+    if(url.includes('user_vault?select=fb_user_id')){assert.match(url,/like\.\*scheduleAt\*/);return res([{fb_user_id:'77',svc:{value:{apiKey:'K',apiUrl:'https://smm.baostar.net/api/v2'}},quotes,orders}]);}
+    if(url.includes('user_vault?fb_user_id=eq.77'))return res([{data:{quotes,orders,tpl:{at:5}}}]);
+    if(url.includes('user_vault?on_conflict')){const d=JSON.parse(o.body).data;quotes=d.quotes;orders=d.orders;assert.deepEqual(d.tpl,{at:5});return res(null);}
+    if(url.endsWith('/rest/v1/app_config')){const b=JSON.parse(o.body);if(cfg.has(b.key))return res([]);cfg.set(b.key,b.value);return res([b]);}
+    if(url.includes('conversations?page_id=eq.1&psid=eq.9'))return res([{psid:'9',last_customer_at:new Date(now-2*H).toISOString()}]);
+    if(url.includes('page_tokens'))return res([{token:'pt'}]);
+    return res([]);};
+  const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const {scheduledOrders}=require('../../server/fb-admin.ts');require.extensions['.ts']=ext;
+  const q=id=>quotes.value.items.find(x=>x.id===id);
+
+  let r=await scheduledOrders(now);
+  assert.equal(r.scheduled,1);assert.equal(r.scheduleErrors,1);
+  assert.deepEqual(adds.map(a=>[a.service,a.link,a.quantity]),[[11,'https://fb.com/p/1',1000],[12,'https://fb.com/p/1',500],[99,'https://fb.com/p/4',1000]]);
+  const os=orders.value.items;assert.equal(os.length,2);
+  assert.deepEqual(os.map(o=>[o.providerOrderId,o.payCode,o.quoteLineId,o.groupSize,o.paidAmount,o.status,o.source]),[['5001','AB12','l1',2,100,'new','service'],['5002','AB12','l2',2,200,'new','service']]);
+  assert.equal(os[0].items[0].qty,1000);assert.equal(os[0].customer.name,'Lan');assert.equal(os[0].psid,'9');
+  assert.ok(!q('q1')&&quotes.value.gone.q1,'placed quote removed');
+  assert.ok(q('q2')&&q('q3'),'not due / not paid untouched');
+  assert.equal(q('q4').scheduleAt,0);assert.match(q('q4').lastError,/Máy chủ bảo trì/);assert.equal(q('q4').state,'paid');assert.equal(q('q4').updatedAt,now);
+  assert.equal(sent.length,1);assert.match(sent[0].message.text,/#5001, #5002 cho mình đúng giờ hẹn/);assert.equal(sent[0].message.metadata,'mabot');
+
+  // Lượt sau: không tạo lại gì.
+  r=await scheduledOrders(now+M);assert.equal(adds.length,3);assert.equal(r.scheduled,0);
+  // Tới giờ q2.
+  r=await scheduledOrders(now+H+M);assert.equal(r.scheduled,1);assert.equal(adds.length,4);assert.ok(!q('q2'));
+  console.log('schedule-orders ok');
+})().catch(e=>{console.error(e);process.exit(1);});

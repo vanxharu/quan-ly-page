@@ -661,7 +661,7 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
     if (r == null || !mounted) return;
-    final note = r.error ?? (r.orderId != null ? 'Đã tạo đơn ${r.orderId}' : (r.quote != null ? 'Đã gửi báo giá ${r.quote!['payCode']}' : null));
+    final note = r.error ?? r.note ?? (r.orderId != null ? 'Đã tạo đơn ${r.orderId}' : (r.quote != null ? 'Đã gửi báo giá ${r.quote!['payCode']}' : null));
     if (note != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(note)));
     await load();
   }

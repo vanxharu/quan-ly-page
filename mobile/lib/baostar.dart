@@ -244,7 +244,7 @@ String quoteText(Map q) {
   return '$what'
       '💰 Thành tiền: ${money(quoteDue(q))}$bank\n'
       'Nội dung chuyển khoản: ${q['payCode']}\n'
-      'Bạn chuyển khoản xong báo shop, shop chạy đơn ngay ạ ❤️';
+      '${scheduleOf(q) > 0 ? 'Bạn chuyển khoản xong báo shop, shop lên đơn đúng ${whenText(scheduleOf(q))} ạ ❤️' : 'Bạn chuyển khoản xong báo shop, shop chạy đơn ngay ạ ❤️'}';
 }
 
 /// Tab Đơn hàng: số liệu hôm nay/tháng, báo giá chờ thanh toán, đơn gần đây (chung với PC).
@@ -417,10 +417,27 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Future<void> paid(Map q) async {
+    // Báo giá có hẹn giờ: khách trả tiền thì chỉ ghi nhận, máy chủ tự lên đơn đúng giờ (kể cả khi tắt app).
+    if (q['state'] != 'paid' && scheduledLater(q)) {
+      if (!await confirm(
+        context,
+        'Đã nhận ${money(quoteDue(q))} từ ${q['customer']?['name'] ?? 'khách'}?',
+        'Đơn sẽ tự lên lúc ${whenText(scheduleOf(q))} (máy chủ tạo, kể cả khi tắt app). Muốn lên ngay thì bấm Tạo đơn sau khi ghi nhận.',
+      )) {
+        return;
+      }
+      q
+        ..['state'] = 'paid'
+        ..['paidAmount'] = q['sell']
+        ..['paidAt'] = now()
+        ..['updatedAt'] = now();
+      await Cloud.saveList('quotes', upsert: [q]).then((_) => snack('Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}')).catchError((e) => snack('$e'));
+      return reload();
+    }
     final ok = await confirm(
       context,
       q['state'] == 'paid' ? 'Tạo đơn cho ${q['payCode']}?' : 'Đã nhận ${money(quoteDue(q))} từ ${q['customer']?['name'] ?? 'khách'}?',
-      'App sẽ tạo đơn Baostar cho báo giá ${q['payCode']}.',
+      scheduledLater(q) ? 'Báo giá đang hẹn lên lúc ${whenText(scheduleOf(q))}. Tạo đơn ngay bây giờ, không chờ giờ hẹn?' : 'App sẽ tạo đơn Baostar cho báo giá ${q['payCode']}.',
     );
     if (!ok) return;
     setState(() => busy.add('${q['id']}'));
@@ -548,6 +565,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
             snack(r!.error!);
           } else if (r?.orderId != null) {
             snack('Đã tạo đơn ${r!.orderId}');
+          } else if (r?.note != null) {
+            snack(r!.note!);
           }
           reload();
         },
@@ -607,7 +626,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
               _card(
                 q,
                 amount: money(quoteDue(q) > 0 ? quoteDue(q) : (q['sell'] ?? 0) as num),
-                status: q['state'] == 'paid' ? 'Đã thu, chưa tạo đơn' : (quoteExpired(q) ? 'Hết hạn' : 'Chờ chuyển khoản'),
+                status: q['state'] == 'paid'
+                    ? (scheduledLater(q) ? '⏰ Lên đơn ${whenText(scheduleOf(q))}' : 'Đã thu, chưa tạo đơn')
+                    : (quoteExpired(q) ? 'Hết hạn' : 'Chờ chuyển khoản${scheduleOf(q) > 0 ? ' · hẹn ${whenText(scheduleOf(q))}' : ''}'),
                 color: q['state'] == 'paid' ? Bs.blue : (quoteExpired(q) ? Bs.text3 : Bs.amber),
                 extra: '${linesOf(q).length > 1 ? '${linesOf(q).length} dịch vụ' : 'SL ${count((q['qty'] ?? 0) as num)}'} · ${q['payCode']}',
                 onTap: () => Navigator.push(
@@ -731,8 +752,20 @@ Future<bool> confirm(BuildContext context, String title, String body) async =>
 /// Kết quả khi mở từ hội thoại: báo giá cần gửi cho khách, hoặc mã đơn vừa tạo.
 class OrderResult {
   final Map? quote;
-  final String? orderId, error;
-  OrderResult({this.quote, this.orderId, this.error});
+  final String? orderId, error, note;
+  OrderResult({this.quote, this.orderId, this.error, this.note});
+}
+
+/// Giờ hẹn lên đơn của báo giá (ms), 0 = không hẹn. Máy chủ tự tạo đơn Baostar khi tới giờ (báo giá đã thu tiền).
+int scheduleOf(Map q) => ((q['scheduleAt'] ?? 0) as num).toInt();
+bool scheduledLater(Map q) => scheduleOf(q) > now();
+
+/// "21:30 hôm nay" / "08:00 ngày mai" / "08:00 20/12".
+String whenText(int ms) {
+  final t = DateTime.fromMillisecondsSinceEpoch(ms), d = DateTime.now();
+  final days = DateTime(t.year, t.month, t.day).difference(DateTime(d.year, d.month, d.day)).inDays;
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${two(t.hour)}:${two(t.minute)} ${days == 0 ? 'hôm nay' : days == 1 ? 'ngày mai' : '${two(t.day)}/${two(t.month)}'}';
 }
 
 /// Nền tảng của dịch vụ (đoán theo tên/nhóm) + logo, để chọn dịch vụ bằng mắt.
@@ -921,6 +954,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   List<SmmService> fam = []; // họ cảm xúc của dịch vụ đang chọn
   Set<String> rx = {}; // cảm xúc đã chọn
   bool rxNatural = true;
+  DateTime? schedAt; // hẹn giờ lên đơn (null = lên ngay)
   String profile = ''; // link nick Facebook của khách (nếu Facebook trả)
   final search = TextEditingController(), link = TextEditingController(), qty = TextEditingController(), comments = TextEditingController();
   final price = TextEditingController();
@@ -1041,7 +1075,29 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         await confirm(context, 'Link này đã có đơn, vẫn tạo?', '${dups.toSet().join('\n')}\n\nCùng link + dịch vụ: khách có thể bị tính tiền 2 lần.');
   }
 
-  Map _quote(List<Map> lines) => newQuote(lines, cust ?? Conversation(FbPage('', '', '', ''), '', '', '', 'Khách lẻ', DateTime.now(), 0));
+  Map _quote(List<Map> lines) {
+    final q = newQuote(lines, cust ?? Conversation(FbPage('', '', '', ''), '', '', '', 'Khách lẻ', DateTime.now(), 0));
+    if (schedAt != null) q['scheduleAt'] = schedAt!.millisecondsSinceEpoch;
+    return q;
+  }
+
+  /// Chọn ngày + giờ lên đơn (trong 30 ngày, sau bây giờ ít nhất 2 phút).
+  Future<void> pickSchedule() async {
+    final n = DateTime.now(), init = schedAt ?? n.add(const Duration(hours: 1));
+    final d = await showDatePicker(context: context, initialDate: init, firstDate: DateTime(n.year, n.month, n.day), lastDate: n.add(const Duration(days: 30)));
+    if (d == null || !mounted) return;
+    final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(init));
+    if (t == null || !mounted) return;
+    final at = DateTime(d.year, d.month, d.day, t.hour, t.minute);
+    setState(() {
+      if (at.isBefore(DateTime.now().add(const Duration(minutes: 2)))) {
+        msg = 'Giờ hẹn phải sau bây giờ ít nhất 2 phút.';
+      } else {
+        schedAt = at;
+        msg = '';
+      }
+    });
+  }
 
   /// Báo giá: lưu (PC cũng thấy) rồi gửi khách tin báo giá + mã QR chuyển khoản cho tổng tiền.
   Future<void> sendQuote() async {
@@ -1070,11 +1126,51 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     if (mounted) setState(() => busy = false);
   }
 
-  /// Tạo đơn ngay (khách đã trả / chốt riêng), rồi báo khách.
+  /// Khách đã trả, hẹn giờ lên đơn: lưu báo giá đã thu kèm giờ hẹn (máy chủ tạo đơn đúng giờ, kể cả khi tắt app), báo khách giờ lên đơn.
+  Future<void> scheduleNow(List<Map> lines) async {
+    final quote = _quote(lines), when = whenText(schedAt!.millisecondsSinceEpoch);
+    if (!mounted ||
+        !await confirm(
+          context,
+          'Hẹn lên ${lines.length > 1 ? '${lines.length} đơn' : 'đơn'} lúc $when?',
+          '${lines.map((l) => '${l['displayName']} · SL ${count(l['qty'] as num)}').join('\n')}'
+          '\n\nMáy chủ tự tạo đơn Baostar đúng giờ, kể cả khi tắt app và PC. Muốn lên sớm: tab Đơn hàng › Tạo đơn.'
+          '${cust != null ? '\nApp sẽ nhắn ${cust!.customerName} giờ lên đơn.' : ''}',
+        )) {
+      return;
+    }
+    setState(() => busy = true);
+    quote
+      ..['state'] = 'paid'
+      ..['paidAmount'] = quote['sell']
+      ..['paidAt'] = now()
+      ..['sentAt'] = now();
+    try {
+      await Cloud.saveList('quotes', upsert: [quote]);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          msg = 'Chưa lưu được: $e';
+        });
+      }
+      return;
+    }
+    var told = '';
+    try {
+      if (cust != null) await sendTextTo(cust!, 'Dạ shop đã nhận ạ, đơn của mình sẽ lên lúc $when, chạy xong shop báo mình nhé ❤️');
+    } catch (e) {
+      told = ' (nhắn khách lỗi: $e)';
+    }
+    if (mounted) Navigator.pop(context, OrderResult(note: 'Đã hẹn lên đơn lúc $when$told'));
+  }
+
+  /// Tạo đơn ngay (khách đã trả / chốt riêng), rồi báo khách. Có hẹn giờ → hẹn thay vì tạo ngay.
   Future<void> placeNow() async {
     final lines = _lines();
     if (lines == null) return;
     if (!await _dupOk(lines)) return;
+    if (schedAt != null) return scheduleNow(lines);
     final quote = _quote(lines);
     if (!mounted ||
         !await confirm(
@@ -1529,6 +1625,25 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     ),
                   ),
                 ),
+              _step(++step, 'Lên đơn'),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(label: const Text('Ngay khi khách trả'), selected: schedAt == null, onSelected: (_) => setState(() => schedAt = null)),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.schedule, size: 16),
+                    label: Text(schedAt == null ? 'Hẹn giờ…' : whenText(schedAt!.millisecondsSinceEpoch)),
+                    selected: schedAt != null,
+                    onSelected: (_) => pickSchedule(),
+                  ),
+                ],
+              ),
+              if (schedAt != null)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text('Máy chủ tự tạo đơn đúng giờ, kể cả khi tắt app.', style: TextStyle(fontSize: 12, color: Bs.text2)),
+                ),
               const SizedBox(height: 12),
               TextButton.icon(
                 onPressed: busy ? null : addLine,
@@ -1576,7 +1691,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                         child: OutlinedButton(
                           onPressed: busy ? null : placeNow,
                           style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                          child: Text(cust != null ? 'Đã trả, tạo đơn' : 'Tạo đơn ngay', textAlign: TextAlign.center),
+                          child: Text(
+                            schedAt != null ? (cust != null ? 'Đã trả, hẹn đơn' : 'Hẹn đơn') : (cust != null ? 'Đã trả, tạo đơn' : 'Tạo đơn ngay'),
+                            textAlign: TextAlign.center,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 8),

@@ -238,4 +238,13 @@ void main() {
     expect(doneNote({'status': 'done', 'doneWaitAt': 1}), startsWith('Chưa báo được'));
     expect(doneNote({'status': 'done', 'doneWaitAt': 1, 'doneSentAt': 0}), startsWith('Chưa báo được'));
   });
+  test('schedule: quote text and due check', () {
+    final at = DateTime.now().add(const Duration(days: 1));
+    final q = {'payCode': 'AB12', 'displayName': 'Like', 'qty': 1000, 'sell': 100000, 'paidAmount': 0, 'scheduleAt': at.millisecondsSinceEpoch};
+    expect(scheduledLater(q), isTrue);
+    expect(whenText(at.millisecondsSinceEpoch), endsWith('ngày mai'));
+    expect(quoteText(q), contains('shop lên đơn đúng'));
+    expect(scheduledLater({'scheduleAt': 0}), isFalse);
+    expect(quoteText({...q, 'scheduleAt': 0}), contains('shop chạy đơn ngay'));
+  });
 }
