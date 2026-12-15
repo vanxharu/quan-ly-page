@@ -98,4 +98,32 @@ void main() {
     expect(setSvcStatus({}, 'In progress')['status'], 'shipping');
     expect(setSvcStatus({}, 'Pending')['status'], 'new');
   });
+
+  test('newQuote sums several lines like PC makeQuote', () {
+    final c = Conversation(FbPage('1', 'Shop', 't', ''), '', '', 'psid', 'An', DateTime(2026), 0);
+    final s1 = SmmService('11', 'Like', 'Facebook', 10000, 10, 1000), s2 = SmmService('22', 'Follow', 'Facebook', 20000, 10, 1000);
+    final one = newQuote([newLine(svc: s1, link: 'https://a', qty: 100, sell: 50000, displayName: 'Gói like')], c);
+    expect([one['displayName'], one['sell'], one['cost'], one['qty']], ['Gói like', 50000, 1000, 100]);
+    final q = newQuote([newLine(svc: s1, link: 'https://a', qty: 100, sell: 50000), newLine(svc: s2, link: 'https://b', qty: 200, sell: 70000)], c);
+    expect([q['sell'], q['cost'], q['qty'], q['link'], q['serviceId']], [120000, 5000, 300, 'https://a', '11']);
+    expect(q['displayName'], '2 dịch vụ: Like, Follow');
+    expect(q['customerKey'], '1|an');
+    expect(qrUrl({'bin': '970422', 'acc': '1'}, q), contains('amount=120000'));
+    expect(quoteText(q), allOf(contains('Báo giá 2 dịch vụ'), contains('• Follow · SL 200 · 70.000đ')));
+  });
+
+  test('customerHistory matches by psid or crmKey, newest first', () {
+    final h = customerHistory(
+      'p1',
+      '1|an',
+      quotes: [
+        {'id': 'q', 'psid': 'p1', 'at': 3},
+        {'id': 'x', 'psid': 'p2', 'customerKey': '1|bình', 'at': 9},
+      ],
+      orders: [
+        {'id': 'o', 'customerKey': '1|an', 'at': 5},
+      ],
+    );
+    expect(h.map((x) => x['id']), ['o', 'q']);
+  });
 }

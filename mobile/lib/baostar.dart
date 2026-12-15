@@ -97,8 +97,11 @@ String quoteText(Map q) {
   final bank = '${inv['acc'] ?? ''}'.isEmpty
       ? ''
       : '\n🏦 ${banks['${inv['bin']}'] ?? 'Ngân hàng'} · STK ${inv['acc']}${'${inv['holder'] ?? ''}'.isNotEmpty ? ' · ${inv['holder']}' : ''}';
-  return '🧾 Báo giá: ${q['displayName']}\n'
-      'Số lượng: ${q['qty']}\n'
+  final lines = (q['lines'] as List? ?? []).whereType<Map>().toList();
+  final what = lines.length > 1
+      ? '🧾 Báo giá ${lines.length} dịch vụ:\n${lines.map((l) => '• ${l['displayName']} · SL ${count(l['qty'] as num)} · ${money((l['sell'] ?? 0) as num)}').join('\n')}\n'
+      : '🧾 Báo giá: ${q['displayName']}\nSố lượng: ${q['qty']}\n';
+  return '$what'
       '💰 Thành tiền: ${money(quoteDue(q))}$bank\n'
       'Nội dung chuyển khoản: ${q['payCode']}\n'
       'Bạn chuyển khoản xong báo shop, shop chạy đơn ngay ạ ❤️';
@@ -578,6 +581,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   List<SmmService> all = [];
   SmmService? svc;
   Pkg? pkg;
+  final cart = <Map>[]; // dòng đã thêm vào báo giá (nhiều link / dịch vụ như PC)
   Conversation? cust;
   String profile = ''; // link nick Facebook của khách (nếu Facebook trả)
   final search = TextEditingController(), link = TextEditingController(), qty = TextEditingController(), comments = TextEditingController();
@@ -638,28 +642,51 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     return null;
   }
 
-  Map _quote() {
-    final c = cust ?? Conversation(FbPage('', '', '', ''), '', '', '', 'Khách lẻ', DateTime.now(), 0);
-    return newQuote(
-      svc: svc!,
-      link: link.text.trim(),
-      qty: q,
-      sell: sell,
-      comments: svc!.needsComments ? comments.text.trim() : '',
-      displayName: pkg?.name,
-      packageId: pkg?.id ?? '',
-      c: c,
-    );
+  Map _line() => newLine(
+    svc: svc!,
+    link: link.text.trim(),
+    qty: q,
+    sell: sell,
+    comments: svc!.needsComments ? comments.text.trim() : '',
+    displayName: pkg?.name,
+    packageId: pkg?.id ?? '',
+  );
+
+  /// Dòng đang nhập có tính không: đã có dòng thêm trước mà ô link để trống → bỏ qua.
+  bool get _draft => cart.isEmpty || link.text.trim().isNotEmpty;
+
+  /// Mọi dòng của báo giá (đã thêm + đang nhập); lỗi → hiện lỗi, trả null.
+  List<Map>? _lines() {
+    final err = _draft ? check() : null;
+    if (err != null) {
+      setState(() => msg = err);
+      return null;
+    }
+    return [...cart, if (_draft) _line()];
   }
 
-  /// Báo giá: lưu (PC cũng thấy) rồi gửi khách tin báo giá + mã QR chuyển khoản.
-  Future<void> sendQuote() async {
-    final err = check() ?? (sell <= 0 ? 'Nhập giá bán cho khách.' : null);
+  /// Thêm dòng đang nhập vào báo giá, giữ dịch vụ để nhập link tiếp (bấm Đổi để chọn dịch vụ khác).
+  void addLine() {
+    final err = check();
     if (err != null) return setState(() => msg = err);
+    setState(() {
+      cart.add(_line());
+      link.clear();
+      msg = '';
+    });
+  }
+
+  Map _quote(List<Map> lines) => newQuote(lines, cust ?? Conversation(FbPage('', '', '', ''), '', '', '', 'Khách lẻ', DateTime.now(), 0));
+
+  /// Báo giá: lưu (PC cũng thấy) rồi gửi khách tin báo giá + mã QR chuyển khoản cho tổng tiền.
+  Future<void> sendQuote() async {
+    final lines = _lines();
+    if (lines == null) return;
+    if (lines.any((l) => (l['sell'] as num) <= 0)) return setState(() => msg = 'Nhập giá bán cho từng dòng.');
     setState(() => busy = true);
     Map? quote;
     try {
-      quote = _quote()..['sentAt'] = now();
+      quote = _quote(lines)..['sentAt'] = now();
       await Cloud.saveList('quotes', upsert: [quote]);
       await sendTextTo(cust!, quoteText(quote));
       final qr = qrUrl(invoice, quote);
@@ -677,14 +704,15 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   /// Tạo đơn ngay (khách đã trả / chốt riêng), rồi báo khách.
   Future<void> placeNow() async {
-    final err = check();
-    if (err != null) return setState(() => msg = err);
-    final s = svc!;
+    final lines = _lines();
+    if (lines == null) return;
+    final quote = _quote(lines);
     if (!await confirm(
       context,
-      'Tạo đơn Baostar?',
-      '${pkg?.name ?? s.name}\n${link.text.trim()}\nSL ${count(q)} · tiền gốc ${money(s.cost(q))}${sell > 0 ? ' · bán ${money(sell)}' : ''}'
-          '${cust != null ? '\nApp sẽ nhắn ${cust!.customerName} là đơn đã chạy.' : ''}',
+      lines.length > 1 ? 'Tạo ${lines.length} đơn Baostar?' : 'Tạo đơn Baostar?',
+      '${lines.map((l) => '${l['displayName']}\n${l['link']}\nSL ${count(l['qty'] as num)}').join('\n\n')}'
+      '\n\nTiền gốc ${money(quote['cost'] as num)}${(quote['sell'] as num) > 0 ? ' · bán ${money(quote['sell'] as num)}' : ''}'
+      '${cust != null ? '\nApp sẽ nhắn ${cust!.customerName} là đơn đã chạy.' : ''}',
     )) {
       return;
     }
@@ -692,15 +720,20 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       busy = true;
       msg = '';
     });
-    String? id;
+    final ids = <String>[];
     try {
-      final quote = _quote()..addAll({'paidAmount': sell, 'paidAt': now(), 'payCode': ''});
-      id = await placeLine(quote, (quote['lines'] as List).first as Map);
-      if (cust != null) await sendTextTo(cust!, orderDoneText([id]));
-      if (mounted) Navigator.pop(context, OrderResult(orderId: id));
+      quote.addAll({'paidAmount': quote['sell'], 'paidAt': now(), 'payCode': ''});
+      for (final l in lines) {
+        ids.add(await placeLine(quote, l));
+      }
+      if (cust != null) await sendTextTo(cust!, orderDoneText(ids));
+      if (mounted) Navigator.pop(context, OrderResult(orderId: ids.join(', ')));
     } catch (e) {
       if (!mounted) return;
-      id == null ? setState(() => msg = '$e') : Navigator.pop(context, OrderResult(orderId: id, error: 'Đã tạo đơn #$id nhưng nhắn khách lỗi: $e'));
+      // Đã có đơn chạy (tiền thật): đóng màn để bấm lại không tạo trùng.
+      ids.isEmpty
+          ? setState(() => msg = '$e')
+          : Navigator.pop(context, OrderResult(orderId: ids.join(', '), error: 'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')} nhưng còn lỗi: $e'));
     }
     if (mounted) setState(() => busy = false);
   }
@@ -865,6 +898,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final links = <String>{if (profile.isNotEmpty) profile, ...widget.links}.toList();
     final quick = {s.min, 100, 500, 1000, 2000, 5000, 10000}.where((n) => n >= s.min && n <= s.max).toList()..sort();
     final cost = s.cost(q);
+    final n = cart.length + (_draft ? 1 : 0), total = cart.fold<num>(0, (t, l) => t + (l['sell'] as num)) + (_draft ? sell : 0);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
@@ -877,6 +911,27 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             trailing: TextButton(onPressed: () => setState(() => svc = pkg = null), child: const Text('Đổi')),
           ),
         ),
+        if (cart.isNotEmpty) ...[
+          _section('Đã thêm vào báo giá (${cart.length})', Icons.playlist_add_check),
+          for (final l in cart)
+            Card(
+              margin: const EdgeInsets.only(bottom: 4),
+              child: ListTile(
+                dense: true,
+                leading: platformLogo('${l['displayName']} ${l['serviceName']} ${l['link']}', size: 26),
+                title: Text('${l['displayName']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text('${_shortLink('${l['link']}')} · SL ${count(l['qty'] as num)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(money(l['sell'] as num), style: const TextStyle(fontWeight: FontWeight.w600)),
+                    IconButton(tooltip: 'Bỏ dòng này', icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => cart.remove(l))),
+                  ],
+                ),
+              ),
+            ),
+          Text('Dòng tiếp theo (để trống link nếu không thêm nữa):', style: Theme.of(context).textTheme.bodySmall),
+        ],
         if (!inChat)
           Card(
             child: ListTile(
@@ -976,12 +1031,13 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               ),
             ),
           ),
-        if (cust != null && sell > 0)
+        OutlinedButton.icon(onPressed: busy ? null : addLine, icon: const Icon(Icons.add_link), label: const Text('Thêm link / dịch vụ khác vào cùng báo giá')),
+        if (cust != null && total > 0)
           Card(
             color: Colors.green.shade50,
             child: ListTile(
               leading: Icon(Icons.qr_code_2, color: Colors.green.shade800, size: 32),
-              title: Text('Gửi ${cust!.customerName}: báo giá ${money(sell)}'),
+              title: Text('Gửi ${cust!.customerName}: báo giá ${money(total)}${n > 1 ? ' ($n dòng)' : ''}'),
               subtitle: Text(
                 '${'${invoice['acc'] ?? ''}'.isEmpty ? 'Chưa có tài khoản ngân hàng ở PC nên không kèm QR' : 'Kèm mã QR ${banks['${invoice['bin']}'] ?? 'ngân hàng'} có sẵn số tiền'} · tự nhắc khi đã trả và tạo đơn',
                 style: const TextStyle(fontSize: 12),
@@ -993,7 +1049,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           FilledButton.icon(
             onPressed: busy ? null : sendQuote,
             icon: const Icon(Icons.send),
-            label: Text(busy ? 'Đang gửi…' : 'Gửi báo giá + QR cho khách'),
+            label: Text(busy ? 'Đang gửi…' : 'Gửi báo giá${n > 1 ? ' $n dòng' : ''} + QR cho khách'),
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
           ),
           const SizedBox(height: 8),
@@ -1066,4 +1122,74 @@ class _CustomerPickerState extends State<_CustomerPicker> {
       ),
     );
   }
+}
+
+/// Lịch sử báo giá + đơn của khách đang chat (chung với PC), mới nhất trước.
+Future<void> showCustomerHistory(BuildContext context, Conversation c) async {
+  await Cloud.load(session.token!).catchError((_) {}); // lỗi mạng: dùng bản đã lưu trên máy
+  if (!context.mounted) return;
+  final all = customerHistory(c.customerId, crmKey(c.page.id, c.customerName), quotes: Cloud.items('quotes'), orders: Cloud.items('orders'));
+  final orders = all.where((x) => !x.containsKey('state'));
+  final spent = orders
+      .where((o) => o['status'] != 'cancelled' && !RegExp('cancel|refund', caseSensitive: false).hasMatch('${o['svcStatus']}'))
+      .fold<num>(0, (s, o) => s + orderSell(o));
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * .75,
+        child: Column(
+          children: [
+            ListTile(
+              title: Text('Đơn của ${c.customerName}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text('${orders.length} đơn · đã mua ${money(spent)}'),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: all.isEmpty
+                  ? const Center(child: Text('Khách chưa có báo giá hay đơn nào.'))
+                  : ListView(
+                      children: [
+                        for (final x in all)
+                          () {
+                            final quote = x.containsKey('state');
+                            final st = quote
+                                ? (x['state'] == 'paid' ? 'Đã thu, chưa tạo đơn' : (quoteExpired(x) ? 'Báo giá hết hạn' : 'Chờ chuyển khoản'))
+                                : statusVi('${x['svcStatus'] ?? x['status'] ?? ''}');
+                            final color = quote
+                                ? (x['state'] == 'paid' ? Colors.blue.shade700 : Colors.orange.shade800)
+                                : statusColor('${x['svcStatus'] ?? x['status'] ?? ''}');
+                            final name = '${x['displayName'] ?? x['serviceName'] ?? (x['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
+                            return ListTile(
+                              leading: platformLogo('$name ${x['serviceName'] ?? ''} ${x['link'] ?? ''}'),
+                              title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
+                              subtitle: Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Wrap(
+                                  spacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    _pill(st, color),
+                                    Text(
+                                      '${shortDate(x['at'])}${quote ? ' · ${x['payCode']}' : (x['providerOrderId'] != null ? ' · #${x['providerOrderId']}' : '')}',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              trailing: Text(
+                                money(quote ? (x['sell'] ?? 0) as num : orderSell(x)),
+                                style: TextStyle(fontWeight: FontWeight.w700, color: color),
+                              ),
+                            );
+                          }(),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
