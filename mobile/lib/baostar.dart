@@ -109,6 +109,7 @@ Future<List<String>> placeQuote(
   Map quote, {
   Future<String> Function(Map quote, Map line) place = placeLine,
   void Function(int done, int total)? onProgress,
+  void Function(List<Map> lines, int current)? onLines, // từng dòng: dòng đang tạo, dòng có providerOrderId / error
 }) async {
   await Cloud.load(Cloud.token!);
   final fresh = Cloud.items('quotes').where((x) => x['id'] == quote['id']).firstOrNull;
@@ -130,6 +131,7 @@ Future<List<String>> placeQuote(
   onProgress?.call(0, lines.length);
   for (final l in lines) {
     if (done > 0) onProgress?.call(done, lines.length);
+    onLines?.call(lines, done);
     done++;
     final key = '${q['payCode']}|${l['id']}';
     var id = placedId(q, l, Cloud.items('orders'), multi: multi) ?? _placed[key];
@@ -150,6 +152,7 @@ Future<List<String>> placeQuote(
     await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
   }
   onProgress?.call(lines.length, lines.length);
+  onLines?.call(lines, lines.length);
   q['creatingAt'] = 0;
   if (errors.isEmpty) {
     // Đơn đã chạy hết: lỗi bỏ báo giá không được báo là lỗi tạo đơn.
@@ -163,6 +166,123 @@ Future<List<String>> placeQuote(
     '${ids.isEmpty ? '' : 'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}. '}Còn ${errors.length} dòng lỗi: ${errors.toSet().join('; ')}. '
     'Báo giá ở "Đã thu, chưa tạo đơn" để thử lại.',
   );
+}
+
+/// Tạo đơn cho báo giá và hiện danh sách từng đơn: chờ / đang tạo / đã tạo #mã / lỗi. Xong hết thì tự đóng,
+/// có lỗi thì để Văn xem rồi bấm Đóng (lỗi vẫn ném ra cho nơi gọi).
+Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Function(int done, int total)? onProgress}) async {
+  final tick = ValueNotifier(0);
+  var lines = linesOf(quote), at = -1;
+  Object? err;
+  var finished = false;
+  BuildContext? sheetCtx;
+  final sheet = showModalBottomSheet<void>(
+    context: context,
+    isDismissible: false,
+    enableDrag: false,
+    builder: (c) {
+      sheetCtx = c;
+      return PopScope(
+        canPop: false,
+        child: ValueListenableBuilder(
+          valueListenable: tick,
+          builder: (c, _, _) => _PlaceList(lines, at, finished, err, onClose: () => Navigator.pop(c)),
+        ),
+      );
+    },
+  );
+  void bump() => tick.value++;
+  try {
+    final ids = await placeQuote(
+      quote,
+      onProgress: onProgress,
+      onLines: (ls, i) {
+        lines = ls;
+        at = i;
+        bump();
+      },
+    );
+    finished = true;
+    bump();
+    await Future.delayed(const Duration(milliseconds: 1200));
+    if (sheetCtx?.mounted == true) Navigator.pop(sheetCtx!);
+    return ids;
+  } catch (e) {
+    finished = true;
+    err = e;
+    bump();
+    await sheet; // để Văn xem dòng nào lỗi
+    rethrow;
+  }
+}
+
+class _PlaceList extends StatelessWidget {
+  final List<Map> lines;
+  final int at;
+  final bool finished;
+  final Object? err;
+  final VoidCallback onClose;
+  const _PlaceList(this.lines, this.at, this.finished, this.err, {required this.onClose});
+
+  @override
+  Widget build(BuildContext context) {
+    final ok = lines.where((l) => '${l['providerOrderId'] ?? ''}'.isNotEmpty).length;
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            title: Text(
+              finished ? (err == null ? 'Đã tạo $ok/${lines.length} đơn' : 'Tạo xong $ok/${lines.length} đơn, có lỗi') : 'Đang tạo đơn $ok/${lines.length}…',
+            ),
+            subtitle: LinearProgressIndicator(value: lines.isEmpty ? null : (finished ? 1 : ok / lines.length)),
+          ),
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (var i = 0; i < lines.length; i++)
+                  ListTile(
+                    dense: true,
+                    leading: platformLogo('${lines[i]['displayName']} ${lines[i]['serviceName']} ${lines[i]['link']}', size: 24),
+                    title: Text('${lines[i]['displayName']} · SL ${count((lines[i]['qty'] ?? 0) as num)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(_shortLink('${lines[i]['link']}'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    trailing: _status(lines[i], i),
+                  ),
+              ],
+            ),
+          ),
+          if (finished && err != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text('$err', style: const TextStyle(color: Colors.red, fontSize: 12)),
+            ),
+          if (finished && err != null)
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: FilledButton(onPressed: onClose, child: const Text('Đóng')),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _status(Map l, int i) {
+    final id = '${l['providerOrderId'] ?? ''}', e = '${l['error'] ?? ''}';
+    if (id.isNotEmpty)
+      return Text(
+        '✓ #$id',
+        style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w600),
+      );
+    if (e.isNotEmpty && (i < at || finished))
+      return const Text(
+        '✗ Lỗi',
+        style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600),
+      );
+    if (i == at && !finished) return const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2));
+    return const Text('Chờ', style: TextStyle(color: Colors.black45));
+  }
 }
 
 // Trạng thái Baostar → trạng thái đơn chung, giống mapStatus của PC (js/services.js).
@@ -569,7 +689,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (!ok) return;
     setState(() => busy.add('${q['id']}'));
     try {
-      final ids = await placeQuote(q, onProgress: (d, n) => mounted ? setState(() => prog['${q['id']}'] = (d, n)) : null);
+      final ids = await placeWithProgress(context, q, onProgress: (d, n) => mounted ? setState(() => prog['${q['id']}'] = (d, n)) : null);
       var told = '';
       try {
         // Báo giá tạo ở PC không có PSID: tìm hội thoại của khách trong hộp thư đã lưu.
@@ -1683,7 +1803,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       await Cloud.saveList('quotes', upsert: [quote]);
       _advance();
       final step = stepNames[stepAt];
-      final ids = await placeQuote(quote, onProgress: (d, n) => n > 1 && mounted ? setState(() => stepNames[stepAt] = '$step ($d/$n)') : null);
+      final ids = await placeWithProgress(context, quote, onProgress: (d, n) => n > 1 && mounted ? setState(() => stepNames[stepAt] = '$step ($d/$n)') : null);
       _advance();
       var told = '';
       try {

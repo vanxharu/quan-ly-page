@@ -333,7 +333,12 @@ void main() {
     Message m(String t, int h, [List<String> imgs = const []]) => Message(t, 'cus', DateTime(2026, 12, 15, h), imgs);
     expect(customerSaysPaid(q, [m('ck rồi nha anh', 11)]), isTrue);
     expect(customerSaysPaid(q, [m('em đã chuyển khoản', 11)]), isTrue);
-    expect(customerSaysPaid(q, [m('', 11, ['https://img'])]), isTrue);
+    expect(
+      customerSaysPaid(q, [
+        m('', 11, ['https://img']),
+      ]),
+      isTrue,
+    );
     expect(customerSaysPaid(q, [m('ck rồi', 9)]), isFalse);
     expect(customerSaysPaid(q, [m('bao giờ xong vậy', 11), m('check giúp em', 11)]), isFalse);
   });

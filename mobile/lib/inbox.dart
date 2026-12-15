@@ -777,7 +777,7 @@ class _ChatScreenState extends State<ChatScreen> {
         await Cloud.saveList('quotes', upsert: [q]);
         say('Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}');
       } else {
-        final ids = await placeQuote(q, onProgress: (d, n) => mounted ? setState(() => payStep = 'Đang tạo đơn $d/$n…') : null);
+        final ids = await placeWithProgress(context, q, onProgress: (d, n) => mounted ? setState(() => payStep = 'Đang tạo đơn $d/$n…') : null);
         var told = '';
         try {
           await sendTextTo(c, orderDoneText(q, ids));
