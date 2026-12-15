@@ -111,6 +111,13 @@ void main() {
     expect(m.first.unread, 2);
     final back = Conversation.fromRow(p, m.first.toRow());
     expect([back.id, back.customerName, back.pic, back.snippet], ['t_1', 'Lan', 'pic.jpg', 'mới']);
+    // Lọc "Chưa trả lời" / "24h" cần mốc này khi mở app từ bộ nhớ đệm.
+    m.first.lastCustomer = DateTime.parse('2026-12-14T10:30:00Z');
+    m.first.botPaused = DateTime.parse('2026-12-14T12:00:00Z');
+    final again = Conversation.fromRow(p, m.first.toRow());
+    expect(again.lastCustomer?.toUtc(), m.first.lastCustomer);
+    expect(again.botPaused?.toUtc(), m.first.botPaused);
+    expect(Conversation.fromRow(p, m.last.toRow()).lastCustomer, null);
   });
 
   test('merge: same timestamp keeps unread cleared by opening the chat', () {

@@ -36,7 +36,28 @@ void main() {
   test('parseMoney / crmKey', () {
     expect(parseMoney('70k'), 70000);
     expect(parseMoney('1.200.000'), 1200000);
+    expect(parseMoney('1.200.000đ'), 1200000);
+    expect(parseMoney('1tr'), 1000000);
+    expect(parseMoney('1.2tr'), 1200000);
+    expect(parseMoney('1,5tr'), 1500000);
+    expect(parseMoney('2m'), 2000000);
+    expect(parseMoney('1,5k'), 1500);
+    expect(parseMoney('1.5K'), 1500);
+    expect(parseMoney(' 70 k '), 70000);
+    expect(parseMoney('70.000 đ'), 70000);
+    expect(parseMoney(''), 0);
+    expect(parseMoney('abc'), 0);
+    // Số lượng dùng chung parseMoney.
+    expect(parseMoney('1.000'), 1000);
+    expect(parseMoney('1,000'), 1000);
+    expect(parseMoney('1k'), 1000);
     expect(crmKey('1', '  Ngọc   Anh '), '1|ngọc anh');
+  });
+
+  test('quoteText: one-line quote shows qty with thousands separator', () {
+    Cloud.data = {};
+    final t = quoteText({'displayName': 'Like', 'qty': 10000, 'sell': 70000, 'paidAmount': 0, 'payCode': 'DVX', 'lines': []});
+    expect(t, contains('Số lượng: 10.000'));
   });
 
   test('Crm reads PC part and old app part', () {

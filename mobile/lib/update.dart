@@ -49,11 +49,12 @@ class Updater {
     state.value = 'Đang kiểm tra…';
     try {
       final info = await PackageInfo.fromPlatform();
-      final r = await client.get(
-        Uri.parse('https://api.github.com/repos/vanxharu/quan-ly-page/releases?per_page=30'),
-        headers: {'accept': 'application/vnd.github+json'},
-      );
-      final latest = latestRelease(jsonDecode(r.body) as List, deviceAbi);
+      final r = await client
+          .get(Uri.parse('https://api.github.com/repos/vanxharu/quan-ly-page/releases?per_page=30'), headers: {'accept': 'application/vnd.github+json'})
+          .timeout(httpTimeout);
+      final body = r.statusCode == 200 ? jsonDecode(r.body) : null; // vd hết lượt gọi GitHub: trả Map lỗi, không phải danh sách
+      if (body is! List) throw Exception('GitHub trả lỗi HTTP ${r.statusCode}');
+      final latest = latestRelease(body, deviceAbi);
       // APK tách theo loại máy có mã phiên bản = 1000 × loại + số build.
       final mine = (int.tryParse(info.buildNumber) ?? 0) % 1000;
       if (latest != null && latest.build > mine) {
@@ -65,7 +66,7 @@ class Updater {
         state.value = 'Đang dùng bản mới nhất (${info.version})';
       }
     } catch (e) {
-      state.value = 'Không kiểm tra được cập nhật: $e';
+      state.value = 'Không kiểm tra được cập nhật: ${'$e'.replaceFirst('Exception: ', '')}';
     }
   }
 

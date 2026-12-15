@@ -127,6 +127,6 @@ class Push {
 
   static Future<void> _openData(Map<String, dynamic> d) async {
     final c = conversationOf(d);
-    if (c != null) navKey.currentState?.push(MaterialPageRoute(builder: (_) => ChatScreen(c)));
+    if (c != null && ChatOpen.key != c.key) navKey.currentState?.push(MaterialPageRoute(builder: (_) => ChatScreen(c)));
   }
 }

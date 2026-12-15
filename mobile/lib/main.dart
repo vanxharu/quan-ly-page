@@ -237,7 +237,10 @@ class _HomeState extends State<Home> {
   int tab = 0;
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: IndexedStack(index: tab, children: const [InboxScreen(), CommentsScreen(), OrdersScreen(), MoreScreen()]),
+    body: IndexedStack(
+      index: tab,
+      children: [const InboxScreen(), const CommentsScreen(), OrdersScreen(), const MoreScreen()],
+    ), // OrdersScreen không const: đổi tab là vẽ lại từ Cloud.items
     bottomNavigationBar: NavigationBar(
       selectedIndex: tab,
       onDestinationSelected: (i) => setState(() => tab = i),
