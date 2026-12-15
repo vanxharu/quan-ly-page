@@ -1,0 +1,579 @@
+// Cài đặt bot máy chủ (giống tab Tự động trên PC): bật/tắt, câu trả lời theo từ khoá, menu Messenger, tin nhắn nhanh.
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import 'api.dart';
+import 'baostar.dart';
+import 'cloud.dart';
+import 'inbox.dart';
+import 'main.dart';
+
+Future<Map<String, dynamic>> botSettings([Map<String, dynamic> body = const {}]) => server('bot_settings', {'userToken': session.token, ...body});
+
+void snack(BuildContext context, String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+/// Danh sách Page: bật/tắt nhanh, chạm để vào cài đặt chi tiết.
+class BotSettingsScreen extends StatefulWidget {
+  const BotSettingsScreen({super.key});
+  @override
+  State<BotSettingsScreen> createState() => _BotSettingsScreenState();
+}
+
+class _BotSettingsScreenState extends State<BotSettingsScreen> {
+  Map<String, Map> settings = {};
+  List<Map> rules = [];
+  String error = '';
+  bool loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    run();
+  }
+
+  Future<void> run([Map<String, dynamic> body = const {}]) async {
+    setState(() => loading = true);
+    try {
+      final r = await botSettings(body);
+      settings = {for (final s in (r['settings'] as List? ?? []).whereType<Map>()) '${s['page_id']}': s};
+      rules = (r['rules'] as List? ?? []).whereType<Map>().toList();
+      error = '';
+    } catch (e) {
+      error = '$e';
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Cài đặt bot'),
+      bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+    ),
+    body: RefreshIndicator(
+      onRefresh: run,
+      child: ListView(
+        children: [
+          if (error.isNotEmpty)
+            ListTile(
+              leading: const Icon(Icons.warning_amber, color: Colors.orange),
+              title: Text(error),
+            ),
+          for (final p in session.pages)
+            ListTile(
+              leading: avatar(p.picture, p.name),
+              title: Text(p.name),
+              subtitle: Text(
+                settings[p.id] == null
+                    ? 'Chưa cài đặt · chạm để bắt đầu'
+                    : '${settings[p.id]!['bot_enabled'] == false ? 'Bot đang tắt' : 'Bot đang bật'} · ${rules.where((r) => r['page_id'] == p.id).length} câu trả lời từ khoá',
+              ),
+              trailing: Switch(
+                value: settings[p.id]?['bot_enabled'] != false && settings[p.id] != null,
+                onChanged: loading
+                    ? null
+                    : (v) => run({
+                        'pageId': p.id,
+                        'set': {'bot_enabled': v},
+                      }),
+              ),
+              onTap: () async {
+                await Navigator.push(context, MaterialPageRoute(builder: (_) => PageBotScreen(p)));
+                run();
+              },
+            ),
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text(
+              'Page cần đã "Kết nối Page" với máy chủ bot (trang web › Cài đặt › Máy chủ bot). Tạm dừng bot với một khách: mở hội thoại › ⋮.',
+              style: TextStyle(color: Colors.black54),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Cài đặt một Page: 3 thẻ Chung / Từ khoá / Menu.
+class PageBotScreen extends StatefulWidget {
+  final FbPage page;
+  const PageBotScreen(this.page, {super.key});
+  @override
+  State<PageBotScreen> createState() => _PageBotScreenState();
+}
+
+class _PageBotScreenState extends State<PageBotScreen> {
+  Map s = {};
+  List<Map> rules = [];
+  bool loading = true, saving = false;
+  final fallback = TextEditingController(), pause = TextEditingController(), greeting = TextEditingController();
+  List<Map> menu = [], ice = [];
+
+  String get pid => widget.page.id;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  void _take(Map<String, dynamic> r) {
+    s = (r['settings'] as List? ?? []).whereType<Map>().firstWhere((x) => x['page_id'] == pid, orElse: () => {});
+    rules = (r['rules'] as List? ?? []).whereType<Map>().where((x) => x['page_id'] == pid).toList();
+    fallback.text = '${s['fallback_text'] ?? ''}';
+    pause.text = '${s['pause_minutes'] ?? 30}';
+    greeting.text = '${s['greeting'] ?? ''}';
+    menu = [for (final m in s['persistent_menu'] as List? ?? []) Map.of(m as Map)];
+    ice = [for (final q in s['ice_breakers'] as List? ?? []) Map.of(q as Map)];
+  }
+
+  Future<void> load() async {
+    try {
+      _take(await botSettings());
+    } catch (e) {
+      if (mounted) snack(context, '$e');
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> save(Map<String, dynamic> body, [String done = 'Đã lưu']) async {
+    setState(() => saving = true);
+    try {
+      final r = await botSettings({'pageId': pid, ...body});
+      _take(r);
+      final blocked = r['applied'] is Map && r['applied']['menuBlocked'] == true;
+      if (mounted) snack(context, blocked ? 'Đã lưu. Menu cố định chưa áp được: app cần là ứng dụng chính của Page.' : done);
+    } catch (e) {
+      if (mounted) snack(context, 'Chưa lưu được: $e');
+    }
+    if (mounted) setState(() => saving = false);
+  }
+
+  Widget _toggle(String key, String title, String sub, {bool def = true}) => SwitchListTile(
+    title: Text(title),
+    subtitle: Text(sub),
+    value: s[key] ?? def,
+    onChanged: saving
+        ? null
+        : (v) => save({
+            'set': {key: v},
+          }),
+  );
+
+  Widget _general() => ListView(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    children: [
+      _toggle('bot_enabled', 'Bot trả lời tự động', 'Trả lời tin nhắn theo từ khoá'),
+      _toggle('like_comments', 'Tự thích bình luận', 'Thích mọi bình luận mới của khách'),
+      _toggle('hide_phone', 'Ẩn bình luận có số điện thoại', 'Tránh đối thủ lấy số khách'),
+      _toggle('hide_link', 'Ẩn bình luận có link', 'Chặn spam link'),
+      Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            TextField(
+              controller: pause,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Bot im lặng sau khi bạn trả lời tay (phút)'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: fallback,
+              minLines: 2,
+              maxLines: 5,
+              decoration: const InputDecoration(labelText: 'Trả lời khi không khớp từ khoá nào', helperText: 'Để trống = không trả lời'),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: saving
+                    ? null
+                    : () => save({
+                        'set': {'pause_minutes': int.tryParse(pause.text.trim()) ?? 30, 'fallback_text': fallback.text.trim()},
+                      }),
+                child: const Text('Lưu'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+
+  Future<void> editRule([Map? r]) async {
+    final name = TextEditingController(text: '${r?['name'] ?? ''}');
+    final keys = TextEditingController(text: (r?['keywords'] as List? ?? []).join(', '));
+    final reply = TextEditingController(text: '${r?['reply'] ?? ''}');
+    var exact = r?['match'] == 'exact';
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: name,
+                decoration: const InputDecoration(labelText: 'Tên (vd: Hỏi giá)'),
+              ),
+              TextField(
+                controller: keys,
+                decoration: const InputDecoration(labelText: 'Từ khoá, cách nhau bằng dấu phẩy', hintText: 'giá, bao nhiêu, bảng giá'),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Khớp nguyên câu'),
+                subtitle: const Text('Tắt = tin có chứa từ khoá là trả lời'),
+                value: exact,
+                onChanged: (v) => set(() => exact = v),
+              ),
+              TextField(
+                controller: reply,
+                minLines: 3,
+                maxLines: 8,
+                decoration: const InputDecoration(labelText: 'Bot trả lời'),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final words = keys.text.split(',').map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
+    if (reply.text.trim().isEmpty) return snack(context, 'Nhập câu bot trả lời.');
+    save({
+      'rules': {
+        'upsert': [
+          {
+            if (r != null) 'id': r['id'],
+            'name': name.text.trim().isEmpty ? (words.isEmpty ? 'Mọi tin' : words.first) : name.text.trim(),
+            'keywords': words,
+            'match': exact ? 'exact' : 'contains',
+            'reply': reply.text.trim(),
+            'enabled': r?['enabled'] ?? true,
+          },
+        ],
+      },
+    });
+  }
+
+  Widget _rules() => Stack(
+    children: [
+      ListView(
+        padding: const EdgeInsets.only(bottom: 88),
+        children: [
+          if (!loading && rules.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(32),
+              child: Text('Chưa có câu trả lời nào. Bấm + để thêm, vd khách hỏi "giá" thì bot gửi bảng giá.', textAlign: TextAlign.center),
+            ),
+          for (final r in rules)
+            ListTile(
+              title: Text('${r['name']}'),
+              subtitle: Text(
+                '${(r['keywords'] as List? ?? []).isEmpty ? 'Mọi tin' : (r['keywords'] as List).join(', ')} → ${r['reply']}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              leading: Switch(
+                value: r['enabled'] != false,
+                onChanged: saving
+                    ? null
+                    : (v) => save({
+                        'rules': {
+                          'upsert': [
+                            {...r, 'enabled': v},
+                          ],
+                        },
+                      }),
+              ),
+              trailing: IconButton(
+                icon: const Icon(Icons.delete_outline),
+                onPressed: saving
+                    ? null
+                    : () => save({
+                        'rules': {
+                          'remove': [r['id']],
+                        },
+                      }, 'Đã xoá'),
+              ),
+              onTap: () => editRule(r),
+            ),
+        ],
+      ),
+      Positioned(
+        right: 16,
+        bottom: 16,
+        child: FloatingActionButton.extended(onPressed: () => editRule(), icon: const Icon(Icons.add), label: const Text('Thêm')),
+      ),
+    ],
+  );
+
+  Widget _menu() => ListView(
+    padding: const EdgeInsets.all(16),
+    children: [
+      TextField(
+        controller: greeting,
+        maxLength: 160,
+        maxLines: 3,
+        decoration: const InputDecoration(labelText: 'Lời chào', helperText: 'Hiện trước khi khách bắt đầu nhắn. {{user_first_name}} = tên khách'),
+      ),
+      const SizedBox(height: 8),
+      Text('Menu cố định', style: Theme.of(context).textTheme.titleMedium),
+      for (final m in menu) _itemRow(m, menu, isMenu: true),
+      TextButton.icon(
+        onPressed: menu.length >= 20 ? null : () => setState(() => menu.add({'title': '', 'type': 'text', 'value': ''})),
+        icon: const Icon(Icons.add),
+        label: const Text('Thêm mục menu'),
+      ),
+      const SizedBox(height: 8),
+      Text('Câu hỏi gợi ý (tối đa 4)', style: Theme.of(context).textTheme.titleMedium),
+      for (final q in ice) _itemRow(q, ice, isMenu: false),
+      TextButton.icon(
+        onPressed: ice.length >= 4 ? null : () => setState(() => ice.add({'question': '', 'text': ''})),
+        icon: const Icon(Icons.add),
+        label: const Text('Thêm câu hỏi'),
+      ),
+      const SizedBox(height: 12),
+      FilledButton.icon(
+        onPressed: saving
+            ? null
+            : () => save({
+                'set': {
+                  'greeting': greeting.text.trim(),
+                  'persistent_menu': [
+                    for (final m in menu)
+                      if ('${m['title']}'.trim().isNotEmpty && '${m['value']}'.trim().isNotEmpty) m,
+                  ],
+                  'ice_breakers': [
+                    for (final q in ice)
+                      if ('${q['question']}'.trim().isNotEmpty) q,
+                  ],
+                },
+                'apply': true,
+              }, 'Đã lưu và cập nhật lên Messenger'),
+        icon: const Icon(Icons.cloud_upload_outlined),
+        label: const Text('Lưu và áp lên Messenger'),
+      ),
+    ],
+  );
+
+  Widget _itemRow(Map m, List<Map> list, {required bool isMenu}) => Card(
+    margin: const EdgeInsets.symmetric(vertical: 4),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 4, 8),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextFormField(
+                  initialValue: '${m[isMenu ? 'title' : 'question'] ?? ''}',
+                  maxLength: isMenu ? 30 : 80,
+                  decoration: InputDecoration(labelText: isMenu ? 'Tên nút' : 'Câu hỏi', counterText: ''),
+                  onChanged: (v) => m[isMenu ? 'title' : 'question'] = v,
+                ),
+              ),
+              if (isMenu)
+                DropdownButton<String>(
+                  value: m['type'] == 'url' ? 'url' : 'text',
+                  items: const [
+                    DropdownMenuItem(value: 'text', child: Text('Trả lời')),
+                    DropdownMenuItem(value: 'url', child: Text('Mở link')),
+                  ],
+                  onChanged: (v) => setState(() => m['type'] = v),
+                ),
+              IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => list.remove(m))),
+            ],
+          ),
+          TextFormField(
+            initialValue: '${m[isMenu ? 'value' : 'text'] ?? ''}',
+            decoration: InputDecoration(labelText: isMenu && m['type'] == 'url' ? 'Link (https://…)' : 'Bot trả lời'),
+            onChanged: (v) => m[isMenu ? 'value' : 'text'] = v,
+          ),
+        ],
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => DefaultTabController(
+    length: 3,
+    child: Scaffold(
+      appBar: AppBar(
+        title: Text(widget.page.name),
+        bottom: TabBar(
+          tabs: const [
+            Tab(text: 'Chung'),
+            Tab(text: 'Từ khoá'),
+            Tab(text: 'Menu'),
+          ],
+        ),
+      ),
+      body: loading
+          ? const Center(child: CircularProgressIndicator())
+          : Column(
+              children: [
+                if (saving) const LinearProgressIndicator(minHeight: 2),
+                Expanded(child: TabBarView(children: [_general(), _rules(), _menu()])),
+              ],
+            ),
+    ),
+  );
+}
+
+/// Tin nhắn nhanh (tin mẫu "/"): dùng chung với PC (phần 'tpl' trong kho).
+class QuickRepliesScreen extends StatefulWidget {
+  const QuickRepliesScreen({super.key});
+  @override
+  State<QuickRepliesScreen> createState() => _QuickRepliesScreenState();
+}
+
+class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
+  bool saving = false;
+  List<Map> get list => (Cloud.part('tpl')['templates'] as List? ?? []).whereType<Map>().toList();
+
+  Future<void> _save(List<Map> next) async {
+    setState(() => saving = true);
+    try {
+      await Cloud.load(session.token!);
+      await Cloud.savePart('tpl', {...Cloud.part('tpl'), 'templates': next});
+      session.vault = Vault.fromData(Cloud.data);
+      if (mounted) snack(context, 'Đã lưu, PC cũng thấy');
+    } catch (e) {
+      if (mounted) snack(context, 'Chưa lưu được: $e');
+    }
+    if (mounted) setState(() => saving = false);
+  }
+
+  Future<void> edit([Map? t]) async {
+    final title = TextEditingController(text: '${t?['title'] ?? ''}');
+    final short = TextEditingController(text: '${t?['shortcut'] ?? ''}'.replaceFirst('/', ''));
+    final content = TextEditingController(text: '${t?['content'] ?? ''}');
+    var image = '${t?['imageData'] ?? ''}';
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) {
+          final thumb = tplThumb(Template('', '', '', image), size: 64);
+          return Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: title,
+                    decoration: const InputDecoration(labelText: 'Tên mẫu'),
+                  ),
+                  TextField(
+                    controller: short,
+                    decoration: const InputDecoration(labelText: 'Phím tắt', prefixText: '/'),
+                  ),
+                  TextField(
+                    controller: content,
+                    minLines: 4,
+                    maxLines: 10,
+                    decoration: const InputDecoration(labelText: 'Nội dung', helperText: '{tên_khách} = tên khách'),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      ?thumb,
+                      TextButton.icon(
+                        icon: const Icon(Icons.image_outlined),
+                        label: Text(image.isEmpty ? 'Thêm ảnh' : 'Đổi ảnh'),
+                        onPressed: () async {
+                          final f = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 80, maxWidth: 1600);
+                          if (f != null) {
+                            final b = await f.readAsBytes();
+                            set(() => image = 'data:image/jpeg;base64,${base64Encode(b)}');
+                          }
+                        },
+                      ),
+                      if (image.isNotEmpty) TextButton(onPressed: () => set(() => image = ''), child: const Text('Bỏ ảnh')),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (ok != true || title.text.trim().isEmpty) return;
+    final item = {
+      ...?t,
+      'id': t?['id'] ?? uid('tpl'),
+      'title': title.text.trim(),
+      'shortcut': short.text.trim().replaceFirst('/', ''),
+      'content': content.text,
+    };
+    if (image.isEmpty) {
+      item.remove('imageData');
+    } else {
+      item['imageData'] = image;
+    }
+    await _save(t == null ? [...list, item] : [for (final x in list) x['id'] == t['id'] ? item : x]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = list;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Tin nhắn nhanh'),
+        bottom: saving ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+      ),
+      floatingActionButton: FloatingActionButton.extended(onPressed: saving ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('Thêm mẫu')),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 88),
+        children: [
+          if (l.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(32),
+              child: Text('Chưa có tin mẫu.', textAlign: TextAlign.center),
+            ),
+          for (final t in l)
+            ListTile(
+              leading: tplThumb(Template('', '', '', '${t['imageData'] ?? ''}')) ?? const Icon(Icons.bolt),
+              title: Text('${t['title']}${'${t['shortcut'] ?? ''}'.isEmpty ? '' : '  /${'${t['shortcut']}'.replaceFirst('/', '')}'}'),
+              subtitle: Text('${t['content'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis),
+              onTap: saving ? null : () => edit(t),
+              trailing: IconButton(
+                icon: const Icon(Icons.delete_outline),
+                onPressed: saving
+                    ? null
+                    : () async {
+                        if (await confirm(context, 'Xoá mẫu?', '${t['title']}'))
+                          _save([
+                            for (final x in l)
+                              if (x['id'] != t['id']) x,
+                          ]);
+                      },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

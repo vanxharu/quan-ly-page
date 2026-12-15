@@ -56,6 +56,9 @@ class Cloud {
     await _set(k, cur);
   }
 
+  /// Ghi đè cả một phần (vd tin mẫu 'tpl', như PC: bản có mốc mới hơn thắng).
+  static Future<void> savePart(String k, Map value) => _set(k, value);
+
   static Future<void> _set(String k, Map value) async {
     final r = await server('vault_set', {
       'userToken': token,

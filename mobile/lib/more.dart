@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'baostar.dart';
+import 'botsettings.dart';
 import 'crm.dart';
 import 'inbox.dart';
 import 'main.dart';
@@ -25,78 +26,13 @@ class MoreScreen extends StatelessWidget {
         children: [
           item(Icons.insights_outlined, 'Số liệu Page', 'Tin khách, khách mới, giờ đông khách (7 ngày)', const StatsScreen()),
           item(Icons.campaign_outlined, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
-          item(Icons.smart_toy_outlined, 'Bot trả lời tự động', 'Bật/tắt bot từng Page', const BotScreen()),
+          item(Icons.smart_toy_outlined, 'Cài đặt bot', 'Bật/tắt, trả lời theo từ khoá, menu Messenger', const BotSettingsScreen()),
+          item(Icons.bolt, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
           item(Icons.settings_outlined, 'Cài đặt', 'Baostar, thông báo, cập nhật, tài khoản', const SettingsScreen()),
         ],
       ),
     );
   }
-}
-
-/// Bật/tắt bot của máy chủ cho từng Page (Page phải đã "Kết nối Page" với máy chủ bot trên web).
-class BotScreen extends StatefulWidget {
-  const BotScreen({super.key});
-  @override
-  State<BotScreen> createState() => _BotScreenState();
-}
-
-class _BotScreenState extends State<BotScreen> {
-  Map<String, bool> on = {};
-  String error = '';
-  bool loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _run({});
-  }
-
-  Future<void> _run(Map<String, dynamic> body) async {
-    setState(() => loading = true);
-    try {
-      final r = await server('bot', {'userToken': session.token, ...body});
-      on = {for (final p in (r['pages'] as List? ?? []).whereType<Map>()) '${p['page_id']}': p['bot_enabled'] == true};
-      error = '';
-    } catch (e) {
-      error = '$e';
-    }
-    if (mounted) setState(() => loading = false);
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Bot trả lời tự động'),
-      bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
-    ),
-    body: ListView(
-      children: [
-        if (error.isNotEmpty)
-          ListTile(
-            leading: const Icon(Icons.warning_amber, color: Colors.orange),
-            title: Text(error),
-          ),
-        for (final p in session.pages)
-          on.containsKey(p.id)
-              ? SwitchListTile(
-                  secondary: avatar(p.picture, p.name),
-                  title: Text(p.name),
-                  subtitle: Text(on[p.id]! ? 'Bot đang trả lời khách' : 'Bot đang tắt'),
-                  value: on[p.id]!,
-                  onChanged: loading ? null : (v) => _run({'pageId': p.id, 'enabled': v}),
-                )
-              : ListTile(
-                  leading: avatar(p.picture, p.name),
-                  title: Text(p.name),
-                  subtitle: const Text('Chưa kết nối máy chủ bot (trang web › Cài đặt › Máy chủ bot › Kết nối Page)'),
-                ),
-        const Padding(
-          padding: EdgeInsets.all(16),
-          child: Text('Tạm dừng bot với riêng một khách: mở hội thoại › nút ⋮ › Tạm dừng bot.', style: TextStyle(color: Colors.black54)),
-        ),
-      ],
-    ),
-  );
 }
 
 /// Số liệu 7 ngày từ máy chủ bot + người theo dõi từ Facebook.
