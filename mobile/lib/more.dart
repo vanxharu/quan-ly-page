@@ -78,8 +78,8 @@ class MoreScreen extends StatelessWidget {
           BsGroup(
             children: [
               item(Icons.insights_outlined, Bs.blue, 'Số liệu Page', 'Tin khách, khách mới, giờ đông khách (7 ngày)', const StatsScreen()),
-              item(Icons.campaign_outlined, Bs.orange, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
-              item(Icons.bolt, Bs.purple, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
+              item(Icons.campaign_outlined, Bs.cyan, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
+              item(Icons.bolt, Bs.cyan, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
             ],
           ),
           const SectionHeader('Tự động hoá'),
@@ -87,7 +87,7 @@ class MoreScreen extends StatelessWidget {
             children: [item(Icons.smart_toy_outlined, Bs.green, 'Cài đặt bot', 'Bật/tắt, trả lời theo từ khoá, menu Messenger', const BotSettingsScreen())],
           ),
           const SectionHeader('Cài đặt'),
-          BsGroup(children: [item(Icons.settings_outlined, Bs.teal, 'Cài đặt', 'Baostar, thông báo, cập nhật, tài khoản', const SettingsScreen())]),
+          BsGroup(children: [item(Icons.settings_outlined, Bs.text2, 'Cài đặt', 'Baostar, thông báo, cập nhật, tài khoản', const SettingsScreen())]),
         ],
       ),
     );
@@ -156,7 +156,7 @@ class _StatsScreenState extends State<StatsScreen> {
               children: [
                 _box(Icons.chat_bubble_outline, 'Tin khách gửi', '${sum('inbound')}', Bs.gradBlue),
                 const SizedBox(width: 8),
-                _box(Icons.person_outline, 'Khách nhắn', '${sum('customers')}', Bs.gradPurple),
+                _box(Icons.person_outline, 'Khách nhắn', '${sum('customers')}', Bs.gradTeal),
                 const SizedBox(width: 8),
                 _box(Icons.reply, 'Page trả lời', '${sum('outbound')}', Bs.gradGreen),
               ],

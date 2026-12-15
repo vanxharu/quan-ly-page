@@ -289,7 +289,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     );
   }
 
-  static const modeColors = {'all': Bs.blue, 'unread': Bs.red, 'unanswered': Bs.orange, 'open24': Bs.green};
+  static const modeColors = {'all': Bs.blue, 'unread': Bs.red, 'unanswered': Bs.amber, 'open24': Bs.green};
   static const modes = {'all': 'Tất cả', 'unread': 'Chưa đọc', 'unanswered': 'Chưa trả lời', 'open24': 'Còn nhắn được (24h)'};
   bool _modeOk(Conversation c) => switch (mode) {
     'unread' => c.unread > 0,

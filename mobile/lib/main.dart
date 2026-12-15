@@ -304,9 +304,13 @@ class _HomeState extends State<Home> {
         const MoreScreen(),
       ],
     ), // OrdersScreen không const: đổi tab là vẽ lại từ Cloud.items
-    bottomNavigationBar: DecoratedBox(
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: Bs.divider)),
+    // Thanh dưới mềm: bo góc trên, bóng nhẹ thay cho đường kẻ, biểu tượng bo tròn.
+    bottomNavigationBar: Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Bs.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .06), blurRadius: 16, offset: const Offset(0, -2))],
       ),
       child: NavigationBar(
         selectedIndex: tab,
@@ -315,10 +319,10 @@ class _HomeState extends State<Home> {
           setState(() => tab = i);
         },
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: 'Hộp thư'),
-          NavigationDestination(icon: Icon(Icons.mode_comment_outlined), selectedIcon: Icon(Icons.mode_comment), label: 'Bình luận'),
-          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Đơn hàng'),
-          NavigationDestination(icon: Icon(Icons.menu), selectedIcon: Icon(Icons.menu_open), label: 'Menu'),
+          NavigationDestination(icon: Icon(Icons.chat_bubble_outline_rounded), selectedIcon: Icon(Icons.chat_bubble_rounded), label: 'Hộp thư'),
+          NavigationDestination(icon: Icon(Icons.mode_comment_outlined), selectedIcon: Icon(Icons.mode_comment_rounded), label: 'Bình luận'),
+          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long_rounded), label: 'Đơn hàng'),
+          NavigationDestination(icon: Icon(Icons.grid_view_rounded), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Menu'),
         ],
       ),
     ),
@@ -415,7 +419,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             ValueListenableBuilder(
               valueListenable: Push.status,
               builder: (_, s, _) => ListTile(
-                leading: const BsIcon(Icons.notifications_none, color: Bs.purple),
+                leading: const BsIcon(Icons.notifications_none, color: Bs.blue),
                 title: const Text('Trạng thái'),
                 subtitle: Text(s),
               ),
@@ -423,7 +427,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             ValueListenableBuilder(
               valueListenable: Push.battery,
               builder: (_, ok, _) => ListTile(
-                leading: BsIcon(Icons.battery_charging_full, color: ok == true ? Bs.green : Bs.orange),
+                leading: BsIcon(Icons.battery_charging_full, color: ok == true ? Bs.green : Bs.amber),
                 title: const Text('Chạy nền không giới hạn pin'),
                 subtitle: Text(ok == true ? 'Đã bật: tắt màn hình vẫn nhận tin khách ngay' : 'Chưa bật: máy có thể chặn thông báo khi app chạy nền'),
                 trailing: ok == true
@@ -438,7 +442,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
               ),
             ),
             ListTile(
-              leading: const BsIcon(Icons.alarm, color: Bs.pink),
+              leading: const BsIcon(Icons.alarm, color: Bs.amber),
               title: const Text('Nhắc khách chưa chuyển khoản'),
               subtitle: const Text('Bot tự nhắn 1 lần khi khách im sau báo giá'),
               trailing: const Icon(Icons.chevron_right),

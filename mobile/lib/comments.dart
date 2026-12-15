@@ -192,7 +192,7 @@ class CommentsScreenState extends State<CommentsScreen> {
                           if (c.hidden)
                             const Padding(
                               padding: EdgeInsets.only(right: 8),
-                              child: BsTag('Đã ẩn', color: Bs.orange),
+                              child: BsTag('Đã ẩn', color: Bs.amber),
                             ),
                         ],
                       ),
@@ -224,12 +224,12 @@ class CommentsScreenState extends State<CommentsScreen> {
                           ),
                           IconButton(
                             tooltip: c.privateSent ? 'Đã nhắn riêng' : 'Nhắn riêng',
-                            icon: Icon(Icons.send_outlined, size: 20, color: c.privateSent ? Bs.text3 : Bs.purple),
+                            icon: Icon(Icons.send_outlined, size: 20, color: c.privateSent ? Bs.text3 : Bs.cyan),
                             onPressed: c.privateSent ? null : () => reply(c, private: true),
                           ),
                           IconButton(
                             tooltip: c.hidden ? 'Hiện lại' : 'Ẩn',
-                            icon: Icon(c.hidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20, color: Bs.orange),
+                            icon: Icon(c.hidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20, color: Bs.amber),
                             onPressed: () => act(c, () async {
                               await hideComment(c, !c.hidden);
                               c.hidden = !c.hidden;
