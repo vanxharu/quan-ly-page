@@ -54,5 +54,5 @@ jobs:
           ls -la build/app/outputs/flutter-apk/
       # latest=false: bản "mới nhất" của kho là app Windows (bộ tự cập nhật Windows đọc bản đó).
       - if: github.event_name != 'pull_request'
-        run: gh release create android-1.0.${{ github.run_number }} "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-arm64-v8a.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-armeabi-v7a.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-x86_64.apk" --target ${{ github.sha }} --title "App Android 1.0.${{ github.run_number }}" --notes "Cài tay: đa số điện thoại tải tệp arm64-v8a, máy rất cũ tải armeabi-v7a. Trong app bấm Cập nhật thì app tự chọn đúng tệp." --latest=false
+        run: gh release create android-1.0.${{ github.run_number }} "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-arm64-v8a.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-armeabi-v7a.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-x86_64.apk" --target ${{ github.sha }} --title "App Android 1.0.${{ github.run_number }}" --notes "Cài tay thì đa số điện thoại tải tệp arm64-v8a, máy rất cũ tải armeabi-v7a. Trong app bấm Cập nhật thì app tự chọn đúng tệp." --latest=false
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
