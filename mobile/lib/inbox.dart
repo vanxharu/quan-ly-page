@@ -20,7 +20,7 @@ class InboxScreen extends StatefulWidget {
   State<InboxScreen> createState() => _InboxScreenState();
 }
 
-class _InboxScreenState extends State<InboxScreen> {
+class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   List<Conversation> convs = [];
   final errors = <String>[];
   String? pageFilter, labelFilter;
@@ -33,6 +33,7 @@ class _InboxScreenState extends State<InboxScreen> {
     super.initState();
     session.addListener(_onSession);
     Push.incoming.addListener(_onIncoming);
+    WidgetsBinding.instance.addObserver(this);
     _loadCache().then((_) => refresh());
     // Đang mở app: hỏi máy chủ bot mỗi 15 giây (một lời gọi CSDL, không tốn hạn mức Facebook).
     _poll = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -56,8 +57,15 @@ class _InboxScreenState extends State<InboxScreen> {
   void dispose() {
     session.removeListener(_onSession);
     Push.incoming.removeListener(_onIncoming);
+    WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     super.dispose();
+  }
+
+  // Quay lại app (từ nền / màn khoá): lấy tin mới ngay, khỏi phải bấm tải lại.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed && session.token != null && !loading) serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
   }
 
   void _onSession() {
@@ -386,7 +394,17 @@ class _ChatScreenState extends State<ChatScreen> {
     ChatOpen.key = c.key;
     _fromCache();
     load();
+    // Phòng khi thông báo không tới: 10 giây hỏi máy chủ bot một lần, có tin mới hơn thì tải lại.
+    _poll = Timer.periodic(const Duration(seconds: 10), (_) async {
+      if (session.token == null || pending.isNotEmpty) return;
+      try {
+        final r = await serverMessages(session.token!, c);
+        if (mounted && r.messages.isNotEmpty && (msgs.isEmpty || r.messages.last.at.isAfter(msgs.last.at))) load();
+      } catch (_) {}
+    });
   }
+
+  Timer? _poll;
 
   // Mở hội thoại: hiện ngay tin đã lưu lần trước (hoặc tin cuối trong danh sách), tải mới ở nền.
   bool loaded = false;
@@ -413,6 +431,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void dispose() {
     Push.incoming.removeListener(_onIncoming);
+    _poll?.cancel();
     if (ChatOpen.key == c.key) ChatOpen.key = null;
     super.dispose();
   }

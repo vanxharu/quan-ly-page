@@ -79,7 +79,10 @@ async function profile({ pageId }) {
   // Mục để trống thì xoá. Facebook chỉ nhận tên viết hoa và không cho xoá lời chào qua API.
   const remove = [['persistent_menu', 'PERSISTENT_MENU'], ['ice_breakers', 'ICE_BREAKERS']].filter(([k]) => !body[k] && !(k === 'persistent_menu' && menuBlocked)).map(([, f]) => f);
   if (remove.length) await fb('/me/messenger_profile', token, { fields: remove }, 'DELETE');
-  return { ok: true, menuBlocked };
+  // Đọc lại từ Facebook để app báo đúng cái đang chạy (lỗi đọc thì bỏ qua).
+  const got = (await fb('/me/messenger_profile?fields=persistent_menu,ice_breakers', token).catch(() => null))?.data?.[0];
+  const live = got ? { menu: got.persistent_menu?.[0]?.call_to_actions?.length || 0, ice: got.ice_breakers?.[0]?.call_to_actions?.length || 0 } : null;
+  return { ok: true, menuBlocked, live };
 }
 
 async function status() {
@@ -208,12 +211,13 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
     for (const id of rules?.remove || []) if (/^[0-9a-f-]{36}$/i.test(String(id))) await db(`rules?id=eq.${id}&page_id=eq.${pageId}`, { method: 'DELETE' });
     if (apply) applied = await profile({ pageId: String(pageId) });
   }
-  if (!ids.length) return { settings: [], rules: [] };
-  const [settings, list] = await Promise.all([
+  if (!ids.length) return { settings: [], rules: [], flows: [] };
+  const [settings, list, flows] = await Promise.all([
     db(`page_settings?page_id=in.(${ids.join(',')})&select=*`),
     db(`rules?kind=eq.message&page_id=in.(${ids.join(',')})&select=id,page_id,${RULE_KEYS.join(',')},hits&order=priority.desc,created_at`),
+    db('flows?select=id,name&order=created_at').catch(() => []),
   ]);
-  return { settings, rules: list, applied };
+  return { settings, rules: list, flows, applied };
 }
 
 async function bot({ userToken, pageId, enabled, psid, minutes }) {
