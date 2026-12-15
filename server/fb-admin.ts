@@ -425,7 +425,19 @@ async function long_token({ userToken }) {
   const long = await fb(`/oauth/access_token?grant_type=fb_exchange_token&client_id=${APP_ID}&client_secret=${encodeURIComponent(env('FB_APP_SECRET'))}&fb_exchange_token=${encodeURIComponent(userToken)}`);
   let next = `${GRAPH}/me/accounts?fields=id,access_token&limit=100&access_token=${long.access_token}`, pages = [];
   for (let i = 0; next && i < 5; i++) { const r = await fb(next); pages.push(...(r.data || []).map(p => ({ id: p.id, access_token: p.access_token }))); next = r.paging?.next; }
+  await refreshPageTokens(pages).catch(() => {});
   return { token: long.access_token, expires_in: Number(long.expires_in) || 60 * 86400, pages };
+}
+// Đổi mật khẩu / Facebook đóng phiên → mọi token Page lấy từ phiên cũ chết ("session has been invalidated").
+// Trước đây chỉ nút Kết nối trên PC ghi lại token, nên đăng nhập lại trên app vẫn để máy chủ cầm token chết.
+// Mỗi lần long_token (đăng nhập app / PC) ghi token Page mới (lấy từ token 60 ngày → không hết hạn) cho Page máy chủ đã có.
+async function refreshPageTokens(pages) {
+  const ok = (pages || []).filter(p => /^\d+$/.test(String(p.id)) && p.access_token);
+  if (!ok.length) return 0;
+  const have = new Map(((await db(`page_tokens?page_id=in.(${ok.map(p => p.id).join(',')})&select=page_id,token`)) || []).map(r => [String(r.page_id), r.token]));
+  const stale = ok.filter(p => have.has(String(p.id)) && have.get(String(p.id)) !== p.access_token);
+  await Promise.all(stale.map(p => db(`page_tokens?page_id=eq.${p.id}`, { method: 'PATCH', body: { token: p.access_token, updated_at: new Date().toISOString() } })));
+  return stale.length;
 }
 
 // App Android: các Page tài khoản Facebook này quản lý (đọc bằng chính token người dùng).
@@ -441,7 +453,7 @@ async function diag({ userToken }) {
   const app = sub?.error ? { error: sub.error } : { active: !!sub?.active, url: sub?.callback_url || '', fields: (sub?.fields || []).map(f => f.name || f) };
   const pages = await Promise.all(ids.map(async pid => {
     const token = await pageToken(pid).catch(() => '');
-    const fields = token ? await fb(`/${pid}/subscribed_apps`, token).then(r => (r.data || []).find(a => a.id === APP_ID)?.subscribed_fields || [], e => 'Lỗi: ' + e.message) : [];
+    const fields = token ? await fb(`/${pid}/subscribed_apps`, token).then(r => (r.data || []).find(a => a.id === APP_ID)?.subscribed_fields || [], e => 'Lỗi: ' + e.message + (/session has been invalidated|Error validating access token/i.test(e.message) ? ' → Đăng xuất rồi đăng nhập lại app để máy chủ lấy token Page mới.' : '')) : [];
     const last = (await db(`messages?page_id=eq.${pid}&from_page=eq.false&order=created_at.desc&limit=1&select=created_at`))?.[0]?.created_at || null;
     const err = (await db(`logs?page_id=eq.${pid}&kind=eq.error&order=created_at.desc&limit=1&select=created_at,detail`))?.[0] || null;
     const name = (await db(`pages?id=eq.${pid}&select=name`))?.[0]?.name || pid;
@@ -609,4 +621,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, serve };
+if (typeof module !== 'undefined') module.exports = { long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, serve };
