@@ -447,7 +447,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       try {
         // Báo giá tạo ở PC không có PSID: tìm hội thoại của khách trong hộp thư đã lưu.
         final psid = '${q['psid'] ?? ''}'.isNotEmpty ? '${q['psid']}' : psids['${q['customerKey'] ?? ''}'] ?? '';
-        if (!await tellQuoteCustomer({...q, 'psid': psid}, orderDoneText(ids))) told = ' (chưa nhắn khách: không tìm thấy hội thoại)';
+        if (!await tellQuoteCustomer({...q, 'psid': psid}, orderDoneText(q, ids))) told = ' (chưa nhắn khách: không tìm thấy hội thoại)';
       } catch (e) {
         told = ' (nhắn khách lỗi: $e)';
       }
@@ -817,8 +817,30 @@ num unitPriceOf(SmmService s) {
   return s.rate > 0 ? (s.rate * (1 + k / 100) / 10000).ceil() * 10000 / 1000 : 0;
 }
 
-/// Tin báo khách khi đơn đã chạy.
-String orderDoneText(List<String> ids) => 'Shop đã tạo đơn ${ids.map((i) => '#$i').join(', ')} cho bạn rồi ạ, đơn đang chạy, bạn để ý giúp shop nhé ❤️';
+/// Tin báo khách khi đơn đã chạy: từng dịch vụ (số lượng, mã đơn), link, số tiền đã nhận, mã thanh toán.
+/// ids: mã đơn Baostar theo thứ tự dòng của báo giá (thiếu thì chỉ liệt kê mã).
+String orderDoneText(Map q, List<String> ids) {
+  final ls = linesOf(q), links = {for (final l in ls) '${l['link'] ?? ''}'}..remove('');
+  final paid = ((q['paidAmount'] ?? 0) as num) > 0 ? q['paidAmount'] as num : ((q['sell'] ?? 0) as num);
+  // "Like bài viết (love)" → "Like bài viết ❤️".
+  String name(Map l) => '${l['displayName'] ?? l['serviceName'] ?? 'Dịch vụ'}'.replaceAllMapped(
+    RegExp(r'\s*\(([^()]+)\)$'),
+    (m) => rxEmoji[m[1]!.trim().toLowerCase()] != null ? ' ${rxEmoji[m[1]!.trim().toLowerCase()]}' : m[0]!,
+  );
+  final rows = [
+    for (var i = 0; i < ls.length; i++)
+      '• ${name(ls[i])} · ${count((ls[i]['qty'] ?? 0) as num)}'
+          '${ids.length == ls.length ? ' · đơn #${ids[i]}' : ''}${links.length > 1 ? '\n   ${ls[i]['link']}' : ''}',
+  ];
+  return [
+    'Dạ shop đã lên đơn cho mình rồi ạ ✅',
+    ...rows,
+    if (ids.length != ls.length) 'Mã đơn: ${ids.map((i) => '#$i').join(', ')}',
+    if (links.length == 1) '🔗 ${links.first}',
+    if (paid > 0) '💰 Đã nhận: ${money(paid)}${'${q['payCode'] ?? ''}'.isNotEmpty ? ' (mã ${q['payCode']})' : ''}',
+    '⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️',
+  ].join('\n');
+}
 
 /// Gửi tin cho khách của báo giá (theo Page + PSID lưu trong báo giá). Không có khách/Page → bỏ qua, trả false.
 Future<bool> tellQuoteCustomer(Map q, String text) async {
@@ -1204,7 +1226,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       final ids = await placeQuote(quote);
       var told = '';
       try {
-        if (cust != null) await sendTextTo(cust!, orderDoneText(ids));
+        if (cust != null) await sendTextTo(cust!, orderDoneText(quote, ids));
       } catch (e) {
         told = ' (nhắn khách lỗi: $e)';
       }

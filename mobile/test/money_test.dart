@@ -247,4 +247,20 @@ void main() {
     expect(scheduledLater({'scheduleAt': 0}), isFalse);
     expect(quoteText({...q, 'scheduleAt': 0}), contains('shop chạy đơn ngay'));
   });
+  test('orderDoneText: service, qty, order id, link, amount', () {
+    final q = {
+      'payCode': 'AB12',
+      'sell': 20000,
+      'paidAmount': 0,
+      'lines': [
+        {'id': 'l1', 'displayName': 'Like bài viết (like)', 'qty': 500, 'link': 'https://fb.com/p/1'},
+        {'id': 'l2', 'displayName': 'Like bài viết (love)', 'qty': 500, 'link': 'https://fb.com/p/1'},
+      ],
+    };
+    expect(
+      orderDoneText(q, ['11', '12']),
+      'Dạ shop đã lên đơn cho mình rồi ạ ✅\n• Like bài viết 👍 · 500 · đơn #11\n• Like bài viết ❤️ · 500 · đơn #12\n'
+      '🔗 https://fb.com/p/1\n💰 Đã nhận: 20.000đ (mã AB12)\n⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️',
+    );
+  });
 }

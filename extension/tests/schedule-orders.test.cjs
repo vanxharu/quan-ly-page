@@ -36,7 +36,7 @@ const assert=require('assert');
   assert.ok(!q('q1')&&quotes.value.gone.q1,'placed quote removed');
   assert.ok(q('q2')&&q('q3'),'not due / not paid untouched');
   assert.equal(q('q4').scheduleAt,0);assert.match(q('q4').lastError,/Máy chủ bảo trì/);assert.equal(q('q4').state,'paid');assert.equal(q('q4').updatedAt,now);
-  assert.equal(sent.length,1);assert.match(sent[0].message.text,/#5001, #5002 cho mình đúng giờ hẹn/);assert.equal(sent[0].message.metadata,'mabot');
+  assert.equal(sent.length,1);assert.equal(sent[0].message.text,'Dạ shop đã lên đơn cho mình đúng giờ hẹn rồi ạ ✅\n• Dịch vụ 11 · 1.000 · đơn #5001\n• Dịch vụ 12 · 500 · đơn #5002\n🔗 https://fb.com/p/1\n💰 Đã nhận: 300đ (mã AB12)\n⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️');assert.equal(sent[0].message.metadata,'mabot');
 
   // Lượt sau: không tạo lại gì.
   r=await scheduledOrders(now+M);assert.equal(adds.length,3);assert.equal(r.scheduled,0);

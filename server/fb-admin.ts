@@ -321,6 +321,17 @@ async function saveScheduled(uid, q, made, done, now) {
     : { ...qv, items: (qv.items || []).map(x => x.id === q.id ? { ...q, updatedAt: now } : x) });
   await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, data: d, updated_at: new Date(now).toISOString() } });
 }
+// Tin báo khách đơn đã lên theo giờ hẹn: từng dịch vụ · số lượng · mã đơn, link, tiền đã nhận (như orderDoneText của app).
+const RX = { like: '👍', love: '❤️', tim: '❤️', care: '🥰', haha: '😆', wow: '😮', sad: '😢', angry: '😡' };
+function placedText(q, made) {
+  const links = [...new Set(made.map(o => o.link).filter(Boolean))], paid = Number(q.paidAmount) > 0 ? Number(q.paidAmount) : Number(q.sell || 0);
+  const name = o => String(o.displayName || o.serviceName || 'Dịch vụ').replace(/\s*\(([^()]+)\)$/, (m, k) => RX[k.trim().toLowerCase()] ? ' ' + RX[k.trim().toLowerCase()] : m);
+  return ['Dạ shop đã lên đơn cho mình đúng giờ hẹn rồi ạ ✅',
+    ...made.map(o => `• ${name(o)} · ${vn(o.items?.[0]?.qty)} · đơn #${o.providerOrderId}${links.length > 1 ? `\n   ${o.link}` : ''}`),
+    ...(links.length === 1 ? [`🔗 ${links[0]}`] : []),
+    ...(paid > 0 ? [`💰 Đã nhận: ${vn(paid)}đ${q.payCode ? ` (mã ${q.payCode})` : ''}`] : []),
+    '⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️'].join('\n');
+}
 async function scheduledOrders(now = Date.now()) {
   const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,quotes:data->quotes,orders:data->orders&data->quotes->>value=like.*scheduleAt*`);
   const out = { scheduled: 0, scheduleErrors: 0 };
@@ -365,7 +376,7 @@ async function scheduledOrders(now = Date.now()) {
         const conv = (await db(`conversations?page_id=eq.${pid}&psid=eq.${encodeURIComponent(psid)}&select=psid,last_customer_at`))?.[0];
         const token = conv && now - (Date.parse(conv.last_customer_at || '') || 0) < 23.5 * 36e5 ? await pageToken(pid) : null;
         if (!token) continue;
-        const msg = `Dạ shop đã lên đơn ${made.map(o => '#' + o.providerOrderId).join(', ')} cho mình đúng giờ hẹn rồi ạ, đơn đang chạy, mình để ý giúp shop nhé ❤️`;
+        const msg = placedText(q, made);
         const res = await fb('/me/messages', token, { recipient: { id: psid }, messaging_type: 'RESPONSE', message: { text: msg, metadata: 'mabot' } });
         await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pid, psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { scheduled: true, mabot: true } } }).catch(() => {});
       } catch (e) { await db('logs', { method: 'POST', body: { page_id: pid, kind: 'error', detail: { where: 'schedule_notify', message: e.message } } }).catch(() => {}); }
