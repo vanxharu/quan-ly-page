@@ -120,6 +120,41 @@ async function publish_due() {
   return { published: (due || []).length };
 }
 
+// ── Nhắc khách đã báo giá mà chưa chuyển khoản (pg_cron, 5 phút/lần) ──
+// Cài đặt theo tài khoản: phần kho 'followup' {enabled, hours, text} (app Android ghi). Báo giá: phần kho 'quotes' (PC + app).
+// Chỉ nhắc 1 lần mỗi báo giá (đánh dấu app_config 'fu:<id>'), khi khách im từ lúc báo giá và vẫn trong 24 giờ Facebook cho nhắn.
+const fillFollowup = (t, q, name) => String(t).replace(/\{tên\}/g, String(name || '').trim().split(/\s+/).pop() || 'bạn')
+  .replace(/\{mã\}/g, q.payCode || '').replace(/\{tiền\}/g, Math.max(0, Number(q.sell || 0) - Number(q.paidAmount || 0)).toLocaleString('vi-VN'));
+async function followups(now = Date.now()) {
+  const rows = await db(`user_vault?select=fb_user_id,fu:data->followup,quotes:data->quotes&data->followup->value->>enabled=eq.true`);
+  let sent = 0;
+  for (const r of rows || []) {
+    const cfg = r.fu?.value || {}, hours = Math.min(20, Math.max(1, Number(cfg.hours) || 3)), text = String(cfg.text || '').trim();
+    if (!text) continue;
+    const gone = r.quotes?.value?.gone || {};
+    for (const q of r.quotes?.value?.items || []) {
+      if (q.state !== 'quote' || gone[q.id] || !q.pageKey || !q.id || now - q.at < hours * 36e5 || now - q.at > 22 * 36e5 || sent >= 30) continue;
+      const pid = String(q.pageKey), name = String(q.customer?.name || '');
+      if (!/^\d+$/.test(pid) || !/^[\w-]{1,80}$/.test(String(q.id))) continue;
+      if ((await db(`app_config?key=eq.fu:${q.id}&select=key`))?.length) continue;
+      const conv = q.psid ? (await db(`conversations?page_id=eq.${pid}&psid=eq.${encodeURIComponent(q.psid)}&select=psid,name,last_customer_at`))?.[0]
+        : (await db(`conversations?page_id=eq.${pid}&name=ilike.${encodeURIComponent(name.replace(/[*,()]/g, ''))}&select=psid,name,last_customer_at&order=last_at.desc&limit=1`))?.[0];
+      const lastCust = Date.parse(conv?.last_customer_at || '') || 0;
+      // Khách đã nhắn sau khi báo giá (đang trao đổi) hoặc đã quá 24 giờ từ tin cuối của khách: không nhắc.
+      if (!conv || lastCust > q.at || now - lastCust > 23 * 36e5) continue;
+      await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { key: `fu:${q.id}`, value: String(now) } });
+      const token = await pageToken(pid); if (!token) continue;
+      const msg = fillFollowup(text, q, conv.name || name);
+      try {
+        const res = await fb('/me/messages', token, { recipient: { id: conv.psid }, messaging_type: 'RESPONSE', message: { text: msg.slice(0, 2000), metadata: 'mabot' } });
+        await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pid, psid: conv.psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { followup: true, mabot: true } } }).catch(() => {});
+        sent++;
+      } catch (e) { await db('logs', { method: 'POST', body: { page_id: pid, kind: 'error', detail: { where: 'followup', message: e.message } } }).catch(() => {}); }
+    }
+  }
+  return { followups: sent };
+}
+
 // ── Kho theo tài khoản Facebook: tin mẫu, gói bán, API key, tài khoản ngân hàng… ──
 // Xác minh token người dùng thuộc đúng app này (debug_token) rồi dùng user_id Facebook làm khoá; không cần đăng nhập máy chủ.
 // Lưu tạm 10 phút theo token: app hỏi máy chủ mỗi 10–15 giây, gọi debug_token mỗi lần sẽ hết hạn mức gọi Graph của app.
@@ -299,7 +334,11 @@ async function serve(req) {
   if (cronKey) {
     const want = (await db('app_config?key=eq.cron_key&select=value'))?.[0]?.value;
     if (!want || cronKey !== want) return json({ error: 'Sai khoá.' }, 401);
-    try { return json(await publish_due()); } catch (e) { return json({ error: e.message }, 500); }
+    try {
+      const out = await publish_due();
+      if (new Date().getUTCMinutes() % 5 === 0) Object.assign(out, await followups().catch(e => ({ followupError: e.message })));
+      return json(out);
+    } catch (e) { return json({ error: e.message }, 500); }
   }
   // Kho theo tài khoản Facebook: tự xác minh bằng token Facebook, không cần đăng nhập máy chủ.
   if (req.method === 'POST') {
@@ -322,4 +361,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve };
+if (typeof module !== 'undefined') module.exports = { followups, fillFollowup, serve };
