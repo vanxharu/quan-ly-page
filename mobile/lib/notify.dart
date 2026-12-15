@@ -138,9 +138,9 @@ void _onResponse(NotificationResponse r) {
 }
 
 @pragma('vm:entry-point')
-void notifyBackgroundResponse(NotificationResponse r) {
+Future<void> notifyBackgroundResponse(NotificationResponse r) async {
   final d = _decode(r.payload);
-  if (d != null && r.actionId != null) _act(r, d);
+  if (d != null && r.actionId != null) await _act(r, d);
 }
 
 /// Trả lời / Đã đọc bằng token Page lưu trên máy (gửi thẳng Facebook, như khi trả lời trong app).
