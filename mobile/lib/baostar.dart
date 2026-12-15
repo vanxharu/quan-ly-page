@@ -897,17 +897,6 @@ class NewOrderScreen extends StatefulWidget {
   State<NewOrderScreen> createState() => _NewOrderScreenState();
 }
 
-Widget _figure(String label, String value, Color color) => Column(
-  children: [
-    Text(label, style: const TextStyle(fontSize: 12, color: Bs.text2)),
-    const SizedBox(height: 2),
-    Text(
-      value,
-      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: color),
-    ),
-  ],
-);
-
 Widget _pill(String text, Color color) => Container(
   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
   decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(10)),
@@ -1340,198 +1329,265 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   }
 
   // ── Bước 2: link, số lượng, giá; gửi báo giá + QR hoặc tạo đơn ──
+  /// Tiêu đề từng bước của form: số thứ tự tròn + tên, nút phụ bên phải.
+  Widget _step(int i, String t, {Widget? trailing}) => Padding(
+    padding: const EdgeInsets.fromLTRB(0, 18, 0, 8),
+    child: Row(
+      children: [
+        CircleAvatar(
+          radius: 11,
+          backgroundColor: Theme.of(context).colorScheme.primary,
+          child: Text('$i', style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w700)),
+        ),
+        const SizedBox(width: 8),
+        Text(t, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+        const Spacer(),
+        ?trailing,
+      ],
+    ),
+  );
+
+  // ── Bước 2: link, số lượng, cảm xúc, giá; thanh dưới cố định: tổng tiền + gửi báo giá / tạo đơn ──
   Widget _form(bool inChat) {
     final cs = Theme.of(context).colorScheme, s = svc!;
     final quick = {s.min, 100, 500, 1000, 2000, 5000, 10000}.where((n) => n >= s.min && n <= s.max).toList()..sort();
     final cost = s.cost(q);
     final n = cart.length + (_draft ? 1 : 0), total = cart.fold<num>(0, (t, l) => t + (l['sell'] as num)) + (_draft ? sell : 0);
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+    final totalCost = cart.fold<num>(0, (t, l) => t + ((l['cost'] ?? 0) as num)) + (_draft ? cost : 0);
+    final split = {for (final (x, k) in parts) x.id: k};
+    var step = 0;
+    final hasBank = '${invoice['acc'] ?? ''}'.isNotEmpty;
+    return Column(
       children: [
-        Card(
-          color: cs.primaryContainer.withValues(alpha: .5),
-          child: ListTile(
-            leading: platformLogo('${s.category} ${s.name}', size: 38),
-            title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: Text('#${s.id} · gốc ${money(s.rate)}/1.000 · ${count(s.min)}–${count(s.max)}'),
-            trailing: TextButton(onPressed: () => setState(() => svc = null), child: const Text('Đổi')),
-          ),
-        ),
-        if (cart.isNotEmpty) ...[
-          _section('Đã thêm vào báo giá (${cart.length})', Icons.playlist_add_check),
-          for (final l in cart)
-            Card(
-              margin: const EdgeInsets.only(bottom: 4),
-              child: ListTile(
-                dense: true,
-                leading: platformLogo('${l['displayName']} ${l['serviceName']} ${l['link']}', size: 26),
-                title: Text('${l['displayName']}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text('${_shortLink('${l['link']}')} · SL ${count(l['qty'] as num)}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            children: [
+              // Dịch vụ đang chọn
+              Card(
+                margin: EdgeInsets.zero,
+                color: cs.primaryContainer.withValues(alpha: .5),
+                child: ListTile(
+                  leading: platformLogo('${s.category} ${s.name}', size: 36),
+                  title: Text(svcTitle(s, tree), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text('Giá gốc ${money(s.rate)}/1.000 · #${s.id}', style: const TextStyle(fontSize: 12)),
+                  trailing: TextButton(onPressed: () => setState(() => svc = null), child: const Text('Đổi')),
+                ),
+              ),
+              if (cart.isNotEmpty) ...[
+                _section('Đã có trong báo giá (${cart.length})', Icons.playlist_add_check),
+                for (final l in cart)
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 4),
+                    child: ListTile(
+                      dense: true,
+                      leading: platformLogo('${l['displayName']} ${l['serviceName']} ${l['link']}', size: 26),
+                      title: Text('${l['displayName']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text('${_shortLink('${l['link']}')} · SL ${count(l['qty'] as num)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(money(l['sell'] as num), style: const TextStyle(fontWeight: FontWeight.w600)),
+                          IconButton(tooltip: 'Bỏ dòng này', icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => cart.remove(l))),
+                        ],
+                      ),
+                    ),
+                  ),
+                Text('Thêm dòng nữa bên dưới, hoặc để trống link nếu đã đủ.', style: Theme.of(context).textTheme.bodySmall),
+              ],
+              if (!inChat) ...[
+                _step(++step, 'Khách nhận báo giá'),
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: ListTile(
+                    leading: cust == null ? const CircleAvatar(child: Icon(Icons.person_add_alt)) : avatar(cust!.pic, cust!.customerName),
+                    title: Text(cust == null ? 'Chọn khách' : cust!.customerName),
+                    subtitle: Text(cust == null ? 'Không bắt buộc khi tạo đơn ngay' : 'Qua ${cust!.page.name}'),
+                    trailing: cust == null
+                        ? const Icon(Icons.chevron_right)
+                        : IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => _setCustomer(null))),
+                    onTap: pickCustomer,
+                  ),
+                ),
+              ],
+              _step(++step, 'Link cần chạy'),
+              TextField(
+                controller: link,
+                keyboardType: TextInputType.url,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(hintText: 'Dán link, hoặc chạm link bên dưới', prefixIcon: Icon(Icons.link)),
+              ),
+              if (_links.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: _linkChips()),
+              _step(++step, 'Số lượng', trailing: Text('${count(s.min)} – ${count(s.max)}', style: const TextStyle(fontSize: 12, color: Bs.text2))),
+              TextField(
+                controller: qty,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(_autoPrice),
+                decoration: const InputDecoration(prefixIcon: Icon(Icons.numbers)),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 40,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
                   children: [
-                    Text(money(l['sell'] as num), style: const TextStyle(fontWeight: FontWeight.w600)),
-                    IconButton(tooltip: 'Bỏ dòng này', icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => cart.remove(l))),
+                    for (final k in quick)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text(count(k)),
+                          selected: q == k,
+                          onSelected: (_) => setState(() {
+                            qty.text = '$k';
+                            _autoPrice();
+                          }),
+                        ),
+                      ),
                   ],
                 ),
               ),
-            ),
-          Text('Dòng tiếp theo (để trống link nếu không thêm nữa):', style: Theme.of(context).textTheme.bodySmall),
-        ],
-        if (!inChat)
-          Card(
-            child: ListTile(
-              leading: cust == null ? const CircleAvatar(child: Icon(Icons.person_add_alt)) : avatar(cust!.pic, cust!.customerName),
-              title: Text(cust == null ? 'Chọn khách để gửi báo giá' : cust!.customerName),
-              subtitle: Text(cust == null ? 'Không bắt buộc' : 'Qua ${cust!.page.name}'),
-              trailing: cust == null
-                  ? const Icon(Icons.chevron_right)
-                  : IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => _setCustomer(null))),
-              onTap: pickCustomer,
-            ),
-          ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: link,
-          keyboardType: TextInputType.url,
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(labelText: 'Link cần chạy', prefixIcon: Icon(Icons.link)),
-        ),
-        if (_links.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: _linkChips()),
-        const SizedBox(height: 8),
-        TextField(
-          controller: qty,
-          keyboardType: TextInputType.number,
-          onChanged: (_) => setState(_autoPrice),
-          decoration: InputDecoration(labelText: 'Số lượng (${count(s.min)}–${count(s.max)})', prefixIcon: const Icon(Icons.numbers)),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Wrap(
-            spacing: 6,
-            children: [
-              for (final n in quick)
-                ChoiceChip(
-                  label: Text(count(n)),
-                  selected: q == n,
-                  onSelected: (_) => setState(() {
-                    qty.text = '$n';
-                    _autoPrice();
-                  }),
+              if (fam.isNotEmpty) ...[
+                _step(
+                  ++step,
+                  'Cảm xúc',
+                  trailing: rx.length > 1
+                      ? TextButton.icon(
+                          onPressed: () => setState(() => rxNatural = !rxNatural),
+                          icon: const Icon(Icons.swap_horiz, size: 18),
+                          label: Text(rxNatural ? 'Chia tự nhiên' : 'Chia đều'),
+                        )
+                      : null,
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final x in fam)
+                      FilterChip(
+                        // Số lượng của từng cảm xúc hiện ngay trên chip.
+                        label: Text(split[x.id] != null && q > 0 ? '${rxLabel(x, tree)} · ${count(split[x.id]!)}' : rxLabel(x, tree)),
+                        selected: rx.contains(x.id),
+                        onSelected: (on) => setState(() {
+                          if (on) {
+                            rx.add(x.id);
+                          } else if (rx.length > 1) {
+                            rx.remove(x.id);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+              ],
+              if (s.needsComments) ...[
+                _step(++step, 'Bình luận'),
+                TextField(
+                  controller: comments,
+                  maxLines: 5,
+                  decoration: const InputDecoration(hintText: 'Mỗi dòng 1 bình luận'),
+                ),
+              ],
+              _step(++step, 'Giá bán cho khách'),
+              TextField(
+                controller: price,
+                keyboardType: TextInputType.text,
+                onChanged: (_) => setState(() => priceTouched = price.text.trim().isNotEmpty),
+                decoration: InputDecoration(
+                  hintText: 'vd 70k',
+                  helperText: priceTouched || autoSell <= 0 ? null : 'Tự tính theo bảng giá PC, sửa được',
+                  prefixIcon: const Icon(Icons.sell_outlined),
+                ),
+              ),
+              if (q > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text.rich(
+                    TextSpan(
+                      style: const TextStyle(fontSize: 13, color: Bs.text2),
+                      children: [
+                        TextSpan(text: 'Gốc ${money(cost)}'),
+                        if (sell > 0) ...[
+                          const TextSpan(text: '  ·  Lãi '),
+                          TextSpan(
+                            text: money(sell - cost),
+                            style: TextStyle(fontWeight: FontWeight.w700, color: sell >= cost ? Bs.green : Bs.red),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 12),
+              TextButton.icon(
+                onPressed: busy ? null : addLine,
+                icon: const Icon(Icons.add_link),
+                label: const Text('Thêm link / dịch vụ khác vào cùng báo giá'),
+              ),
+              if (msg.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(msg, style: const TextStyle(color: Bs.red)),
                 ),
             ],
           ),
         ),
-        if (fam.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              const Text('Cảm xúc', style: TextStyle(fontWeight: FontWeight.w600)),
-              const Spacer(),
-              if (rx.length > 1)
-                TextButton.icon(
-                  onPressed: () => setState(() => rxNatural = !rxNatural),
-                  icon: const Icon(Icons.swap_horiz, size: 18),
-                  label: Text(rxNatural ? 'Tự nhiên' : 'Chia đều'),
-                ),
-            ],
-          ),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final x in fam)
-                FilterChip(
-                  label: Text(rxLabel(x, tree)),
-                  selected: rx.contains(x.id),
-                  onSelected: (on) => setState(() {
-                    if (on) {
-                      rx.add(x.id);
-                    } else if (rx.length > 1) {
-                      rx.remove(x.id);
-                    }
-                  }),
-                ),
-            ],
-          ),
-          if (parts.isNotEmpty && q > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(parts.map((p) => '${rxLabel(p.$1, tree)} ${count(p.$2)}').join(' · '), style: const TextStyle(fontSize: 12, color: Bs.text2)),
-            ),
-        ],
-        const SizedBox(height: 8),
-        TextField(
-          controller: price,
-          keyboardType: TextInputType.text,
-          onChanged: (_) => setState(() => priceTouched = price.text.trim().isNotEmpty),
-          decoration: InputDecoration(
-            labelText: 'Giá bán cho khách',
-            helperText: priceTouched || autoSell <= 0 ? 'vd 70k' : 'Tự tính theo bảng giá PC, sửa được',
-            prefixIcon: const Icon(Icons.sell_outlined),
-          ),
-        ),
-        if (s.needsComments)
-          TextField(
-            controller: comments,
-            maxLines: 5,
-            decoration: const InputDecoration(labelText: 'Bình luận (mỗi dòng 1 bình luận)'),
-          ),
-        const SizedBox(height: 12),
-        if (q > 0)
-          Card(
+        // Thanh dưới cố định: luôn thấy tổng tiền và nút chính, không phải cuộn.
+        Material(
+          elevation: 8,
+          color: Theme.of(context).colorScheme.surface,
+          child: SafeArea(
+            top: false,
             child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _figure('Tiền gốc', money(cost), Bs.text),
-                  _figure('Khách trả', sell > 0 ? money(sell) : '—', cs.primary),
-                  _figure('Lãi', sell > 0 ? money(sell - cost) : '—', sell >= cost ? Bs.green : Bs.red),
+                  Row(
+                    children: [
+                      Text(n > 1 ? 'Tổng $n dòng' : 'Khách trả', style: const TextStyle(color: Bs.text2)),
+                      const Spacer(),
+                      Text(
+                        total > 0 ? money(total) : '—',
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: cs.primary),
+                      ),
+                      if (total > 0) ...[
+                        const SizedBox(width: 8),
+                        _pill('lãi ${money(total - totalCost)}', total >= totalCost ? Bs.green : Bs.red),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: busy ? null : placeNow,
+                          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                          child: Text(cust != null ? 'Đã trả, tạo đơn' : 'Tạo đơn ngay', textAlign: TextAlign.center),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 3,
+                        child: FilledButton.icon(
+                          onPressed: busy ? null : sendQuote,
+                          icon: const Icon(Icons.send, size: 18),
+                          label: Text(busy ? 'Đang gửi…' : (hasBank ? 'Gửi báo giá + QR' : 'Gửi báo giá')),
+                          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (!hasBank)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text('Chưa có tài khoản ngân hàng ở PC nên chưa kèm QR.', style: TextStyle(fontSize: 11, color: Bs.text2)),
+                    ),
                 ],
               ),
             ),
           ),
-        OutlinedButton.icon(onPressed: busy ? null : addLine, icon: const Icon(Icons.add_link), label: const Text('Thêm link / dịch vụ khác vào cùng báo giá')),
-        if (cust != null && total > 0)
-          Card(
-            color: Bs.greenSoft,
-            child: ListTile(
-              leading: Icon(Icons.qr_code_2, color: Bs.green, size: 32),
-              title: Text('Gửi ${cust!.customerName}: báo giá ${money(total)}${n > 1 ? ' ($n dòng)' : ''}'),
-              subtitle: Text(
-                '${'${invoice['acc'] ?? ''}'.isEmpty ? 'Chưa có tài khoản ngân hàng ở PC nên không kèm QR' : 'Kèm mã QR ${banks['${invoice['bin']}'] ?? 'ngân hàng'} có sẵn số tiền'} · tự nhắc khi đã trả và tạo đơn',
-                style: const TextStyle(fontSize: 12),
-              ),
-            ),
-          ),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: busy ? null : sendQuote,
-          icon: const Icon(Icons.send),
-          label: Text(busy ? 'Đang gửi…' : 'Gửi báo giá${n > 1 ? ' $n dòng' : ''} + QR cho khách'),
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
         ),
-        const SizedBox(height: 8),
-        if (cust != null)
-          OutlinedButton.icon(
-            onPressed: busy ? null : placeNow,
-            icon: const Icon(Icons.bolt),
-            label: const Text('Khách đã trả: tạo đơn + báo khách'),
-            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-          )
-        else
-          OutlinedButton.icon(
-            onPressed: busy ? null : placeNow,
-            icon: const Icon(Icons.bolt),
-            label: Text(busy ? 'Đang tạo…' : 'Tạo đơn ngay (không báo giá)'),
-            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-          ),
-        if (msg.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(msg, style: const TextStyle(color: Bs.red)),
-          ),
       ],
     );
   }
