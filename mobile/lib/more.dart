@@ -227,8 +227,9 @@ class _BulkScreenState extends State<BulkScreen> {
       if (stop || !mounted) break;
       setState(() => result[c.key] = null);
       try {
-        if (text.isNotEmpty) await sendToPsid(c.page, c.customerId, fillTemplate(text, c.customerName, session.vault?.vars ?? const {}));
-        if (bytes != null) await sendImage(c, bytes, 'mau.jpg');
+        if (text.isNotEmpty) await sendToPsid(c.page, c.customerId, fillTemplate(text, c.customerName, session.vault?.vars ?? const {}), test: true);
+        // Gắn mã bot (test: true) để máy chủ không coi là nhân viên chat tay rồi cho bot im lặng với cả danh sách.
+        if (bytes != null) await sendImage(c, bytes, 'mau.jpg', test: true);
         ok++;
         result[c.key] = true;
       } on ApiError catch (e) {

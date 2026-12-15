@@ -157,7 +157,16 @@ class _LoginScreenState extends State<LoginScreen> {
     // LoginTracking.enabled: bản "limited" chỉ trả token OIDC, không gọi được Graph API.
     final r = await FacebookAuth.instance.login(
       loginTracking: LoginTracking.enabled,
-      permissions: const ['public_profile', 'pages_show_list', 'pages_messaging', 'pages_read_engagement', 'pages_manage_metadata', 'business_management'],
+      permissions: const [
+        'public_profile',
+        'pages_show_list',
+        'pages_messaging',
+        'pages_read_engagement',
+        'pages_manage_metadata',
+        'business_management',
+        'pages_manage_engagement',
+        'pages_read_user_content',
+      ],
     );
     if (r.status == LoginStatus.success && r.accessToken != null) {
       await session.signIn(r.accessToken!.tokenString);

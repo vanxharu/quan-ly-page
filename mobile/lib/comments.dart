@@ -83,11 +83,12 @@ class _CommentsScreenState extends State<CommentsScreen> {
         title: const Text('Bình luận'),
         actions: [
           if (session.pages.length > 1)
-            PopupMenuButton<String?>(
+            PopupMenuButton<String>(
               icon: const Icon(Icons.filter_list),
-              onSelected: (v) => setState(() => pageFilter = v),
+              // '' = tất cả: Flutter coi kết quả null là huỷ chọn nên không gọi onSelected.
+              onSelected: (v) => setState(() => pageFilter = v.isEmpty ? null : v),
               itemBuilder: (_) => [
-                const PopupMenuItem(value: null, child: Text('Tất cả Page')),
+                const PopupMenuItem(value: '', child: Text('Tất cả Page')),
                 for (final p in session.pages)
                   PopupMenuItem(
                     value: p.id,

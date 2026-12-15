@@ -33,6 +33,12 @@ const banks = {
 
 Map get invoice => Cloud.part('svc')['invoice'] as Map? ?? {};
 
+/// Tỉ giá USD trong cài đặt dịch vụ của PC (phần 'svc' trong kho); trống/0 → 27000 như PC.
+num get usdRate {
+  final r = num.tryParse('${Cloud.part('svc')['usdRate']}') ?? 0;
+  return r > 0 ? r : 27000;
+}
+
 /// Tạo đơn Baostar cho một dòng báo giá và lưu đơn vào dữ liệu chung với PC. Trả mã đơn Baostar.
 Future<String> placeLine(Map quote, Map line) async {
   final b = await BaostarStore.load();
@@ -492,7 +498,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     super.initState();
     link.text = widget.link;
     BaostarStore.load()
-        .then((b) => b.services())
+        .then((b) => b.services(usdRate: usdRate))
         .then((l) => mounted ? setState(() => all = l) : null)
         .catchError((e) => mounted ? setState(() => msg = '$e') : null);
   }

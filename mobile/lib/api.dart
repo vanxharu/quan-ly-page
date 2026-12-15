@@ -347,7 +347,8 @@ class SmmService {
 num? _num(dynamic v) => v is num ? v : num.tryParse('$v');
 
 /// Danh sách dịch vụ có thể là mảng, { data: [...] }, { services: [...] } hoặc object theo mã dịch vụ.
-List<SmmService> parseServices(dynamic v) {
+/// Giống PC (services.js): giá API /1000 phần lớn < 100 → giá theo USD, nhân tỉ giá usdRate để ra VND.
+List<SmmService> parseServices(dynamic v, {num usdRate = 27000}) {
   final List raw = v is List
       ? v
       : v is Map && v['data'] is List
@@ -357,6 +358,9 @@ List<SmmService> parseServices(dynamic v) {
       : v is Map
       ? v.values.whereType<Map>().toList()
       : [];
+  double rate(Map x) => (_num(x['rate'] ?? x['price']) ?? 0).toDouble();
+  final rates = raw.whereType<Map>().map(rate).where((r) => r != 0).toList()..sort();
+  final mul = rates.isNotEmpty && rates[rates.length >> 1] < 100 ? usdRate.toDouble() : 1.0;
   return raw
       .whereType<Map>()
       .map(
@@ -364,7 +368,7 @@ List<SmmService> parseServices(dynamic v) {
           '${x['service'] ?? x['id'] ?? x['service_id']}',
           '${x['name'] ?? ''}',
           '${x['category'] ?? ''}',
-          (_num(x['rate'] ?? x['price']) ?? 0).toDouble(),
+          rate(x) * mul,
           (_num(x['min']) ?? 1).toInt(),
           (_num(x['max']) ?? 1000000000).toInt(),
         ),
@@ -392,8 +396,8 @@ class Baostar {
     return unwrapSmm(j);
   }
 
-  Future<List<SmmService>> services() async {
-    final list = parseServices(await call('services'));
+  Future<List<SmmService>> services({num usdRate = 27000}) async {
+    final list = parseServices(await call('services'), usdRate: usdRate);
     if (list.isEmpty) throw ApiError('Baostar không trả về dịch vụ nào. Kiểm tra lại API key.');
     return list;
   }

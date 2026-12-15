@@ -135,6 +135,9 @@ Map<String, dynamic> newQuote({
 /// Đơn dịch vụ đã tạo trên Baostar, cùng dạng với PC (để tab Bán hàng / Dịch vụ trên PC thấy).
 Map<String, dynamic> orderRecord({required String providerOrderId, required String provider, required Map line, required Map quote}) {
   final qty = (line['qty'] as num).toInt(), sell = (line['sell'] ?? 0) as num, cost = (line['cost'] ?? 0) as num;
+  // Như PC: báo giá nhiều dòng → mỗi đơn ghi phần tiền đã thu theo tỉ lệ giá bán của dòng đó.
+  final lines = (quote['lines'] as List? ?? const []).length, total = (quote['sell'] ?? 0) as num, paid = quote['paidAmount'] as num?;
+  final share = total > 0 ? sell / total : 1 / max(lines, 1);
   return {
     'id': uid('ord'),
     'at': now(),
@@ -143,7 +146,8 @@ Map<String, dynamic> orderRecord({required String providerOrderId, required Stri
     'providerOrderId': providerOrderId,
     'payCode': quote['payCode'] ?? '',
     'quoteLineId': line['id'] ?? '',
-    'paidAmount': quote['paidAmount'] ?? sell,
+    'groupSize': max(lines, 1),
+    'paidAmount': paid == null ? sell : (paid * share).round(),
     'paidAt': quote['paidAt'] ?? now(),
     'serviceId': line['serviceId'],
     'serviceName': line['serviceName'],
