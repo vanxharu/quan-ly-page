@@ -1128,6 +1128,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
       children: [
+        // Link trong hội thoại ngay ở bước chọn dịch vụ: chạm để lấy link và lọc theo nền tảng của link.
+        if (_links.isNotEmpty) ...[
+          _linkChips(onPick: (l) => platform = platformOf(l)?.$1 ?? platform),
+          const SizedBox(height: 8),
+        ],
         SizedBox(
           height: 82,
           child: ListView(
@@ -1227,10 +1232,43 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     ),
   );
 
+  /// Trang Facebook của Page khách đang nhắn (theo id Page, luôn mở được).
+  String get _pageLink => cust == null || cust!.page.id.isEmpty ? '' : 'https://www.facebook.com/${cust!.page.id}';
+
+  /// Link chọn nhanh: nick khách, link trong hội thoại (khách gửi trước), trang Page khách nhắn.
+  List<String> get _links => <String>{if (profile.isNotEmpty) profile, ...widget.links, if (_pageLink.isNotEmpty) _pageLink}.toList();
+
+  Widget _linkChips({void Function(String)? onPick}) {
+    final ls = _links, shown = [...ls.where((l) => l != _pageLink).take(8), if (_pageLink.isNotEmpty) _pageLink];
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final l in shown)
+          ChoiceChip(
+            avatar: platformOf(l) == null || l == profile || l == _pageLink
+                ? Icon(l == profile ? Icons.person : (l == _pageLink ? Icons.storefront : Icons.link), size: 16)
+                : platformLogo(l, size: 16),
+            label: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 220),
+              child: Text(
+                l == profile ? 'Nick khách' : (l == _pageLink ? 'Trang ${cust!.page.name}' : _shortLink(l)),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            selected: link.text.trim() == l,
+            onSelected: (_) => setState(() {
+              link.text = l;
+              onPick?.call(l);
+            }),
+          ),
+      ],
+    );
+  }
+
   // ── Bước 2: link, số lượng, giá; gửi báo giá + QR hoặc tạo đơn ──
   Widget _form(bool inChat) {
     final cs = Theme.of(context).colorScheme, s = svc!;
-    final links = <String>{if (profile.isNotEmpty) profile, ...widget.links}.toList();
     final quick = {s.min, 100, 500, 1000, 2000, 5000, 10000}.where((n) => n >= s.min && n <= s.max).toList()..sort();
     final cost = s.cost(q);
     final n = cart.length + (_draft ? 1 : 0), total = cart.fold<num>(0, (t, l) => t + (l['sell'] as num)) + (_draft ? sell : 0);
@@ -1286,26 +1324,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           onChanged: (_) => setState(() {}),
           decoration: const InputDecoration(labelText: 'Link cần chạy', prefixIcon: Icon(Icons.link)),
         ),
-        if (links.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final l in links.take(6))
-                  ChoiceChip(
-                    avatar: Icon(l == profile ? Icons.person : Icons.link, size: 16),
-                    label: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 220),
-                      child: Text(l == profile ? 'Nick khách' : _shortLink(l), overflow: TextOverflow.ellipsis),
-                    ),
-                    selected: link.text.trim() == l,
-                    onSelected: (_) => setState(() => link.text = l),
-                  ),
-              ],
-            ),
-          ),
+        if (_links.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: _linkChips()),
         const SizedBox(height: 8),
         TextField(
           controller: qty,

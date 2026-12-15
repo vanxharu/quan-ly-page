@@ -223,16 +223,31 @@ class Message {
 /// Mốc giờ muộn nhất trong các tin (null khi không có tin).
 DateTime? latestAt(Iterable<Message> list) => list.isEmpty ? null : list.map((m) => m.at).reduce((a, b) => a.isAfter(b) ? a : b);
 
+final _linkRe = RegExp(
+  r'(?:https?://|www\.)\S+|\b(?:(?:m|web|vt|vm)\.)?(?:facebook\.com|fb\.com|fb\.watch|instagram\.com|tiktok\.com|youtube\.com|youtu\.be|threads\.net|shopee\.vn|x\.com|twitter\.com|t\.me)/\S*',
+  caseSensitive: false,
+);
+
+/// Link trong một tin: cả link có https:// lẫn link khách gõ thiếu (facebook.com/abc, www.…, vt.tiktok.com/…), chuẩn về https://.
+List<String> linksIn(String text) => [
+  for (final m in _linkRe.allMatches(text))
+    if (m[0]!.replaceFirst(RegExp(r'[).,;:!?\]}>"\x27…]+$'), '') case final l when l.contains('/') || l.startsWith('www.'))
+      RegExp(r'^https?://', caseSensitive: false).hasMatch(l) ? l : 'https://$l',
+];
+
 Future<List<Message>> loadMessages(Conversation c) async {
   if (c.id.isEmpty) c.id = (await findConversation(c.page, c.customerId))?.id ?? '';
   if (c.id.isEmpty) return [];
-  final r = await fbGet('/${c.id}/messages', c.page.token, {'fields': 'message,from,created_time,attachments{image_data,name}', 'limit': '40'});
+  final r = await fbGet('/${c.id}/messages', c.page.token, {'fields': 'message,from,created_time,attachments{image_data,name},shares{link}', 'limit': '40'});
   return (r['data'] as List? ?? [])
       .map((m) {
         final atts = (m['attachments']?['data'] as List? ?? []);
         final imgs = atts.map((a) => a['image_data']?['url']).whereType<String>().toList();
         final files = atts.where((a) => a['image_data'] == null).map((a) => '[${a['name'] ?? 'tệp đính kèm'}]');
-        final text = [if ('${m['message'] ?? ''}'.isNotEmpty) '${m['message']}', ...files].join('\n');
+        // Khách chia sẻ bài viết / video qua Messenger: link nằm ở shares, không có trong chữ của tin.
+        final msg = '${m['message'] ?? ''}';
+        final shared = (m['shares']?['data'] as List? ?? []).map((x) => '${x is Map ? x['link'] ?? '' : ''}').where((l) => l.isNotEmpty && !msg.contains(l));
+        final text = [if (msg.isNotEmpty) msg, ...shared, ...files].join('\n');
         return Message(text, '${m['from']?['id'] ?? ''}', DateTime.tryParse('${m['created_time']}')?.toLocal() ?? DateTime(2000), imgs);
       })
       .toList()

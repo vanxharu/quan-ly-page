@@ -636,12 +636,11 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> createOrder() async {
-    // Link khách gửi trong hội thoại (bài viết, trang cá nhân, video…), mới nhất trước.
-    final links = msgs.reversed
-        .where((m) => m.fromId != c.page.id)
-        .expand((m) => RegExp(r'https?://\S+').allMatches(m.text).map((x) => x[0]!))
-        .toSet()
-        .toList();
+    // Link trong hội thoại (bài viết, trang cá nhân, video…): link khách gửi trước, rồi link Page đã nhắn; mới nhất trước.
+    final links = [
+      for (final mine in [false, true])
+        for (final m in msgs.reversed.where((m) => (m.fromId == c.page.id) == mine)) ...linksIn(m.text),
+    ].toSet().toList();
     // Báo giá ngay trong hội thoại: mở dạng tấm trượt lên, khung chat vẫn ở phía sau.
     // Không vuốt xuống để đóng (dễ mất các dòng đã thêm); chạm ra ngoài / nút back vẫn hỏi trước khi bỏ.
     final r = await showModalBottomSheet<OrderResult>(
