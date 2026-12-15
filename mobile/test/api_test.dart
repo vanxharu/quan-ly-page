@@ -254,4 +254,11 @@ void main() {
     expect(sent.last, {'key': 'K', 'action': 'refill', 'order': 1});
     expect(() => Baostar('K').refill('2'), throwsA(isA<ApiError>()));
   });
+
+  test('linksIn: link có và thiếu https, bỏ dấu câu cuối', () {
+    expect(linksIn('like giúp e bài này https://www.facebook.com/abc/posts/1, cảm ơn'), ['https://www.facebook.com/abc/posts/1']);
+    expect(linksIn('fb.com/trang.ban (nick e) và vt.tiktok.com/ZS123/.'), ['https://fb.com/trang.ban', 'https://vt.tiktok.com/ZS123/']);
+    expect(linksIn('www.youtube.com/watch?v=x'), ['https://www.youtube.com/watch?v=x']);
+    expect(linksIn('không có link nào, gmail.com'), isEmpty);
+  });
 }

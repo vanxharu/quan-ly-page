@@ -746,20 +746,6 @@ Widget platformLogo(String text, {double size = 28}) {
   );
 }
 
-/// Gói bán cài ở PC (Dịch vụ › Gói bán), gắn với một máy chủ Baostar.
-class Pkg {
-  final Map m;
-  final SmmService svc;
-  Pkg(this.m, this.svc);
-  String get id => '${m['id']}';
-  String get name => '${m['name'] ?? ''}'.isEmpty ? svc.name : '${m['name']}';
-  bool get fixed => m['kind'] == 'fixed';
-  int get qty => (num.tryParse('${m['qty']}') ?? 0).toInt();
-  num get price => num.tryParse('${m['price']}') ?? 0;
-  num get unit => num.tryParse('${m['unitPrice']}') ?? 0;
-  String get priceText => fixed ? '${count(qty)} = ${money(price)}' : '${money(unit * 1000)}/1.000';
-}
-
 String count(num v) => money(v).replaceAll('đ', '');
 
 /// Giá bán gợi ý mỗi đơn vị cho máy chủ lẻ, như PC: bảng giá đã đặt › gốc × (1 + lãi% mặc định 600), làm tròn lên 10.000/1.000.
@@ -869,7 +855,6 @@ String _shortLink(String l) => l.replaceFirst(RegExp(r'^https?://(www\.|m\.)?'),
 class _NewOrderScreenState extends State<NewOrderScreen> {
   List<SmmService> all = [];
   SmmService? svc;
-  Pkg? pkg;
   final cart = <Map>[]; // dòng đã thêm vào báo giá (nhiều link / dịch vụ như PC)
   Conversation? cust;
   SvcTree tree = {};
@@ -890,7 +875,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     link.text = widget.link;
     platform = platformOf(widget.link)?.$1; // nền tảng Baostar không có: vẫn hiện chip để bấm bỏ lọc (xem _picker)
     _setCustomer(widget.conv);
-    // Mỗi lần mở: tải lại kho chung (gói, giá, nhóm cảm xúc từ PC) và danh sách dịch vụ Baostar; lỗi mạng kho thì dùng bản trên máy.
+    // Mỗi lần mở: tải lại kho chung (giá, nhóm cảm xúc từ PC) và danh sách dịch vụ Baostar; lỗi mạng kho thì dùng bản trên máy.
     Future.wait([Cloud.load(session.token!).catchError((_) {}), BaostarStore.load()])
         .then((r) => (r[1] as Baostar).services(usdRate: usdRate))
         .then(
@@ -911,30 +896,21 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     customerProfileLink(c).then((l) => mounted && cust == c ? setState(() => profile = l) : null);
   }
 
-  List<Pkg> get pkgs {
-    final byId = {for (final s in all) s.id: s};
-    return [
-      for (final m in (Cloud.part('svc')['packages'] as List? ?? []).whereType<Map>())
-        if (byId['${m['serviceId']}'] != null) Pkg(m, byId['${m['serviceId']}']!),
-    ];
-  }
-
-  int get q => pkg?.fixed == true ? pkg!.qty : parseMoney(qty.text); // 1.000 / 1,000 / 1k
+  int get q => parseMoney(qty.text); // 1.000 / 1,000 / 1k
   int get sell => parseMoney(price.text);
-  num get autoSell => pkg == null ? unitPriceOf(svc!) * q : (pkg!.fixed ? pkg!.price : pkg!.unit * q);
+  num get autoSell => unitPriceOf(svc!) * q;
 
   void _autoPrice() {
     if (!priceTouched && svc != null) price.text = q > 0 && autoSell > 0 ? money(autoSell) : '';
   }
 
-  void _pick(SmmService s, [Pkg? p]) => setState(() {
+  void _pick(SmmService s) => setState(() {
     svc = s;
-    pkg = p;
     fam = reactionFamily(all, s, tree);
     rx = {if (fam.isNotEmpty) s.id};
     priceTouched = false;
     msg = '';
-    if (p?.fixed != true && q == 0) qty.text = '${s.min > 1000 || s.max < 1000 ? s.min : 1000}';
+    if (q == 0) qty.text = '${s.min > 1000 || s.max < 1000 ? s.min : 1000}';
     _autoPrice();
   });
 
@@ -963,12 +939,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           qty: q,
           sell: sell,
           comments: svc!.needsComments ? comments.text.trim() : '',
-          displayName: pkg?.name,
-          packageId: pkg?.id ?? '',
         ),
       ];
     }
-    final label = pkg?.name ?? (svc!.category.isEmpty ? svc!.name : svc!.category);
+    final label = svc!.category.isEmpty ? svc!.name : svc!.category;
     final shares = [for (final (_, k) in ps) (sell * k / q).round()];
     shares[shares.length - 1] = sell - shares.take(shares.length - 1).fold<int>(0, (a, b) => a + b); // dòng cuối nhận phần lẻ
     return [
@@ -979,7 +953,6 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           qty: ps[i].$2,
           sell: shares[i],
           displayName: '$label (${rxLabel(ps[i].$1, tree)})',
-          packageId: pkg?.id ?? '',
         )..['reaction'] = rxLabel(ps[i].$1, tree),
     ];
   }
@@ -1117,22 +1090,19 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       canPop: svc == null && cart.isEmpty,
       onPopInvokedWithResult: (did, _) async {
         if (did) return;
-        if (svc != null) return setState(() => svc = pkg = null);
+        if (svc != null) return setState(() => svc = null);
         // Đang ở danh sách dịch vụ mà báo giá đã có dòng: hỏi trước khi bỏ.
         if (await confirm(context, 'Bỏ báo giá ${cart.length} dòng?', 'Các link đã thêm sẽ mất.') && mounted) Navigator.pop(this.context);
       },
       child: Scaffold(
         appBar: AppBar(
           title: Text(svc == null ? 'Chọn dịch vụ' : (cust != null ? 'Đơn cho ${cust!.customerName}' : 'Tạo đơn')),
-          leading: svc != null ? IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => setState(() => svc = pkg = null)) : null,
+          leading: svc != null ? IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => setState(() => svc = null)) : null,
           // Đang chọn dịch vụ khác cho báo giá đã có dòng: về lại form.
           actions: [
             if (svc == null && cart.isNotEmpty)
               TextButton(
-                onPressed: () => setState(() {
-                  pkg = pkgs.where((p) => p.id == '${cart.last['packageId'] ?? ''}').firstOrNull;
-                  svc = pkg?.svc ?? all.where((s) => s.id == '${cart.last['serviceId']}').firstOrNull;
-                }),
+                onPressed: () => setState(() => svc = all.where((s) => s.id == '${cart.last['serviceId']}').firstOrNull),
                 child: Text('Về báo giá (${cart.length})'),
               ),
           ],
@@ -1142,14 +1112,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     );
   }
 
-  // ── Bước 1: chọn dịch vụ: gói bán của shop trước, máy chủ Baostar xếp theo nhóm ──
+  // ── Bước 1: chọn dịch vụ: máy chủ Baostar xếp theo nhóm ──
   Widget _picker() {
     final cs = Theme.of(context).colorScheme;
     final words = search.text.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
     bool platOk(String text) => platform == null || platformOf(text)?.$1 == platform;
-    final packs = pkgs
-        .where((p) => platOk('${p.name} ${p.svc.category} ${p.svc.name}') && words.every('${p.name} ${p.svc.id}'.toLowerCase().contains))
-        .toList();
     final groups = <String, List<SmmService>>{};
     final ids = {for (final s in all) s.id};
     // Máy chủ con (cảm xúc) gộp vào máy chủ gốc như PC; chọn cảm xúc ở bước sau.
@@ -1161,6 +1128,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
       children: [
+        // Link trong hội thoại ngay ở bước chọn dịch vụ: chạm để lấy link và lọc theo nền tảng của link.
+        if (_links.isNotEmpty) ...[
+          _linkChips(onPick: (l) => platform = platformOf(l)?.$1 ?? platform),
+          const SizedBox(height: 8),
+        ],
         SizedBox(
           height: 82,
           child: ListView(
@@ -1212,21 +1184,6 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             padding: const EdgeInsets.only(top: 8),
             child: Text(msg, style: const TextStyle(color: Bs.red)),
           ),
-        if (packs.isNotEmpty) ...[
-          _section('Gói bán của shop', Icons.star_rounded),
-          for (final p in packs)
-            Card(
-              margin: const EdgeInsets.only(bottom: 6),
-              color: cs.primaryContainer.withValues(alpha: .35),
-              child: ListTile(
-                leading: platformLogo('${p.name} ${p.svc.category}', size: 34),
-                title: Text(p.name.replaceFirst(RegExp(r'^[^·]+·\s*'), ''), style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text('${p.svc.min}–${count(p.svc.max)} · máy chủ #${p.svc.id}', style: const TextStyle(fontSize: 12)),
-                trailing: _pill(p.priceText, cs.primary),
-                onTap: () => _pick(p.svc, p),
-              ),
-            ),
-        ],
         if (groups.isNotEmpty) _section('Máy chủ Baostar (${groups.length} nhóm)', Icons.dns_outlined),
         for (final e in groups.entries.take(80))
           Card(
@@ -1255,7 +1212,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               ],
             ),
           ),
-        if (all.isNotEmpty && packs.isEmpty && groups.isEmpty)
+        if (all.isNotEmpty && groups.isEmpty)
           const Padding(
             padding: EdgeInsets.all(24),
             child: Center(child: Text('Không có dịch vụ phù hợp.')),
@@ -1275,10 +1232,43 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     ),
   );
 
+  /// Trang Facebook của Page khách đang nhắn (theo id Page, luôn mở được).
+  String get _pageLink => cust == null || cust!.page.id.isEmpty ? '' : 'https://www.facebook.com/${cust!.page.id}';
+
+  /// Link chọn nhanh: nick khách, link trong hội thoại (khách gửi trước), trang Page khách nhắn.
+  List<String> get _links => <String>{if (profile.isNotEmpty) profile, ...widget.links, if (_pageLink.isNotEmpty) _pageLink}.toList();
+
+  Widget _linkChips({void Function(String)? onPick}) {
+    final ls = _links, shown = [...ls.where((l) => l != _pageLink).take(8), if (_pageLink.isNotEmpty) _pageLink];
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final l in shown)
+          ChoiceChip(
+            avatar: platformOf(l) == null || l == profile || l == _pageLink
+                ? Icon(l == profile ? Icons.person : (l == _pageLink ? Icons.storefront : Icons.link), size: 16)
+                : platformLogo(l, size: 16),
+            label: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 220),
+              child: Text(
+                l == profile ? 'Nick khách' : (l == _pageLink ? 'Trang ${cust!.page.name}' : _shortLink(l)),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            selected: link.text.trim() == l,
+            onSelected: (_) => setState(() {
+              link.text = l;
+              onPick?.call(l);
+            }),
+          ),
+      ],
+    );
+  }
+
   // ── Bước 2: link, số lượng, giá; gửi báo giá + QR hoặc tạo đơn ──
   Widget _form(bool inChat) {
     final cs = Theme.of(context).colorScheme, s = svc!;
-    final links = <String>{if (profile.isNotEmpty) profile, ...widget.links}.toList();
     final quick = {s.min, 100, 500, 1000, 2000, 5000, 10000}.where((n) => n >= s.min && n <= s.max).toList()..sort();
     final cost = s.cost(q);
     final n = cart.length + (_draft ? 1 : 0), total = cart.fold<num>(0, (t, l) => t + (l['sell'] as num)) + (_draft ? sell : 0);
@@ -1288,10 +1278,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         Card(
           color: cs.primaryContainer.withValues(alpha: .5),
           child: ListTile(
-            leading: platformLogo('${pkg?.name ?? ''} ${s.category} ${s.name}', size: 38),
-            title: Text(pkg?.name ?? s.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: Text(pkg != null ? '${pkg!.priceText} · máy chủ #${s.id}' : '#${s.id} · gốc ${money(s.rate)}/1.000 · ${count(s.min)}–${count(s.max)}'),
-            trailing: TextButton(onPressed: () => setState(() => svc = pkg = null), child: const Text('Đổi')),
+            leading: platformLogo('${s.category} ${s.name}', size: 38),
+            title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text('#${s.id} · gốc ${money(s.rate)}/1.000 · ${count(s.min)}–${count(s.max)}'),
+            trailing: TextButton(onPressed: () => setState(() => svc = null), child: const Text('Đổi')),
           ),
         ),
         if (cart.isNotEmpty) ...[
@@ -1334,54 +1324,31 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           onChanged: (_) => setState(() {}),
           decoration: const InputDecoration(labelText: 'Link cần chạy', prefixIcon: Icon(Icons.link)),
         ),
-        if (links.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final l in links.take(6))
-                  ChoiceChip(
-                    avatar: Icon(l == profile ? Icons.person : Icons.link, size: 16),
-                    label: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 220),
-                      child: Text(l == profile ? 'Nick khách' : _shortLink(l), overflow: TextOverflow.ellipsis),
-                    ),
-                    selected: link.text.trim() == l,
-                    onSelected: (_) => setState(() => link.text = l),
-                  ),
-              ],
-            ),
-          ),
+        if (_links.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: _linkChips()),
         const SizedBox(height: 8),
-        if (pkg?.fixed == true)
-          ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.numbers), title: Text('Số lượng cố định của gói: ${count(q)}'))
-        else ...[
-          TextField(
-            controller: qty,
-            keyboardType: TextInputType.number,
-            onChanged: (_) => setState(_autoPrice),
-            decoration: InputDecoration(labelText: 'Số lượng (${count(s.min)}–${count(s.max)})', prefixIcon: const Icon(Icons.numbers)),
+        TextField(
+          controller: qty,
+          keyboardType: TextInputType.number,
+          onChanged: (_) => setState(_autoPrice),
+          decoration: InputDecoration(labelText: 'Số lượng (${count(s.min)}–${count(s.max)})', prefixIcon: const Icon(Icons.numbers)),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Wrap(
+            spacing: 6,
+            children: [
+              for (final n in quick)
+                ChoiceChip(
+                  label: Text(count(n)),
+                  selected: q == n,
+                  onSelected: (_) => setState(() {
+                    qty.text = '$n';
+                    _autoPrice();
+                  }),
+                ),
+            ],
           ),
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Wrap(
-              spacing: 6,
-              children: [
-                for (final n in quick)
-                  ChoiceChip(
-                    label: Text(count(n)),
-                    selected: q == n,
-                    onSelected: (_) => setState(() {
-                      qty.text = '$n';
-                      _autoPrice();
-                    }),
-                  ),
-              ],
-            ),
-          ),
-        ],
+        ),
         if (fam.isNotEmpty) ...[
           const SizedBox(height: 10),
           Row(
