@@ -213,17 +213,18 @@ final _platPrefix = RegExp(r'^\s*(facebook|fb|instagram|ig|tiktok|tik tok|youtub
 final _rawName = RegExp(r'\||\bS\d+\b|\bKBH\b|\bBH\b|tài nguyên|server|\bsv\s?\d|#\d|\bmc\s?\d', caseSensitive: false);
 
 /// Đoán tên dịch vụ cho khách từ tên máy chủ: loại (like, follow, view…) + nền tảng. Không lộ tên máy chủ.
-String guessService(String text) {
-  final p = platformOf(text)?.$1 ?? '', l = text.toLowerCase();
+/// Loại dịch vụ trong một đoạn chữ (tên máy chủ hoặc tin khách), null = không nhận ra.
+String? kindOf(String text) {
+  final l = text.toLowerCase();
   bool has(String re) => RegExp(re).hasMatch(l);
-  final kind = has(r'comment|bình luận|\bcmt\b')
+  return has(r'comment|bình luận|\bcmt\b')
       ? 'Bình luận'
       : has(r'share|chia sẻ')
       ? 'Chia sẻ'
       : has(r'member|thành viên|mem nhóm')
       ? 'Thành viên nhóm'
-      : has(r'follow|theo dõi|\bsub|đăng ký')
-      ? (p == 'YouTube' ? 'Đăng ký kênh' : 'Theo dõi')
+      : has(r'follow|theo dõi|\bsub|đăng ký|\bfl\b')
+      ? 'Theo dõi'
       : has(r'like page|thích trang|like fanpage')
       ? 'Like trang'
       : has(r'mắt|livestream|\blive\b')
@@ -232,8 +233,74 @@ String guessService(String text) {
       ? 'Lượt xem'
       : has(r'like|cảm xúc|\btim\b|love|reaction')
       ? 'Like bài viết'
-      : 'Tương tác';
+      : null;
+}
+
+/// Đoán tên dịch vụ cho khách từ tên máy chủ: loại (like, follow, view…) + nền tảng. Không lộ tên máy chủ.
+String guessService(String text) {
+  final p = platformOf(text)?.$1 ?? '';
+  var kind = kindOf(text) ?? 'Tương tác';
+  if (kind == 'Theo dõi' && p == 'YouTube') kind = 'Đăng ký kênh';
   return p.isEmpty ? kind : '$kind $p';
+}
+
+/// Khách nhắn muốn gì: loại dịch vụ + số lượng ("1k like", "follow 500", "2000 view"). texts: tin khách, mới nhất trước.
+(String?, int?) parseAsk(List<String> texts) {
+  const word = r'(like|lai|tim|cảm xúc|follow|fl|theo dõi|sub|đăng ký|view|lượt xem|mắt|cmt|comment|bình luận|share|chia sẻ|thành viên|mem)';
+  const n = r'(\d+(?:[.,]\d+)?\s*(?:k|n|nghìn|ngàn|tr)?)';
+  final a = RegExp('$n\\s*$word', caseSensitive: false), b = RegExp('$word\\s*$n(?![\\w/])', caseSensitive: false);
+  String? kind;
+  int? qty;
+  for (final raw in texts) {
+    final t = raw.replaceAll(RegExp(r'\S*https?://\S+|\S+\.(com|net|vn|me|be)/\S*'), ' '); // số trong link không phải số lượng
+    final m = a.firstMatch(t), m2 = m == null ? b.firstMatch(t) : null;
+    if (qty == null && (m ?? m2) != null) {
+      final v = parseMoney((m != null ? m[1] : m2![2])!.replaceAll(RegExp(r'\s*(nghìn|ngàn|n)$'), 'k'));
+      if (v > 0) {
+        qty = v;
+        kind ??= kindOf((m != null ? m[2] : m2![1])!);
+      }
+    }
+    kind ??= kindOf(t);
+    if (kind != null && qty != null) break;
+  }
+  return (kind, qty);
+}
+
+/// Chưa có máy chủ dùng lần trước: chọn máy chủ gốc hợp loại + nền tảng, nhận được số lượng khách cần;
+/// ưu tiên máy chủ shop đã đặt giá bán ở PC, rồi rẻ nhất. Không có loại → null.
+SmmService? suggestServer(List<SmmService> all, SvcTree tree, {String? kind, String? platform, int? qty, Map prices = const {}}) {
+  if (kind == null) return null;
+  final ids = {for (final s in all) s.id};
+  final ok = all.where((s) {
+    final t = '${s.category} ${s.name}';
+    return !ids.contains(tree[s.id]?.$1 ?? '') && // máy chủ gốc (cảm xúc chọn sau)
+        kindOf(t) == kind &&
+        (platform == null || platformOf(t)?.$1 == platform) &&
+        s.rate > 0 &&
+        (qty == null || (qty >= s.min && qty <= s.max));
+  }).toList();
+  ok.sort((a, b) {
+    final pa = prices.containsKey(a.id) ? 0 : 1, pb = prices.containsKey(b.id) ? 0 : 1;
+    return pa != pb ? pa - pb : a.rate.compareTo(b.rate);
+  });
+  return ok.firstOrNull;
+}
+
+/// Máy chủ dùng gần nhất cho cùng loại + nền tảng: đơn / báo giá của chính khách này trước, rồi của mọi khách.
+/// rows: {serviceId, serviceName, displayName, link, at, psid, customerKey} (đơn + dòng báo giá).
+String? lastServerFor(List<Map> rows, {String? kind, String? platform, String psid = '', String key = ''}) {
+  bool ok(Map r) {
+    final t = '${r['displayName'] ?? ''} ${r['serviceName'] ?? ''}';
+    return '${r['serviceId'] ?? ''}'.isNotEmpty &&
+        (kind == null || kindOf(t) == kind) &&
+        (platform == null || platformOf('$t ${r['link'] ?? ''}')?.$1 == platform);
+  }
+
+  final hits = rows.where(ok).toList()..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
+  bool mine(Map r) => (psid.isNotEmpty && '${r['psid'] ?? ''}' == psid) || (key.isNotEmpty && '${r['customerKey'] ?? ''}' == key);
+  final r = hits.where(mine).firstOrNull ?? hits.firstOrNull;
+  return r == null ? null : '${r['serviceId']}';
 }
 
 /// Tên dịch vụ cho khách khi tạo đơn: nhóm dịch vụ (bỏ tên nền tảng đứng đầu) nếu gọn, không thì đoán từ tên máy chủ.
@@ -990,7 +1057,9 @@ class NewOrderScreen extends StatefulWidget {
   final Conversation? conv; // mở từ hội thoại
   final String link;
   final List<String> links; // link khách đã gửi trong hội thoại, mới nhất trước
-  const NewOrderScreen({super.key, this.conv, this.link = '', this.links = const []});
+  final List<String> batch; // link khách gửi trong lượt nhắn gần nhất (cũ trước): điền sẵn mỗi link 1 dòng
+  final List<String> asks; // tin khách gần đây (mới nhất trước): đoán dịch vụ + số lượng để điền sẵn
+  const NewOrderScreen({super.key, this.conv, this.link = '', this.links = const [], this.batch = const [], this.asks = const []});
   @override
   State<NewOrderScreen> createState() => _NewOrderScreenState();
 }
@@ -1038,10 +1107,59 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               ? setState(() {
                   all = l;
                   tree = svcTreeOf(l, Cloud.part('svcweb'));
+                  _autoFill();
                 })
               : null,
         )
         .catchError((e) => mounted ? setState(() => msg = '$e') : null);
+  }
+
+  String filled = ''; // mô tả phần đã điền sẵn từ tin khách
+
+  /// Mở từ hội thoại: đoán dịch vụ + số lượng khách nhắn, chọn sẵn máy chủ dùng lần trước (cùng loại + nền tảng),
+  /// khách gửi nhiều link thì mỗi link 1 dòng trong báo giá. Không đoán được máy chủ thì chỉ lọc nền tảng như cũ.
+  void _autoFill() {
+    final c = widget.conv;
+    if (c == null || all.isEmpty || svc != null) return;
+    final (kind, n) = parseAsk(widget.asks);
+    final plat = platformOf(link.text)?.$1;
+    final rows = <Map>[
+      ...Cloud.items('orders'),
+      for (final q in Cloud.items('quotes'))
+        for (final l in linesOf(q)) {...l, 'at': q['at'], 'psid': q['psid'], 'customerKey': q['customerKey']},
+    ];
+    final id = lastServerFor(rows, kind: kind, platform: plat, psid: c.customerId, key: crmKey(c.page.id, c.customerName));
+    final byId = {for (final s in all) s.id: s};
+    final root = id == null ? null : ((tree[id]?.$1 ?? '').isNotEmpty ? tree[id]!.$1 : id);
+    // Chưa từng dùng: tự chọn máy chủ hợp loại + nền tảng (khách không nói loại thì mặc định like bài viết).
+    final guess = byId[root] ?? byId[id];
+    final s =
+        guess ??
+        suggestServer(all, tree, kind: kind ?? (plat != null ? 'Like bài viết' : null), platform: plat, qty: n, prices: Cloud.part('svc')['prices'] as Map? ?? const {});
+    if (s == null) return;
+    if (n != null) qty.text = '$n';
+    _pick(s);
+    final links = [
+      for (final l in widget.batch)
+        if (dupOf({'link': l, 'serviceId': s.id}, orders: Cloud.items('orders'), quotes: Cloud.items('quotes')).isEmpty) l,
+    ];
+    var added = 0;
+    // Nhiều link: các link trước vào báo giá, link cuối để ở ô nhập (sửa được). Chưa có giá thì không điền hàng loạt (dòng đã thêm không sửa được giá).
+    if (links.length > 1 && sell > 0 && check() == null) {
+      for (final l in links.take(links.length - 1)) {
+        link.text = l;
+        if (check() != null) continue;
+        cart.addAll(_newLines());
+        added++;
+      }
+      link.text = links.last;
+    }
+    filled = [
+      '${added + 1} link',
+      friendlyName(s),
+      if (n != null) 'SL ${count(n)}',
+      guess != null ? 'máy chủ #${s.id} dùng lần trước' : 'máy chủ #${s.id} tự chọn (đổi được)',
+    ].join(' · ');
   }
 
   void _setCustomer(Conversation? c) {
@@ -1552,6 +1670,19 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   trailing: TextButton(onPressed: () => setState(() => svc = null), child: const Text('Đổi')),
                 ),
               ),
+              if (filled.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.auto_awesome, size: 16, color: Bs.blue),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text('Điền sẵn từ tin khách: $filled. Kiểm tra lại trước khi gửi.', style: const TextStyle(fontSize: 12, color: Bs.text2)),
+                      ),
+                    ],
+                  ),
+                ),
               if (cart.isNotEmpty) ...[
                 _section('Đã có trong báo giá (${cart.length})', Icons.playlist_add_check),
                 for (final l in cart)
