@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -129,17 +130,29 @@ class Updater {
           old.deleteSync();
         }
         final part = File('${f.path}.part');
-        final res = await http.Client().send(http.Request('GET', Uri.parse(r.apk)));
-        if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
-        final total = res.contentLength ?? 0;
-        var got = 0;
-        final sink = part.openWrite();
-        await for (final chunk in res.stream) {
-          sink.add(chunk);
-          got += chunk.length;
-          state.value = total > 0 ? 'Đang tải bản ${r.name}… ${got * 100 ~/ total}%' : 'Đang tải bản ${r.name}… ${got ~/ 1048576} MB';
+        // Mạng rớt giữa chừng: 30 giây không có dữ liệu thì báo lỗi, không treo mãi ở "Đang tải…".
+        const stall = Duration(seconds: 30);
+        final cl = http.Client();
+        var got = 0, total = 0;
+        try {
+          final res = await cl.send(http.Request('GET', Uri.parse(r.apk))).timeout(stall);
+          if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
+          total = res.contentLength ?? 0;
+          final sink = part.openWrite();
+          try {
+            await for (final chunk in res.stream.timeout(stall)) {
+              sink.add(chunk);
+              got += chunk.length;
+              state.value = total > 0 ? 'Đang tải bản ${r.name}… ${got * 100 ~/ total}%' : 'Đang tải bản ${r.name}… ${got ~/ 1048576} MB';
+            }
+          } finally {
+            await sink.close();
+          }
+        } on TimeoutException {
+          throw Exception('mạng chậm hoặc mất kết nối khi tải, bấm Cập nhật để thử lại');
+        } finally {
+          cl.close();
         }
-        await sink.close();
         if (total > 0 && got != total) throw Exception('tải thiếu dữ liệu');
         await part.rename(f.path);
       }

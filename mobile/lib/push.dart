@@ -65,6 +65,14 @@ class Push {
     }
   }
 
+  /// Đăng xuất: bỏ mã thông báo của máy này để không nhận tin của tài khoản cũ nữa.
+  static Future<void> unregister() async {
+    _fbToken = '';
+    status.value = 'Chưa bật';
+    if (!_started) return;
+    await FirebaseMessaging.instance.deleteToken().catchError((_) {});
+  }
+
   static void _foreground(RemoteMessage m) {
     incoming.value = Map.of(m.data);
     if (ChatOpen.key == '${m.data['pageId']}_${m.data['psid']}') return; // đang mở đúng khách: tin đã hiện trong khung chat

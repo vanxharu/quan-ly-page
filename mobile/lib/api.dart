@@ -286,14 +286,14 @@ class Vault {
 }
 
 // ── Máy chủ bot ──
-Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body) async {
+Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {Duration timeout = httpTimeout}) async {
   Future<http.Response> post(http.Client cl) => cl
       .post(
         Uri.parse(fbAdmin),
         headers: {'content-type': 'application/json', 'apikey': supabaseKey, 'authorization': 'Bearer $supabaseKey'},
         body: jsonEncode({'action': action, ...body}),
       )
-      .timeout(httpTimeout);
+      .timeout(timeout);
   http.Response r;
   try {
     r = await post(client);
@@ -403,9 +403,14 @@ class Baostar {
     return j is Map ? '${j['balance']} ${j['currency'] ?? ''}'.trim() : '$j';
   }
 
-  /// Tạo đơn, trả mã đơn.
+  /// Tạo đơn, trả mã đơn. Có bình luận thì luôn gửi (đơn từ báo giá không còn tên nhóm dịch vụ để nhận ra).
   Future<String> add(SmmService s, String link, int qty, {String comments = ''}) async {
-    final j = await call('add', {'service': int.tryParse(s.id) ?? s.id, 'link': link, 'quantity': qty, if (s.needsComments) 'comments': comments});
+    final j = await call('add', {
+      'service': int.tryParse(s.id) ?? s.id,
+      'link': link,
+      'quantity': qty,
+      if (s.needsComments || comments.trim().isNotEmpty) 'comments': comments,
+    });
     final id = j is Map ? (j['order'] ?? j['order_id'] ?? j['id']) : null;
     if (id == null) throw ApiError('Baostar không trả mã đơn: ${jsonEncode(j)}');
     return '$id';

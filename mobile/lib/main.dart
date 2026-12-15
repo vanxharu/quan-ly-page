@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'baostar.dart';
@@ -86,8 +87,19 @@ class Session extends ChangeNotifier {
   Future<void> signOut({bool notify = true}) async {
     token = null;
     pages = [];
-    await storage.delete(key: 'fbToken');
-    await storage.delete(key: 'pages');
+    // Đóng các màn đang mở (Cài đặt…) để thấy màn đăng nhập; xoá dữ liệu tài khoản cũ để tài khoản sau không dùng nhầm.
+    navKey.currentState?.popUntil((r) => r.isFirst);
+    vault = null;
+    Cloud.data = {};
+    Cloud.token = null;
+    await Push.unregister();
+    for (final k in ['fbToken', 'pages', 'baostarKey', 'baostarUrl']) {
+      await storage.delete(key: k);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    for (final k in prefs.getKeys().where((k) => k == 'convCache' || k.startsWith('msgs_') || k.startsWith('testTo_')).toList()) {
+      await prefs.remove(k);
+    }
     await FacebookAuth.instance.logOut().catchError((_) {});
     if (notify) notifyListeners();
   }
@@ -225,22 +237,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    BaostarStore.load().then(
-      (b) => setState(() {
-        key.text = b.key;
-        url.text = b.url;
-      }),
-    );
+    BaostarStore.load().then((b) {
+      if (mounted) {
+        setState(() {
+          key.text = b.key;
+          url.text = b.url;
+        });
+      }
+    });
   }
 
   Future<void> save() async {
     await BaostarStore.save(key.text.trim(), url.text.trim().isEmpty ? baostarDefaultUrl : url.text.trim());
+    if (!mounted) return;
     setState(() => msg = 'Đã lưu. Đang kiểm tra số dư…');
     try {
       final b = await (await BaostarStore.load()).balance();
-      setState(() => msg = 'API key đúng · số dư $b');
+      if (mounted) setState(() => msg = 'API key đúng · số dư $b');
     } catch (e) {
-      setState(() => msg = '$e');
+      if (mounted) setState(() => msg = '$e');
     }
   }
 

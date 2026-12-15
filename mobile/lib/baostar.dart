@@ -43,6 +43,9 @@ Future<String> placeLine(Map quote, Map line) async {
   return id;
 }
 
+/// Dòng báo giá đã tạo đơn trong lần mở app này (mã dòng → mã đơn): lưu chung lỗi hết thì bấm lại vẫn không tạo trùng đơn.
+final _placed = <String, String>{};
+
 /// Khách đã trả tiền: tạo đơn cho mọi dòng chưa tạo, rồi bỏ báo giá khỏi danh sách chờ.
 Future<List<String>> placeQuote(Map q) async {
   q['state'] = 'paid';
@@ -53,11 +56,11 @@ Future<List<String>> placeQuote(Map q) async {
   await Cloud.saveList('quotes', upsert: [q]);
   for (final l in (q['lines'] as List).whereType<Map>()) {
     // Đã có đơn cho dòng này (lần trước lưu báo giá lỗi) → dùng lại mã đơn, không tạo lần nữa.
-    l['providerOrderId'] ??= Cloud.items('orders')
-        .where((o) => '${o['quoteLineId']}' == '${l['id']}' && o['payCode'] == q['payCode'])
-        .firstOrNull?['providerOrderId'];
+    l['providerOrderId'] ??=
+        Cloud.items('orders').where((o) => '${o['quoteLineId']}' == '${l['id']}' && o['payCode'] == q['payCode']).firstOrNull?['providerOrderId'] ??
+        _placed['${q['payCode']}|${l['id']}'];
     if (l['providerOrderId'] != null) continue;
-    l['providerOrderId'] = await placeLine(q, l);
+    l['providerOrderId'] = _placed['${q['payCode']}|${l['id']}'] = await placeLine(q, l);
     ids.add('${l['providerOrderId']}');
     await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
   }
@@ -210,7 +213,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Future<void> reload() async {
-    if (session.token == null) return;
+    if (session.token == null || !mounted) return; // gọi sau await: màn có thể đã đóng
     setState(() => loading = true);
     try {
       await Cloud.load(session.token!);
@@ -506,7 +509,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   Map _quote() {
     final c = widget.conv ?? Conversation(FbPage('', '', '', ''), '', '', '', 'Khách lẻ', DateTime.now(), 0);
-    return newQuote(svc: svc!, link: link.text.trim(), qty: q, sell: sell, comments: comments.text.trim(), c: c);
+    return newQuote(svc: svc!, link: link.text.trim(), qty: q, sell: sell, comments: svc!.needsComments ? comments.text.trim() : '', c: c);
   }
 
   /// Báo giá: lưu (PC cũng thấy) rồi trả về để khung chat gửi cho khách kèm QR.

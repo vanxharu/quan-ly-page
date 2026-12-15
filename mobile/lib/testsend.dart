@@ -21,24 +21,29 @@ String menuPayload(Map m) => switch (m['type']) {
 };
 
 /// Nút bấm của menu cố định → tin nút (tối đa 3 nút một tin) để thử bấm như khách.
-List<Map> menuMessages(List<Map> items) => [
-  for (var i = 0; i < items.length; i += 3)
-    {
-      'attachment': {
-        'type': 'template',
-        'payload': {
-          'template_type': 'button',
-          'text': i == 0 ? '[Thử] Menu cố định' : '[Thử] Menu (tiếp)',
-          'buttons': [
-            for (final m in items.skip(i).take(3))
-              m['type'] == 'url'
-                  ? {'type': 'web_url', 'title': '${m['title']}', 'url': '${m['value']}'}
-                  : {'type': 'postback', 'title': '${m['title']}', 'payload': menuPayload(m)},
-          ],
+List<Map> menuMessages(List<Map> all) {
+  // Như máy chủ: link sai bị Facebook từ chối cả tin → bỏ riêng mục đó.
+  final items = all.where((m) => m['type'] != 'url' || RegExp(r'^https?://\S+$', caseSensitive: false).hasMatch('${m['value']}'.trim())).toList();
+  return [
+    for (var i = 0; i < items.length; i += 3)
+      {
+        'attachment': {
+          'type': 'template',
+          'payload': {
+            'template_type': 'button',
+            'text': i == 0 ? '[Thử] Menu cố định' : '[Thử] Menu (tiếp)',
+            'buttons': [
+              // Nút của tin nút chỉ nhận tên tối đa 20 ký tự (menu cố định cho 30).
+              for (final m in items.skip(i).take(3))
+                m['type'] == 'url'
+                    ? {'type': 'web_url', 'title': '${m['title']}'.characters.take(20).toString(), 'url': '${m['value']}'.trim()}
+                    : {'type': 'postback', 'title': '${m['title']}'.characters.take(20).toString(), 'payload': menuPayload(m)},
+            ],
+          },
         },
       },
-    },
-];
+  ];
+}
 
 /// Câu hỏi gợi ý → nút trả lời nhanh (Messenger cắt tiêu đề 20 ký tự).
 Map iceMessage(List<Map> qs) => {
@@ -48,7 +53,7 @@ Map iceMessage(List<Map> qs) => {
       {
         'content_type': 'text',
         'title': '${q['question']}'.characters.take(20).toString(),
-        'payload': q['flow_id'] != null
+        'payload': '${q['flow_id'] ?? ''}'.isNotEmpty
             ? 'FLOW:${q['flow_id']}'
             : '${q['text'] ?? ''}'.isNotEmpty
             ? 'REPLY:${'${q['text']}'.characters.take(990)}'

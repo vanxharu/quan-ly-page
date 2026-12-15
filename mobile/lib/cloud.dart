@@ -22,12 +22,14 @@ Map<String, dynamic> mergeList(Map? a, Map? b) {
 }
 
 class Cloud {
+  // Kho có cả ảnh tin mẫu (vài MB): mạng yếu cần lâu hơn 20 giây.
+  static const vaultTimeout = Duration(seconds: 120);
   static Map data = {};
   static String? token;
 
   static Future<void> load(String userToken) async {
     token = userToken;
-    data = (await server('vault_get', {'userToken': userToken}))['data'] as Map? ?? {};
+    data = (await server('vault_get', {'userToken': userToken}, timeout: vaultTimeout))['data'] as Map? ?? {};
   }
 
   static Map part(String k) => data[k] is Map && data[k]['value'] is Map ? data[k]['value'] as Map : {};
@@ -65,7 +67,7 @@ class Cloud {
       'parts': {
         k: {'at': now(), 'value': value},
       },
-    });
+    }, timeout: vaultTimeout);
     data = r['data'] as Map? ?? data;
   }
 }

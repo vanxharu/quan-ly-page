@@ -317,7 +317,9 @@
       h('h4', { className: 'card-title section-gap', textContent: 'Câu hỏi gợi ý khi khách mở chat lần đầu (≤ 4)' }),
       ...s.ice_breakers.map((b, i) => h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px' },
         h('input', { type: 'text', value: b.question || '', placeholder: 'VD: Shop ship tỉnh không?', maxLength: 80, style: 'width:240px', oninput: e => { b.question = e.target.value; } }),
-        (() => { const sel = flowSelect('i', b.flow_id || '', '→ như khách gõ câu này'); sel.style.width = 'auto'; sel.onchange = e => { b.flow_id = e.target.value || undefined; }; return sel; })(),
+        (() => { const sel = flowSelect('i', b.flow_id || '', '→ như khách gõ câu này'); sel.style.width = 'auto'; sel.onchange = e => { b.flow_id = e.target.value || undefined; draw(); }; return sel; })(),
+        // Không chạy kịch bản: có chữ thì bot trả lời chữ này (REPLY:), trống thì xét như khách gõ câu hỏi.
+        b.flow_id ? null : h('input', { type: 'text', value: b.text || '', placeholder: 'Bot trả lời… (trống = như khách gõ câu này)', style: 'width:240px', oninput: e => { b.text = e.target.value; } }),
         h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '×', onclick: () => { s.ice_breakers.splice(i, 1); draw(); } }))),
       s.ice_breakers.length < 4 ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'margin-top:6px', textContent: '+ Câu hỏi gợi ý', onclick: () => { s.ice_breakers.push({ question: '' }); draw(); } }) : null,
       h('div', { className: 'row section-gap' }, h('button', { className: 'btn btn-primary', textContent: `Lưu & áp dụng cho ${pages.length} Page`, onclick: save })),

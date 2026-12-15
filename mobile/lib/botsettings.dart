@@ -132,7 +132,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
     if (has('pause_minutes')) pause.text = '${s['pause_minutes'] ?? 30}';
     if (has('greeting')) greeting.text = '${s['greeting'] ?? ''}';
     if (has('welcome_flow_id')) welcome = s['welcome_flow_id'] == null ? null : '${s['welcome_flow_id']}';
-    if (has('persistent_menu')) menu = [for (final m in s['persistent_menu'] as List? ?? []) Map.of(m as Map)];
+    if (has('persistent_menu')) menu = [for (final m in s['persistent_menu'] as List? ?? []) oldReplyFix(Map.of(m as Map))];
     if (has('ice_breakers')) ice = [for (final q in s['ice_breakers'] as List? ?? []) Map.of(q as Map)];
     if (r['flows'] is List) flows = (r['flows'] as List).whereType<Map>().toList();
   }
@@ -679,6 +679,13 @@ class _PageBotScreenState extends State<PageBotScreen> {
   );
 }
 
+/// App bản cũ lưu câu trả lời vào mục 'text' (như khách gõ): chữ dài/nhiều từ là câu trả lời → đổi về 'reply' (giống máy chủ looksLikeAnswer).
+Map oldReplyFix(Map m) {
+  final v = '${m['value'] ?? ''}'.trim();
+  if (m['type'] == 'text' && ((v.contains(RegExp(r'\s')) && v.length > 20) || v.split(RegExp(r'\s+')).length > 3)) m['type'] = 'reply';
+  return m;
+}
+
 /// Tin nhắn nhanh (tin mẫu "/"): dùng chung với PC (phần 'tpl' trong kho).
 class QuickRepliesScreen extends StatefulWidget {
   const QuickRepliesScreen({super.key});
@@ -690,11 +697,12 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
   bool saving = false;
   List<Map> get list => (Cloud.part('tpl')['templates'] as List? ?? []).whereType<Map>().toList();
 
-  Future<void> _save(List<Map> next) async {
+  /// Sửa trên bản mới nhất vừa tải về (không dùng bản cũ trong máy, kẻo mất mẫu PC vừa thêm / kho chưa tải được).
+  Future<void> _save(List<Map> Function(List<Map> fresh) change) async {
     setState(() => saving = true);
     try {
       await Cloud.load(session.token!);
-      await Cloud.savePart('tpl', {...Cloud.part('tpl'), 'templates': next});
+      await Cloud.savePart('tpl', {...Cloud.part('tpl'), 'templates': change(list)});
       session.vault = Vault.fromData(Cloud.data);
       if (mounted) snack(context, 'Đã lưu, PC cũng thấy');
     } catch (e) {
@@ -802,7 +810,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
     } else {
       item['imageData'] = image;
     }
-    await _save(t == null ? [...list, item] : [for (final x in list) x['id'] == t['id'] ? item : x]);
+    await _save((l) => t == null || !l.any((x) => x['id'] == t['id']) ? [...l, item] : [for (final x in l) x['id'] == t['id'] ? item : x]);
   }
 
   @override
@@ -838,10 +846,12 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
                         ? null
                         : () async {
                             if (await confirm(context, 'Xoá mẫu?', '${t['title']}'))
-                              _save([
-                                for (final x in l)
-                                  if (x['id'] != t['id']) x,
-                              ]);
+                              _save(
+                                (l) => [
+                                  for (final x in l)
+                                    if (x['id'] != t['id']) x,
+                                ],
+                              );
                           },
                   ),
                 ],

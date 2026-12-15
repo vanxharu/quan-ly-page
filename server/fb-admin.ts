@@ -57,12 +57,15 @@ async function connect({ userToken, pageIds }) {
   return { pages: out };
 }
 
+// App Android cũ lưu câu trả lời vào mục 'text' (như khách gõ): chữ dài/nhiều từ là câu trả lời chứ không phải từ khoá.
+const looksLikeAnswer = v => { const t = String(v || '').trim(); return (/\s/.test(t) && t.length > 20) || t.split(/\s+/).length > 3; };
+
 async function profile({ pageId }) {
   const token = await pageToken(pageId);
   if (!token) throw new Error('Page chưa kết nối với máy chủ.');
   const s = (await db(`page_settings?page_id=eq.${pageId}&select=*`))?.[0] || {};
   // type 'reply' (app Android "Trả lời"): bot gửi đúng chữ này; 'text' (PC "như khách gõ chữ"): xét như từ khoá. Payload tối đa 1000 ký tự.
-  const payloadOf = m => m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' ? `REPLY:${String(m.value).slice(0, 990)}` : `TEXT:${String(m.value || m.title).slice(0, 990)}`;
+  const payloadOf = m => m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' || (m.type === 'text' && looksLikeAnswer(m.value)) ? `REPLY:${String(m.value).slice(0, 990)}` : `TEXT:${String(m.value || m.title).slice(0, 990)}`;
   const action = m => m.type === 'url' ? { type: 'web_url', title: m.title.slice(0, 30), url: m.value } : { type: 'postback', title: m.title.slice(0, 30), payload: payloadOf(m) };
   const body = { get_started: { payload: 'GET_STARTED' } };
   if (s.greeting) body.greeting = [{ locale: 'default', text: s.greeting.slice(0, 160) }];
@@ -292,4 +295,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve };
+if (typeof module !== 'undefined') module.exports = { serve, looksLikeAnswer };
