@@ -2,6 +2,7 @@
 // chạy cả khi app đã tắt (Firebase đánh thức app ở chế độ nền).
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -50,28 +51,58 @@ Map<String, dynamic>? _decode(String? p) {
   }
 }
 
-/// Ảnh khách (tròn trong thông báo, như Business Suite). Lỗi / chậm thì bỏ qua, không giữ thông báo.
-Future<Uint8List?> _avatar(String url) async {
-  if (!url.startsWith('http')) return null;
+/// Token Page lưu trên máy (đăng nhập trong app).
+Future<String> _pageToken(String pageId) async {
+  try {
+    final pages = jsonDecode(await const FlutterSecureStorage().read(key: 'pages') ?? '[]') as List;
+    return '${pages.whereType<Map>().where((p) => '${p['id']}' == pageId).firstOrNull?['token'] ?? ''}';
+  } catch (_) {
+    return '';
+  }
+}
+
+Future<Uint8List?> _get(String url) async {
   try {
     final r = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 3));
-    return r.statusCode == 200 && r.bodyBytes.isNotEmpty ? r.bodyBytes : null;
+    final type = r.headers['content-type'] ?? '';
+    return r.statusCode == 200 && r.bodyBytes.isNotEmpty && type.startsWith('image/') ? r.bodyBytes : null;
   } catch (_) {
     return null;
   }
 }
 
-/// Hiện thông báo tin khách giống Business Suite: ảnh khách, "Đến <Page>", tên khách, nội dung; ô Trả lời + nút Đã đọc.
+/// Ảnh thật của khách, cắt tròn như Business Suite: ảnh máy chủ gửi kèm, không có thì hỏi Facebook bằng token Page.
+Future<Uint8List?> _avatar(Map d) async {
+  var bytes = '${d['pic'] ?? ''}'.startsWith('http') ? await _get('${d['pic']}') : null;
+  if (bytes == null) {
+    final token = await _pageToken('${d['pageId']}');
+    if (token.isNotEmpty) bytes = await _get('$_graph/${d['psid']}/picture?type=large&access_token=$token');
+  }
+  if (bytes == null) return null;
+  try {
+    final img = (await (await ui.instantiateImageCodec(bytes, targetWidth: 192, targetHeight: 192)).getNextFrame()).image;
+    final rec = ui.PictureRecorder(), c = ui.Canvas(rec), r = const ui.Rect.fromLTWH(0, 0, 192, 192);
+    c.clipPath(ui.Path()..addOval(r));
+    c.drawImageRect(img, ui.Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), r, ui.Paint()..filterQuality = ui.FilterQuality.high);
+    final out = await (await rec.endRecording().toImage(192, 192)).toByteData(format: ui.ImageByteFormat.png);
+    return out?.buffer.asUint8List();
+  } catch (_) {
+    return bytes;
+  }
+}
+
+String _esc(String s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+/// Thông báo tin khách giống Business Suite: 1 ảnh tròn của khách (+ huy hiệu app do Android tự gắn), "Đến <Page>", tên khách, nội dung.
 Future<void> showMessage(Map<String, dynamic> d) async {
   await initNotify();
   final text = '${d['text'] ?? ''}', name = '${d['name'] ?? ''}'.isEmpty ? 'Khách' : '${d['name']}';
-  final page = '${d['pageName'] ?? ''}';
-  final pic = await _avatar('${d['pic'] ?? ''}');
-  final who = Person(key: '${d['psid']}', name: name, icon: pic == null ? null : ByteArrayAndroidIcon(pic));
+  final page = '${d['pageName'] ?? ''}', title = page.isEmpty ? name : 'Đến $page';
+  final pic = await _avatar(d);
   await _plugin.show(
     id: notifId(d),
-    title: page.isEmpty ? name : 'Đến $page',
-    body: text,
+    title: title,
+    body: page.isEmpty ? text : '$name\n$text',
     payload: jsonEncode(d),
     notificationDetails: NotificationDetails(
       android: AndroidNotificationDetails(
@@ -81,11 +112,11 @@ Future<void> showMessage(Map<String, dynamic> d) async {
         priority: Priority.high,
         category: AndroidNotificationCategory.message,
         largeIcon: pic == null ? null : ByteArrayAndroidBitmap(pic),
-        styleInformation: MessagingStyleInformation(
-          const Person(name: 'Bạn'),
-          conversationTitle: page.isEmpty ? null : 'Đến $page',
-          groupConversation: page.isNotEmpty,
-          messages: [Message(text, DateTime.tryParse('${d['at']}')?.toLocal() ?? DateTime.now(), who)],
+        styleInformation: BigTextStyleInformation(
+          page.isEmpty ? _esc(text) : '<b>${_esc(name)}</b><br>${_esc(text).replaceAll('\n', '<br>')}',
+          htmlFormatBigText: true,
+          contentTitle: _esc(title),
+          htmlFormatContentTitle: true,
         ),
         actions: const [
           AndroidNotificationAction('reply', 'Trả lời', inputs: [AndroidNotificationActionInput(label: 'Nhập tin trả lời…')], allowGeneratedReplies: true),
@@ -118,8 +149,7 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
   await initNotify();
   final id = notifId(d);
   try {
-    final pages = jsonDecode(await const FlutterSecureStorage().read(key: 'pages') ?? '[]') as List;
-    final token = '${pages.whereType<Map>().where((p) => '${p['id']}' == '${d['pageId']}').firstOrNull?['token'] ?? ''}';
+    final token = await _pageToken('${d['pageId']}');
     if (token.isEmpty) throw Exception('chưa đăng nhập Page này trong app');
     final text = (r.input ?? '').trim();
     final body = r.actionId == 'reply'
