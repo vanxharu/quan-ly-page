@@ -1003,6 +1003,25 @@ final _paidHint = RegExp(
   caseSensitive: false,
 );
 
+String _normLink(String l) =>
+    l.trim().toLowerCase().replaceFirst(RegExp(r'^https?://'), '').replaceFirst(RegExp(r'^(www|m|web|mbasic)\.'), '').replaceFirst(RegExp(r'/+$'), '');
+
+/// Link khách gửi đã làm chưa: ('done', mã đơn) đã chạy Baostar, ('quote', mã TT) đang trong báo giá chưa chạy, ('', '') chưa làm.
+(String, String) linkState(String link, {List<Map>? orders, List<Map>? quotes}) {
+  final k = _normLink(link);
+  for (final o in orders ?? Cloud.items('orders')) {
+    if (_normLink('${o['link'] ?? ''}') == k) return ('done', '${o['providerOrderId'] ?? ''}');
+  }
+  for (final q in quotes ?? Cloud.items('quotes')) {
+    for (final l in linesOf(q)) {
+      if (_normLink('${l['link'] ?? ''}') != k) continue;
+      final id = '${l['providerOrderId'] ?? ''}';
+      return id.isNotEmpty ? ('done', id) : ('quote', '${q['payCode'] ?? ''}');
+    }
+  }
+  return ('', '');
+}
+
 /// Báo giá chưa tạo đơn của khách trong hội thoại (mới nhất trước).
 List<Map> openQuotesOf(Conversation c) => customerHistory(
   c.customerId,

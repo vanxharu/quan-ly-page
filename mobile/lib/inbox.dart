@@ -1021,23 +1021,34 @@ class _ChatScreenState extends State<ChatScreen> {
                             // Như PC: link khách gửi có nút Tạo đơn ngay cạnh, bấm là mở tạo đơn với link đó.
                             if (!mine)
                               for (final l in orderLinksIn(m.text).take(1))
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 6),
-                                  child: ActionChip(
-                                    avatar: const Icon(Icons.add_shopping_cart, size: 16),
-                                    label: ConstrainedBox(
-                                      constraints: BoxConstraints(maxWidth: maxW - 90),
-                                      child: Text(
-                                        'Tạo đơn · ${l.replaceFirst(RegExp(r'^https?://(www\.|m\.)?'), '')}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(fontSize: 13),
+                                // Link đã chạy Baostar: chip xanh ✓ #mã; đang trong báo giá: vàng; chưa làm: nút Tạo đơn.
+                                for (final (st, ref) in [linkState(l)])
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 6),
+                                    child: ActionChip(
+                                      backgroundColor: st == 'done' ? Colors.green.shade50 : (st == 'quote' ? Colors.amber.shade50 : null),
+                                      avatar: Icon(
+                                        st == 'done' ? Icons.check_circle : (st == 'quote' ? Icons.receipt_long : Icons.add_shopping_cart),
+                                        size: 16,
+                                        color: st == 'done' ? Colors.green.shade700 : (st == 'quote' ? Colors.amber.shade900 : null),
                                       ),
+                                      label: ConstrainedBox(
+                                        constraints: BoxConstraints(maxWidth: maxW - 90),
+                                        child: Text(
+                                          st == 'done'
+                                              ? 'Đã chạy${ref.isNotEmpty ? ' #$ref' : ''} · ${l.replaceFirst(RegExp(r'^https?://(www\.|m\.)?'), '')}'
+                                              : st == 'quote'
+                                              ? 'Đã báo giá $ref · chưa chạy'
+                                              : 'Tạo đơn · ${l.replaceFirst(RegExp(r'^https?://(www\.|m\.)?'), '')}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 13),
+                                        ),
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () => createOrder(l),
                                     ),
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed: () => createOrder(l),
                                   ),
-                                ),
                             if (sending && m.text.isEmpty) const Text('Đang gửi ảnh…', style: TextStyle(color: Colors.white)),
                             const SizedBox(height: 2),
                             Row(
