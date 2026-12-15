@@ -8,27 +8,71 @@ import 'botsettings.dart';
 import 'crm.dart';
 import 'inbox.dart';
 import 'main.dart';
+import 'theme.dart';
 
 class MoreScreen extends StatelessWidget {
   const MoreScreen({super.key});
   @override
   Widget build(BuildContext context) {
-    Widget item(IconData i, String t, String sub, Widget page) => ListTile(
-      leading: Icon(i),
+    void open(Widget page) => Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    Widget item(IconData i, Color c, String t, String sub, Widget page) => ListTile(
+      leading: BsIcon(i, color: c),
       title: Text(t),
       subtitle: Text(sub),
       trailing: const Icon(Icons.chevron_right),
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => page)),
+      onTap: () => open(page),
     );
+    final pages = session.pages;
     return Scaffold(
-      appBar: AppBar(title: const Text('Thêm')),
+      appBar: AppBar(title: const Text('Menu')),
       body: ListView(
+        padding: const EdgeInsets.only(top: 12, bottom: 24),
         children: [
-          item(Icons.insights_outlined, 'Số liệu Page', 'Tin khách, khách mới, giờ đông khách (7 ngày)', const StatsScreen()),
-          item(Icons.campaign_outlined, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
-          item(Icons.smart_toy_outlined, 'Cài đặt bot', 'Bật/tắt, trả lời theo từ khoá, menu Messenger', const BotSettingsScreen()),
-          item(Icons.bolt, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
-          item(Icons.settings_outlined, 'Cài đặt', 'Baostar, thông báo, cập nhật, tài khoản', const SettingsScreen()),
+          // Thẻ tài khoản: các Page đang quản lý (giống ô chọn tài khoản doanh nghiệp).
+          BsGroup(
+            children: [
+              ListTile(
+                contentPadding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+                leading: SizedBox(
+                  width: 52,
+                  height: 40,
+                  child: Stack(
+                    children: [
+                      for (var i = 0; i < pages.length && i < 3; i++)
+                        Positioned(
+                          left: i * 12.0,
+                          child: CircleAvatar(radius: 20, backgroundColor: Bs.surface, child: avatar(pages[i].picture, pages[i].name, r: 18)),
+                        ),
+                      if (pages.isEmpty) const BsIcon(Icons.storefront_outlined, size: 40),
+                    ],
+                  ),
+                ),
+                title: Text(
+                  pages.length == 1 ? pages.first.name : '${pages.length} Page',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(pages.length > 1 ? pages.map((p) => p.name).join(', ') : 'Trang đang quản lý', maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => open(const SettingsScreen()),
+              ),
+            ],
+          ),
+          const SectionHeader('Công cụ'),
+          BsGroup(
+            children: [
+              item(Icons.insights_outlined, Bs.blue, 'Số liệu Page', 'Tin khách, khách mới, giờ đông khách (7 ngày)', const StatsScreen()),
+              item(Icons.campaign_outlined, Bs.orange, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
+              item(Icons.bolt, const Color(0xFF8B5CF6), 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
+            ],
+          ),
+          const SectionHeader('Tự động hoá'),
+          BsGroup(
+            children: [item(Icons.smart_toy_outlined, Bs.green, 'Cài đặt bot', 'Bật/tắt, trả lời theo từ khoá, menu Messenger', const BotSettingsScreen())],
+          ),
+          const SectionHeader('Cài đặt'),
+          BsGroup(children: [item(Icons.settings_outlined, Bs.text2, 'Cài đặt', 'Baostar, thông báo, cập nhật, tài khoản', const SettingsScreen())]),
         ],
       ),
     );
@@ -88,68 +132,91 @@ class _StatsScreenState extends State<StatsScreen> {
         child: ListView(
           padding: const EdgeInsets.all(12),
           children: [
-            if (error.isNotEmpty)
-              ListTile(
-                leading: const Icon(Icons.warning_amber, color: Colors.orange),
-                title: Text(error),
-              ),
-            Row(children: [_box('Tin khách gửi', '${sum('inbound')}'), _box('Khách nhắn', '${sum('customers')}'), _box('Page trả lời', '${sum('outbound')}')]),
-            const SizedBox(height: 16),
-            Text(busiest < 0 ? 'Giờ đông khách' : 'Giờ đông khách nhất: ${busiest}h–${busiest + 1}h', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 120,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  for (var h = 0; h < 24; h++)
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          Container(
-                            height: top == 0 ? 2 : max(2, 96 * hours[h] / top),
-                            margin: const EdgeInsets.symmetric(horizontal: 1),
-                            color: h == busiest ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.primaryContainer,
-                          ),
-                          Text(h % 3 == 0 ? '$h' : '', style: const TextStyle(fontSize: 10)),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
+            if (error.isNotEmpty) errorBanner(error, margin: const EdgeInsets.only(bottom: 8)),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 4, 4, 8),
+              child: Text('Tổng quan', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
             ),
-            const SizedBox(height: 16),
-            Text('Theo Page', style: Theme.of(context).textTheme.titleMedium),
-            for (final p in session.pages)
-              ListTile(
-                leading: avatar(p.picture, p.name),
-                title: Text(p.name),
-                subtitle: Text(
-                  pages[p.id] == null
-                      ? 'Chưa có dữ liệu máy chủ bot${followers[p.id] != null ? ' · ${followers[p.id]} người theo dõi' : ''}'
-                      : '${pages[p.id]['inbound']} tin khách · ${pages[p.id]['customers']} khách · ${pages[p.id]['outbound']} tin trả lời'
-                            '${followers[p.id] != null ? ' · ${followers[p.id]} người theo dõi' : ''}',
+            Row(
+              children: [
+                _box(Icons.chat_bubble_outline, 'Tin khách gửi', '${sum('inbound')}'),
+                const SizedBox(width: 8),
+                _box(Icons.person_outline, 'Khách nhắn', '${sum('customers')}'),
+                const SizedBox(width: 8),
+                _box(Icons.reply, 'Page trả lời', '${sum('outbound')}'),
+              ],
+            ),
+            const SizedBox(height: 12),
+            BsGroup(
+              margin: EdgeInsets.zero,
+              padding: const EdgeInsets.all(16),
+              children: [
+                Text(busiest < 0 ? 'Giờ đông khách' : 'Giờ đông khách nhất: ${busiest}h–${busiest + 1}h', style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 120,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (var h = 0; h < 24; h++)
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              Container(
+                                height: top == 0 ? 2 : max(2, 96 * hours[h] / top),
+                                margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                                decoration: BoxDecoration(
+                                  color: h == busiest ? Bs.blue : const Color(0xFF9EC2FF),
+                                  borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(h % 3 == 0 ? '$h' : '', style: const TextStyle(fontSize: 10, color: Bs.text2)),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
+              ],
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
+              child: Text('Theo Page', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            ),
+            BsGroup(
+              margin: EdgeInsets.zero,
+              children: [
+                for (final p in session.pages)
+                  ListTile(
+                    leading: avatar(p.picture, p.name),
+                    title: Text(p.name),
+                    subtitle: Text(
+                      pages[p.id] == null
+                          ? 'Chưa có dữ liệu máy chủ bot${followers[p.id] != null ? ' · ${followers[p.id]} người theo dõi' : ''}'
+                          : '${pages[p.id]['inbound']} tin khách · ${pages[p.id]['customers']} khách · ${pages[p.id]['outbound']} tin trả lời'
+                                '${followers[p.id] != null ? ' · ${followers[p.id]} người theo dõi' : ''}',
+                    ),
+                  ),
+              ],
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _box(String label, String v) => Expanded(
-    child: Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(v, style: Theme.of(context).textTheme.headlineSmall),
-            Text(label, style: const TextStyle(fontSize: 12, color: Colors.black54)),
-          ],
-        ),
-      ),
+  Widget _box(IconData icon, String label, String v) => Expanded(
+    child: BsGroup(
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.all(12),
+      children: [
+        Icon(icon, size: 20, color: Bs.text2),
+        const SizedBox(height: 8),
+        Text(v, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+        Text(label, style: const TextStyle(fontSize: 12, color: Bs.text2)),
+      ],
     ),
   );
 }
@@ -297,10 +364,7 @@ class _BulkScreenState extends State<BulkScreen> {
       child: Container(
         margin: const EdgeInsets.only(right: 12),
         padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
-        decoration: BoxDecoration(
-          border: Border.all(color: Colors.black12),
-          borderRadius: BorderRadius.circular(20),
-        ),
+        decoration: BoxDecoration(color: Bs.bg, borderRadius: BorderRadius.circular(20)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -326,10 +390,10 @@ class _BulkScreenState extends State<BulkScreen> {
         children: [
           Row(
             children: [
-              Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary),
-              const SizedBox(width: 8),
+              BsIcon(icon, size: 28),
+              const SizedBox(width: 10),
               Expanded(
-                child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                child: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
               ),
               ?action,
             ],
@@ -355,30 +419,40 @@ class _BulkScreenState extends State<BulkScreen> {
         actions: [if (session.pages.length > 1) _pagePill()],
         bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
       ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (sending || status.isNotEmpty) ...[
-                if (sending) LinearProgressIndicator(value: n == 0 ? null : done / n, minHeight: 6, borderRadius: BorderRadius.circular(3)),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Text(status, style: const TextStyle(fontSize: 13)),
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          color: Bs.surface,
+          border: Border(top: BorderSide(color: Bs.divider)),
+        ),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (sending || status.isNotEmpty) ...[
+                  if (sending) LinearProgressIndicator(value: n == 0 ? null : done / n, minHeight: 6, borderRadius: BorderRadius.circular(3)),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(status, style: const TextStyle(fontSize: 13)),
+                  ),
+                ],
+                SizedBox(
+                  width: double.infinity,
+                  child: sending
+                      ? OutlinedButton.icon(
+                          onPressed: () => setState(() => stop = true),
+                          icon: const Icon(Icons.stop_circle_outlined),
+                          label: const Text('Dừng'),
+                        )
+                      : FilledButton.icon(
+                          onPressed: n == 0 || (box.text.trim().isEmpty && image == null) ? null : send,
+                          icon: const Icon(Icons.send),
+                          label: Text(n == 0 ? 'Chọn người nhận' : 'Gửi cho $n khách'),
+                        ),
                 ),
               ],
-              SizedBox(
-                width: double.infinity,
-                child: sending
-                    ? OutlinedButton.icon(onPressed: () => setState(() => stop = true), icon: const Icon(Icons.stop_circle_outlined), label: const Text('Dừng'))
-                    : FilledButton.icon(
-                        onPressed: n == 0 || (box.text.trim().isEmpty && image == null) ? null : send,
-                        icon: const Icon(Icons.send),
-                        label: Text(n == 0 ? 'Chọn người nhận' : 'Gửi cho $n khách'),
-                      ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -398,7 +472,7 @@ class _BulkScreenState extends State<BulkScreen> {
                     enabled: !sending,
                     minLines: 3,
                     maxLines: 8,
-                    decoration: const InputDecoration(hintText: 'Nhập tin, {tên_khách} sẽ thay bằng tên từng khách', border: OutlineInputBorder()),
+                    decoration: const InputDecoration(hintText: 'Nhập tin, {tên_khách} sẽ thay bằng tên từng khách'),
                   ),
                   if (image != null)
                     ListTile(
@@ -410,7 +484,7 @@ class _BulkScreenState extends State<BulkScreen> {
                     ),
                   if (box.text.trim().isNotEmpty) ...[
                     const SizedBox(height: 8),
-                    Text('Xem trước (${sample?.customerName ?? 'khách'} sẽ thấy):', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                    Text('Xem trước (${sample?.customerName ?? 'khách'} sẽ thấy):', style: const TextStyle(fontSize: 12, color: Bs.text2)),
                     const SizedBox(height: 4),
                     Align(
                       alignment: Alignment.centerRight,
@@ -506,7 +580,7 @@ class _BulkScreenState extends State<BulkScreen> {
                                       c.snippet,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 12, color: Colors.black54),
+                                      style: const TextStyle(fontSize: 12, color: Bs.text2),
                                     ),
                                   ],
                                 ),
@@ -514,7 +588,7 @@ class _BulkScreenState extends State<BulkScreen> {
                               if (result.containsKey(c.key))
                                 result[c.key] == null
                                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                                    : Icon(result[c.key]! ? Icons.check_circle : Icons.error, color: result[c.key]! ? Colors.green : Colors.red, size: 20)
+                                    : Icon(result[c.key]! ? Icons.check_circle : Icons.error, color: result[c.key]! ? Bs.green : Bs.red, size: 20)
                               else
                                 _hoursLeft(c),
                             ],
@@ -536,10 +610,10 @@ class _BulkScreenState extends State<BulkScreen> {
     final h = left.inHours, urgent = left < const Duration(hours: 2);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(color: (urgent ? Colors.red : Colors.green).withValues(alpha: .1), borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(color: urgent ? Bs.redSoft : Bs.greenSoft, borderRadius: BorderRadius.circular(10)),
       child: Text(
         left <= Duration.zero ? 'hết hạn' : (h > 0 ? 'còn ${h}g' : 'còn ${left.inMinutes}p'),
-        style: TextStyle(fontSize: 11, color: urgent ? Colors.red.shade700 : Colors.green.shade800),
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: urgent ? Bs.red : Bs.green),
       ),
     );
   }

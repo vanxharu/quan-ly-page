@@ -9,6 +9,7 @@ import 'baostar.dart';
 import 'cloud.dart';
 import 'inbox.dart';
 import 'main.dart';
+import 'theme.dart';
 import 'testsend.dart';
 
 Future<Map<String, dynamic>> botSettings([Map<String, dynamic> body = const {}]) => server('bot_settings', {'userToken': session.token, ...body});
@@ -57,40 +58,42 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
     body: RefreshIndicator(
       onRefresh: run,
       child: ListView(
+        padding: const EdgeInsets.only(top: 4),
         children: [
-          if (error.isNotEmpty)
-            ListTile(
-              leading: const Icon(Icons.warning_amber, color: Colors.orange),
-              title: Text(error),
-            ),
-          for (final p in session.pages)
-            ListTile(
-              leading: avatar(p.picture, p.name),
-              title: Text(p.name),
-              subtitle: Text(
-                settings[p.id] == null
-                    ? 'Chưa cài đặt · chạm để bắt đầu'
-                    : '${settings[p.id]!['bot_enabled'] == false ? 'Bot đang tắt' : 'Bot đang bật'} · ${rules.where((r) => r['page_id'] == p.id).length} câu trả lời từ khoá',
-              ),
-              trailing: Switch(
-                value: settings[p.id]?['bot_enabled'] != false && settings[p.id] != null,
-                onChanged: loading
-                    ? null
-                    : (v) => run({
-                        'pageId': p.id,
-                        'set': {'bot_enabled': v},
-                      }),
-              ),
-              onTap: () async {
-                await Navigator.push(context, MaterialPageRoute(builder: (_) => PageBotScreen(p)));
-                if (mounted) run();
-              },
-            ),
+          if (error.isNotEmpty) errorBanner(error),
+          const SectionHeader('Page'),
+          BsGroup(
+            children: [
+              for (final p in session.pages)
+                ListTile(
+                  leading: avatar(p.picture, p.name),
+                  title: Text(p.name),
+                  subtitle: Text(
+                    settings[p.id] == null
+                        ? 'Chưa cài đặt · chạm để bắt đầu'
+                        : '${settings[p.id]!['bot_enabled'] == false ? 'Bot đang tắt' : 'Bot đang bật'} · ${rules.where((r) => r['page_id'] == p.id).length} câu trả lời từ khoá',
+                  ),
+                  trailing: Switch(
+                    value: settings[p.id]?['bot_enabled'] != false && settings[p.id] != null,
+                    onChanged: loading
+                        ? null
+                        : (v) => run({
+                            'pageId': p.id,
+                            'set': {'bot_enabled': v},
+                          }),
+                  ),
+                  onTap: () async {
+                    await Navigator.push(context, MaterialPageRoute(builder: (_) => PageBotScreen(p)));
+                    if (mounted) run();
+                  },
+                ),
+            ],
+          ),
           const Padding(
             padding: EdgeInsets.all(16),
             child: Text(
               'Page cần đã "Kết nối Page" với máy chủ bot (trang web › Cài đặt › Máy chủ bot). Tạm dừng bot với một khách: mở hội thoại › ⋮.',
-              style: TextStyle(color: Colors.black54),
+              style: TextStyle(fontSize: 13, color: Bs.text2),
             ),
           ),
         ],
@@ -285,6 +288,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
   }
 
   Widget _toggle(String key, String title, String sub, {bool def = true}) => SwitchListTile(
+    tileColor: Bs.surface,
     title: Text(title),
     subtitle: Text(sub),
     value: s[key] ?? def,
