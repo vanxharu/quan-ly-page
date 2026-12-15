@@ -8,6 +8,7 @@ import 'api.dart';
 import 'cloud.dart';
 import 'main.dart';
 import 'orderdetail.dart';
+import 'svcweb.dart';
 
 /// API key Baostar lưu mã hoá trên máy (tự lấy từ web nếu đã nhập ở PC).
 class BaostarStore {
@@ -766,14 +767,13 @@ Future<bool> tellQuoteCustomer(Map q, String text) async {
   return true;
 }
 
-// ── Cảm xúc (like/love/care…) như PC: máy chủ gốc + máy chủ con theo cảm xúc, đọc từ web Baostar trên app Windows,
-// đồng bộ qua kho phần 'svcweb' (id → parent, child). ──
+// ── Cảm xúc (like/love/care…) như PC: máy chủ gốc + máy chủ con theo cảm xúc (id → parent, child),
+// app tự đọc từ web Baostar (svcweb.dart) hoặc lấy từ kho chung phần 'svcweb' (app Windows đọc). ──
 final _reaction = RegExp(r'^(like|love|care|haha|wow|sad|angry|thương thương|tim|thả tim)$', caseSensitive: false);
 const rxWeight = {'like': 50, 'love': 25, 'care': 10, 'haha': 8, 'wow': 4, 'sad': 2, 'angry': 1, 'tim': 25, 'thả tim': 25, 'thương thương': 10};
 
 typedef SvcTree = Map<String, (String, String)>; // id → (parent, child)
 SvcTree treeOf(Map part) => {for (final r in (part['list'] as List? ?? []).whereType<Map>()) '${r['id']}': ('${r['parent'] ?? ''}', '${r['child'] ?? ''}')};
-SvcTree get svcTree => treeOf(Cloud.part('svcweb'));
 
 /// Họ cảm xúc của máy chủ (gốc + con), như reactionFamily của PC; không phải họ cảm xúc → [].
 List<SmmService> reactionFamily(List<SmmService> all, SmmService s, SvcTree t) {
@@ -837,7 +837,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   Pkg? pkg;
   final cart = <Map>[]; // dòng đã thêm vào báo giá (nhiều link / dịch vụ như PC)
   Conversation? cust;
-  final SvcTree tree = svcTree;
+  SvcTree tree = SvcWeb.tree;
+  bool rxSync = false; // đang đọc ngầm nhóm cảm xúc trên web
   List<SmmService> fam = []; // họ cảm xúc của dịch vụ đang chọn
   Set<String> rx = {}; // cảm xúc đã chọn
   bool rxNatural = true;
@@ -855,11 +856,29 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     link.text = widget.link;
     platform = platformOf(widget.link)?.$1; // nền tảng Baostar không có: vẫn hiện chip để bấm bỏ lọc (xem _picker)
     _setCustomer(widget.conv);
+    SvcWeb.load().then(
+      (_) => mounted
+          ? setState(() {
+              tree = SvcWeb.tree;
+              rxSync = SvcWeb.stale;
+            })
+          : null,
+    );
     BaostarStore.load()
         .then((b) => b.services(usdRate: usdRate))
         .then((l) => mounted ? setState(() => all = l) : null)
         .catchError((e) => mounted ? setState(() => msg = '$e') : null);
   }
+
+  /// Đọc xong nhóm cảm xúc: dùng ngay cho dịch vụ đang chọn.
+  void _rxDone(bool ok) => setState(() {
+    rxSync = false;
+    tree = SvcWeb.tree;
+    if (svc != null && fam.isEmpty) {
+      fam = reactionFamily(all, svc!, tree);
+      rx = {if (fam.isNotEmpty) svc!.id};
+    }
+  });
 
   void _setCustomer(Conversation? c) {
     cust = c;
@@ -1092,7 +1111,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               ),
           ],
         ),
-        body: svc == null ? _picker() : _form(inChat),
+        body: Stack(
+          children: [
+            if (rxSync) SvcWebSync(hidden: true, onDone: _rxDone),
+            svc == null ? _picker() : _form(inChat),
+          ],
+        ),
       ),
     );
   }
@@ -1337,6 +1361,15 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             ),
           ),
         ],
+        if (fam.isEmpty && !rxSync && RegExp('like|cảm xúc', caseSensitive: false).hasMatch('${svc!.name} ${svc!.category}'))
+          TextButton.icon(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (c) => SvcWebSync(onDone: (ok) => Navigator.pop(c, ok))),
+            ).then((ok) => mounted && ok == true ? _rxDone(true) : null),
+            icon: const Icon(Icons.add_reaction_outlined, size: 18),
+            label: const Text('Lấy cảm xúc (Love, Care…) từ web Baostar'),
+          ),
         if (fam.isNotEmpty) ...[
           const SizedBox(height: 10),
           Row(
