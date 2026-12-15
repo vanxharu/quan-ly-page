@@ -230,6 +230,17 @@ void main() {
     expect([for (final x in all.take(3)) rxIcon(x, t)], ['😮', '👍', '❤️']);
     expect(svcTitle(all[3], t), 'S46 - like TÂY( love )');
     expect(reactionFamily(all, all[3], t), isEmpty);
-    expect(usedServiceIds([{'serviceId': '3'}, {'serviceId': '4'}, {'serviceId': '1'}], [], t), ['2', '4']);
+    expect(
+      usedServiceIds(
+        [
+          {'serviceId': '3'},
+          {'serviceId': '4'},
+          {'serviceId': '1'},
+        ],
+        [],
+        t,
+      ),
+      ['2', '4'],
+    );
   });
 }

@@ -246,6 +246,30 @@ List<String> linksIn(String text) => [
       RegExp(r'^https?://', caseSensitive: false).hasMatch(l) ? l : 'https://$l',
 ];
 
+/// Link để lên đơn trong 1 tin: khách chia sẻ bài qua Messenger thì 1 tin có cả link rút gọn (facebook.com/share/r/…,
+/// fb.watch, vt.tiktok.com) lẫn link thật của bài (facebook.com/reel/…) → cùng 1 bài, chỉ giữ link thật.
+List<String> orderLinksIn(String text) {
+  final ls = linksIn(text).toSet().toList();
+  if (ls.length < 2) return ls;
+  String site(String l) {
+    final h = (Uri.tryParse(l)?.host ?? '').toLowerCase().replaceFirst(RegExp(r'^(www|m|web|vt|vm)\.'), '');
+    if (RegExp(r'(^|\.)(facebook\.com|fb\.com|fb\.watch|fb\.me)$').hasMatch(h)) return 'fb';
+    if (h.endsWith('tiktok.com')) return 'tt';
+    return h;
+  }
+
+  bool short(String l) {
+    final u = Uri.tryParse(l);
+    final h = (u?.host ?? '').toLowerCase();
+    return RegExp(r'/share/').hasMatch(u?.path ?? '') || RegExp(r'^(fb\.watch|fb\.me|vt\.tiktok\.com|vm\.tiktok\.com)$').hasMatch(h);
+  }
+
+  return [
+    for (final l in ls)
+      if (!short(l) || !ls.any((x) => x != l && !short(x) && site(x) == site(l))) l,
+  ];
+}
+
 Future<List<Message>> loadMessages(Conversation c) async {
   if (c.id.isEmpty) c.id = (await findConversation(c.page, c.customerId))?.id ?? '';
   if (c.id.isEmpty) return [];

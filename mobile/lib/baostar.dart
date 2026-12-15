@@ -865,6 +865,27 @@ Future<bool> confirm(BuildContext context, String title, String body) async =>
     ) ==
     true;
 
+/// Đổi số lượng một dòng báo giá: giá bán và giá gốc tính lại theo đơn giá cũ của dòng.
+Map withQty(Map l, int q) {
+  final old = (l['qty'] as num?) ?? 0;
+  num scale(String k) => old > 0 ? (((l[k] ?? 0) as num) * q / old).round() : (l[k] ?? 0) as num;
+  return {...l, 'qty': q, 'sell': scale('sell'), 'cost': scale('cost')};
+}
+
+/// Giá bán cuối cho cả báo giá (sửa tay): chia lại giá từng dòng theo tỉ lệ giá cũ (đều nhau nếu chưa có giá),
+/// làm tròn tới đồng, phần lẻ dồn vào dòng cuối để tổng đúng bằng [total]. Không sửa dòng gốc.
+List<Map> withTotal(List<Map> lines, num total) {
+  final old = lines.fold<num>(0, (t, l) => t + ((l['sell'] ?? 0) as num));
+  final out = <Map>[];
+  var left = total.round();
+  for (var i = 0; i < lines.length; i++) {
+    final v = i == lines.length - 1 ? left : (old > 0 ? total * ((lines[i]['sell'] ?? 0) as num) / old : total / lines.length).round();
+    left -= v;
+    out.add({...lines[i], 'sell': v});
+  }
+  return out;
+}
+
 /// Kết quả khi mở từ hội thoại: báo giá cần gửi cho khách, hoặc mã đơn vừa tạo.
 class OrderResult {
   final Map? quote;
@@ -1111,6 +1132,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   final search = TextEditingController(), link = TextEditingController(), qty = TextEditingController(), comments = TextEditingController();
   final price = TextEditingController();
   bool priceTouched = false;
+  int? finalTotal; // giá bán cuối cho khách (sửa tay ở thanh dưới); null = cộng giá từng dòng
+  bool more = false; // đã có dòng trong báo giá: ô nhập link lẻ thu gọn, bấm "Thêm link lẻ" mới mở
   String msg = '';
   String? platform;
   bool busy = false;
@@ -1150,44 +1173,57 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       for (final q in Cloud.items('quotes'))
         for (final l in linesOf(q)) {...l, 'at': q['at'], 'psid': q['psid'], 'customerKey': q['customerKey']},
     ];
-    final id = lastServerFor(rows, kind: kind, platform: plat, psid: c.customerId, key: crmKey(c.page.id, c.customerName));
     final byId = {for (final s in all) s.id: s};
-    final root = id == null ? null : ((tree[id]?.$1 ?? '').isNotEmpty ? tree[id]!.$1 : id);
-    // Chưa từng dùng: tự chọn máy chủ hợp loại + nền tảng (khách không nói loại thì mặc định like bài viết).
-    final guess = byId[root] ?? byId[id];
-    final s =
+    // Máy chủ cho 1 nền tảng: dùng lần trước (cùng loại + nền tảng) hoặc tự chọn (khách không nói loại thì like bài viết).
+    (SmmService?, bool) serverFor(String? p) {
+      final id = lastServerFor(rows, kind: kind, platform: p, psid: c.customerId, key: crmKey(c.page.id, c.customerName));
+      final root = id == null ? null : ((tree[id]?.$1 ?? '').isNotEmpty ? tree[id]!.$1 : id);
+      final guess = byId[root] ?? byId[id];
+      return (
         guess ??
-        suggestServer(
-          all,
-          tree,
-          kind: kind ?? (plat != null ? 'Like bài viết' : null),
-          platform: plat,
-          qty: n,
-          prices: Cloud.part('svc')['prices'] as Map? ?? const {},
-        );
+            suggestServer(
+              all,
+              tree,
+              kind: kind ?? (p != null ? 'Like bài viết' : null),
+              platform: p,
+              qty: n,
+              prices: Cloud.part('svc')['prices'] as Map? ?? const {},
+            ),
+        guess != null,
+      );
+    }
+
+    final (s, used) = serverFor(plat);
     if (s == null) return;
     if (n != null) qty.text = '$n';
     _pick(s);
-    final links = [
-      for (final l in widget.batch)
-        if (dupOf({'link': l, 'serviceId': s.id}, orders: Cloud.items('orders'), quotes: Cloud.items('quotes')).isEmpty) l,
-    ];
     var added = 0;
-    // Nhiều link: các link trước vào báo giá, link cuối để ở ô nhập (sửa được). Chưa có giá thì không điền hàng loạt (dòng đã thêm không sửa được giá).
-    if (links.length > 1 && sell > 0 && check() == null) {
-      for (final l in links.take(links.length - 1)) {
+    final names = <String>{};
+    // Nhiều link (có thể khác nền tảng): mỗi link 1 dòng, máy chủ theo nền tảng của link đó; số lượng khách nói,
+    // ngoài giới hạn máy chủ thì lấy mức gần nhất. Tự điền chỉ chạy 1 lần lúc mở, Văn sửa sau đó thì giữ nguyên.
+    if (widget.batch.length > 1) {
+      for (final l in widget.batch) {
+        final x = serverFor(platformOf(l)?.$1).$1;
+        if (x == null || dupOf({'link': l, 'serviceId': x.id}, orders: Cloud.items('orders'), quotes: Cloud.items('quotes')).isNotEmpty) continue;
+        _pick(x);
+        qty.text = '${(n ?? (x.min > 1000 || x.max < 1000 ? x.min : 1000)).clamp(x.min, x.max)}';
+        priceTouched = false;
+        _autoPrice();
         link.text = l;
-        if (check() != null) continue;
+        if (sell <= 0 || check() != null) continue; // chưa có giá / link lỗi: để Văn tự thêm
         cart.addAll(_newLines());
+        names.add(friendlyName(x));
         added++;
       }
-      link.text = links.last;
+      if (cart.isNotEmpty) _pick(byId['${cart.first['serviceId']}'] ?? s);
+      link.text = added > 0 ? '' : widget.batch.first;
     }
+    more = false;
     filled = [
-      '${added + 1} link',
-      friendlyName(s),
+      '${added > 0 ? added : 1} link',
+      added > 0 ? names.join(', ') : friendlyName(s),
       if (n != null) 'SL ${count(n)}',
-      guess != null ? 'máy chủ #${s.id} dùng lần trước' : 'máy chủ #${s.id} tự chọn (đổi được)',
+      if (added == 0) used ? 'máy chủ #${s.id} dùng lần trước' : 'máy chủ #${s.id} tự chọn (đổi được)',
     ].join(' · ');
   }
 
@@ -1208,6 +1244,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   void _pick(SmmService s) => setState(() {
     svc = s;
+    more = true; // vừa chọn dịch vụ: mở ô nhập để thêm dòng
     fam = reactionFamily(all, s, tree);
     rx = {if (fam.isNotEmpty) s.id};
     priceTouched = false;
@@ -1256,7 +1293,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   }
 
   /// Dòng đang nhập có tính không: đã có dòng thêm trước mà ô link để trống → bỏ qua.
-  bool get _draft => cart.isEmpty || link.text.trim().isNotEmpty;
+  bool get _draft => cart.isEmpty || (more && link.text.trim().isNotEmpty);
 
   /// Mọi dòng của báo giá (đã thêm + đang nhập); lỗi → hiện lỗi, trả null.
   List<Map>? _lines() {
@@ -1265,7 +1302,78 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       setState(() => msg = err);
       return null;
     }
-    return [...cart, if (_draft) ..._newLines()];
+    final ls = [...cart, if (_draft) ..._newLines()];
+    return finalTotal == null ? ls : withTotal(ls, finalTotal!);
+  }
+
+  /// Sửa giá bán cuối cho khách (cả báo giá). Để trống = cộng giá từng dòng như cũ.
+  Future<void> editTotal(num current) async {
+    _hideKeyboard();
+    final c = TextEditingController(text: current > 0 ? '${current.round()}' : '');
+    final v = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Giá bán cuối cho khách'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'vd 20k', helperText: 'Chia lại giá từng dòng cho khớp tổng. Để trống = tự cộng.'),
+          onSubmitted: (t) => Navigator.pop(d, t),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('Lưu')),
+        ],
+      ),
+    );
+    _hideKeyboard();
+    if (v == null || !mounted) return;
+    final n = parseMoney(v);
+    setState(() {
+      finalTotal = v.trim().isEmpty ? null : (n > 0 ? n : finalTotal);
+      msg = v.trim().isNotEmpty && n <= 0 ? 'Giá không hợp lệ, vd 20k hoặc 20000.' : '';
+    });
+  }
+
+  /// Sửa số lượng: [only] = 1 dòng, null = mọi dòng trong báo giá. Giá từng dòng tính lại, bỏ giá cuối đã sửa tay.
+  Future<void> editQty([Map? only]) async {
+    _hideKeyboard();
+    final c = TextEditingController(text: only != null ? '${only['qty']}' : '');
+    final v = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(only != null ? 'Số lượng · ${_shortLink('${only['link']}')}' : 'Số lượng cho cả ${cart.length} link'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(hintText: 'vd 100 hoặc 1k', helperText: 'Giá bán từng dòng tự tính lại theo số lượng.'),
+          onSubmitted: (t) => Navigator.pop(d, t),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('Lưu')),
+        ],
+      ),
+    );
+    _hideKeyboard();
+    if (v == null || !mounted) return;
+    final n = parseMoney(v); // 1k = 1000, 1.000 = 1000
+    if (n <= 0) return setState(() => msg = 'Số lượng không hợp lệ.');
+    // Hàng loạt: dòng nào máy chủ không nhận số này (khác nền tảng, ngoài min/max) thì giữ nguyên và báo lại.
+    final skipped = <String>[];
+    setState(() {
+      for (final l in only != null ? [only] : [...cart]) {
+        final s = all.where((x) => x.id == '${l['serviceId']}').firstOrNull;
+        if (s != null && (n < s.min || n > s.max)) {
+          skipped.add('${_shortLink('${l['link']}')} (${count(s.min)}–${count(s.max)})');
+          continue;
+        }
+        cart[cart.indexOf(l)] = withQty(l, n);
+        finalTotal = null;
+      }
+      msg = skipped.isEmpty ? '' : 'Giữ nguyên số lượng cũ vì ngoài giới hạn máy chủ: ${skipped.join(', ')}.';
+    });
   }
 
   /// Thêm dòng đang nhập vào báo giá, giữ dịch vụ để nhập link tiếp (bấm Đổi để chọn dịch vụ khác).
@@ -1277,6 +1385,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     if (!await _dupOk([...cart, ...ls], only: ls) || !mounted) return;
     setState(() {
       cart.addAll(ls);
+      finalTotal = null;
+      more = true;
       link.clear();
       msg = '';
     });
@@ -1782,7 +1892,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final cs = Theme.of(context).colorScheme, s = svc!;
     final quick = {s.min, 100, 500, 1000, 2000, 5000, 10000}.where((n) => n >= s.min && n <= s.max).toList()..sort();
     final cost = s.cost(q);
-    final n = cart.length + (_draft ? 1 : 0), total = cart.fold<num>(0, (t, l) => t + (l['sell'] as num)) + (_draft ? sell : 0);
+    final n = cart.length + (_draft ? 1 : 0), sum = cart.fold<num>(0, (t, l) => t + (l['sell'] as num)) + (_draft ? sell : 0);
+    final total = finalTotal ?? sum, open = cart.isEmpty || more;
     final totalCost = cart.fold<num>(0, (t, l) => t + ((l['cost'] ?? 0) as num)) + (_draft ? cost : 0);
     final split = {for (final (x, k) in parts) x.id: k};
     var step = 0;
@@ -1825,24 +1936,47 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 ),
               if (cart.isNotEmpty) ...[
                 _section('Đã có trong báo giá (${cart.length})', Icons.playlist_add_check),
+                if (cart.length > 1)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: busy ? null : () => editQty(),
+                      icon: const Icon(Icons.edit_note),
+                      label: const Text('Sửa số lượng hàng loạt'),
+                    ),
+                  ),
                 for (final l in cart)
                   Card(
                     margin: const EdgeInsets.only(bottom: 4),
                     child: ListTile(
                       dense: true,
+                      onTap: busy ? null : () => editQty(l), // chạm dòng để sửa số lượng riêng
                       leading: platformLogo('${l['displayName']} ${l['serviceName']} ${l['link']}', size: 26),
                       title: Text('${l['displayName']}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${_shortLink('${l['link']}')} · SL ${count(l['qty'] as num)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text('${_shortLink('${l['link']}')} · SL ${count(l['qty'] as num)} ✎', maxLines: 1, overflow: TextOverflow.ellipsis),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(money(l['sell'] as num), style: const TextStyle(fontWeight: FontWeight.w600)),
-                          IconButton(tooltip: 'Bỏ dòng này', icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => cart.remove(l))),
+                          IconButton(
+                            tooltip: 'Bỏ dòng này',
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () => setState(() {
+                              cart.remove(l);
+                              finalTotal = null;
+                            }),
+                          ),
                         ],
                       ),
                     ),
                   ),
-                Text('Thêm dòng nữa bên dưới, hoặc để trống link nếu đã đủ.', style: Theme.of(context).textTheme.bodySmall),
+                if (open)
+                  Text('Thêm dòng nữa bên dưới, hoặc để trống link nếu đã đủ.', style: Theme.of(context).textTheme.bodySmall)
+                else
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(onPressed: () => setState(() => more = true), icon: const Icon(Icons.add_link), label: const Text('Thêm link lẻ')),
+                  ),
               ],
               if (!inChat) ...[
                 _step(++step, 'Khách nhận báo giá'),
@@ -1859,129 +1993,131 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   ),
                 ),
               ],
-              _step(++step, 'Link cần chạy'),
-              TextField(
-                controller: link,
-                keyboardType: TextInputType.url,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(hintText: 'Dán link, hoặc chạm link bên dưới', prefixIcon: Icon(Icons.link)),
-              ),
-              // Lên đơn hàng loạt (đã có dòng trong báo giá): không hiện chip link, đỡ rối.
-              if (_links.isNotEmpty && cart.isEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: _linkChips()),
-              _step(
-                ++step,
-                'Số lượng',
-                trailing: Text('${count(s.min)} – ${count(s.max)}', style: const TextStyle(fontSize: 12, color: Bs.text2)),
-              ),
-              TextField(
-                controller: qty,
-                keyboardType: TextInputType.number,
-                onChanged: (_) => setState(_autoPrice),
-                decoration: const InputDecoration(prefixIcon: Icon(Icons.numbers)),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 40,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: [
-                    for (final k in quick)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(count(k)),
-                          selected: q == k,
-                          onSelected: (_) => setState(() {
-                            qty.text = '$k';
-                            _autoPrice();
-                          }),
-                        ),
-                      ),
-                  ],
+              if (open) ...[
+                _step(++step, 'Link cần chạy'),
+                TextField(
+                  controller: link,
+                  keyboardType: TextInputType.url,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(hintText: 'Dán link, hoặc chạm link bên dưới', prefixIcon: Icon(Icons.link)),
                 ),
-              ),
-              if (fam.isNotEmpty) ...[
+                // Lên đơn hàng loạt (đã có dòng trong báo giá): không hiện chip link, đỡ rối.
+                if (_links.isNotEmpty && cart.isEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: _linkChips()),
                 _step(
                   ++step,
-                  'Cảm xúc',
-                  trailing: rx.length > 1
-                      ? TextButton.icon(
-                          onPressed: () => setState(() => rxNatural = !rxNatural),
-                          icon: const Icon(Icons.swap_horiz, size: 18),
-                          label: Text(rxNatural ? 'Chia tự nhiên' : 'Chia đều'),
-                        )
-                      : null,
+                  'Số lượng',
+                  trailing: Text('${count(s.min)} – ${count(s.max)}', style: const TextStyle(fontSize: 12, color: Bs.text2)),
                 ),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final x in fam)
-                      FilterChip(
-                        // Icon cảm xúc thay chữ (không nhận ra thì ghi chữ); số lượng từng cảm xúc hiện ngay trên chip.
-                        showCheckmark: false,
-                        tooltip: rxLabel(x, tree),
-                        label: Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: rxIcon(x, tree) ?? rxLabel(x, tree),
-                                style: TextStyle(fontSize: rxIcon(x, tree) != null ? 22 : 14),
-                              ),
-                              if (split[x.id] != null && q > 0) TextSpan(text: '  ${count(split[x.id]!)}', style: const TextStyle(fontSize: 13)),
-                            ],
+                TextField(
+                  controller: qty,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(_autoPrice),
+                  decoration: const InputDecoration(prefixIcon: Icon(Icons.numbers)),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 40,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (final k in quick)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(count(k)),
+                            selected: q == k,
+                            onSelected: (_) => setState(() {
+                              qty.text = '$k';
+                              _autoPrice();
+                            }),
                           ),
                         ),
-                        selected: rx.contains(x.id),
-                        onSelected: (on) => setState(() {
-                          if (on) {
-                            rx.add(x.id);
-                          } else if (rx.length > 1) {
-                            rx.remove(x.id);
-                          }
-                        }),
-                      ),
-                  ],
-                ),
-              ],
-              if (s.needsComments) ...[
-                _step(++step, 'Bình luận'),
-                TextField(
-                  controller: comments,
-                  maxLines: 5,
-                  decoration: const InputDecoration(hintText: 'Mỗi dòng 1 bình luận'),
-                ),
-              ],
-              _step(++step, 'Giá bán cho khách'),
-              TextField(
-                controller: price,
-                keyboardType: TextInputType.text,
-                onChanged: (_) => setState(() => priceTouched = price.text.trim().isNotEmpty),
-                decoration: InputDecoration(
-                  hintText: 'vd 70k',
-                  helperText: priceTouched || autoSell <= 0 ? null : 'Tự tính theo bảng giá PC, sửa được',
-                  prefixIcon: const Icon(Icons.sell_outlined),
-                ),
-              ),
-              if (q > 0)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text.rich(
-                    TextSpan(
-                      style: const TextStyle(fontSize: 13, color: Bs.text2),
-                      children: [
-                        TextSpan(text: 'Gốc ${money(cost)}'),
-                        if (sell > 0) ...[
-                          const TextSpan(text: '  ·  Lãi '),
-                          TextSpan(
-                            text: money(sell - cost),
-                            style: TextStyle(fontWeight: FontWeight.w700, color: sell >= cost ? Bs.green : Bs.red),
-                          ),
-                        ],
-                      ],
-                    ),
+                    ],
                   ),
                 ),
+                if (fam.isNotEmpty) ...[
+                  _step(
+                    ++step,
+                    'Cảm xúc',
+                    trailing: rx.length > 1
+                        ? TextButton.icon(
+                            onPressed: () => setState(() => rxNatural = !rxNatural),
+                            icon: const Icon(Icons.swap_horiz, size: 18),
+                            label: Text(rxNatural ? 'Chia tự nhiên' : 'Chia đều'),
+                          )
+                        : null,
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final x in fam)
+                        FilterChip(
+                          // Icon cảm xúc thay chữ (không nhận ra thì ghi chữ); số lượng từng cảm xúc hiện ngay trên chip.
+                          showCheckmark: false,
+                          tooltip: rxLabel(x, tree),
+                          label: Text.rich(
+                            TextSpan(
+                              children: [
+                                TextSpan(
+                                  text: rxIcon(x, tree) ?? rxLabel(x, tree),
+                                  style: TextStyle(fontSize: rxIcon(x, tree) != null ? 22 : 14),
+                                ),
+                                if (split[x.id] != null && q > 0) TextSpan(text: '  ${count(split[x.id]!)}', style: const TextStyle(fontSize: 13)),
+                              ],
+                            ),
+                          ),
+                          selected: rx.contains(x.id),
+                          onSelected: (on) => setState(() {
+                            if (on) {
+                              rx.add(x.id);
+                            } else if (rx.length > 1) {
+                              rx.remove(x.id);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                ],
+                if (s.needsComments) ...[
+                  _step(++step, 'Bình luận'),
+                  TextField(
+                    controller: comments,
+                    maxLines: 5,
+                    decoration: const InputDecoration(hintText: 'Mỗi dòng 1 bình luận'),
+                  ),
+                ],
+                _step(++step, 'Giá bán cho khách'),
+                TextField(
+                  controller: price,
+                  keyboardType: TextInputType.text,
+                  onChanged: (_) => setState(() => priceTouched = price.text.trim().isNotEmpty),
+                  decoration: InputDecoration(
+                    hintText: 'vd 70k',
+                    helperText: priceTouched || autoSell <= 0 ? null : 'Tự tính theo bảng giá PC, sửa được',
+                    prefixIcon: const Icon(Icons.sell_outlined),
+                  ),
+                ),
+                if (q > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text.rich(
+                      TextSpan(
+                        style: const TextStyle(fontSize: 13, color: Bs.text2),
+                        children: [
+                          TextSpan(text: 'Gốc ${money(cost)}'),
+                          if (sell > 0) ...[
+                            const TextSpan(text: '  ·  Lãi '),
+                            TextSpan(
+                              text: money(sell - cost),
+                              style: TextStyle(fontWeight: FontWeight.w700, color: sell >= cost ? Bs.green : Bs.red),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
               _step(++step, 'Lên đơn'),
               Wrap(
                 spacing: 6,
@@ -2001,12 +2137,28 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   padding: EdgeInsets.only(top: 4),
                   child: Text('Máy chủ tự tạo đơn đúng giờ, kể cả khi tắt app.', style: TextStyle(fontSize: 12, color: Bs.text2)),
                 ),
-              const SizedBox(height: 12),
-              TextButton.icon(
-                onPressed: busy ? null : addLine,
-                icon: const Icon(Icons.add_link),
-                label: const Text('Thêm link / dịch vụ khác vào cùng báo giá'),
-              ),
+              if (open) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextButton.icon(
+                        onPressed: busy ? null : addLine,
+                        icon: const Icon(Icons.add_link),
+                        label: const Text('Thêm link / dịch vụ khác vào cùng báo giá'),
+                      ),
+                    ),
+                    if (cart.isNotEmpty)
+                      TextButton(
+                        onPressed: () => setState(() {
+                          more = false;
+                          link.clear();
+                        }),
+                        child: const Text('Thu gọn'),
+                      ),
+                  ],
+                ),
+              ],
               if (msg.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -2029,11 +2181,39 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 children: [
                   Row(
                     children: [
-                      Text(n > 1 ? 'Tổng $n dòng' : 'Khách trả', style: const TextStyle(color: Bs.text2)),
-                      const Spacer(),
-                      Text(
-                        total > 0 ? money(total) : '—',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: cs.primary),
+                      Expanded(
+                        child: Text(
+                          n > 1 ? 'Tổng $n dòng' : 'Khách trả',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Bs.text2),
+                        ),
+                      ),
+                      // Chạm tổng tiền để sửa giá bán cuối cho khách (vd làm tròn, giảm giá đơn nhiều link).
+                      InkWell(
+                        onTap: busy ? null : () => editTotal(total),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (finalTotal != null && sum != finalTotal) ...[
+                                Text(
+                                  money(sum),
+                                  style: const TextStyle(fontSize: 12, color: Bs.text3, decoration: TextDecoration.lineThrough),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              Text(
+                                total > 0 ? money(total) : '—',
+                                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: cs.primary),
+                              ),
+                              const SizedBox(width: 2),
+                              Icon(Icons.edit, size: 16, color: cs.primary),
+                            ],
+                          ),
+                        ),
                       ),
                       if (total > 0) ...[const SizedBox(width: 8), _pill('lãi ${money(total - totalCost)}', total >= totalCost ? Bs.green : Bs.red)],
                     ],
