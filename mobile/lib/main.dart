@@ -785,7 +785,7 @@ class _DoneNotifyScreenState extends State<DoneNotifyScreen> {
                       padding: EdgeInsets.symmetric(vertical: 8),
                       child: Text(
                         'Máy chủ chưa có API key dịch vụ: nhập ở PC (tab Dịch vụ › Cài đặt) để máy chủ tự hỏi trạng thái đơn.',
-                        style: TextStyle(color: Colors.deepOrange),
+                        style: TextStyle(color: Bs.amber),
                       ),
                     ),
                   const SizedBox(height: 8),

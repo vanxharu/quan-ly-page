@@ -223,16 +223,31 @@ class Message {
 /// Mốc giờ muộn nhất trong các tin (null khi không có tin).
 DateTime? latestAt(Iterable<Message> list) => list.isEmpty ? null : list.map((m) => m.at).reduce((a, b) => a.isAfter(b) ? a : b);
 
+final _linkRe = RegExp(
+  r'(?:https?://|www\.)\S+|\b(?:(?:m|web|vt|vm)\.)?(?:facebook\.com|fb\.com|fb\.watch|instagram\.com|tiktok\.com|youtube\.com|youtu\.be|threads\.net|shopee\.vn|x\.com|twitter\.com|t\.me)/\S*',
+  caseSensitive: false,
+);
+
+/// Link trong một tin: cả link có https:// lẫn link khách gõ thiếu (facebook.com/abc, www.…, vt.tiktok.com/…), chuẩn về https://.
+List<String> linksIn(String text) => [
+  for (final m in _linkRe.allMatches(text))
+    if (m[0]!.replaceFirst(RegExp(r'[).,;:!?\]}>"\x27…]+$'), '') case final l when l.contains('/') || l.startsWith('www.'))
+      RegExp(r'^https?://', caseSensitive: false).hasMatch(l) ? l : 'https://$l',
+];
+
 Future<List<Message>> loadMessages(Conversation c) async {
   if (c.id.isEmpty) c.id = (await findConversation(c.page, c.customerId))?.id ?? '';
   if (c.id.isEmpty) return [];
-  final r = await fbGet('/${c.id}/messages', c.page.token, {'fields': 'message,from,created_time,attachments{image_data,name}', 'limit': '40'});
+  final r = await fbGet('/${c.id}/messages', c.page.token, {'fields': 'message,from,created_time,attachments{image_data,name},shares{link}', 'limit': '40'});
   return (r['data'] as List? ?? [])
       .map((m) {
         final atts = (m['attachments']?['data'] as List? ?? []);
         final imgs = atts.map((a) => a['image_data']?['url']).whereType<String>().toList();
         final files = atts.where((a) => a['image_data'] == null).map((a) => '[${a['name'] ?? 'tệp đính kèm'}]');
-        final text = [if ('${m['message'] ?? ''}'.isNotEmpty) '${m['message']}', ...files].join('\n');
+        // Khách chia sẻ bài viết / video qua Messenger: link nằm ở shares, không có trong chữ của tin.
+        final msg = '${m['message'] ?? ''}';
+        final shared = (m['shares']?['data'] as List? ?? []).map((x) => '${x is Map ? x['link'] ?? '' : ''}').where((l) => l.isNotEmpty && !msg.contains(l));
+        final text = [if (msg.isNotEmpty) msg, ...shared, ...files].join('\n');
         return Message(text, '${m['from']?['id'] ?? ''}', DateTime.tryParse('${m['created_time']}')?.toLocal() ?? DateTime(2000), imgs);
       })
       .toList()
@@ -493,15 +508,29 @@ class FbComment {
   final String id, postId, postText, fromId, fromName, message;
   final DateTime at;
   bool hidden, liked, privateSent = false;
+  final bool canPrivate; // Facebook còn cho nhắn riêng (bình luận chưa quá 7 ngày, chưa nhắn)
   int replies;
-  FbComment(this.page, this.id, this.postId, this.postText, this.fromId, this.fromName, this.message, this.at, this.hidden, this.liked, this.replies);
+  FbComment(
+    this.page,
+    this.id,
+    this.postId,
+    this.postText,
+    this.fromId,
+    this.fromName,
+    this.message,
+    this.at,
+    this.hidden,
+    this.liked,
+    this.replies, [
+    this.canPrivate = true,
+  ]);
   bool get byPage => fromId == page.id;
 }
 
 /// Bình luận mới trên 10 bài gần nhất của Page (không tính bình luận của chính Page).
 Future<List<FbComment>> loadComments(FbPage page) async {
   final r = await fbGet('/${page.id}/feed', page.token, {
-    'fields': 'id,message,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count}',
+    'fields': 'id,message,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count,can_reply_privately}',
     'limit': '10',
   });
   final out = <FbComment>[];
@@ -520,6 +549,7 @@ Future<List<FbComment>> loadComments(FbPage page) async {
           c['is_hidden'] == true,
           c['user_likes'] == true,
           (c['comment_count'] as num?)?.toInt() ?? 0,
+          c['can_reply_privately'] != false,
         ),
       );
     }
@@ -531,11 +561,26 @@ Future<void> replyComment(FbComment c, String text) => fbPost('/${c.id}/comments
 Future<void> likeComment(FbComment c) => fbPost('/${c.id}/likes', c.page.token, {});
 Future<void> hideComment(FbComment c, bool hide) => fbPost('/${c.id}', c.page.token, {'is_hidden': hide});
 
-/// Nhắn riêng cho người bình luận (mỗi bình luận chỉ một lần, trong 7 ngày).
-Future<void> privateReply(FbComment c, String text) => fbPost('/${c.page.id}/messages', c.page.token, {
-  'recipient': {'comment_id': c.id},
-  'message': {'text': text},
-});
+/// Nhắn riêng cho người bình luận (mỗi bình luận chỉ một lần, trong 7 ngày). Trả PSID khách ('' nếu Facebook không trả).
+Future<String> privateReply(FbComment c, String text) async =>
+    '${(await fbPost('/${c.page.id}/messages', c.page.token, {
+          'recipient': {'comment_id': c.id},
+          'message': {'text': text},
+        }))['recipient_id'] ?? ''}';
+
+/// Hội thoại Messenger sẵn có với người bình luận, null nếu khách chưa từng nhắn Page.
+/// Mã người bình luận thường khác PSID Messenger, nên thử theo mã trước rồi theo tên
+/// trong 100 hội thoại gần nhất (chỉ nhận khi đúng một người trùng tên, tránh mở nhầm khách).
+Future<Conversation?> commentConversation(FbComment c) async {
+  if (c.fromId.isNotEmpty) {
+    try {
+      final conv = await findConversation(c.page, c.fromId);
+      if (conv != null) return conv;
+    } catch (_) {}
+  }
+  final same = (await loadConversations(c.page, limit: 100)).where((v) => v.customerName == c.fromName).toList();
+  return same.length == 1 ? same.first : null;
+}
 
 /// Số người theo dõi từng Page (Graph).
 Future<int?> pageFollowers(FbPage p) async => ((await fbGet('/${p.id}', p.token, {'fields': 'followers_count,fan_count'}))['followers_count'] as num?)?.toInt();

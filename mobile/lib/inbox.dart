@@ -577,10 +577,8 @@ class _ChatScreenState extends State<ChatScreen> {
         ? (Icons.error_outline, const Color(0xFFFFCDD5), 'Chưa gửi được, chạm để gửi lại')
         : pending.contains(m)
         ? (Icons.schedule, Colors.white70, 'Đang gửi')
-        : readAt != null && !m.at.isAfter(readAt!)
+        : _seenMark != null && !m.at.isAfter(_seenMark!)
         ? (Icons.done_all, const Color(0xFF9BE7FF), 'Đã xem')
-        : (_lastFromCustomer?.isAfter(m.at) ?? false) || (lastCustomer?.isAfter(m.at) ?? false)
-        ? (Icons.done_all, Colors.white70, 'Đã nhận')
         : (Icons.done, Colors.white70, 'Đã gửi');
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 250),
@@ -595,6 +593,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Template? tplImage; // mẫu vừa chọn có ảnh: gửi ảnh sau chữ
   DateTime? _lastFromCustomer; // tin mới nhất của khách trong khung chat (tính một lần mỗi lần vẽ)
+  DateTime? _seenMark; // khách đã xem tới đâu: mốc "đã xem" của Facebook, hoặc lần khách nhắn lại (đã trả lời là đã đọc tin trước đó)
+
+  static DateTime? _later(DateTime? a, DateTime? b) => a == null ? b : (b == null || a.isAfter(b) ? a : b);
 
   Future<void> sendText() async {
     final text = box.text.trim(), img = tplImage;
@@ -640,20 +641,27 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> createOrder() async {
-    // Link khách gửi trong hội thoại (bài viết, trang cá nhân, video…), mới nhất trước.
-    final links = msgs.reversed
-        .where((m) => m.fromId != c.page.id)
-        .expand((m) => RegExp(r'https?://\S+').allMatches(m.text).map((x) => x[0]!))
-        .toSet()
-        .toList();
-    final r = await Navigator.push<OrderResult>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => NewOrderScreen(conv: c, link: links.firstOrNull ?? '', links: links),
+    // Link trong hội thoại (bài viết, trang cá nhân, video…): link khách gửi trước, rồi link Page đã nhắn; mới nhất trước.
+    final links = [
+      for (final mine in [false, true])
+        for (final m in msgs.reversed.where((m) => (m.fromId == c.page.id) == mine)) ...linksIn(m.text),
+    ].toSet().toList();
+    // Báo giá ngay trong hội thoại: mở dạng tấm trượt lên, khung chat vẫn ở phía sau.
+    // Không vuốt xuống để đóng (dễ mất các dòng đã thêm); chạm ra ngoài / nút back vẫn hỏi trước khi bỏ.
+    final r = await showModalBottomSheet<OrderResult>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      enableDrag: false,
+      clipBehavior: Clip.antiAlias,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (_) => FractionallySizedBox(
+        heightFactor: .92,
+        child: NewOrderScreen(conv: c, link: links.firstOrNull ?? '', links: links),
       ),
     );
     if (r == null || !mounted) return;
-    final note = r.error ?? (r.orderId != null ? 'Đã tạo đơn ${r.orderId}' : null);
+    final note = r.error ?? (r.orderId != null ? 'Đã tạo đơn ${r.orderId}' : (r.quote != null ? 'Đã gửi báo giá ${r.quote!['payCode']}' : null));
     if (note != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(note)));
     await load();
   }
@@ -682,7 +690,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final imgH = (200 * MediaQuery.devicePixelRatioOf(context)).round();
     // Tính một lần thay vì quét cả danh sách cho từng bong bóng (cuộn khung chat dài khỏi giật).
     _lastFromCustomer = latestAt(msgs.where((x) => x.fromId != c.page.id));
-    final seenAt = readAt == null ? null : latestAt(all.where((x) => x.fromId == c.page.id && !x.at.isAfter(readAt!)));
+    _seenMark = _later(_later(readAt, _lastFromCustomer), lastCustomer);
+    final seenAt = _seenMark == null ? null : latestAt(all.where((x) => x.fromId == c.page.id && !pending.contains(x) && !x.at.isAfter(_seenMark!)));
     return Scaffold(
       backgroundColor: Bs.surface,
       appBar: AppBar(
@@ -800,7 +809,11 @@ class _ChatScreenState extends State<ChatScreen> {
                     crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                     children: [
                       bad ? GestureDetector(onTap: () => _send(m, failed[m]!), child: bubble) : bubble,
-                      if (seenHere) Padding(padding: const EdgeInsets.only(bottom: 4, right: 2), child: avatar(c.pic, c.customerName, r: 7)),
+                      if (seenHere)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1, bottom: 4, right: 2),
+                          child: Tooltip(message: 'Đã xem', child: avatar(c.pic, c.customerName, r: 8)),
+                        ),
                     ],
                   );
                   if (!sending) return item;
@@ -871,6 +884,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       onPressed: openTemplates,
                       tooltip: 'Tin mẫu',
                       icon: const Icon(Icons.bolt, color: Bs.blue),
+                    ),
+                    IconButton(
+                      onPressed: createOrder,
+                      tooltip: 'Báo giá',
+                      icon: const Icon(Icons.request_quote_outlined, color: Bs.blue),
                     ),
                     Expanded(
                       child: TextField(
