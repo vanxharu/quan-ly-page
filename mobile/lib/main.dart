@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'baostar.dart';
+import 'botsettings.dart';
 import 'cloud.dart';
 import 'comments.dart';
 import 'more.dart';
@@ -310,6 +311,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ValueListenableBuilder(valueListenable: Push.status, builder: (_, s, __) => Text(s)),
         ListTile(
           contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.alarm),
+          title: const Text('Nhắc khách chưa chuyển khoản'),
+          subtitle: const Text('Bot tự nhắn 1 lần khi khách im sau báo giá'),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FollowupScreen())),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.troubleshoot),
           title: const Text('Kiểm tra nhận tin nhắn'),
           subtitle: const Text('Xem tin khách mắc ở đâu: Facebook → máy chủ → điện thoại'),
@@ -466,4 +474,93 @@ class _DiagScreenState extends State<DiagScreen> {
             ),
     );
   }
+}
+
+/// Nhắc khách đã báo giá mà chưa chuyển khoản: máy chủ tự gửi 1 tin sau N giờ khách im (còn trong 24 giờ Facebook cho nhắn).
+class FollowupScreen extends StatefulWidget {
+  const FollowupScreen({super.key});
+  @override
+  State<FollowupScreen> createState() => _FollowupScreenState();
+}
+
+class _FollowupScreenState extends State<FollowupScreen> {
+  static const defText = 'Chào {tên}, shop gửi lại báo giá {mã}: {tiền}đ. Bạn chuyển khoản giúp shop để shop chạy đơn ngay nhé ạ!';
+  bool enabled = false, saving = false, loading = true;
+  int hours = 3;
+  final text = TextEditingController(text: defText);
+
+  @override
+  void initState() {
+    super.initState();
+    Cloud.load(session.token!).catchError((_) {}).whenComplete(() {
+      if (!mounted) return;
+      final v = Cloud.part('followup');
+      setState(() {
+        loading = false;
+        enabled = v['enabled'] == true;
+        hours = (v['hours'] as num?)?.toInt() ?? 3;
+        if ('${v['text'] ?? ''}'.trim().isNotEmpty) text.text = '${v['text']}';
+      });
+    });
+  }
+
+  Future<void> save() async {
+    setState(() => saving = true);
+    try {
+      await Cloud.load(session.token!);
+      await Cloud.savePart('followup', {'enabled': enabled, 'hours': hours, 'text': text.text.trim()});
+      if (mounted) snack(context, enabled ? 'Đã bật nhắc khách sau $hours giờ' : 'Đã tắt nhắc khách');
+    } catch (e) {
+      if (mounted) snack(context, 'Chưa lưu được: $e');
+    }
+    if (mounted) setState(() => saving = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Nhắc khách chưa chuyển khoản')),
+    body: loading
+        ? const Center(child: CircularProgressIndicator())
+        : ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Bật nhắc tự động'),
+                subtitle: const Text('Báo giá chưa thanh toán, khách không nhắn gì thêm → bot gửi 1 tin nhắc'),
+                value: enabled,
+                onChanged: (v) => setState(() => enabled = v),
+              ),
+              Row(
+                children: [
+                  const Expanded(child: Text('Nhắc sau khi báo giá')),
+                  DropdownButton<int>(
+                    value: hours,
+                    items: [
+                      for (final h in [1, 2, 3, 6, 12]) DropdownMenuItem(value: h, child: Text('$h giờ')),
+                    ],
+                    onChanged: (v) => setState(() => hours = v ?? 3),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: text,
+                maxLines: 4,
+                maxLength: 600,
+                decoration: const InputDecoration(
+                  labelText: 'Nội dung nhắc',
+                  helperText: '{tên} = tên khách, {mã} = mã báo giá, {tiền} = số tiền còn thiếu',
+                  helperMaxLines: 2,
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Facebook chỉ cho Page nhắn trong 24 giờ kể từ tin cuối của khách, nên chỉ nhắc khi còn trong khoảng đó. Mỗi báo giá nhắc tối đa 1 lần.',
+              ),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: saving ? null : save, child: Text(saving ? 'Đang lưu…' : 'Lưu')),
+            ],
+          ),
+  );
 }
