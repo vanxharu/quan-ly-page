@@ -877,6 +877,26 @@ String dupOf(Map l, {List<Map> cart = const [], required List<Map> orders, requi
   return '';
 }
 
+// Khách báo đã chuyển: "ck rồi", "đã chuyển khoản", "bank r"… hoặc gửi ảnh (thường là ảnh chuyển khoản).
+final _paidHint = RegExp(
+  r'(^|[\s,.!])(đã |da |e |em )?(ck|chuyển khoản|chuyen khoan|chuyển rồi|chuyển r|chuyen roi|bank|gửi tiền|thanh toán)',
+  caseSensitive: false,
+);
+
+/// Báo giá chưa tạo đơn của khách trong hội thoại (mới nhất trước).
+List<Map> openQuotesOf(Conversation c) => customerHistory(
+  c.customerId,
+  crmKey(c.page.id, c.customerName),
+  quotes: Cloud.items('quotes'),
+  orders: const [],
+).where((q) => ['quote', 'paid'].contains(q['state'] ?? 'quote')).toList();
+
+/// Khách có vẻ đã chuyển khoản sau khi nhận báo giá: nhắn "ck rồi"… hoặc gửi ảnh. Chỉ là gợi ý, Văn vẫn xác nhận tay.
+bool customerSaysPaid(Map quote, Iterable<Message> fromCustomer) {
+  final t = ((quote['sentAt'] ?? quote['at'] ?? 0) as num).toInt();
+  return fromCustomer.any((m) => m.at.millisecondsSinceEpoch >= t && (m.images.isNotEmpty || _paidHint.hasMatch(m.text)));
+}
+
 Future<bool> confirm(BuildContext context, String title, String body) async =>
     await showDialog<bool>(
       context: context,
