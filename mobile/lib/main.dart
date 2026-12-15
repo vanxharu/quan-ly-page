@@ -29,9 +29,11 @@ class Session extends ChangeNotifier {
 
   /// Mở app: dùng ngay danh sách Page đã lưu (có token Page), tải lại từ Facebook ở nền.
   Future<void> restore() async {
+    // Đọc song song: mỗi lần đọc kho bảo mật Android mất vài chục ms, màn đầu chờ cả hai.
+    final saved = storage.read(key: 'pages');
     token = await storage.read(key: 'fbToken');
     try {
-      pages = [for (final p in jsonDecode(await storage.read(key: 'pages') ?? '[]') as List) FbPage(p['id'], p['name'], p['token'], p['picture'])];
+      pages = [for (final p in jsonDecode(await saved ?? '[]') as List) FbPage(p['id'], p['name'], p['token'], p['picture'])];
     } catch (_) {}
     if (token != null && pages.isEmpty) await _loadPages();
     loading = false;
@@ -390,8 +392,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
 
 Widget avatar(String url, String name, {double r = 18, VoidCallback? onBroken}) => CircleAvatar(
   radius: r,
-  // ảnh lỗi/hết hạn → vẫn thấy chữ cái đầu
-  foregroundImage: url.isEmpty ? null : NetworkImage(url),
+  // ảnh lỗi/hết hạn → vẫn thấy chữ cái đầu. Giải mã ở cỡ hiển thị (×3 cho màn nét): ảnh khách gốc tới vài trăm px, cuộn hộp thư khỏi giật.
+  foregroundImage: url.isEmpty ? null : ResizeImage(NetworkImage(url), width: (r * 6).round(), height: (r * 6).round(), policy: ResizeImagePolicy.fit),
   onForegroundImageError: url.isEmpty ? null : (_, _) => onBroken?.call(),
   child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(), style: TextStyle(fontSize: r * .8)),
 );

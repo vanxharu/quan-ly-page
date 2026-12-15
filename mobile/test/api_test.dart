@@ -129,6 +129,24 @@ void main() {
     expect(mergeConversations([opened], [newer]).first.unread, 1);
   });
 
+  test('convSignature: same poll result = same signature, any visible change differs', () {
+    final p = FbPage('P', 'Shop', 't', '');
+    Conversation conv([int unread = 0, String text = 'hi']) => Conversation(p, 't_1', text, 'U', 'Lan', DateTime.parse('2026-12-14T11:00:00Z'), unread);
+    final base = [conv()], sig = convSignature(base);
+    expect(convSignature(mergeConversations(base, [conv()])), sig);
+    expect(convSignature([conv(2)]), isNot(sig));
+    expect(convSignature([conv(0, 'mới')]), isNot(sig));
+    expect(convSignature([conv()..pic = 'a.jpg']), isNot(sig));
+    final two = [conv(), Conversation(p, '', 'x', 'V', 'Minh', DateTime(2026), 0)];
+    expect(convSignature(two), isNot(convSignature(two.reversed)));
+  });
+
+  test('latestAt', () {
+    expect(latestAt(const []), null);
+    final a = DateTime(2026, 1, 2), b = DateTime(2026, 1, 3);
+    expect(latestAt([Message('', 'x', b, const []), Message('', 'x', a, const [])]), b);
+  });
+
   test('vault templates, variables, Baostar key', () {
     final v = Vault.fromData({
       'tpl': {

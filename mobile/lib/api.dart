@@ -160,6 +160,12 @@ List<Conversation> mergeConversations(Iterable<Conversation> base, Iterable<Conv
   return by.values.toList()..sort((a, b) => b.updated.compareTo(a.updated));
 }
 
+/// Dấu vân tay những gì hộp thư hiện (thứ tự, chữ, giờ, chưa đọc, ảnh…): giống nhau = khỏi vẽ lại.
+String convSignature(Iterable<Conversation> list) => [
+  for (final c in list)
+    '${c.key}|${c.id}|${c.customerName}|${c.snippet}|${c.updated.microsecondsSinceEpoch}|${c.unread}|${c.pic}|${c.lastCustomer}|${c.botPaused}',
+].join('\n');
+
 /// Hộp thư từ máy chủ bot: một lời gọi cho mọi Page (chỉ Page đã "Kết nối Page" với máy chủ).
 Future<List<Conversation>> serverConversations(String userToken, List<FbPage> pages) async {
   final byId = {for (final p in pages) p.id: p};
@@ -213,6 +219,9 @@ class Message {
     for (final u in j['i'] as List? ?? const []) '$u',
   ]);
 }
+
+/// Mốc giờ muộn nhất trong các tin (null khi không có tin).
+DateTime? latestAt(Iterable<Message> list) => list.isEmpty ? null : list.map((m) => m.at).reduce((a, b) => a.isAfter(b) ? a : b);
 
 Future<List<Message>> loadMessages(Conversation c) async {
   if (c.id.isEmpty) c.id = (await findConversation(c.page, c.customerId))?.id ?? '';
