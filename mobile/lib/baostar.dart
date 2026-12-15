@@ -19,6 +19,14 @@ class BaostarStore {
   }
 }
 
+/// Giá gốc 1 đơn vị từ giá /1.000 của Baostar: 6620 → "6,62đ", 450 → "0,45đ", 250000 → "250đ".
+String unitCost(num per1000) {
+  final v = per1000 / 1000;
+  if (v >= 100) return money(v);
+  final t = v.toStringAsFixed(v < 1 ? 3 : 2).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+  return '${t.replaceAll('.', ',')}đ';
+}
+
 String money(num v) => '${v.round().toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.')}đ';
 
 /// "70k" → 70000, "1,5k" → 1500, "1tr"/"1.2tr"/"2m"/"2 triệu" → triệu, "1tr2" → 1200000, "500 nghìn" → 500000,
@@ -742,8 +750,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
     for (final o in orders.where((o) => (o['status'] ?? 'new') == 'new' && _final.hasMatch('${o['svcStatus']}') && !changed.contains(o))) {
       changed.add(setSvcStatus(o, '${o['svcStatus']}'));
     }
+    // Cả đơn đã xong trong 23 giờ qua mà chưa báo được khách (máy chủ không tìm thấy hội thoại…).
+    final day = DateTime.now().millisecondsSinceEpoch - 23 * 3600000;
+    final missed = orders
+        .where((o) => !changed.contains(o) && o['status'] == 'done' && ((o['doneSentAt'] ?? 0) as num) == 0 && ((o['completedAt'] ?? 0) as num) > day)
+        .toList();
+    final told = await tellDoneOrders([...changed, ...missed], psids: psids);
+    for (final o in missed.where((o) => ((o['doneSentAt'] ?? 0) as num) > 0)) {
+      changed.add(o);
+    }
     if (changed.isNotEmpty) await Cloud.saveList('orders', upsert: changed).catchError((_) {});
-    snack(changed.isEmpty ? 'Trạng thái đơn chưa đổi.' : 'Đã cập nhật ${changed.length} đơn.');
+    snack(changed.isEmpty ? 'Trạng thái đơn chưa đổi.' : 'Đã cập nhật ${changed.length} đơn${told > 0 ? ', đã báo khách $told đơn xong' : ''}.');
     reload();
   }
 
@@ -1169,6 +1186,44 @@ Future<bool> tellQuoteCustomer(Map q, String text) async {
   if (page == null || psid.isEmpty) return false;
   await sendToPsid(page, psid, text);
   return true;
+}
+
+/// Tin hoàn thành gộp các đơn của 1 khách (như doneMessage của máy chủ).
+String doneGroupText(List<Map> g) {
+  if (g.length == 1) return orderStatusMsg(g.first);
+  return [
+    'Dạ đơn của mình đã HOÀN THÀNH hết rồi ạ ✅',
+    for (final o in g) '• ${custLabel(o)} · +${count(orderQty(o))}${'${o['link'] ?? ''}'.isNotEmpty ? ' · ${o['link']}' : ''}',
+    '',
+    'Mình kiểm tra giúp shop nha. Cảm ơn mình đã tin tưởng và ủng hộ shop ạ 🙏❤️',
+  ].join('\n');
+}
+
+/// Cập nhật trạng thái tay mà đơn vừa xong: nhắn khách ngay (gộp theo khách) và ghi doneSentAt để máy chủ không báo lại.
+/// send: gửi tin (mặc định tellQuoteCustomer), tách ra để test. Trả số đơn đã báo.
+Future<int> tellDoneOrders(List<Map> orders, {Map<String, String> psids = const {}, Future<bool> Function(Map o, String text)? send}) async {
+  final groups = <String, List<Map>>{};
+  for (final o in orders) {
+    if (o['status'] != 'done' || ((o['doneSentAt'] ?? 0) as num) > 0 || o['warrantyFor'] != null) continue;
+    final psid = '${o['psid'] ?? ''}'.isNotEmpty ? '${o['psid']}' : psids['${o['customerKey'] ?? ''}'] ?? '';
+    if (psid.isEmpty) continue;
+    groups.putIfAbsent('${o['pageKey']}|$psid', () => []).add({...o, 'psid': psid});
+  }
+  var n = 0;
+  for (final g in groups.values) {
+    try {
+      if (!await (send ?? tellQuoteCustomer)(g.first, doneGroupText(g))) continue;
+    } catch (_) {
+      continue; // quá 24 giờ / lỗi gửi: để máy chủ chờ khách nhắn lại
+    }
+    final ids = {for (final o in g) o['id']}, t = DateTime.now().millisecondsSinceEpoch;
+    for (final o in orders.where((o) => ids.contains(o['id']))) {
+      o['doneSentAt'] = t;
+      o['doneWaitAt'] = 0;
+      n++;
+    }
+  }
+  return n;
 }
 
 // ── Cảm xúc (like/love/care…) như PC: máy chủ gốc + máy chủ con theo cảm xúc (id → parent, child),
@@ -1996,7 +2051,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
-              subtitle: Text('${e.value.length} máy chủ · từ ${money(e.value.map((s) => s.rate).reduce(min))}/1.000', style: const TextStyle(fontSize: 12)),
+              subtitle: Text('${e.value.length} máy chủ · từ ${unitCost(e.value.map((s) => s.rate).reduce(min))}/đv', style: const TextStyle(fontSize: 12)),
               children: [for (final s in e.value..sort((a, b) => a.rate.compareTo(b.rate))) _svcTile(s)],
             ),
           ),
@@ -2021,7 +2076,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       leading: logo ? platformLogo('${s.category} ${s.name}', size: 28) : null,
       title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
       subtitle: Text('#${s.id} · ${count(s.min)}–${count(s.max)}${nRx > 0 ? ' · ${nRx + 1} cảm xúc' : ''}'),
-      trailing: _pill('${money(s.rate)}/1.000', Bs.text2),
+      trailing: _pill('${unitCost(s.rate)}/đv', Bs.text2),
       onTap: () => _pick(s),
     );
   }
@@ -2120,7 +2175,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  subtitle: Text('Giá gốc ${money(s.rate)}/1.000 · #${s.id}', style: const TextStyle(fontSize: 12)),
+                  subtitle: Text('Giá gốc ${unitCost(s.rate)}/đv · #${s.id}', style: const TextStyle(fontSize: 12)),
                   trailing: TextButton(onPressed: () => setState(() => svc = null), child: const Text('Đổi')),
                 ),
               ),

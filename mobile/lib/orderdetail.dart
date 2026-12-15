@@ -91,8 +91,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   Future<String> updateStatus() async {
     final b = await BaostarStore.load();
     if (!applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) return 'Trạng thái chưa đổi.';
+    final told = await tellDoneOrders([o]);
     await Cloud.saveList('orders', upsert: [o]);
-    return 'Đã cập nhật: ${statusVi('${o['svcStatus']}')}';
+    return 'Đã cập nhật: ${statusVi('${o['svcStatus']}')}${told > 0 ? ' · đã báo khách' : ''}';
   }
 
   Future<void> tell() async {
