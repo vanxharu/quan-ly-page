@@ -1,6 +1,10 @@
 // Dữ liệu dùng chung với bản PC qua kho theo tài khoản Facebook (fb-admin vault_get / vault_set):
 // báo giá dịch vụ (quotes), đơn hàng (orders), cài đặt dịch vụ (svc: tài khoản ngân hàng…), nhãn/ghi chú khách (crmApp).
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
+
+import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
 
@@ -27,9 +31,55 @@ class Cloud {
   static Map data = {};
   static String? token;
 
-  static Future<void> load(String userToken) async {
+  static Future<void>? _loading;
+
+  /// Tải kho: giữ bản sao trên máy, chỉ hỏi máy chủ phần nào đổi (kho có ảnh tin mẫu vài MB). Gọi trùng lúc thì dùng chung một lần tải.
+  static Future<void> load(String userToken) => _loading ??= _load(userToken).whenComplete(() => _loading = null);
+
+  static Future<void> _load(String userToken) async {
+    if (token != userToken) data = {};
     token = userToken;
-    data = (await server('vault_get', {'userToken': userToken}, timeout: vaultTimeout))['data'] as Map? ?? {};
+    if (data.isEmpty) data = await _readCache(userToken);
+    final r = await server('vault_get', {'userToken': userToken, 'have': _have()}, timeout: vaultTimeout);
+    _merge(r['data'] as Map? ?? {}, userToken);
+  }
+
+  static Map<String, dynamic> _have() => {
+    for (final e in data.entries)
+      if (e.value is Map) '${e.key}': (e.value as Map)['at'],
+  };
+
+  static void _merge(Map changed, String userToken) {
+    if (changed.isEmpty) return;
+    data = {...data, ...changed};
+    _writeCache(userToken);
+  }
+
+  static Future<File> _cacheFile(String userToken) async =>
+      File('${(await getApplicationSupportDirectory()).path}/vault_${userToken.hashCode.toRadixString(16)}.json');
+
+  static Future<Map> _readCache(String userToken) async {
+    try {
+      return jsonDecode(await (await _cacheFile(userToken)).readAsString()) as Map;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> _writeCache(String userToken) async {
+    try {
+      await (await _cacheFile(userToken)).writeAsString(jsonEncode(data));
+    } catch (_) {}
+  }
+
+  /// Đăng xuất: xoá bản sao kho trên máy.
+  static Future<void> clearCache() async {
+    try {
+      final dir = await getApplicationSupportDirectory();
+      for (final f in dir.listSync().whereType<File>().where((f) => f.path.contains('/vault_'))) {
+        f.deleteSync();
+      }
+    } catch (_) {}
   }
 
   static Map part(String k) => data[k] is Map && data[k]['value'] is Map ? data[k]['value'] as Map : {};
@@ -67,8 +117,9 @@ class Cloud {
       'parts': {
         k: {'at': now(), 'value': value},
       },
+      'have': _have(),
     }, timeout: vaultTimeout);
-    data = r['data'] as Map? ?? data;
+    _merge(r['data'] as Map? ?? {}, token!);
   }
 }
 

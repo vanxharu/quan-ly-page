@@ -62,5 +62,11 @@ const assert=require('assert');
   // Mục 'text' do app cũ lưu câu trả lời (webhook): chữ dài/nhiều từ là câu trả lời, từ khoá ngắn thì không.
   const {looksLikeAnswer}=(()=>{const e=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];try{return require('../../server/fb-webhook.ts');}finally{require.extensions['.ts']=e;}})();
   for(const v of ['giá','bảng giá','ship cod hcm',''])assert.equal(looksLikeAnswer(v),false,v);
-  for(const v of ['Có ship toàn quốc ạ','Giá100k/bộ nha bạn ơi'])assert.equal(looksLikeAnswer(v),true,v);  console.log('inbox-server ok');
+  for(const v of ['Có ship toàn quốc ạ','Giá100k/bộ nha bạn ơi'])assert.equal(looksLikeAnswer(v),true,v);
+  // Kho: app gửi have={phần: at} → chỉ nhận phần đã đổi (khỏi tải lại ảnh tin mẫu).
+  const f2=global.fetch;global.fetch=async(u,o={})=>String(u).includes('/rest/v1/user_vault')?{ok:true,text:async()=>JSON.stringify([{data:{tpl:{at:5,value:{big:1}},crm:{at:9,value:{}}}}])}:f2(u,o);
+  assert.deepEqual(Object.keys((await call({action:'vault_get'})).data),['tpl','crm'],'no have: everything');
+  assert.deepEqual(Object.keys((await call({action:'vault_get',have:{tpl:5,crm:8}})).data),['crm'],'only changed parts');
+  global.fetch=f2;
+  console.log('inbox-server ok');
 })().catch(e=>{console.error(e);process.exit(1);});

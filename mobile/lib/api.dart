@@ -1,6 +1,7 @@
 // Gọi Facebook Graph API, máy chủ bot (Supabase fb-admin) và API Baostar. Giống phần web (js/core.js, js/inbox.js, js/services.js).
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -262,7 +263,7 @@ String fillTemplate(String text, String customer, Map vars) => text.replaceAllMa
 class Template {
   final String title, shortcut, content, image; // image: ảnh đính kèm dạng data URL (PC: imageData), gửi sau chữ
   Template(this.title, this.shortcut, this.content, [this.image = '']);
-  late final List<int>? imageBytes = () {
+  late final Uint8List? imageBytes = () {
     final i = image.indexOf('base64,');
     if (i < 0) return null;
     try {
