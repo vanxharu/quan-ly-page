@@ -9,7 +9,7 @@ const assert=require('assert'),crypto=require('crypto');
     let out=[],status=200;
     if(url.includes('oauth2.googleapis.com'))out={access_token:'gat',expires_in:3600};
     else if(url.includes('fcm.googleapis.com')){const t=JSON.parse(o.body).message.token;if(t==='dead'){status=404;out={error:{status:'NOT_FOUND',details:[{errorCode:'UNREGISTERED'}]}};}else out={name:'x'};}
-    else if(url.includes('/rest/v1/push_devices')&&method==='GET')out=[{token:'live'},{token:'dead'}];
+    else if(url.includes('/rest/v1/push_devices')&&method==='GET')out=[{token:'live'},{token:'dead'},{token:'d:app2'}];
     else if(url.includes('/rest/v1/pages'))out=[{name:'Shop A'}];
     else if(url.includes('/rest/v1/page_tokens'))out=[{token:'PT'}];
     else if(url.includes('/rest/v1/page_settings'))out=[{page_id:'123',bot_enabled:false}];
@@ -20,9 +20,11 @@ const assert=require('assert'),crypto=require('crypto');
   await wh.pushNewMessage('123','U9','Lan','Còn hàng không?');
   assert.match(req.find(r=>r.url.includes('push_devices')).url,/page_ids=cs\.%7B123%7D/,'only devices that manage this Page');
   const sends=req.filter(r=>r.url.includes('fcm.googleapis.com/v1/projects/proj/messages:send'));
-  assert.equal(sends.length,2);
+  assert.equal(sends.length,3);
+  const dm=JSON.parse(sends[2].body).message;
+  assert.equal(dm.token,'app2','"d:" prefix stripped');assert.equal(dm.notification,undefined,'data-only so the app shows its own notification with Reply');assert.equal(dm.android.priority,'HIGH');assert.equal(dm.data.title,'Lan · Shop A');
   const m=JSON.parse(sends[0].body).message;
-  assert.equal(m.notification.title,'Lan · Shop A');assert.equal(m.notification.body,'Còn hàng không?');assert.deepEqual({...m.data,at:''},{pageId:'123',psid:'U9',name:'Lan',pic:'',text:'Còn hàng không?',at:''});assert.ok(Date.parse(m.data.at),'data carries the message so the app shows it without refetching');
+  assert.equal(m.notification.title,'Lan · Shop A');assert.equal(m.notification.body,'Còn hàng không?');assert.deepEqual({...m.data,at:''},{pageId:'123',psid:'U9',name:'Lan',pic:'',text:'Còn hàng không?',at:'',title:'Lan · Shop A',pageName:'Shop A'});assert.ok(Date.parse(m.data.at),'data carries the message so the app shows it without refetching');
   assert.ok(req.some(r=>r.method==='DELETE'&&r.url.includes('push_devices?token=eq.dead')),'unregistered token removed');
   assert.ok(!req.some(r=>r.method==='DELETE'&&r.url.includes('token=eq.live')));
   // AI của Meta đang giữ hội thoại → Facebook chỉ gửi "standby": vẫn lưu tin + báo điện thoại, lưu cả câu AI trả lời.

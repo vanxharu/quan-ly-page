@@ -170,12 +170,15 @@ async function myPages(userToken) {
   return ids;
 }
 // App Android: lưu mã FCM của máy cùng các Page tài khoản Facebook này quản lý → webhook báo tin khách mới về máy.
-async function push_register({ userToken, fcmToken }) {
+async function push_register({ userToken, fcmToken, mode }) {
   const id = await fbUser(userToken);
   if (!/^[\w:-]{20,4096}$/.test(String(fcmToken || ''))) throw new Error('Mã thông báo không hợp lệ.');
   const ids = await myPages(userToken);
   pagesCache.delete(userToken);
-  await db('push_devices?on_conflict=token', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { token: fcmToken, fb_user_id: id, page_ids: ids, updated_at: new Date().toISOString() } });
+  // mode 'data': app tự hiện thông báo (có ô Trả lời) → lưu mã kèm tiền tố "d:" để webhook gửi tin chỉ có dữ liệu; xoá dòng kiểu kia để không báo 2 lần.
+  const data = mode === 'data', key = (data ? 'd:' : '') + fcmToken, other = (data ? '' : 'd:') + fcmToken;
+  await db('push_devices?on_conflict=token', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { token: key, fb_user_id: id, page_ids: ids, updated_at: new Date().toISOString() } });
+  await db(`push_devices?token=eq.${encodeURIComponent(other)}`, { method: 'DELETE' }).catch(() => {});
   // Page đã kết nối từ trước: đăng ký thêm "standby" (một lần mỗi lần mở app, lỗi thì bỏ qua).
   await Promise.all(ids.map(async pid => { const t = await pageToken(pid).catch(() => ''); if (t) await subscribe(pid, t).catch(() => {}); }));
   return { ok: true, pages: ids.length };

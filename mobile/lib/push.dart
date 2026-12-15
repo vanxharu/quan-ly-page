@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'inbox.dart';
 import 'main.dart';
+import 'notify.dart';
 
 // Cấu hình Firebase do CI truyền vào (--dart-define, lấy từ secret GOOGLE_SERVICES_JSON). Thiếu → app chạy, chỉ không có thông báo.
 const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
@@ -42,9 +43,14 @@ class Push {
         );
         FirebaseMessaging.onMessageOpenedApp.listen(_open);
         FirebaseMessaging.onMessage.listen(_foreground);
+        FirebaseMessaging.onBackgroundMessage(pushBackground);
+        onNotificationTap = _openData;
+        await initNotify();
+        final tapped = await launchData();
+        if (tapped != null) _openData(tapped);
         // Đăng ký một lần (register chạy lại mỗi lần đăng nhập, nghe thêm sẽ gửi trùng push_register).
         FirebaseMessaging.instance.onTokenRefresh.listen(
-          (t) => server('push_register', {'userToken': _fbToken, 'fcmToken': t}).catchError((_) => <String, dynamic>{}),
+          (t) => server('push_register', {'userToken': _fbToken, 'fcmToken': t, 'mode': 'data'}).catchError((_) => <String, dynamic>{}),
         );
         final first = await FirebaseMessaging.instance.getInitialMessage();
         if (first != null) _open(first);
@@ -60,7 +66,8 @@ class Push {
         status.value = 'Không lấy được mã thông báo.';
         return;
       }
-      final r = await server('push_register', {'userToken': fbToken, 'fcmToken': token});
+      // mode 'data': máy chủ chỉ gửi dữ liệu, app tự hiện thông báo có ô Trả lời.
+      final r = await server('push_register', {'userToken': fbToken, 'fcmToken': token, 'mode': 'data'});
       status.value = 'Đang bật cho ${r['pages']} Page.';
       _offerBattery();
     } catch (e) {
@@ -112,18 +119,14 @@ class Push {
   static void _foreground(RemoteMessage m) {
     incoming.value = Map.of(m.data);
     if (ChatOpen.key == '${m.data['pageId']}_${m.data['psid']}') return; // đang mở đúng khách: tin đã hiện trong khung chat
-    final ctx = navKey.currentContext;
-    if (ctx == null || m.notification == null) return;
-    ScaffoldMessenger.of(ctx).showSnackBar(
-      SnackBar(
-        content: Text('${m.notification!.title}: ${m.notification!.body}'),
-        action: SnackBarAction(label: 'Mở', onPressed: () => _open(m)),
-      ),
-    );
+    // Đang mở app nhưng ở màn khác: vẫn hiện thông báo nổi (có ô Trả lời) như khi app chạy nền.
+    showMessage(Map.of(m.data)).catchError((_) {});
   }
 
-  static Future<void> _open(RemoteMessage m) async {
-    final c = conversationOf(m.data);
+  static Future<void> _open(RemoteMessage m) => _openData(m.data);
+
+  static Future<void> _openData(Map<String, dynamic> d) async {
+    final c = conversationOf(d);
     if (c != null) navKey.currentState?.push(MaterialPageRoute(builder: (_) => ChatScreen(c)));
   }
 }
