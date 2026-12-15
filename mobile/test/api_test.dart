@@ -105,6 +105,15 @@ void main() {
     expect([back.id, back.customerName, back.pic, back.snippet], ['t_1', 'Lan', 'pic.jpg', 'mới']);
   });
 
+  test('merge: same timestamp keeps unread cleared by opening the chat', () {
+    final p = FbPage('P', 'Shop', 't', '');
+    final opened = Conversation(p, 't_1', 'hi', 'U', 'Lan', DateTime.parse('2026-12-14T11:00:00Z'), 0);
+    final again = Conversation(p, 't_1', 'hi', 'U', 'Lan', DateTime.parse('2026-12-14T11:00:00Z'), 3);
+    expect(mergeConversations([opened], [again]).first.unread, 0);
+    final newer = Conversation(p, 't_1', 'mới', 'U', 'Lan', DateTime.parse('2026-12-14T11:05:00Z'), 1);
+    expect(mergeConversations([opened], [newer]).first.unread, 1);
+  });
+
   test('vault templates, variables, Baostar key', () {
     final v = Vault.fromData({
       'tpl': {

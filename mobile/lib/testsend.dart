@@ -10,8 +10,15 @@ import 'main.dart';
 Future<void> sendMessageTo(Conversation c, Map message) => fbPost('/${c.page.id}/messages', c.page.token, {
   'recipient': {'id': c.customerId},
   'messaging_type': 'RESPONSE',
-  'message': message,
+  'message': {...message, 'metadata': 'mabot'}, // tin thử: máy chủ bỏ qua, bot không im lặng với bạn
 });
+
+/// Giống máy chủ (fb-admin profile): reply = bot gửi đúng chữ này, text = như khách gõ (từ khoá).
+String menuPayload(Map m) => switch (m['type']) {
+  'flow' => 'FLOW:${m['value']}',
+  'reply' => 'REPLY:${'${m['value']}'.characters.take(990)}',
+  _ => 'TEXT:${m['value']}',
+};
 
 /// Nút bấm của menu cố định → tin nút (tối đa 3 nút một tin) để thử bấm như khách.
 List<Map> menuMessages(List<Map> items) => [
@@ -26,7 +33,7 @@ List<Map> menuMessages(List<Map> items) => [
             for (final m in items.skip(i).take(3))
               m['type'] == 'url'
                   ? {'type': 'web_url', 'title': '${m['title']}', 'url': '${m['value']}'}
-                  : {'type': 'postback', 'title': '${m['title']}', 'payload': m['type'] == 'flow' ? 'FLOW:${m['value']}' : 'TEXT:${m['value']}'},
+                  : {'type': 'postback', 'title': '${m['title']}', 'payload': menuPayload(m)},
           ],
         },
       },
@@ -38,7 +45,15 @@ Map iceMessage(List<Map> qs) => {
   'text': '[Thử] Câu hỏi gợi ý',
   'quick_replies': [
     for (final q in qs.take(13))
-      {'content_type': 'text', 'title': '${q['question']}'.characters.take(20).toString(), 'payload': 'TEXT:${q['text'] ?? q['question']}'},
+      {
+        'content_type': 'text',
+        'title': '${q['question']}'.characters.take(20).toString(),
+        'payload': q['flow_id'] != null
+            ? 'FLOW:${q['flow_id']}'
+            : '${q['text'] ?? ''}'.isNotEmpty
+            ? 'REPLY:${'${q['text']}'.characters.take(990)}'
+            : 'TEXT:${q['question']}',
+      },
   ],
 };
 

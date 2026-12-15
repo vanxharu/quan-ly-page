@@ -134,6 +134,8 @@
     const ice = (s.ice_breakers || []).find(x => x.flow_id && fold(x.question) === fold(text)); if (ice) return runStep(c, id, ice.flow_id, null);
     const menu = (s.persistent_menu || []).find(m => fold(m.title) === fold(text));
     if (menu?.type === 'flow' && menu.value) return runStep(c, id, menu.value, null);
+    if (menu?.type === 'reply' && menu.value) return send(id, menu.value);
+    const iceReply = (s.ice_breakers || []).find(x => x.text && !x.flow_id && fold(x.question) === fold(text)); if (iceReply) return send(id, iceReply.text);
     const said = menu?.type === 'text' && menu.value ? menu.value : text;
     // 3) Từ khoá
     const rule = matchRule(c.rules, said, { pageId, kind: 'message' });

@@ -24,7 +24,7 @@ jobs:
           fi
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 2.65.5 # cố định: "latest" phải hỏi GitHub API, hay lỗi "rate limit exceeded"
       - name: Deploy
         run: |
           for f in fb-admin fb-webhook; do

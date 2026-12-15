@@ -15,6 +15,7 @@ const _project = String.fromEnvironment('FIREBASE_PROJECT_ID');
 class Push {
   static final status = ValueNotifier('Chưa bật');
   static bool _started = false;
+  static String _fbToken = ''; // token Facebook mới nhất, dùng khi Firebase đổi mã thông báo
 
   /// Tin khách mới (dữ liệu thông báo: pageId, psid, name, pic, text, at): hộp thư và khung chat chèn thẳng vào, không tải lại.
   static final incoming = ValueNotifier<Map<String, dynamic>?>(null);
@@ -31,6 +32,7 @@ class Push {
       status.value = 'Bản này chưa cấu hình Firebase.';
       return;
     }
+    _fbToken = fbToken;
     try {
       if (!_started) {
         await Firebase.initializeApp(
@@ -38,6 +40,10 @@ class Push {
         );
         FirebaseMessaging.onMessageOpenedApp.listen(_open);
         FirebaseMessaging.onMessage.listen(_foreground);
+        // Đăng ký một lần (register chạy lại mỗi lần đăng nhập, nghe thêm sẽ gửi trùng push_register).
+        FirebaseMessaging.instance.onTokenRefresh.listen(
+          (t) => server('push_register', {'userToken': _fbToken, 'fcmToken': t}).catchError((_) => <String, dynamic>{}),
+        );
         final first = await FirebaseMessaging.instance.getInitialMessage();
         if (first != null) _open(first);
         _started = true;
@@ -54,9 +60,6 @@ class Push {
       }
       final r = await server('push_register', {'userToken': fbToken, 'fcmToken': token});
       status.value = 'Đang bật cho ${r['pages']} Page.';
-      FirebaseMessaging.instance.onTokenRefresh.listen(
-        (t) => server('push_register', {'userToken': fbToken, 'fcmToken': t}).catchError((_) => <String, dynamic>{}),
-      );
     } catch (e) {
       status.value = 'Lỗi bật thông báo: $e';
     }

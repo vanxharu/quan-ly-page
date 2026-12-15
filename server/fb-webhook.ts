@@ -156,11 +156,13 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
   await pushNewMessage(pageId, psid, conv.name, shown, conv.pic).catch(e => log(pageId, 'error', { where: 'push', message: e.message }));
 
   if (noBot || !settings.bot_enabled) return;
-  if (conv.bot_paused_until && new Date(conv.bot_paused_until) > new Date()) return;
+  // Nhân viên vừa trả lời tay → bot im lặng; riêng nút bấm (menu, câu hỏi gợi ý, Bắt đầu) là khách tự yêu cầu nên vẫn trả lời.
+  if (!ev.postback && conv.bot_paused_until && new Date(conv.bot_paused_until) > new Date()) return;
   const ctx = { pageId, psid, token, name: conv.name };
   // 1) Nút bấm / Bắt đầu
   if (payload === 'GET_STARTED') return settings.welcome_flow_id ? runStep(ctx, settings.welcome_flow_id, null) : null;
   if (payload.startsWith('FLOW:')) return runStep(ctx, payload.slice(5), null);
+  if (payload.startsWith('REPLY:')) return send(ctx, { text: fill(payload.slice(6), { name: conv.name, first: (conv.name || '').split(' ').at(-1) }).slice(0, 2000) || '…' });
   if (payload.startsWith('STEP:')) { const [, fid, sid] = payload.split(':'); return runStep(ctx, fid, sid, conv.flow?.data || {}); }
   // 2) Đang chờ khách trả lời câu hỏi của kịch bản
   if (conv.flow?.ask && text) {
@@ -172,7 +174,8 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
   }
   // 3) Từ khoá
   const rules = await db(`rules?kind=eq.message&enabled=eq.true&select=*`);
-  const rule = matchRule(rules, payload.startsWith('TEXT:') ? payload.slice(5) : text, { pageId });
+  const said = payload.startsWith('TEXT:') ? payload.slice(5) : text;
+  const rule = matchRule(rules, said, { pageId });
   if (rule) {
     await db('rpc/rule_hit', { method: 'POST', body: { rid: rule.id } }).catch(() => {});
     await log(pageId, 'keyword', { psid, rule: rule.name || (rule.keywords || []).join(', '), text });
@@ -181,7 +184,7 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
     return sendImage(ctx, rule.image_url);
   }
   // 4) Không khớp: câu trả lời mặc định, tối đa 1 lần / 12 giờ / khách.
-  if (settings.fallback_text && text) {
+  if (settings.fallback_text && said) {
     const recent = await one(`messages?page_id=eq.${pageId}&psid=eq.${psid}&by_bot=eq.true&created_at=gt.${new Date(Date.now() - 12 * 3600e3).toISOString()}&select=id&limit=1`);
     if (!recent) await send(ctx, { text: settings.fallback_text });
   }

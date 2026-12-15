@@ -33,13 +33,15 @@ class _CommentsScreenState extends State<CommentsScreen> {
     }
   }
 
-  Future<void> act(FbComment c, Future<void> Function() f, String done) async {
+  Future<bool> act(FbComment c, Future<void> Function() f, String done) async {
     try {
       await f();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
-      setState(() {});
+      if (mounted) setState(() {});
+      return true;
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: $e')));
+      return false;
     }
   }
 
@@ -68,8 +70,7 @@ class _CommentsScreenState extends State<CommentsScreen> {
     if (private) {
       await act(c, () => privateReply(c, text), 'Đã nhắn riêng cho ${c.fromName}');
     } else {
-      await act(c, () => replyComment(c, text), 'Đã trả lời');
-      c.replies++;
+      if (await act(c, () => replyComment(c, text), 'Đã trả lời')) c.replies++; // lỗi thì không tăng số trả lời
     }
   }
 

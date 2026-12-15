@@ -22,7 +22,7 @@ create table if not exists page_settings (
   fallback_text text not null default '',           -- không khớp từ khoá nào (để trống = không trả lời)
   welcome_flow_id uuid,                              -- kịch bản khi khách bấm "Bắt đầu"
   greeting text not null default '',                 -- lời chào hiện trước khi khách nhắn
-  persistent_menu jsonb not null default '[]',       -- [{title, type:'flow'|'url'|'text', value}]
+  persistent_menu jsonb not null default '[]',       -- [{title, type:'flow'|'url'|'text'|'reply', value}]  (text = như khách gõ, reply = bot gửi đúng chữ này)
   ice_breakers jsonb not null default '[]',          -- [{question, flow_id|text}]
   hide_phone boolean not null default true,          -- ẩn bình luận có SĐT
   hide_link boolean not null default true,           -- ẩn bình luận có link
