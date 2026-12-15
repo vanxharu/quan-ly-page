@@ -20,14 +20,17 @@ class BaostarStore {
 
 String money(num v) => '${v.round().toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '.')}đ';
 
-/// "70k" → 70000, "1,5k" → 1500, "1tr"/"1.2tr"/"2m" → triệu, "1.200.000đ" → 1200000 (không đuôi: chỉ lấy chữ số).
+/// "70k" → 70000, "1,5k" → 1500, "1tr"/"1.2tr"/"2m"/"2 triệu" → triệu, "1tr2" → 1200000, "500 nghìn" → 500000,
+/// "1.200.000đ" → 1200000. Chữ khác (không phải đơn vị tiền) → 0 để ô giá báo thiếu, không gửi giá sai cho khách.
 int parseMoney(String s) {
-  final t = s.toLowerCase().replaceAll(RegExp(r'[\sđ]'), '');
-  final m = RegExp(r'^(\d+(?:[.,]\d+)?)(k|tr|m)$').firstMatch(t);
-  if (m == null) return int.tryParse(t.replaceAll(RegExp(r'\D'), '')) ?? 0;
+  final t = s.toLowerCase().replaceAll(RegExp(r'\s|vn[dđ]|đ'), '');
+  final mix = RegExp(r'^(\d+)tr(\d{1,3})$').firstMatch(t); // 1tr2 = 1,2 triệu; 1tr25 = 1,25 triệu
+  if (mix != null) return int.parse(mix[1]!) * 1000000 + (int.parse(mix[2]!) * pow(10, 6 - mix[2]!.length)).toInt();
+  final m = RegExp(r'^(\d+(?:[.,]\d+)?)(k|n|nghìn|ngàn|tr|triệu|m)$').firstMatch(t);
+  if (m == null) return RegExp(r'[^\d.,]').hasMatch(t) ? 0 : int.tryParse(t.replaceAll(RegExp(r'\D'), '')) ?? 0;
   // "1.500k" = 1.500 nghìn (dấu chia nghìn); "1,5k" / "1.2tr" = số thập phân.
   final n = RegExp(r'^\d{1,3}([.,]\d{3})+$').hasMatch(m[1]!) ? m[1]!.replaceAll(RegExp('[.,]'), '') : m[1]!.replaceAll(',', '.');
-  return (double.parse(n) * (m[2] == 'k' ? 1000 : 1000000)).round();
+  return (double.parse(n) * (['tr', 'triệu', 'm'].contains(m[2]) ? 1000000 : 1000)).round();
 }
 
 const banks = {
@@ -57,26 +60,98 @@ Future<String> placeLine(Map quote, Map line) async {
 /// Dòng báo giá đã tạo đơn trong lần mở app này (mã dòng → mã đơn): lưu chung lỗi hết thì bấm lại vẫn không tạo trùng đơn.
 final _placed = <String, String>{};
 
-/// Khách đã trả tiền: tạo đơn cho mọi dòng chưa tạo, rồi bỏ báo giá khỏi danh sách chờ.
-Future<List<String>> placeQuote(Map q) async {
-  q['state'] = 'paid';
-  q['paidAmount'] = q['sell'];
-  q['paidAt'] = now();
-  final ids = <String>[];
-  // Lưu báo giá sau mỗi đơn: dòng sau lỗi thì bấm lại không tạo trùng đơn (tiền thật) cho dòng đã chạy.
+/// Dòng của báo giá. Báo giá cũ 1 dịch vụ của PC không có lines → 1 dòng 'l1' dựng từ các trường của báo giá, như linesOf của PC.
+List<Map> linesOf(Map q) {
+  final ls = (q['lines'] as List? ?? const []).whereType<Map>().toList();
+  if (ls.isNotEmpty) return ls;
+  return [
+    {
+      'id': 'l1',
+      for (final k in ['serviceId', 'serviceName', 'displayName', 'packageId', 'link', 'qty', 'sell', 'cost']) k: q[k],
+      'comments': q['comments'] ?? '',
+    },
+  ];
+}
+
+/// Lý do không được tạo đơn cho báo giá (bản mới nhất trên kho), null = được.
+String? quoteBlock(Map? fresh, int t) {
+  if (fresh == null) return 'Báo giá này đã được tạo đơn hoặc huỷ ở máy khác.';
+  if (!['quote', 'paid'].contains(fresh['state'] ?? 'quote')) return 'Báo giá này không còn chờ tạo đơn.';
+  if (t - ((fresh['creatingAt'] ?? 0) as num) < 180000) return 'PC đang tạo đơn cho báo giá này. Đợi vài phút rồi tải lại tab Đơn hàng.';
+  return null;
+}
+
+/// Mã đơn Baostar đã có cho dòng (PC ghi l.done; app cũ ghi providerOrderId; hoặc đơn cùng mã thanh toán + dòng), null = chưa có.
+/// multi = báo giá có lines từ đầu; báo giá cũ 1 dịch vụ thì mọi đơn cùng mã thanh toán là của nó (như PC).
+String? placedId(Map q, Map l, List<Map> orders, {required bool multi}) {
+  final had = (l['done'] as Map?)?['providerOrderId'] ?? l['providerOrderId'];
+  if (had != null && '$had'.isNotEmpty) return '$had';
+  final code = '${q['payCode'] ?? ''}';
+  if (code.isEmpty) return null;
+  final o = orders.where((o) => o['payCode'] == code && (!multi || '${o['quoteLineId']}' == '${l['id']}')).firstOrNull;
+  return o == null ? null : '${o['providerOrderId']}';
+}
+
+/// Tạo đơn còn lỗi một phần: ids = mã đơn đã có (kể cả lần trước).
+class PlaceError implements Exception {
+  final List<String> ids;
+  final String message;
+  PlaceError(this.ids, this.message);
+  @override
+  String toString() => message;
+}
+
+/// Khách đã trả tiền: đọc lại báo giá trên kho (PC có thể đã huỷ / đã tạo đơn / đang tạo), tạo đơn cho mọi dòng chưa có,
+/// rồi bỏ báo giá khỏi danh sách chờ. Trả mã đơn của mọi dòng. Dòng lỗi → báo giá ở "Đã thu, chưa tạo đơn" để thử lại.
+Future<List<String>> placeQuote(Map quote, {Future<String> Function(Map quote, Map line) place = placeLine}) async {
+  await Cloud.load(Cloud.token!);
+  final fresh = Cloud.items('quotes').where((x) => x['id'] == quote['id']).firstOrNull;
+  final why = quoteBlock(fresh, now());
+  if (why != null) throw ApiError(why);
+  final q = fresh!, multi = (q['lines'] as List?)?.isNotEmpty == true, lines = linesOf(q);
+  q['lines'] = lines;
+  if (q['state'] != 'paid') {
+    q['state'] = 'paid';
+    q['paidAmount'] = q['sell'];
+    q['paidAt'] = now();
+  }
+  q['creatingAt'] = now(); // khoá như PC: PC không tạo đơn cùng lúc
   await Cloud.saveList('quotes', upsert: [q]);
-  for (final l in (q['lines'] as List).whereType<Map>()) {
-    // Đã có đơn cho dòng này (lần trước lưu báo giá lỗi) → dùng lại mã đơn, không tạo lần nữa.
-    l['providerOrderId'] ??=
-        Cloud.items('orders').where((o) => '${o['quoteLineId']}' == '${l['id']}' && o['payCode'] == q['payCode']).firstOrNull?['providerOrderId'] ??
-        _placed['${q['payCode']}|${l['id']}'];
-    if (l['providerOrderId'] != null) continue;
-    l['providerOrderId'] = _placed['${q['payCode']}|${l['id']}'] = await placeLine(q, l);
-    ids.add('${l['providerOrderId']}');
+  if (!Cloud.items('quotes').any((x) => x['id'] == q['id'])) throw ApiError(quoteBlock(null, 0)!); // bị huỷ đúng lúc lưu
+  final ids = <String>[], errors = <String>[];
+  String? orderIdOf(String pid) => Cloud.items('orders').where((o) => '${o['providerOrderId']}' == pid).firstOrNull?['id']?.toString();
+  for (final l in lines) {
+    final key = '${q['payCode']}|${l['id']}';
+    var id = placedId(q, l, Cloud.items('orders'), multi: multi) ?? _placed[key];
+    if (id == null) {
+      try {
+        id = _placed[key] = await place(q, l);
+      } catch (e) {
+        l['error'] = '$e';
+        errors.add('$e');
+        continue;
+      }
+    }
+    // Như PC: l.done = dòng đã có đơn (PC bỏ qua dòng này khi bấm Tạo đơn).
+    l['providerOrderId'] = id;
+    l['done'] = {...?(l['done'] as Map?), 'orderId': (l['done'] as Map?)?['orderId'] ?? orderIdOf(id), 'providerOrderId': id};
+    l['error'] = '';
+    ids.add(id);
     await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
   }
-  await Cloud.saveList('quotes', remove: ['${q['id']}']);
-  return ids;
+  q['creatingAt'] = 0;
+  if (errors.isEmpty) {
+    // Đơn đã chạy hết: lỗi bỏ báo giá không được báo là lỗi tạo đơn.
+    await Cloud.saveList('quotes', remove: ['${q['id']}']).catchError((_) {});
+    return ids;
+  }
+  q['lastError'] = 'Đã tạo ${ids.length}/${lines.length} đơn · ${errors.length} dòng lỗi chờ thử lại';
+  await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
+  throw PlaceError(
+    ids,
+    '${ids.isEmpty ? '' : 'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}. '}Còn ${errors.length} dòng lỗi: ${errors.toSet().join('; ')}. '
+    'Báo giá ở "Đã thu, chưa tạo đơn" để thử lại.',
+  );
 }
 
 // Trạng thái Baostar → trạng thái đơn chung, giống mapStatus của PC (js/services.js).
@@ -116,6 +191,15 @@ bool inFilter(Map o, String f, {required bool quote}) => switch (f) {
   'cancel' => !quote && o['status'] == 'cancelled',
   _ => true,
 };
+
+const _vi = {'a': 'àáạảãâầấậẩẫăằắặẳẵ', 'e': 'èéẹẻẽêềếệểễ', 'i': 'ìíịỉĩ', 'o': 'òóọỏõôồốộổỗơờớợởỡ', 'u': 'ùúụủũưừứựửữ', 'y': 'ỳýỵỷỹ', 'd': 'đ'};
+
+/// Chữ thường, bỏ dấu tiếng Việt ("Lân" → "lan") để tìm không cần gõ dấu.
+String foldVi(String s) {
+  var t = s.toLowerCase().replaceAll(RegExp('[\u0300-\u036f]'), '');
+  _vi.forEach((k, v) => t = t.replaceAll(RegExp('[$v]'), k));
+  return t;
+}
 
 /// Tìm theo tên khách / mã chuyển khoản / mã đơn (bỏ dấu #), mọi từ phải khớp.
 bool orderMatches(Map o, String q) {
@@ -165,6 +249,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   final busy = <String>{};
   String filter = 'all', search = '';
   Map<String, String> pics = {}; // ảnh khách theo psid và theo crmKey, lấy từ hộp thư đã lưu trên máy
+  Map<String, String> psids = {}; // PSID theo crmKey (báo giá tạo ở PC không có PSID)
 
   @override
   void initState() {
@@ -176,14 +261,20 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Future<void> _loadPics() async {
     try {
       final rows = jsonDecode((await SharedPreferences.getInstance()).getString('convCache') ?? '[]') as List;
-      final m = <String, String>{};
+      final m = <String, String>{}, ids = <String, String>{};
       for (final r in rows.whereType<Map>()) {
-        final pic = '${r['pic'] ?? ''}';
+        final key = crmKey('${r['page_id']}', '${r['name'] ?? ''}'), pic = '${r['pic'] ?? ''}';
+        if ('${r['psid'] ?? ''}'.isNotEmpty) ids[key] = '${r['psid']}';
         if (pic.isEmpty) continue;
         m['${r['psid']}'] = pic;
-        m[crmKey('${r['page_id']}', '${r['name'] ?? ''}')] = pic;
+        m[key] = pic;
       }
-      if (mounted) setState(() => pics = m);
+      if (mounted) {
+        setState(() {
+          pics = m;
+          psids = ids;
+        });
+      }
     } catch (_) {}
   }
 
@@ -311,7 +402,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Future<void> paid(Map q) async {
     final ok = await confirm(
       context,
-      'Đã nhận ${money(quoteDue(q))} từ ${q['customer']?['name'] ?? 'khách'}?',
+      q['state'] == 'paid' ? 'Tạo đơn cho ${q['payCode']}?' : 'Đã nhận ${money(quoteDue(q))} từ ${q['customer']?['name'] ?? 'khách'}?',
       'App sẽ tạo đơn Baostar cho báo giá ${q['payCode']}.',
     );
     if (!ok) return;
@@ -319,12 +410,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
     try {
       final ids = await placeQuote(q);
       var told = '';
-      if (ids.isNotEmpty) {
-        try {
-          await tellQuoteCustomer(q, orderDoneText(ids));
-        } catch (e) {
-          told = ' (nhắn khách lỗi: $e)';
-        }
+      try {
+        // Báo giá tạo ở PC không có PSID: tìm hội thoại của khách trong hộp thư đã lưu.
+        final psid = '${q['psid'] ?? ''}'.isNotEmpty ? '${q['psid']}' : psids['${q['customerKey'] ?? ''}'] ?? '';
+        if (!await tellQuoteCustomer({...q, 'psid': psid}, orderDoneText(ids))) told = ' (chưa nhắn khách: không tìm thấy hội thoại)';
+      } catch (e) {
+        told = ' (nhắn khách lỗi: $e)';
       }
       snack('Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}$told');
     } catch (e) {
@@ -430,7 +521,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           if (r?.error != null) {
             snack(r!.error!);
           } else if (r?.orderId != null) {
-            snack('Đã tạo đơn #${r!.orderId}');
+            snack('Đã tạo đơn ${r!.orderId}');
           }
           reload();
         },
@@ -486,7 +577,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 amount: money(quoteDue(q) > 0 ? quoteDue(q) : (q['sell'] ?? 0) as num),
                 status: q['state'] == 'paid' ? 'Đã thu, chưa tạo đơn' : (quoteExpired(q) ? 'Hết hạn' : 'Chờ chuyển khoản'),
                 color: q['state'] == 'paid' ? Colors.blue.shade700 : (quoteExpired(q) ? Colors.grey.shade600 : Colors.orange.shade800),
-                extra: 'SL ${count((q['qty'] ?? 0) as num)} · ${q['payCode']}',
+                extra: '${linesOf(q).length > 1 ? '${linesOf(q).length} dịch vụ' : 'SL ${count((q['qty'] ?? 0) as num)}'} · ${q['payCode']}',
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(
@@ -560,6 +651,24 @@ String shortDate(dynamic ms) {
   if (ms is! num) return '';
   final d = DateTime.fromMillisecondsSinceEpoch(ms.toInt());
   return '${d.day}/${d.month} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+}
+
+String normLink(String l) => l.trim().replaceFirst(RegExp(r'[?#].*$'), '').replaceFirst(RegExp(r'/+$'), '').toLowerCase();
+
+/// Như dupOf của PC: cùng link + máy chủ đã có trong báo giá đang làm, hoặc có đơn / báo giá trong 24 giờ. '' = không trùng.
+String dupOf(Map l, {List<Map> cart = const [], required List<Map> orders, required List<Map> quotes}) {
+  final key = '${normLink('${l['link'] ?? ''}')}|${l['serviceId']}', dayAgo = now() - 86400000;
+  bool same(Map x, [dynamic sid]) => '${normLink('${x['link'] ?? ''}')}|${sid ?? x['serviceId']}' == key;
+  if (cart.any((x) => !identical(x, l) && same(x))) return 'dòng khác trong báo giá này';
+  for (final o in orders) {
+    if (((o['at'] ?? 0) as num) > dayAgo && same(o, o['serviceId'] ?? (o['items'] as List?)?.firstOrNull?['serviceId'])) {
+      return 'đơn #${o['providerOrderId'] ?? o['payCode'] ?? ''} lúc ${shortDate(o['at'])}';
+    }
+  }
+  for (final q in quotes) {
+    if (((q['at'] ?? 0) as num) > dayAgo && linesOf(q).any((x) => same(x))) return 'báo giá ${q['payCode']} lúc ${shortDate(q['at'])}';
+  }
+  return '';
 }
 
 Future<bool> confirm(BuildContext context, String title, String body) async =>
@@ -649,10 +758,12 @@ num unitPriceOf(SmmService s) {
 /// Tin báo khách khi đơn đã chạy.
 String orderDoneText(List<String> ids) => 'Shop đã tạo đơn ${ids.map((i) => '#$i').join(', ')} cho bạn rồi ạ, đơn đang chạy, bạn để ý giúp shop nhé ❤️';
 
-/// Gửi tin cho khách của báo giá (theo Page + PSID lưu trong báo giá). Không có khách/Page → bỏ qua.
-Future<void> tellQuoteCustomer(Map q, String text) async {
+/// Gửi tin cho khách của báo giá (theo Page + PSID lưu trong báo giá). Không có khách/Page → bỏ qua, trả false.
+Future<bool> tellQuoteCustomer(Map q, String text) async {
   final page = session.pages.where((p) => p.id == '${q['pageKey'] ?? ''}').firstOrNull, psid = '${q['psid'] ?? ''}';
-  if (page != null && psid.isNotEmpty) await sendToPsid(page, psid, text);
+  if (page == null || psid.isEmpty) return false;
+  await sendToPsid(page, psid, text);
+  return true;
 }
 
 class NewOrderScreen extends StatefulWidget {
@@ -775,14 +886,27 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   }
 
   /// Thêm dòng đang nhập vào báo giá, giữ dịch vụ để nhập link tiếp (bấm Đổi để chọn dịch vụ khác).
-  void addLine() {
+  Future<void> addLine() async {
     final err = check();
     if (err != null) return setState(() => msg = err);
+    final l = _line();
+    if (!await _dupOk([...cart, l], only: [l]) || !mounted) return;
     setState(() {
-      cart.add(_line());
+      cart.add(l);
       link.clear();
       msg = '';
     });
+  }
+
+  /// Cảnh báo trùng như PC (link + dịch vụ đã có đơn / báo giá trong 24 giờ, hoặc lặp trong báo giá). true = vẫn làm.
+  Future<bool> _dupOk(List<Map> lines, {List<Map>? only}) async {
+    final dups = [
+      for (final l in only ?? lines)
+        if (dupOf(l, cart: lines, orders: Cloud.items('orders'), quotes: Cloud.items('quotes')) case final d when d.isNotEmpty)
+          '• ${l['displayName']} · ${_shortLink('${l['link']}')}: đã có $d',
+    ];
+    return dups.isEmpty ||
+        await confirm(context, 'Link này đã có đơn, vẫn tạo?', '${dups.toSet().join('\n')}\n\nCùng link + dịch vụ: khách có thể bị tính tiền 2 lần.');
   }
 
   Map _quote(List<Map> lines) => newQuote(lines, cust ?? Conversation(FbPage('', '', '', ''), '', '', '', 'Khách lẻ', DateTime.now(), 0));
@@ -792,6 +916,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final lines = _lines();
     if (lines == null) return;
     if (lines.any((l) => (l['sell'] as num) <= 0)) return setState(() => msg = 'Nhập giá bán cho từng dòng.');
+    if (!await _dupOk(lines) || !mounted) return;
     setState(() => busy = true);
     Map? quote;
     try {
@@ -815,34 +940,45 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   Future<void> placeNow() async {
     final lines = _lines();
     if (lines == null) return;
+    if (!await _dupOk(lines)) return;
     final quote = _quote(lines);
-    if (!await confirm(
-      context,
-      lines.length > 1 ? 'Tạo ${lines.length} đơn Baostar?' : 'Tạo đơn Baostar?',
-      '${lines.map((l) => '${l['displayName']}\n${l['link']}\nSL ${count(l['qty'] as num)}').join('\n\n')}'
-      '\n\nTiền gốc ${money(quote['cost'] as num)}${(quote['sell'] as num) > 0 ? ' · bán ${money(quote['sell'] as num)}' : ''}'
-      '${cust != null ? '\nApp sẽ nhắn ${cust!.customerName} là đơn đã chạy.' : ''}',
-    )) {
+    if (!mounted ||
+        !await confirm(
+          context,
+          lines.length > 1 ? 'Tạo ${lines.length} đơn Baostar?' : 'Tạo đơn Baostar?',
+          '${lines.map((l) => '${l['displayName']}\n${l['link']}\nSL ${count(l['qty'] as num)}').join('\n\n')}'
+          '\n\nTiền gốc ${money(quote['cost'] as num)}${(quote['sell'] as num) > 0 ? ' · bán ${money(quote['sell'] as num)}' : ''}'
+          '${cust != null ? '\nApp sẽ nhắn ${cust!.customerName} là đơn đã chạy.' : ''}',
+        )) {
       return;
     }
     setState(() {
       busy = true;
       msg = '';
     });
-    final ids = <String>[];
+    // Lưu như báo giá đã thu rồi tạo đơn qua placeQuote: dòng lỗi còn ở "Đã thu, chưa tạo đơn" (app + PC) để thử lại, đơn giữ mã thanh toán.
+    quote
+      ..['state'] = 'paid'
+      ..['paidAmount'] = quote['sell']
+      ..['paidAt'] = now()
+      ..['sentAt'] = now();
     try {
-      quote.addAll({'paidAmount': quote['sell'], 'paidAt': now(), 'payCode': ''});
-      for (final l in lines) {
-        ids.add(await placeLine(quote, l));
+      await Cloud.saveList('quotes', upsert: [quote]);
+      final ids = await placeQuote(quote);
+      var told = '';
+      try {
+        if (cust != null) await sendTextTo(cust!, orderDoneText(ids));
+      } catch (e) {
+        told = ' (nhắn khách lỗi: $e)';
       }
-      if (cust != null) await sendTextTo(cust!, orderDoneText(ids));
-      if (mounted) Navigator.pop(context, OrderResult(orderId: ids.join(', ')));
+      if (mounted)
+        Navigator.pop(
+          context,
+          OrderResult(orderId: ids.map((i) => '#$i').join(', '), error: told.isEmpty ? null : 'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}$told'),
+        );
     } catch (e) {
-      if (!mounted) return;
-      // Đã có đơn chạy (tiền thật): đóng màn để bấm lại không tạo trùng.
-      ids.isEmpty
-          ? setState(() => msg = '$e')
-          : Navigator.pop(context, OrderResult(orderId: ids.join(', '), error: 'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')} nhưng còn lỗi: $e'));
+      // Có thể đã lưu báo giá / đã có đơn chạy (tiền thật): đóng màn để bấm lại không tạo trùng; thử lại ở tab Đơn hàng.
+      if (mounted) Navigator.pop(context, OrderResult(error: 'Lỗi tạo đơn: $e. Xem báo giá ${quote['payCode']} ở tab Đơn hàng trước khi tạo lại.'));
     }
     if (mounted) setState(() => busy = false);
   }
@@ -864,14 +1000,28 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final inChat = widget.conv != null;
     // Vuốt/nút back ở bước 2 về lại danh sách dịch vụ, không mất link/số lượng/giá đã nhập.
     return PopScope(
-      canPop: svc == null,
-      onPopInvokedWithResult: (did, _) {
-        if (!did) setState(() => svc = pkg = null);
+      canPop: svc == null && cart.isEmpty,
+      onPopInvokedWithResult: (did, _) async {
+        if (did) return;
+        if (svc != null) return setState(() => svc = pkg = null);
+        // Đang ở danh sách dịch vụ mà báo giá đã có dòng: hỏi trước khi bỏ.
+        if (await confirm(context, 'Bỏ báo giá ${cart.length} dòng?', 'Các link đã thêm sẽ mất.') && mounted) Navigator.pop(this.context);
       },
       child: Scaffold(
         appBar: AppBar(
           title: Text(svc == null ? 'Chọn dịch vụ' : (cust != null ? 'Đơn cho ${cust!.customerName}' : 'Tạo đơn')),
           leading: svc != null ? IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => setState(() => svc = pkg = null)) : null,
+          // Đang chọn dịch vụ khác cho báo giá đã có dòng: về lại form.
+          actions: [
+            if (svc == null && cart.isNotEmpty)
+              TextButton(
+                onPressed: () => setState(() {
+                  pkg = pkgs.where((p) => p.id == '${cart.last['packageId'] ?? ''}').firstOrNull;
+                  svc = pkg?.svc ?? all.where((s) => s.id == '${cart.last['serviceId']}').firstOrNull;
+                }),
+                child: Text('Về báo giá (${cart.length})'),
+              ),
+          ],
         ),
         body: svc == null ? _picker() : _form(inChat),
       ),
@@ -1204,7 +1354,7 @@ class _CustomerPickerState extends State<_CustomerPicker> {
   String f = '';
   @override
   Widget build(BuildContext context) {
-    final shown = widget.list.where((c) => c.customerName.toLowerCase().contains(f)).take(100).toList();
+    final shown = widget.list.where((c) => foldVi(c.customerName).contains(f)).take(100).toList();
     return SafeArea(
       child: SizedBox(
         height: MediaQuery.of(context).size.height * .8,
@@ -1214,13 +1364,13 @@ class _CustomerPickerState extends State<_CustomerPicker> {
               padding: const EdgeInsets.all(12),
               child: TextField(
                 autofocus: true,
-                onChanged: (v) => setState(() => f = v.toLowerCase().trim()),
+                onChanged: (v) => setState(() => f = foldVi(v.trim())),
                 decoration: const InputDecoration(hintText: 'Tìm khách', prefixIcon: Icon(Icons.search)),
               ),
             ),
             Expanded(
               child: shown.isEmpty
-                  ? const Center(child: Text('Mở tab Tin nhắn một lần để app nhớ danh sách khách.'))
+                  ? Center(child: Text(widget.list.isEmpty ? 'Mở tab Tin nhắn một lần để app nhớ danh sách khách.' : 'Không tìm thấy khách.'))
                   : ListView(
                       children: [
                         for (final c in shown)
@@ -1242,7 +1392,9 @@ class _CustomerPickerState extends State<_CustomerPicker> {
 
 /// Lịch sử báo giá + đơn của khách đang chat (chung với PC), mới nhất trước.
 Future<void> showCustomerHistory(BuildContext context, Conversation c) async {
+  final wait = ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đang tải đơn…'), duration: Duration(minutes: 3)));
   await Cloud.load(session.token!).catchError((_) {}); // lỗi mạng: dùng bản đã lưu trên máy
+  wait.close();
   if (!context.mounted) return;
   final all = customerHistory(c.customerId, crmKey(c.page.id, c.customerName), quotes: Cloud.items('quotes'), orders: Cloud.items('orders'));
   final orders = all.where((x) => !x.containsKey('state'));
@@ -1274,7 +1426,7 @@ Future<void> showCustomerHistory(BuildContext context, Conversation c) async {
                                 ? (x['state'] == 'paid' ? 'Đã thu, chưa tạo đơn' : (quoteExpired(x) ? 'Báo giá hết hạn' : 'Chờ chuyển khoản'))
                                 : statusVi('${x['svcStatus'] ?? x['status'] ?? ''}');
                             final color = quote
-                                ? (x['state'] == 'paid' ? Colors.blue.shade700 : Colors.orange.shade800)
+                                ? (x['state'] == 'paid' ? Colors.blue.shade700 : (quoteExpired(x) ? Colors.grey.shade600 : Colors.orange.shade800))
                                 : statusColor('${x['svcStatus'] ?? x['status'] ?? ''}');
                             final name = '${x['displayName'] ?? x['serviceName'] ?? (x['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
                             return ListTile(

@@ -77,5 +77,17 @@ const assert=require('assert');
   await call({action:'push_register',userToken:'T2',fcmToken:'x'.repeat(30)});
   assert.deepEqual(ps,[{page_id:'4',bot_enabled:false,hide_phone:false,hide_link:false,like_comments:false}],'auto-connected Page: no comment automation');
   global.fetch=f2;
+  // Page app đã tự nối trước đây (dòng cài đặt tạo cùng lúc với Page, chưa ai sửa) → tắt ẩn/thích một lần; Page Văn đã sửa thì giữ.
+  const patched=[];global.fetch=async(u,o={})=>{u=String(u);let out=[];
+    if(u.includes('debug_token'))out={data:{is_valid:true,app_id:'1062977306762250',user_id:'77'}};else if(u.includes('/me/accounts'))out={data:[{id:'5'},{id:'6'}]};
+    else if(u.includes('/rest/v1/page_tokens'))out=[{token:'pt'}];else if(u.includes('subscribed_apps'))out={success:true};
+    else if(u.includes('/rest/v1/pages?'))out=[{id:'5',connected_at:'2026-01-01T00:00:00Z'},{id:'6',connected_at:'2026-01-01T00:00:00Z'}];
+    else if(u.includes('/rest/v1/page_settings')&&o.method==='PATCH')patched.push([u,JSON.parse(o.body)]);
+    else if(u.includes('/rest/v1/page_settings'))out=[{page_id:'5',bot_enabled:false,hide_phone:true,hide_link:true,like_comments:true,pause_minutes:30,fallback_text:'',greeting:'',persistent_menu:[],ice_breakers:[],updated_at:'2026-01-01T00:00:00.2Z'},
+      {page_id:'6',bot_enabled:false,hide_phone:true,hide_link:false,like_comments:false,pause_minutes:30,fallback_text:'',greeting:'',persistent_menu:[],ice_breakers:[],updated_at:'2026-03-01T00:00:00Z'}];
+    return {ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out};};
+  await call({action:'push_register',userToken:'T3',fcmToken:'y'.repeat(30)});
+  assert.deepEqual(patched,[['db.test/rest/v1/page_settings?page_id=in.(5)',{hide_phone:false,hide_link:false,like_comments:false}]],'only the untouched auto-connected row');
+  global.fetch=f2;
   console.log('inbox-server ok');
 })().catch(e=>{console.error(e);process.exit(1);});

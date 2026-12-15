@@ -237,7 +237,23 @@ async function push_register({ userToken, fcmToken, mode }) {
   const missing = [];
   await Promise.all(ids.map(async pid => { const t = await pageToken(pid).catch(() => ''); if (t) await subscribe(pid, t).catch(() => {}); else missing.push(pid); }));
   if (missing.length) await connect({ userToken, pageIds: missing, botOff: true }).catch(() => {});
+  await fixAutoConnected(ids.filter(pid => /^\d+$/.test(String(pid)) && !missing.includes(pid))).catch(() => {});
   return { ok: true, pages: ids.length };
+}
+// Page app tự nối trước khi sửa (chỉ ghi bot_enabled=false) vẫn ẩn/thích bình luận vì cột mặc định bật. Dấu hiệu chắc chắn:
+// dòng cài đặt tạo cùng lúc với Page (updated_at ≈ pages.connected_at; mọi chỗ sửa cài đặt ở PC/app đều ghi updated_at mới),
+// bot tắt ngay từ đầu (PC nối Page thì bot bật) và chưa có gì khác được đặt. Dòng Văn đã sửa thì không đụng. Chạy lại vô hại.
+async function fixAutoConnected(ids) {
+  if (!ids.length) return;
+  const [rows, pages] = await Promise.all([
+    db(`page_settings?page_id=in.(${ids.join(',')})&bot_enabled=eq.false&or=(hide_phone.eq.true,hide_link.eq.true,like_comments.eq.true)&select=*`),
+    db(`pages?id=in.(${ids.join(',')})&select=id,connected_at`),
+  ]);
+  const at = new Map((pages || []).map(p => [String(p.id), Date.parse(p.connected_at)]));
+  const untouched = s => Math.abs(Date.parse(s.updated_at) - at.get(String(s.page_id))) < 60e3 && (s.pause_minutes ?? 30) === 30 && !s.fallback_text && !s.greeting
+    && !s.welcome_flow_id && !(s.persistent_menu || []).length && !(s.ice_breakers || []).length;
+  const fix = (rows || []).filter(untouched).map(s => s.page_id);
+  if (fix.length) await db(`page_settings?page_id=in.(${fix.join(',')})`, { method: 'PATCH', body: { hide_phone: false, hide_link: false, like_comments: false } });
 }
 // App Android: hộp thư đọc thẳng từ CSDL máy chủ bot (nhanh, có tên + ảnh khách), chỉ Page của đúng tài khoản Facebook đó.
 // Có pageId + psid → tin nhắn của một khách; không có → danh sách hội thoại mới nhất.
