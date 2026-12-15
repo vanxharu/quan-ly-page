@@ -342,4 +342,22 @@ void main() {
     expect(customerSaysPaid(q, [m('ck rồi', 9)]), isFalse);
     expect(customerSaysPaid(q, [m('bao giờ xong vậy', 11), m('check giúp em', 11)]), isFalse);
   });
+  test('linkState marks links already run or quoted', () {
+    final orders = [
+      {'link': 'https://www.facebook.com/reel/1/', 'providerOrderId': '91'},
+    ];
+    final quotes = [
+      {
+        'payCode': 'DVQ',
+        'lines': [
+          {'link': 'https://fb.com/p/2', 'qty': 1},
+          {'link': 'https://fb.com/p/3', 'providerOrderId': '92'},
+        ],
+      },
+    ];
+    expect(linkState('https://m.facebook.com/reel/1', orders: orders, quotes: quotes), ('done', '91'));
+    expect(linkState('https://fb.com/p/2', orders: orders, quotes: quotes), ('quote', 'DVQ'));
+    expect(linkState('https://fb.com/p/3', orders: orders, quotes: quotes), ('done', '92'));
+    expect(linkState('https://fb.com/p/4', orders: orders, quotes: quotes), ('', ''));
+  });
 }
