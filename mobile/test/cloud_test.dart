@@ -213,4 +213,12 @@ void main() {
     final nat = splitReactions([all[1], all[2]], 700, true, t); // Love 25 : Care 10
     expect(nat.map((p) => p.$2), [500, 200]);
   });
+  test('reaction family from API names when PC catalog is missing', () {
+    SmmService sv(String id, String n) => SmmService(id, n, 'Like', 1, 10, 1000);
+    final all = [sv('1', 'Like VN | Chọn cảm xúc'), sv('2', 'Like VN | Chọn cảm xúc (Love)'), sv('3', 'Like VN | Chọn cảm xúc - Care'), sv('4', 'Like tây')];
+    final t = svcTreeOf(all, {});
+    expect(reactionFamily(all, all[0], t).map((x) => x.id), ['1', '2', '3']);
+    expect(reactionFamily(all, all[3], t), isEmpty);
+    expect(rxLabel(all[2], t), 'Care');
+  });
 }
