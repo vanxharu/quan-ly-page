@@ -174,6 +174,12 @@ void main() {
     expect(orderMatches(o, '#777'), isTrue);
     expect(orderMatches(o, 'lan'), isFalse);
     expect(orderMatches(o, ''), isTrue);
+    expect(
+      orderMatches({
+        'customer': {'name': 'Lân Đặng'},
+      }, 'lan dang'),
+      isTrue,
+    ); // gõ không dấu vẫn ra
 
     expect(applyStatus(o, {'status': 'In progress', 'start_count': 50, 'remains': 30}), isTrue);
     expect([o['status'], o['startCount'], o['remains']], ['shipping', 50, 30]);

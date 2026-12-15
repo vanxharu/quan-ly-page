@@ -79,13 +79,17 @@ class Cloud {
     final d = data;
     return _writing = _writing.then((_) async {
       try {
-        await (await _cacheFile(userToken)).writeAsString(await _encodeOff(d));
+        // Ghi file tạm rồi đổi tên: app bị tắt giữa chừng không để lại kho hỏng (đọc lỗi → mất bản sao trên máy).
+        final f = await _cacheFile(userToken), tmp = File('${f.path}.tmp');
+        await tmp.writeAsString(await _encodeOff(d), flush: true);
+        await tmp.rename(f.path);
       } catch (_) {}
     });
   }
 
   /// Đăng xuất: xoá bản sao kho trên máy.
   static Future<void> clearCache() async {
+    await _writing; // lần ghi đang chờ không được tạo lại file sau khi đã xoá (dữ liệu khách còn trên máy sau đăng xuất)
     try {
       final dir = await getApplicationSupportDirectory();
       for (final f in dir.listSync().whereType<File>().where((f) => f.path.contains('/vault_'))) {
