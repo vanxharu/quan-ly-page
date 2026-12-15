@@ -865,6 +865,13 @@ Future<bool> confirm(BuildContext context, String title, String body) async =>
     ) ==
     true;
 
+/// Đổi số lượng một dòng báo giá: giá bán và giá gốc tính lại theo đơn giá cũ của dòng.
+Map withQty(Map l, int q) {
+  final old = (l['qty'] as num?) ?? 0;
+  num scale(String k) => old > 0 ? (((l[k] ?? 0) as num) * q / old).round() : (l[k] ?? 0) as num;
+  return {...l, 'qty': q, 'sell': scale('sell'), 'cost': scale('cost')};
+}
+
 /// Giá bán cuối cho cả báo giá (sửa tay): chia lại giá từng dòng theo tỉ lệ giá cũ (đều nhau nếu chưa có giá),
 /// làm tròn tới đồng, phần lẻ dồn vào dòng cuối để tổng đúng bằng [total]. Không sửa dòng gốc.
 List<Map> withTotal(List<Map> lines, num total) {
@@ -1314,6 +1321,46 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     setState(() {
       finalTotal = v.trim().isEmpty ? null : (n > 0 ? n : finalTotal);
       msg = v.trim().isNotEmpty && n <= 0 ? 'Giá không hợp lệ, vd 20k hoặc 20000.' : '';
+    });
+  }
+
+  /// Sửa số lượng: [only] = 1 dòng, null = mọi dòng trong báo giá. Giá từng dòng tính lại, bỏ giá cuối đã sửa tay.
+  Future<void> editQty([Map? only]) async {
+    _hideKeyboard();
+    final c = TextEditingController(text: only != null ? '${only['qty']}' : '');
+    final v = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: Text(only != null ? 'Số lượng · ${_shortLink('${only['link']}')}' : 'Số lượng cho cả ${cart.length} link'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(hintText: 'vd 100 hoặc 1k', helperText: 'Giá bán từng dòng tự tính lại theo số lượng.'),
+          onSubmitted: (t) => Navigator.pop(d, t),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('Lưu')),
+        ],
+      ),
+    );
+    _hideKeyboard();
+    if (v == null || !mounted) return;
+    final n = parseMoney(v); // 1k = 1000, 1.000 = 1000
+    final targets = only != null ? [only] : [...cart];
+    for (final l in targets) {
+      final s = all.where((x) => x.id == '${l['serviceId']}').firstOrNull;
+      if (n <= 0 || s != null && (n < s.min || n > s.max)) {
+        return setState(() => msg = n <= 0 ? 'Số lượng không hợp lệ.' : '${l['displayName']}: số lượng phải từ ${count(s!.min)} đến ${count(s.max)}.');
+      }
+    }
+    setState(() {
+      for (final l in targets) {
+        cart[cart.indexOf(l)] = withQty(l, n);
+      }
+      finalTotal = null;
+      msg = '';
     });
   }
 
@@ -1877,14 +1924,24 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 ),
               if (cart.isNotEmpty) ...[
                 _section('Đã có trong báo giá (${cart.length})', Icons.playlist_add_check),
+                if (cart.length > 1)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: busy ? null : () => editQty(),
+                      icon: const Icon(Icons.edit_note),
+                      label: const Text('Sửa số lượng hàng loạt'),
+                    ),
+                  ),
                 for (final l in cart)
                   Card(
                     margin: const EdgeInsets.only(bottom: 4),
                     child: ListTile(
                       dense: true,
+                      onTap: busy ? null : () => editQty(l), // chạm dòng để sửa số lượng riêng
                       leading: platformLogo('${l['displayName']} ${l['serviceName']} ${l['link']}', size: 26),
                       title: Text('${l['displayName']}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${_shortLink('${l['link']}')} · SL ${count(l['qty'] as num)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text('${_shortLink('${l['link']}')} · SL ${count(l['qty'] as num)} ✎', maxLines: 1, overflow: TextOverflow.ellipsis),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

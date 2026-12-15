@@ -322,4 +322,8 @@ void main() {
     ], 7000);
     expect([zero[0]['sell'], zero[1]['sell']], [3500, 3500]);
   });
+  test('withQty rescales sell and cost by the line unit price', () {
+    final l = withQty({'qty': 50, 'sell': 2500, 'cost': 333, 'link': 'x'}, 120);
+    expect([l['qty'], l['sell'], l['cost']], [120, 6000, 799]);
+  });
 }
