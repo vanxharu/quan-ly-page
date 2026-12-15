@@ -108,7 +108,17 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         ],
       ),
     );
-    if (ok == true) await run(() async => sendTextTo(c, text.text).then((_) => 'Đã nhắn khách.'));
+    if (ok != true) return;
+    await run(() async {
+      await sendTextTo(c, text.text);
+      // Đã tự báo khách đơn xong: máy chủ không nhắn tin hoàn thành lần nữa.
+      if (o['status'] == 'done' && (o['doneSentAt'] ?? 0) == 0) {
+        o['doneSentAt'] = DateTime.now().millisecondsSinceEpoch;
+        o['doneWaitAt'] = 0;
+        await Cloud.saveList('orders', upsert: [o]).catchError((_) {});
+      }
+      return 'Đã nhắn khách.';
+    });
   }
 
   // Như requestRefill của PC: không gửi khi yêu cầu trước chưa xong; lưu refills[] để PC theo dõi kết quả.
@@ -185,6 +195,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
               ),
             ],
           ),
+          if (doneNote(o) != null) _row('Báo khách', doneNote(o)!),
           for (final r in refills) _row('Bảo hành', 'Mã ${r['id']} · ${r['status'] ?? ''} · ${shortDate(r['at'])}'),
           const SizedBox(height: 16),
           if (hasId)

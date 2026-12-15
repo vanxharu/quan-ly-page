@@ -367,8 +367,14 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (!mounted) return;
     setState(() => msg = 'Đã lưu. Đang kiểm tra số dư…');
     try {
-      final b = await (await BaostarStore.load()).balance();
+      final store = await BaostarStore.load(), b = await store.balance();
       if (mounted) setState(() => msg = 'API key đúng · số dư $b');
+      // Máy chủ cần API key trong kho chung để tự theo dõi đơn và báo khách khi xong. PC đã có key thì giữ của PC.
+      if (session.token != null) {
+        await Cloud.load(session.token!);
+        final svc = Cloud.part('svc');
+        if ('${svc['apiKey'] ?? ''}'.isEmpty) await Cloud.savePart('svc', {...svc, 'apiKey': store.key, 'apiUrl': store.url});
+      }
     } catch (e) {
       if (mounted) setState(() => msg = '$e');
     }
@@ -433,6 +439,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
               subtitle: const Text('Bot tự nhắn 1 lần khi khách im sau báo giá'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FollowupScreen())),
+            ),
+            ListTile(
+              leading: const BsIcon(Icons.task_alt, color: Bs.green),
+              title: const Text('Báo khách khi đơn hoàn thành'),
+              subtitle: const Text('Máy chủ theo dõi đơn qua API, xong thì tự nhắn khách'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DoneNotifyScreen())),
             ),
             ListTile(
               leading: const BsIcon(Icons.troubleshoot),
@@ -692,6 +705,98 @@ class _FollowupScreenState extends State<FollowupScreen> {
                   const Text(
                     style: TextStyle(fontSize: 13, color: Bs.text2),
                     'Facebook chỉ cho Page nhắn trong 24 giờ kể từ tin cuối của khách, nên chỉ nhắc khi còn trong khoảng đó. Mỗi báo giá nhắc tối đa 1 lần.',
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(onPressed: saving ? null : save, child: Text(saving ? 'Đang lưu…' : 'Lưu')),
+                ],
+              ),
+            ],
+          ),
+  );
+}
+
+/// Báo khách khi đơn dịch vụ hoàn thành: máy chủ hỏi API Baostar 3 phút/lần (kể cả khi PC và điện thoại tắt),
+/// đơn xong thì tự nhắn khách 1 lần (phần kho 'donenotify'; chưa lưu = bật, tin mặc định).
+class DoneNotifyScreen extends StatefulWidget {
+  const DoneNotifyScreen({super.key});
+  @override
+  State<DoneNotifyScreen> createState() => _DoneNotifyScreenState();
+}
+
+class _DoneNotifyScreenState extends State<DoneNotifyScreen> {
+  bool enabled = true, saving = false, loading = true, hasKey = true;
+  final text = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    Cloud.load(session.token!).catchError((_) {}).whenComplete(() {
+      if (!mounted) return;
+      final v = Cloud.part('donenotify');
+      setState(() {
+        loading = false;
+        enabled = v['enabled'] != false;
+        text.text = '${v['text'] ?? ''}';
+        hasKey = '${Cloud.part('svc')['apiKey'] ?? ''}'.isNotEmpty;
+      });
+    });
+  }
+
+  Future<void> save() async {
+    setState(() => saving = true);
+    try {
+      await Cloud.load(session.token!);
+      await Cloud.savePart('donenotify', {'enabled': enabled, 'text': text.text.trim()});
+      if (mounted) snack(context, enabled ? 'Đã bật báo khách khi đơn hoàn thành' : 'Đã tắt báo khách khi đơn hoàn thành');
+    } catch (e) {
+      if (mounted) snack(context, 'Chưa lưu được: $e');
+    }
+    if (mounted) setState(() => saving = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Báo khách khi đơn hoàn thành')),
+    body: loading
+        ? const Center(child: CircularProgressIndicator())
+        : ListView(
+            padding: const EdgeInsets.only(top: 12, bottom: 24),
+            children: [
+              BsGroup(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Tự nhắn khách khi đơn xong'),
+                    subtitle: const Text('Máy chủ hỏi API dịch vụ 3 phút/lần, kể cả khi PC và điện thoại tắt'),
+                    value: enabled,
+                    onChanged: (v) => setState(() => enabled = v),
+                  ),
+                  if (!hasKey)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        'Máy chủ chưa có API key dịch vụ: nhập ở PC (tab Dịch vụ › Cài đặt) để máy chủ tự hỏi trạng thái đơn.',
+                        style: TextStyle(color: Colors.deepOrange),
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: text,
+                    maxLines: 5,
+                    maxLength: 1000,
+                    decoration: const InputDecoration(
+                      labelText: 'Nội dung riêng (để trống = tin mặc định)',
+                      hintText: 'Dạ đơn {đơn} của mình đã HOÀN THÀNH ✅ …',
+                      helperText: '{tên} = tên khách, {đơn} = danh sách dịch vụ đã xong (kèm số lượng, link), {mã} = mã chuyển khoản',
+                      helperMaxLines: 3,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Mỗi đơn báo 1 lần; báo giá nhiều dịch vụ chờ xong hết rồi báo 1 tin. Đơn chạy thiếu (partial), bị huỷ hay gói VIP không tự báo. '
+                    'Facebook chỉ cho Page nhắn trong 24 giờ từ tin cuối của khách: quá hạn thì chờ khách nhắn lại (trong 7 ngày) rồi tự báo. '
+                    'PC đã gửi tin hoàn thành hoặc bạn đã bấm "Nhắn khách trạng thái đơn" thì máy chủ không gửi nữa.',
                   ),
                   const SizedBox(height: 16),
                   FilledButton(onPressed: saving ? null : save, child: Text(saving ? 'Đang lưu…' : 'Lưu')),

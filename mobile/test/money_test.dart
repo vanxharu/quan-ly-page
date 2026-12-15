@@ -231,4 +231,11 @@ void main() {
   test('foldVi: search without accents', () {
     expect(foldVi('Lân Đặng'), 'lan dang');
   });
+
+  test('doneNote: server auto-notify state on the order', () {
+    expect(doneNote({'status': 'done'}), isNull);
+    expect(doneNote({'status': 'done', 'doneSentAt': DateTime(2026, 12, 15, 9, 5).millisecondsSinceEpoch}), 'Đã báo khách đơn hoàn thành · 15/12 09:05');
+    expect(doneNote({'status': 'done', 'doneWaitAt': 1}), startsWith('Chưa báo được'));
+    expect(doneNote({'status': 'done', 'doneWaitAt': 1, 'doneSentAt': 0}), startsWith('Chưa báo được'));
+  });
 }
