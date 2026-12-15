@@ -493,15 +493,16 @@ class FbComment {
   final String id, postId, postText, fromId, fromName, message;
   final DateTime at;
   bool hidden, liked, privateSent = false;
+  final bool canPrivate; // Facebook còn cho nhắn riêng (bình luận chưa quá 7 ngày, chưa nhắn)
   int replies;
-  FbComment(this.page, this.id, this.postId, this.postText, this.fromId, this.fromName, this.message, this.at, this.hidden, this.liked, this.replies);
+  FbComment(this.page, this.id, this.postId, this.postText, this.fromId, this.fromName, this.message, this.at, this.hidden, this.liked, this.replies, [this.canPrivate = true]);
   bool get byPage => fromId == page.id;
 }
 
 /// Bình luận mới trên 10 bài gần nhất của Page (không tính bình luận của chính Page).
 Future<List<FbComment>> loadComments(FbPage page) async {
   final r = await fbGet('/${page.id}/feed', page.token, {
-    'fields': 'id,message,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count}',
+    'fields': 'id,message,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count,can_reply_privately}',
     'limit': '10',
   });
   final out = <FbComment>[];
@@ -520,6 +521,7 @@ Future<List<FbComment>> loadComments(FbPage page) async {
           c['is_hidden'] == true,
           c['user_likes'] == true,
           (c['comment_count'] as num?)?.toInt() ?? 0,
+          c['can_reply_privately'] != false,
         ),
       );
     }
@@ -531,11 +533,25 @@ Future<void> replyComment(FbComment c, String text) => fbPost('/${c.id}/comments
 Future<void> likeComment(FbComment c) => fbPost('/${c.id}/likes', c.page.token, {});
 Future<void> hideComment(FbComment c, bool hide) => fbPost('/${c.id}', c.page.token, {'is_hidden': hide});
 
-/// Nhắn riêng cho người bình luận (mỗi bình luận chỉ một lần, trong 7 ngày).
-Future<void> privateReply(FbComment c, String text) => fbPost('/${c.page.id}/messages', c.page.token, {
+/// Nhắn riêng cho người bình luận (mỗi bình luận chỉ một lần, trong 7 ngày). Trả PSID khách ('' nếu Facebook không trả).
+Future<String> privateReply(FbComment c, String text) async => '${(await fbPost('/${c.page.id}/messages', c.page.token, {
   'recipient': {'comment_id': c.id},
   'message': {'text': text},
-});
+}))['recipient_id'] ?? ''}';
+
+/// Hội thoại Messenger sẵn có với người bình luận, null nếu khách chưa từng nhắn Page.
+/// Mã người bình luận thường khác PSID Messenger, nên thử theo mã trước rồi theo tên
+/// trong 100 hội thoại gần nhất (chỉ nhận khi đúng một người trùng tên, tránh mở nhầm khách).
+Future<Conversation?> commentConversation(FbComment c) async {
+  if (c.fromId.isNotEmpty) {
+    try {
+      final conv = await findConversation(c.page, c.fromId);
+      if (conv != null) return conv;
+    } catch (_) {}
+  }
+  final same = (await loadConversations(c.page, limit: 100)).where((v) => v.customerName == c.fromName).toList();
+  return same.length == 1 ? same.first : null;
+}
 
 /// Số người theo dõi từng Page (Graph).
 Future<int?> pageFollowers(FbPage p) async => ((await fbGet('/${p.id}', p.token, {'fields': 'followers_count,fan_count'}))['followers_count'] as num?)?.toInt();

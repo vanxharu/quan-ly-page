@@ -54,8 +54,65 @@ class CommentsScreenState extends State<CommentsScreen> {
     }
   }
 
+  final opening = <String>{}; // bình luận đang tìm hội thoại (nút nhắn tin quay vòng)
+
+  /// Nhắn tin cho người bình luận: khách đã có hội thoại thì mở khung chat như Hộp thư,
+  /// chưa có thì nhắn riêng từ bình luận (Facebook: 1 lần, trong 7 ngày) rồi mở hội thoại mới.
+  Future<void> message(FbComment c) async {
+    if (opening.contains(c.id)) return;
+    setState(() => opening.add(c.id));
+    Conversation? conv;
+    String? lookupError;
+    try {
+      conv = await commentConversation(c);
+    } catch (e) {
+      lookupError = '$e';
+    }
+    if (!mounted) return;
+    setState(() => opening.remove(c.id));
+    final canPrivate = c.canPrivate && !c.privateSent;
+    if (conv != null && canPrivate) {
+      // Quá 24 giờ từ tin cuối của khách thì khung chat không gửi được, nhắn riêng vẫn được: cho chọn.
+      final pick = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(leading: const Icon(Icons.chat_outlined), title: const Text('Mở hội thoại'), subtitle: Text('Khách ${c.fromName} đã nhắn Page'), onTap: () => Navigator.pop(ctx, 'chat')),
+              ListTile(leading: const Icon(Icons.send_outlined), title: const Text('Nhắn riêng từ bình luận'), subtitle: const Text('Gửi được cả khi khách nhắn đã quá 24 giờ'), onTap: () => Navigator.pop(ctx, 'private')),
+            ],
+          ),
+        ),
+      );
+      if (pick == null || !mounted) return;
+      if (pick == 'chat') {
+        openChat(conv);
+        return;
+      }
+    } else if (conv != null) {
+      openChat(conv);
+      return;
+    }
+    if (!canPrivate) {
+      final why = c.privateSent
+          ? 'Bình luận này đã nhắn riêng rồi (Facebook chỉ cho 1 lần). Khách trả lời thì hội thoại hiện ở Hộp thư.'
+          : 'Khách ${c.fromName} chưa nhắn Page, và Facebook chỉ cho nhắn riêng từ bình luận trong 7 ngày. Hãy trả lời bình luận để mời khách nhắn tin.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(lookupError == null ? why : 'Lỗi: $lookupError')));
+      return;
+    }
+    final psid = await reply(c, private: true);
+    if (psid == null || !mounted) return;
+    if (psid.isEmpty) return; // Facebook không trả mã khách: tin đã gửi, hội thoại sẽ hiện ở Hộp thư
+    openChat(conv ?? Conversation(c.page, '', '', psid, c.fromName, DateTime.now(), 0));
+  }
+
+  void openChat(Conversation conv) => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(conv)));
+
   /// initial: chữ đã gõ khi gửi lỗi (mở lại để gửi tiếp, không phải gõ lại).
-  Future<void> reply(FbComment c, {bool private = false, String? initial, String? error}) async {
+  /// Nhắn riêng gửi được thì trả PSID khách ('' nếu Facebook không trả), còn lại trả null.
+  Future<String?> reply(FbComment c, {bool private = false, String? initial, String? error}) async {
     final box = TextEditingController(text: initial ?? (private ? 'Chào ${c.fromName}, shop nhắn riêng cho bạn nè ❤️' : ''));
     final text = await showModalBottomSheet<String>(
       context: context,
@@ -82,11 +139,12 @@ class CommentsScreenState extends State<CommentsScreen> {
         ),
       ),
     );
-    if (text == null || text.isEmpty) return;
+    if (text == null || text.isEmpty) return null;
+    String? psid;
     final ok = private
         ? await act(c, () async {
             try {
-              await privateReply(c, text);
+              psid = await privateReply(c, text);
             } on ApiError catch (e) {
               // Facebook chỉ cho nhắn riêng 1 lần mỗi bình luận.
               if (e.code != 10900 && !e.message.contains('already')) rethrow;
@@ -99,10 +157,14 @@ class CommentsScreenState extends State<CommentsScreen> {
             await replyComment(c, text);
             c.replies++; // lỗi thì không tăng số trả lời
           }, 'Đã trả lời');
-    if (ok || !mounted) return;
-    if (private && c.privateSent) return setState(() {}); // đã nhắn riêng trước đó: khoá nút
-    if (lastError.contains('(#200)')) return; // thiếu quyền: gửi lại vẫn lỗi, để snack hướng dẫn hiện ra
-    await reply(c, private: private, initial: text, error: lastError);
+    if (ok) return psid;
+    if (!mounted) return null;
+    if (private && c.privateSent) {
+      setState(() {}); // đã nhắn riêng trước đó
+      return null;
+    }
+    if (lastError.contains('(#200)')) return null; // thiếu quyền: gửi lại vẫn lỗi, để snack hướng dẫn hiện ra
+    return reply(c, private: private, initial: text, error: lastError);
   }
 
   @override
@@ -219,9 +281,11 @@ class CommentsScreenState extends State<CommentsScreen> {
                           ),
                           IconButton(tooltip: 'Trả lời', icon: const Icon(Icons.reply, size: 20), onPressed: () => reply(c)),
                           IconButton(
-                            tooltip: c.privateSent ? 'Đã nhắn riêng' : 'Nhắn riêng',
-                            icon: const Icon(Icons.send_outlined, size: 20),
-                            onPressed: c.privateSent ? null : () => reply(c, private: true),
+                            tooltip: 'Nhắn tin',
+                            icon: opening.contains(c.id)
+                                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                                : const Icon(Icons.send_outlined, size: 20),
+                            onPressed: () => message(c),
                           ),
                           IconButton(
                             tooltip: c.hidden ? 'Hiện lại' : 'Ẩn',
