@@ -41,6 +41,13 @@
       get: async () => DB.get('svcSettingsV1', {}),
       set: async v => DB.set('svcSettingsV1', v || {}),
       empty: v => !v?.apiKey && !v?.packages?.length && !v?.invoice?.acc && !Object.keys(v?.prices || {}).length },
+    // Máy chủ gốc / con theo cảm xúc (like, love…) đọc từ web Baostar trên app Windows: app điện thoại dùng để chọn cảm xúc.
+    // Chỉ PC ghi (set không làm gì): bản đầy đủ của danh mục web vẫn nằm trên máy.
+    svcweb: { name: 'nhóm cảm xúc dịch vụ', keys: ['svcWebCatalogV1'],
+      get: async () => { const c = await DB.get('svcWebCatalogV1', null);
+        return { at: c?.at || 0, list: (c?.list || []).filter(w => w.parent || w.child).map(w => ({ id: String(w.id), parent: String(w.parent || ''), child: String(w.child || '') })) }; },
+      set: async () => {},
+      empty: v => !v?.list?.length },
     // Kế hoạch tự động + Telegram (bot token, Chat ID, báo cáo…). Bật/tắt kế hoạch và mở cùng Windows giữ riêng từng máy: 2 máy không cùng chạy.
     auto: { name: 'kế hoạch tự động & Telegram', keys: ['autoPlanV1'],
       get: async () => { const { on, sys, ...v } = await DB.get('autoPlanV1', {}); return v; },

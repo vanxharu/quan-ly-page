@@ -8,6 +8,7 @@ import 'api.dart';
 import 'cloud.dart';
 import 'main.dart';
 import 'orderdetail.dart';
+import 'svcweb.dart';
 
 /// API key Baostar lưu mã hoá trên máy (tự lấy từ web nếu đã nhập ở PC).
 class BaostarStore {
@@ -766,6 +767,39 @@ Future<bool> tellQuoteCustomer(Map q, String text) async {
   return true;
 }
 
+// ── Cảm xúc (like/love/care…) như PC: máy chủ gốc + máy chủ con theo cảm xúc (id → parent, child),
+// app tự đọc từ web Baostar (svcweb.dart) hoặc lấy từ kho chung phần 'svcweb' (app Windows đọc). ──
+final _reaction = RegExp(r'^(like|love|care|haha|wow|sad|angry|thương thương|tim|thả tim)$', caseSensitive: false);
+const rxWeight = {'like': 50, 'love': 25, 'care': 10, 'haha': 8, 'wow': 4, 'sad': 2, 'angry': 1, 'tim': 25, 'thả tim': 25, 'thương thương': 10};
+
+typedef SvcTree = Map<String, (String, String)>; // id → (parent, child)
+SvcTree treeOf(Map part) => {for (final r in (part['list'] as List? ?? []).whereType<Map>()) '${r['id']}': ('${r['parent'] ?? ''}', '${r['child'] ?? ''}')};
+
+/// Họ cảm xúc của máy chủ (gốc + con), như reactionFamily của PC; không phải họ cảm xúc → [].
+List<SmmService> reactionFamily(List<SmmService> all, SmmService s, SvcTree t) {
+  final rootId = (t[s.id]?.$1 ?? '').isNotEmpty ? t[s.id]!.$1 : s.id;
+  final root = all.where((x) => x.id == rootId).firstOrNull;
+  if (root == null) return [];
+  final fam = [root, ...all.where((x) => t[x.id]?.$1 == rootId)];
+  final rc = t[root.id]?.$2 ?? '';
+  return fam.length > 1 && (rc.isEmpty || _reaction.hasMatch(rc)) && fam.skip(1).every((x) => _reaction.hasMatch(t[x.id]?.$2 ?? '')) ? fam : [];
+}
+
+String rxLabel(SmmService x, SvcTree t) => (t[x.id]?.$2 ?? '').isEmpty ? 'Mặc định' : t[x.id]!.$2;
+
+/// Chia số lượng cho các cảm xúc đã chọn: tự nhiên (Like nhiều nhất…) hoặc chia đều; phần dư chia lần lượt, như PC.
+List<(SmmService, int)> splitReactions(List<SmmService> picked, int qty, bool natural, SvcTree t) {
+  if (picked.isEmpty) return [];
+  final w = [for (final x in picked) natural ? rxWeight[rxLabel(x, t).toLowerCase()] ?? 5 : 1];
+  final total = w.fold<int>(0, (a, b) => a + b);
+  final ks = [for (var i = 0; i < picked.length; i++) qty * w[i] ~/ total];
+  var rest = qty - ks.fold<int>(0, (a, b) => a + b);
+  for (var i = 0; rest > 0; i = (i + 1) % ks.length, rest--) {
+    ks[i]++;
+  }
+  return [for (var i = 0; i < picked.length; i++) (picked[i], ks[i])];
+}
+
 class NewOrderScreen extends StatefulWidget {
   final Conversation? conv; // mở từ hội thoại
   final String link;
@@ -803,6 +837,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   Pkg? pkg;
   final cart = <Map>[]; // dòng đã thêm vào báo giá (nhiều link / dịch vụ như PC)
   Conversation? cust;
+  SvcTree tree = SvcWeb.tree;
+  bool rxSync = false; // đang đọc ngầm nhóm cảm xúc trên web
+  List<SmmService> fam = []; // họ cảm xúc của dịch vụ đang chọn
+  Set<String> rx = {}; // cảm xúc đã chọn
+  bool rxNatural = true;
   String profile = ''; // link nick Facebook của khách (nếu Facebook trả)
   final search = TextEditingController(), link = TextEditingController(), qty = TextEditingController(), comments = TextEditingController();
   final price = TextEditingController();
@@ -817,11 +856,29 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     link.text = widget.link;
     platform = platformOf(widget.link)?.$1; // nền tảng Baostar không có: vẫn hiện chip để bấm bỏ lọc (xem _picker)
     _setCustomer(widget.conv);
+    SvcWeb.load().then(
+      (_) => mounted
+          ? setState(() {
+              tree = SvcWeb.tree;
+              rxSync = SvcWeb.stale;
+            })
+          : null,
+    );
     BaostarStore.load()
         .then((b) => b.services(usdRate: usdRate))
         .then((l) => mounted ? setState(() => all = l) : null)
         .catchError((e) => mounted ? setState(() => msg = '$e') : null);
   }
+
+  /// Đọc xong nhóm cảm xúc: dùng ngay cho dịch vụ đang chọn.
+  void _rxDone(bool ok) => setState(() {
+    rxSync = false;
+    tree = SvcWeb.tree;
+    if (svc != null && fam.isEmpty) {
+      fam = reactionFamily(all, svc!, tree);
+      rx = {if (fam.isNotEmpty) svc!.id};
+    }
+  });
 
   void _setCustomer(Conversation? c) {
     cust = c;
@@ -849,6 +906,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   void _pick(SmmService s, [Pkg? p]) => setState(() {
     svc = s;
     pkg = p;
+    fam = reactionFamily(all, s, tree);
+    rx = {if (fam.isNotEmpty) s.id};
     priceTouched = false;
     msg = '';
     if (p?.fixed != true && q == 0) qty.text = '${s.min > 1000 || s.max < 1000 ? s.min : 1000}';
@@ -859,18 +918,47 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final s = svc!;
     if (!RegExp(r'^https?://').hasMatch(link.text.trim())) return 'Link phải bắt đầu bằng http(s)://';
     if (q < s.min || q > s.max) return 'Số lượng phải từ ${count(s.min)} đến ${count(s.max)}.';
+    for (final (x, k) in parts) {
+      if (k < x.min) return '${rxLabel(x, tree)}: $k dưới mức tối thiểu ${count(x.min)}.';
+    }
     return null;
   }
 
-  Map _line() => newLine(
-    svc: svc!,
-    link: link.text.trim(),
-    qty: q,
-    sell: sell,
-    comments: svc!.needsComments ? comments.text.trim() : '',
-    displayName: pkg?.name,
-    packageId: pkg?.id ?? '',
-  );
+  /// Chia theo cảm xúc đã chọn (rỗng khi dịch vụ không có cảm xúc).
+  List<(SmmService, int)> get parts =>
+      fam.isEmpty || rx.length < 2 && rx.contains(svc!.id) ? [] : splitReactions(fam.where((x) => rx.contains(x.id)).toList(), q, rxNatural, tree);
+
+  /// Dòng đang nhập; nhiều cảm xúc → mỗi cảm xúc 1 dòng (1 đơn Baostar), chia tiền theo số lượng như PC.
+  List<Map> _newLines() {
+    final ps = parts;
+    if (ps.isEmpty) {
+      return [
+        newLine(
+          svc: svc!,
+          link: link.text.trim(),
+          qty: q,
+          sell: sell,
+          comments: svc!.needsComments ? comments.text.trim() : '',
+          displayName: pkg?.name,
+          packageId: pkg?.id ?? '',
+        ),
+      ];
+    }
+    final label = pkg?.name ?? (svc!.category.isEmpty ? svc!.name : svc!.category);
+    final shares = [for (final (_, k) in ps) (sell * k / q).round()];
+    shares[shares.length - 1] = sell - shares.take(shares.length - 1).fold<int>(0, (a, b) => a + b); // dòng cuối nhận phần lẻ
+    return [
+      for (var i = 0; i < ps.length; i++)
+        newLine(
+          svc: ps[i].$1,
+          link: link.text.trim(),
+          qty: ps[i].$2,
+          sell: shares[i],
+          displayName: '$label (${rxLabel(ps[i].$1, tree)})',
+          packageId: pkg?.id ?? '',
+        )..['reaction'] = rxLabel(ps[i].$1, tree),
+    ];
+  }
 
   /// Dòng đang nhập có tính không: đã có dòng thêm trước mà ô link để trống → bỏ qua.
   bool get _draft => cart.isEmpty || link.text.trim().isNotEmpty;
@@ -882,17 +970,17 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       setState(() => msg = err);
       return null;
     }
-    return [...cart, if (_draft) _line()];
+    return [...cart, if (_draft) ..._newLines()];
   }
 
   /// Thêm dòng đang nhập vào báo giá, giữ dịch vụ để nhập link tiếp (bấm Đổi để chọn dịch vụ khác).
   Future<void> addLine() async {
     final err = check();
     if (err != null) return setState(() => msg = err);
-    final l = _line();
-    if (!await _dupOk([...cart, l], only: [l]) || !mounted) return;
+    final ls = _newLines();
+    if (!await _dupOk([...cart, ...ls], only: ls) || !mounted) return;
     setState(() {
-      cart.add(l);
+      cart.addAll(ls);
       link.clear();
       msg = '';
     });
@@ -1023,7 +1111,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               ),
           ],
         ),
-        body: svc == null ? _picker() : _form(inChat),
+        body: Stack(
+          children: [
+            if (rxSync) SvcWebSync(hidden: true, onDone: _rxDone),
+            svc == null ? _picker() : _form(inChat),
+          ],
+        ),
       ),
     );
   }
@@ -1037,7 +1130,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         .where((p) => platOk('${p.name} ${p.svc.category} ${p.svc.name}') && words.every('${p.name} ${p.svc.id}'.toLowerCase().contains))
         .toList();
     final groups = <String, List<SmmService>>{};
-    for (final s in all.where((s) => platOk('${s.category} ${s.name}') && words.every('${s.id} ${s.name} ${s.category}'.toLowerCase().contains))) {
+    final ids = {for (final s in all) s.id};
+    // Máy chủ con (cảm xúc) gộp vào máy chủ gốc như PC; chọn cảm xúc ở bước sau.
+    bool head(SmmService s) => !ids.contains(tree[s.id]?.$1 ?? '');
+    for (final s in all.where((s) => head(s) && platOk('${s.category} ${s.name}') && words.every('${s.id} ${s.name} ${s.category}'.toLowerCase().contains))) {
       (groups[s.category.isEmpty ? 'Khác' : s.category] ??= []).add(s);
     }
     final have = {for (final s in all) platformOf('${s.category} ${s.name}')?.$1, platform}.whereType<String>().toSet();
@@ -1264,6 +1360,53 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               ],
             ),
           ),
+        ],
+        if (fam.isEmpty && !rxSync && RegExp('like|cảm xúc', caseSensitive: false).hasMatch('${svc!.name} ${svc!.category}'))
+          TextButton.icon(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (c) => SvcWebSync(onDone: (ok) => Navigator.pop(c, ok))),
+            ).then((ok) => mounted && ok == true ? _rxDone(true) : null),
+            icon: const Icon(Icons.add_reaction_outlined, size: 18),
+            label: const Text('Lấy cảm xúc (Love, Care…) từ web Baostar'),
+          ),
+        if (fam.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Text('Cảm xúc', style: TextStyle(fontWeight: FontWeight.w600)),
+              const Spacer(),
+              if (rx.length > 1)
+                TextButton.icon(
+                  onPressed: () => setState(() => rxNatural = !rxNatural),
+                  icon: const Icon(Icons.swap_horiz, size: 18),
+                  label: Text(rxNatural ? 'Tự nhiên' : 'Chia đều'),
+                ),
+            ],
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final x in fam)
+                FilterChip(
+                  label: Text(rxLabel(x, tree)),
+                  selected: rx.contains(x.id),
+                  onSelected: (on) => setState(() {
+                    if (on) {
+                      rx.add(x.id);
+                    } else if (rx.length > 1) {
+                      rx.remove(x.id);
+                    }
+                  }),
+                ),
+            ],
+          ),
+          if (parts.isNotEmpty && q > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(parts.map((p) => '${rxLabel(p.$1, tree)} ${count(p.$2)}').join(' · '), style: const TextStyle(fontSize: 12, color: Colors.black54)),
+            ),
         ],
         const SizedBox(height: 8),
         TextField(
