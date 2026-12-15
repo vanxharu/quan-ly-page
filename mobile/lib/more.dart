@@ -180,6 +180,12 @@ class _BulkScreenState extends State<BulkScreen> {
     load();
   }
 
+  @override
+  void dispose() {
+    stop = true; // rời màn hình = dừng gửi
+    super.dispose();
+  }
+
   Future<void> load() async {
     setState(() => loading = true);
     try {
@@ -218,7 +224,7 @@ class _BulkScreenState extends State<BulkScreen> {
     });
     var ok = 0, fail = 0;
     for (final c in targets) {
-      if (stop) break;
+      if (stop || !mounted) break;
       setState(() => result[c.key] = null);
       try {
         if (text.isNotEmpty) await sendToPsid(c.page, c.customerId, fillTemplate(text, c.customerName, session.vault?.vars ?? const {}));
@@ -230,7 +236,7 @@ class _BulkScreenState extends State<BulkScreen> {
         result[c.key] = false;
         // Meta báo vượt giới hạn: dừng để không bị khoá tính năng nhắn tin.
         if ([4, 17, 32, 613].contains(e.code) || '${e.code}'.startsWith('800')) {
-          setState(() => status = 'Dừng vì Meta giới hạn: ${e.message}');
+          if (mounted) setState(() => status = 'Dừng vì Meta giới hạn: ${e.message}');
           break;
         }
       } catch (_) {

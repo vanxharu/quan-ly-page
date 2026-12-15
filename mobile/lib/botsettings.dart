@@ -113,6 +113,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
   final fallback = TextEditingController(), pause = TextEditingController(), greeting = TextEditingController();
   List<Map> menu = [], ice = [];
   List<Map> flows = []; // kịch bản tạo trên PC (id, name)
+  String? welcome; // kịch bản khi khách bấm "Bắt đầu"
 
   String get pid => widget.page.id;
 
@@ -122,14 +123,17 @@ class _PageBotScreenState extends State<PageBotScreen> {
     load();
   }
 
-  void _take(Map<String, dynamic> r) {
+  /// only: chỉ nạp lại ô nhập của phần vừa lưu (null = tất cả), không xoá chữ đang gõ dở ở thẻ khác.
+  void _take(Map<String, dynamic> r, [Iterable? only]) {
+    bool has(String k) => only == null || only.contains(k);
     s = (r['settings'] as List? ?? []).whereType<Map>().firstWhere((x) => x['page_id'] == pid, orElse: () => {});
     rules = (r['rules'] as List? ?? []).whereType<Map>().where((x) => x['page_id'] == pid).toList();
-    fallback.text = '${s['fallback_text'] ?? ''}';
-    pause.text = '${s['pause_minutes'] ?? 30}';
-    greeting.text = '${s['greeting'] ?? ''}';
-    menu = [for (final m in s['persistent_menu'] as List? ?? []) Map.of(m as Map)];
-    ice = [for (final q in s['ice_breakers'] as List? ?? []) Map.of(q as Map)];
+    if (has('fallback_text')) fallback.text = '${s['fallback_text'] ?? ''}';
+    if (has('pause_minutes')) pause.text = '${s['pause_minutes'] ?? 30}';
+    if (has('greeting')) greeting.text = '${s['greeting'] ?? ''}';
+    if (has('welcome_flow_id')) welcome = s['welcome_flow_id'] == null ? null : '${s['welcome_flow_id']}';
+    if (has('persistent_menu')) menu = [for (final m in s['persistent_menu'] as List? ?? []) oldReplyFix(Map.of(m as Map))];
+    if (has('ice_breakers')) ice = [for (final q in s['ice_breakers'] as List? ?? []) Map.of(q as Map)];
     if (r['flows'] is List) flows = (r['flows'] as List).whereType<Map>().toList();
   }
 
@@ -211,7 +215,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
       final oldRules = (all['rules'] as List? ?? []).whereType<Map>();
       for (final p in others.where((p) => picked.contains(p.id))) {
         try {
-          await botSettings({
+          final r = await botSettings({
             'pageId': p.id,
             'set': {
               if (general) ...{
@@ -219,7 +223,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                   if (s.containsKey(k)) k: s[k],
               },
               if (menuToo) ...{
-                for (final k in ['greeting', 'persistent_menu', 'ice_breakers'])
+                for (final k in ['greeting', 'welcome_flow_id', 'persistent_menu', 'ice_breakers'])
                   if (s.containsKey(k)) k: s[k],
               },
             },
@@ -236,6 +240,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
               },
             'apply': menuToo,
           });
+          if (r['applied'] is Map && r['applied']['ok'] == false) failed.add('${p.name} (đã lưu, chưa áp lên Messenger: ${r['applied']['error']})');
         } catch (e) {
           failed.add(p.name);
         }
@@ -252,12 +257,21 @@ class _PageBotScreenState extends State<PageBotScreen> {
     setState(() => saving = true);
     try {
       final r = await botSettings({'pageId': pid, ...body});
-      _take(r);
+      _take(r, (body['set'] as Map? ?? const {}).keys);
       final a = r['applied'] is Map ? r['applied'] as Map : const {};
       final live = a['live'] is Map
-          ? ' Facebook đang có: menu ${a['live']['menu']} mục, ${a['live']['ice']} câu hỏi gợi ý. Messenger lưu tạm menu, thoát hẳn hội thoại rồi mở lại mới thấy; câu hỏi gợi ý chỉ hiện ở hội thoại mới.'
+          ? ' Đã gửi lên Facebook: menu ${a['live']['menu']} mục, ${a['live']['ice']} câu hỏi gợi ý${(a['skipped'] ?? 0) > 0 ? ' (bỏ ${a['skipped']} mục link sai, link phải bắt đầu bằng https://)' : ''}. '
+                'Menu có thể mất tới 24 giờ mới hiện, chỉ thấy trên app Messenger (không thấy trên trình duyệt). '
+                'Câu hỏi gợi ý chỉ hiện với người chưa từng nhắn Page: thử bằng tài khoản khác.'
           : '';
-      if (mounted) snack(context, (a['menuBlocked'] == true ? 'Đã lưu. Menu cố định chưa áp được: app cần là ứng dụng chính của Page.' : done) + live);
+      if (mounted) {
+        snack(
+          context,
+          a['ok'] == false
+              ? 'Đã lưu, chưa áp lên Messenger: ${a['error']}'
+              : (a['menuBlocked'] == true ? 'Đã lưu. Menu cố định chưa áp được: app cần là ứng dụng chính của Page.' : done) + live,
+        );
+      }
     } catch (e) {
       if (mounted) snack(context, 'Chưa lưu được: $e');
     }
@@ -301,7 +315,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
             const SizedBox(height: 12),
             Row(
               children: [
-                TestButton(page: widget.page, send: (me) => sendToPsid(widget.page, me.customerId, fallback.text.trim())),
+                TestButton(page: widget.page, send: (me) => sendToPsid(widget.page, me.customerId, fallback.text.trim(), test: true)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: FilledButton(
@@ -360,7 +374,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  TestButton(page: widget.page, send: (me) => sendToPsid(widget.page, me.customerId, reply.text.trim())),
+                  TestButton(page: widget.page, send: (me) => sendToPsid(widget.page, me.customerId, reply.text.trim(), test: true)),
                   const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
@@ -427,7 +441,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                   IconButton(
                     tooltip: 'Gửi thử',
                     icon: const Icon(Icons.send_to_mobile_outlined),
-                    onPressed: () => TestSend.run(context, widget.page, (me) => sendToPsid(widget.page, me.customerId, '${r['reply']}')),
+                    onPressed: () => TestSend.run(context, widget.page, (me) => sendToPsid(widget.page, me.customerId, '${r['reply']}', test: true)),
                   ),
                   IconButton(
                     icon: const Icon(Icons.delete_outline),
@@ -466,14 +480,30 @@ class _PageBotScreenState extends State<PageBotScreen> {
         alignment: Alignment.centerLeft,
         child: TestButton(
           page: widget.page,
-          send: (me) => sendToPsid(widget.page, me.customerId, greeting.text.trim().replaceAll('{{user_first_name}}', me.customerName.split(' ').last)),
+          send: (me) =>
+              sendToPsid(widget.page, me.customerId, greeting.text.trim().replaceAll('{{user_first_name}}', me.customerName.split(' ').last), test: true),
         ),
+      ),
+      DropdownButtonFormField<String?>(
+        key: ValueKey('welcome$welcome'),
+        initialValue: flows.any((f) => '${f['id']}' == welcome) ? welcome : null,
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Khi khách bấm "Bắt đầu": chạy kịch bản (tạo trên PC)'),
+        items: [
+          const DropdownMenuItem<String?>(value: null, child: Text('— không có —')),
+          for (final f in flows)
+            DropdownMenuItem<String?>(
+              value: '${f['id']}',
+              child: Text('${f['name']}', overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (v) => welcome = v,
       ),
       const SizedBox(height: 8),
       Text('Menu cố định', style: Theme.of(context).textTheme.titleMedium),
       for (final m in menu) _itemRow(m, menu, isMenu: true),
       TextButton.icon(
-        onPressed: menu.length >= 20 ? null : () => setState(() => menu.add({'title': '', 'type': 'text', 'value': ''})),
+        onPressed: menu.length >= 20 ? null : () => setState(() => menu.add({'title': '', 'type': 'reply', 'value': ''})),
         icon: const Icon(Icons.add),
         label: const Text('Thêm mục menu'),
       ),
@@ -522,13 +552,14 @@ class _PageBotScreenState extends State<PageBotScreen> {
             : () => save({
                 'set': {
                   'greeting': greeting.text.trim(),
+                  'welcome_flow_id': welcome,
                   'persistent_menu': [
                     for (final m in menu)
                       if ('${m['title']}'.trim().isNotEmpty && '${m['value']}'.trim().isNotEmpty) m,
                   ],
                   'ice_breakers': [
                     for (final q in ice)
-                      if ('${q['question']}'.trim().isNotEmpty) q,
+                      if ('${q['question']}'.trim().isNotEmpty) {...q}..removeWhere((k, v) => k == 'flow_id' && '${v ?? ''}'.isEmpty),
                   ],
                 },
                 'apply': true,
@@ -539,70 +570,84 @@ class _PageBotScreenState extends State<PageBotScreen> {
     ],
   );
 
-  Widget _itemRow(Map m, List<Map> list, {required bool isMenu}) => Card(
-    margin: const EdgeInsets.symmetric(vertical: 4),
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 4, 8),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  initialValue: '${m[isMenu ? 'title' : 'question'] ?? ''}',
-                  maxLength: isMenu ? 30 : 80,
-                  decoration: InputDecoration(labelText: isMenu ? 'Tên nút' : 'Câu hỏi', counterText: ''),
-                  onChanged: (v) => m[isMenu ? 'title' : 'question'] = v,
+  /// Một mục menu / câu hỏi gợi ý. Menu: reply = bot trả lời chữ này, text = như khách gõ chữ (mục tạo trên PC), url, flow.
+  /// Câu hỏi gợi ý: trả lời (text) hoặc chạy kịch bản (flow_id).
+  Widget _itemRow(Map m, List<Map> list, {required bool isMenu}) {
+    final type = isMenu ? '${m['type'] ?? 'reply'}' : (m['flow_id'] != null ? 'flow' : 'reply');
+    final flowKey = isMenu ? 'value' : 'flow_id';
+    return Card(
+      key: ObjectKey(m), // xoá / tải lại không làm ô nhập hiện chữ của mục khác
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 4, 8),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    initialValue: '${m[isMenu ? 'title' : 'question'] ?? ''}',
+                    maxLength: isMenu ? 30 : 80,
+                    decoration: InputDecoration(labelText: isMenu ? 'Tên nút' : 'Câu hỏi', counterText: ''),
+                    onChanged: (v) => m[isMenu ? 'title' : 'question'] = v,
+                  ),
                 ),
-              ),
-              if (isMenu)
                 DropdownButton<String>(
-                  value: m['type'] == 'url' || m['type'] == 'flow' ? m['type'] : 'text',
-                  items: const [
-                    DropdownMenuItem(value: 'text', child: Text('Trả lời')),
-                    DropdownMenuItem(value: 'url', child: Text('Mở link')),
-                    DropdownMenuItem(value: 'flow', child: Text('Kịch bản')),
+                  value: type,
+                  items: [
+                    const DropdownMenuItem(value: 'reply', child: Text('Trả lời')),
+                    if (isMenu && type == 'text') const DropdownMenuItem(value: 'text', child: Text('Như khách gõ')),
+                    if (isMenu) const DropdownMenuItem(value: 'url', child: Text('Mở link')),
+                    const DropdownMenuItem(value: 'flow', child: Text('Kịch bản')),
                   ],
                   onChanged: (v) => setState(() {
+                    if (!isMenu) {
+                      // Bỏ liên kết kịch bản (cả kịch bản đặt từ PC) khi chuyển về Trả lời.
+                      v == 'flow' ? m['flow_id'] = '' : m.remove('flow_id');
+                      return;
+                    }
                     if ((m['type'] == 'flow') != (v == 'flow')) m['value'] = ''; // mã kịch bản ≠ câu trả lời
                     m['type'] = v;
                   }),
                 ),
-              IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => list.remove(m))),
-            ],
-          ),
-          if (isMenu && m['type'] == 'flow')
-            DropdownButtonFormField<String>(
-              key: ValueKey(m),
-              initialValue: flows.any((f) => '${f['id']}' == '${m['value']}') ? '${m['value']}' : null,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Chạy kịch bản (tạo trên PC)'),
-              items: [
-                for (final f in flows)
-                  DropdownMenuItem(
-                    value: '${f['id']}',
-                    child: Text('${f['name']}', overflow: TextOverflow.ellipsis),
-                  ),
+                IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => list.remove(m))),
               ],
-              onChanged: (v) => setState(() => m['value'] = v ?? ''),
-            )
-          else if (!isMenu && m['flow_id'] != null)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: Text('Chạy kịch bản: ${flows.where((f) => '${f['id']}' == '${m['flow_id']}').map((f) => f['name']).firstOrNull ?? 'đã tạo trên PC'}'),
-            )
-          else
-            TextFormField(
-              key: ValueKey('${m['type']}'),
-              initialValue: '${m[isMenu ? 'value' : 'text'] ?? ''}',
-              decoration: InputDecoration(labelText: isMenu && m['type'] == 'url' ? 'Link (https://…)' : 'Bot trả lời'),
-              onChanged: (v) => m[isMenu ? 'value' : 'text'] = v,
             ),
-        ],
+            if (type == 'flow')
+              DropdownButtonFormField<String>(
+                key: ValueKey(m),
+                initialValue: flows.any((f) => '${f['id']}' == '${m[flowKey]}') ? '${m[flowKey]}' : null,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Chạy kịch bản (tạo trên PC)'),
+                items: [
+                  for (final f in flows)
+                    DropdownMenuItem(
+                      value: '${f['id']}',
+                      child: Text('${f['name']}', overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (v) => setState(() => m[flowKey] = v ?? ''),
+              )
+            else
+              TextFormField(
+                key: ValueKey(type),
+                initialValue: '${m[isMenu ? 'value' : 'text'] ?? ''}',
+                maxLength: type == 'url' ? null : 990, // Facebook nhận tối đa 1000 ký tự cho nút
+                decoration: InputDecoration(
+                  labelText: type == 'url'
+                      ? 'Link (https://…)'
+                      : type == 'text'
+                      ? 'Như khách gõ chữ này (xét từ khoá)'
+                      : 'Bot trả lời',
+                  counterText: '',
+                ),
+                onChanged: (v) => m[isMenu ? 'value' : 'text'] = v,
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
@@ -634,6 +679,13 @@ class _PageBotScreenState extends State<PageBotScreen> {
   );
 }
 
+/// App bản cũ lưu câu trả lời vào mục 'text' (như khách gõ): chữ dài/nhiều từ là câu trả lời → đổi về 'reply' (giống máy chủ looksLikeAnswer).
+Map oldReplyFix(Map m) {
+  final v = '${m['value'] ?? ''}'.trim();
+  if (m['type'] == 'text' && ((v.contains(RegExp(r'\s')) && v.length > 20) || v.split(RegExp(r'\s+')).length > 3)) m['type'] = 'reply';
+  return m;
+}
+
 /// Tin nhắn nhanh (tin mẫu "/"): dùng chung với PC (phần 'tpl' trong kho).
 class QuickRepliesScreen extends StatefulWidget {
   const QuickRepliesScreen({super.key});
@@ -645,11 +697,12 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
   bool saving = false;
   List<Map> get list => (Cloud.part('tpl')['templates'] as List? ?? []).whereType<Map>().toList();
 
-  Future<void> _save(List<Map> next) async {
+  /// Sửa trên bản mới nhất vừa tải về (không dùng bản cũ trong máy, kẻo mất mẫu PC vừa thêm / kho chưa tải được).
+  Future<void> _save(List<Map> Function(List<Map> fresh) change) async {
     setState(() => saving = true);
     try {
       await Cloud.load(session.token!);
-      await Cloud.savePart('tpl', {...Cloud.part('tpl'), 'templates': next});
+      await Cloud.savePart('tpl', {...Cloud.part('tpl'), 'templates': change(list)});
       session.vault = Vault.fromData(Cloud.data);
       if (mounted) snack(context, 'Đã lưu, PC cũng thấy');
     } catch (e) {
@@ -677,8 +730,8 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
     final tpl = Template('${t['title']}', '', '${t['content'] ?? ''}', '${t['imageData'] ?? ''}');
     await TestSend.run(context, page, (me) async {
       final text = fillTemplate(tpl.content, me.customerName, session.vault?.vars ?? const {});
-      if (text.trim().isNotEmpty) await sendToPsid(page, me.customerId, text);
-      if (tpl.imageBytes != null) await sendImage(me, tpl.imageBytes!, 'mau.jpg');
+      if (text.trim().isNotEmpty) await sendToPsid(page, me.customerId, text, test: true);
+      if (tpl.imageBytes != null) await sendImage(me, tpl.imageBytes!, 'mau.jpg', test: true);
     });
   }
 
@@ -757,7 +810,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
     } else {
       item['imageData'] = image;
     }
-    await _save(t == null ? [...list, item] : [for (final x in list) x['id'] == t['id'] ? item : x]);
+    await _save((l) => t == null || !l.any((x) => x['id'] == t['id']) ? [...l, item] : [for (final x in l) x['id'] == t['id'] ? item : x]);
   }
 
   @override
@@ -793,10 +846,12 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
                         ? null
                         : () async {
                             if (await confirm(context, 'Xoá mẫu?', '${t['title']}'))
-                              _save([
-                                for (final x in l)
-                                  if (x['id'] != t['id']) x,
-                              ]);
+                              _save(
+                                (l) => [
+                                  for (final x in l)
+                                    if (x['id'] != t['id']) x,
+                                ],
+                              );
                           },
                   ),
                 ],

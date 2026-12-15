@@ -43,16 +43,26 @@ Future<String> placeLine(Map quote, Map line) async {
   return id;
 }
 
+/// Dòng báo giá đã tạo đơn trong lần mở app này (mã dòng → mã đơn): lưu chung lỗi hết thì bấm lại vẫn không tạo trùng đơn.
+final _placed = <String, String>{};
+
 /// Khách đã trả tiền: tạo đơn cho mọi dòng chưa tạo, rồi bỏ báo giá khỏi danh sách chờ.
 Future<List<String>> placeQuote(Map q) async {
   q['state'] = 'paid';
   q['paidAmount'] = q['sell'];
   q['paidAt'] = now();
   final ids = <String>[];
+  // Lưu báo giá sau mỗi đơn: dòng sau lỗi thì bấm lại không tạo trùng đơn (tiền thật) cho dòng đã chạy.
+  await Cloud.saveList('quotes', upsert: [q]);
   for (final l in (q['lines'] as List).whereType<Map>()) {
+    // Đã có đơn cho dòng này (lần trước lưu báo giá lỗi) → dùng lại mã đơn, không tạo lần nữa.
+    l['providerOrderId'] ??=
+        Cloud.items('orders').where((o) => '${o['quoteLineId']}' == '${l['id']}' && o['payCode'] == q['payCode']).firstOrNull?['providerOrderId'] ??
+        _placed['${q['payCode']}|${l['id']}'];
     if (l['providerOrderId'] != null) continue;
-    l['providerOrderId'] = await placeLine(q, l);
+    l['providerOrderId'] = _placed['${q['payCode']}|${l['id']}'] = await placeLine(q, l);
     ids.add('${l['providerOrderId']}');
+    await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
   }
   await Cloud.saveList('quotes', remove: ['${q['id']}']);
   return ids;
@@ -203,7 +213,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Future<void> reload() async {
-    if (session.token == null) return;
+    if (session.token == null || !mounted) return; // gọi sau await: màn có thể đã đóng
     setState(() => loading = true);
     try {
       await Cloud.load(session.token!);
@@ -481,7 +491,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   void initState() {
     super.initState();
     link.text = widget.link;
-    BaostarStore.load().then((b) => b.services()).then((l) => setState(() => all = l)).catchError((e) => setState(() => msg = '$e'));
+    BaostarStore.load()
+        .then((b) => b.services())
+        .then((l) => mounted ? setState(() => all = l) : null)
+        .catchError((e) => mounted ? setState(() => msg = '$e') : null);
   }
 
   int get q => int.tryParse(qty.text.trim()) ?? 0;
@@ -496,7 +509,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   Map _quote() {
     final c = widget.conv ?? Conversation(FbPage('', '', '', ''), '', '', '', 'Khách lẻ', DateTime.now(), 0);
-    return newQuote(svc: svc!, link: link.text.trim(), qty: q, sell: sell, comments: comments.text.trim(), c: c);
+    return newQuote(svc: svc!, link: link.text.trim(), qty: q, sell: sell, comments: svc!.needsComments ? comments.text.trim() : '', c: c);
   }
 
   /// Báo giá: lưu (PC cũng thấy) rồi trả về để khung chat gửi cho khách kèm QR.
@@ -509,7 +522,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       await Cloud.saveList('quotes', upsert: [quote]);
       if (mounted) Navigator.pop(context, OrderResult(quote: quote));
     } catch (e) {
-      setState(() => msg = 'Chưa lưu được báo giá: $e');
+      if (mounted) setState(() => msg = 'Chưa lưu được báo giá: $e');
     }
     if (mounted) setState(() => busy = false);
   }
@@ -535,7 +548,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       final id = await placeLine(quote, (quote['lines'] as List).first as Map);
       if (mounted) Navigator.pop(context, OrderResult(orderId: id));
     } catch (e) {
-      setState(() => msg = '$e');
+      if (mounted) setState(() => msg = '$e');
     }
     if (mounted) setState(() => busy = false);
   }

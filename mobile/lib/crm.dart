@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'cloud.dart';
+import 'inbox.dart';
+import 'main.dart';
 
 /// Nhãn + ghi chú khách, dùng chung với PC (phần 'crm' trong kho = metaCrmV1 trên PC, mỗi khách một mục id = crmKey).
 class Crm {
@@ -68,6 +70,9 @@ class Crm {
 
 /// Bảng sửa nhãn + ghi chú. Trả về true khi đã lưu.
 Future<bool> editCrm(BuildContext context, Conversation c) async {
+  // Tải kho mới nhất trước: kho chưa tải được thì lưu sẽ ghi đè nhãn/ghi chú cũ của khách.
+  await Cloud.load(session.token!);
+  if (!context.mounted) return false;
   final cur = Crm.of(c);
   final labels = [...cur.labels];
   final note = TextEditingController();
@@ -81,43 +86,54 @@ Future<bool> editCrm(BuildContext context, Conversation c) async {
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => Padding(
         padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Nhãn & ghi chú · ${c.customerName}', style: Theme.of(ctx).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              children: [
-                for (final l in suggestions)
-                  FilterChip(label: Text(l), selected: labels.contains(l), onSelected: (v) => set(() => v ? labels.add(l) : labels.remove(l))),
-              ],
-            ),
-            TextField(
-              controller: add,
-              decoration: const InputDecoration(hintText: 'Thêm nhãn mới…'),
-              onSubmitted: (v) => set(() {
-                final t = v.trim();
-                if (t.isNotEmpty && !labels.contains(t)) {
-                  labels.add(t);
-                  suggestions.add(t);
-                }
-                add.clear();
-              }),
-            ),
-            TextField(
-              controller: note,
-              minLines: 2,
-              maxLines: 5,
-              decoration: const InputDecoration(labelText: 'Ghi chú'),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
-            ),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Nhãn & ghi chú · ${c.customerName}', style: Theme.of(ctx).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final l in suggestions)
+                    FilterChip(label: Text(l), selected: labels.contains(l), onSelected: (v) => set(() => v ? labels.add(l) : labels.remove(l))),
+                ],
+              ),
+              TextField(
+                controller: add,
+                decoration: const InputDecoration(hintText: 'Thêm nhãn mới…'),
+                onSubmitted: (v) => set(() {
+                  final t = v.trim();
+                  if (t.isNotEmpty && !labels.contains(t)) {
+                    labels.add(t);
+                    suggestions.add(t);
+                  }
+                  add.clear();
+                }),
+              ),
+              // Ghi chú đã có (PC hoặc app): chỉ xem, xoá được từng cái.
+              for (final n in notes)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${n['text'] ?? ''}'),
+                  subtitle: n['at'] is num ? Text(ago(DateTime.fromMillisecondsSinceEpoch((n['at'] as num).toInt()))) : null,
+                  trailing: IconButton(tooltip: 'Xoá ghi chú', icon: const Icon(Icons.delete_outline), onPressed: () => set(() => notes.remove(n))),
+                ),
+              TextField(
+                controller: note,
+                minLines: 2,
+                maxLines: 5,
+                decoration: const InputDecoration(labelText: 'Ghi chú'),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
+              ),
+            ],
+          ),
         ),
       ),
     ),

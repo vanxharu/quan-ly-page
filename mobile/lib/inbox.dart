@@ -95,18 +95,22 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     if (loading || session.token == null || session.pages.isEmpty) return;
     setState(() => loading = true);
     errors.clear();
-    // 1) Máy chủ bot: một lời gọi, có tên + ảnh khách. 2) Facebook: từng Page song song, Page lỗi không chặn Page khác.
-    final fromServer = serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
-    final fromGraph = Future.wait(
-      session.pages.map(
-        (p) => loadConversations(p).then(_merge).catchError((e) {
-          errors.add('${p.name}: $e');
-        }),
-      ),
-    );
-    await Future.wait([fromServer, fromGraph]);
-    await _saveCache();
-    if (mounted) setState(() => loading = false);
+    try {
+      // 1) Máy chủ bot: một lời gọi, có tên + ảnh khách. 2) Facebook: từng Page song song, Page lỗi không chặn Page khác.
+      final fromServer = serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
+      final fromGraph = Future.wait(
+        session.pages.map(
+          (p) => loadConversations(p).then(_merge).catchError((e) {
+            errors.add('${p.name}: $e');
+          }),
+        ),
+      );
+      await Future.wait([fromServer, fromGraph]);
+      await _saveCache();
+    } finally {
+      // Lỗi gì cũng phải mở khoá, không thì tự tải lại (15 giây / khi quay lại app) dừng hẳn.
+      if (mounted) setState(() => loading = false);
+    }
     _fillPics();
   }
 
@@ -399,12 +403,17 @@ class _ChatScreenState extends State<ChatScreen> {
       if (session.token == null || pending.isNotEmpty) return;
       try {
         final r = await serverMessages(session.token!, c);
-        if (mounted && r.messages.isNotEmpty && (msgs.isEmpty || r.messages.last.at.isAfter(msgs.last.at))) load();
+        // So với lần hỏi máy chủ trước (giờ máy chủ lưu luôn trễ hơn giờ Facebook nên không so giờ được).
+        if (!mounted || r.messages.isEmpty || _mark(r.messages) == _serverMark) return;
+        _serverMark = _mark(r.messages);
+        load();
       } catch (_) {}
     });
   }
 
   Timer? _poll;
+  String? _serverMark; // tin cuối máy chủ trả lần trước
+  String _mark(List<Message> m) => '${m.length}|${m.last.at.millisecondsSinceEpoch}|${m.last.text}';
 
   // Mở hội thoại: hiện ngay tin đã lưu lần trước (hoặc tin cuối trong danh sách), tải mới ở nền.
   bool loaded = false;
@@ -442,6 +451,7 @@ class _ChatScreenState extends State<ChatScreen> {
       serverMessages(session.token!, c)
           .then((r) {
             if (!mounted) return;
+            if (r.messages.isNotEmpty) _serverMark = _mark(r.messages);
             setState(() {
               if (!fromGraph && r.messages.isNotEmpty) {
                 msgs = r.messages;
@@ -469,6 +479,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _send(Message shown, Future<void> Function() action) async {
+    if (!mounted) return;
     setState(() {
       failed.remove(shown);
       if (!pending.contains(shown)) pending.add(shown);
@@ -587,7 +598,7 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       final minutes = v == 'pause' ? 60 : (v == 'pause24' ? 1440 : 0);
       await server('bot', {'userToken': session.token, 'pageId': c.page.id, 'psid': c.customerId, 'minutes': minutes});
-      setState(() => c.botPaused = minutes == 0 ? null : DateTime.now().add(Duration(minutes: minutes)));
+      if (mounted) setState(() => c.botPaused = minutes == 0 ? null : DateTime.now().add(Duration(minutes: minutes)));
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(minutes == 0 ? 'Đã bật lại bot cho khách này' : 'Đã tạm dừng bot với khách này')));
     } catch (e) {

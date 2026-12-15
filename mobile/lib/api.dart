@@ -1,5 +1,6 @@
 // Gọi Facebook Graph API, máy chủ bot (Supabase fb-admin) và API Baostar. Giống phần web (js/core.js, js/inbox.js, js/services.js).
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
@@ -18,17 +19,22 @@ class ApiError implements Exception {
 
 http.Client client = http.Client();
 
+/// Mạng yếu làm một lời gọi treo mãi thì hộp thư không bao giờ tự tải lại: quá 20 giây là lỗi.
+const httpTimeout = Duration(seconds: 20);
+
 Future<Map<String, dynamic>> fbGet(String path, String token, [Map<String, String> q = const {}]) async {
   final url = path.startsWith('http') ? Uri.parse(path) : Uri.parse('$graph$path').replace(queryParameters: {...q, 'access_token': token});
-  return _graphResult(await client.get(url));
+  return _graphResult(await client.get(url).timeout(httpTimeout));
 }
 
 Future<Map<String, dynamic>> fbPost(String path, String token, Map<String, dynamic> body) async => _graphResult(
-  await client.post(
-    Uri.parse('$graph$path').replace(queryParameters: {'access_token': token}),
-    headers: {'content-type': 'application/json'},
-    body: jsonEncode(body),
-  ),
+  await client
+      .post(
+        Uri.parse('$graph$path').replace(queryParameters: {'access_token': token}),
+        headers: {'content-type': 'application/json'},
+        body: jsonEncode(body),
+      )
+      .timeout(httpTimeout),
 );
 
 Map<String, dynamic> _graphResult(http.Response r) {
@@ -135,9 +141,10 @@ List<Conversation> mergeConversations(Iterable<Conversation> base, Iterable<Conv
     if (f.botPaused != null || f.lastCustomer != null) o.botPaused = f.botPaused;
     if (f.customerName != 'Khách') o.customerName = f.customerName;
     if (!f.updated.isBefore(o.updated)) {
+      // Cùng mốc giờ = không có tin mới: giữ số chưa đọc đã xoá khi mở hội thoại.
+      o.unread = f.updated.isAfter(o.updated) ? f.unread : min(o.unread, f.unread);
       o.snippet = f.snippet;
       o.updated = f.updated;
-      o.unread = f.unread;
     }
   }
   return by.values.toList()..sort((a, b) => b.updated.compareTo(a.updated));
@@ -221,8 +228,8 @@ Future<void> sendTextTo(Conversation c, String text) => fbPost('/${c.page.id}/me
   'message': {'text': text},
 });
 
-/// Gửi ảnh (tệp trên máy) cho khách.
-Future<void> sendImage(Conversation c, List<int> bytes, String filename) async {
+/// Gửi ảnh (tệp trên máy) cho khách. test: tin "Gửi thử", gắn mã bot để máy chủ không tưởng nhân viên trả lời tay rồi cho bot im lặng.
+Future<void> sendImage(Conversation c, List<int> bytes, String filename, {bool test = false}) async {
   final req = http.MultipartRequest('POST', Uri.parse('$graph/${c.page.id}/messages').replace(queryParameters: {'access_token': c.page.token}))
     ..fields['recipient'] = jsonEncode({'id': c.customerId})
     ..fields['messaging_type'] = 'RESPONSE'
@@ -231,9 +238,10 @@ Future<void> sendImage(Conversation c, List<int> bytes, String filename) async {
         'type': 'image',
         'payload': {'is_reusable': true},
       },
+      if (test) 'metadata': 'mabot',
     })
     ..files.add(http.MultipartFile.fromBytes('filedata', bytes, filename: filename));
-  _graphResult(await http.Response.fromStream(await client.send(req)));
+  _graphResult(await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 60))));
 }
 
 /// Tin mẫu: {tên_khách}/{name} = tên khách, các biến khác lấy từ "biến mẫu tin" của web.
@@ -278,12 +286,14 @@ class Vault {
 }
 
 // ── Máy chủ bot ──
-Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body) async {
-  Future<http.Response> post(http.Client cl) => cl.post(
-    Uri.parse(fbAdmin),
-    headers: {'content-type': 'application/json', 'apikey': supabaseKey, 'authorization': 'Bearer $supabaseKey'},
-    body: jsonEncode({'action': action, ...body}),
-  );
+Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {Duration timeout = httpTimeout}) async {
+  Future<http.Response> post(http.Client cl) => cl
+      .post(
+        Uri.parse(fbAdmin),
+        headers: {'content-type': 'application/json', 'apikey': supabaseKey, 'authorization': 'Bearer $supabaseKey'},
+        body: jsonEncode({'action': action, ...body}),
+      )
+      .timeout(timeout);
   http.Response r;
   try {
     r = await post(client);
@@ -372,7 +382,7 @@ class Baostar {
       Uri.parse(url),
       headers: {'content-type': 'application/json', 'accept': 'application/json'},
       body: jsonEncode({'key': key, 'action': action, ...params}),
-    );
+    ); // không đặt giới hạn giờ: đơn đã tạo mà báo lỗi thì dễ bấm tạo lại lần nữa
     dynamic j;
     try {
       j = jsonDecode(r.body);
@@ -393,9 +403,14 @@ class Baostar {
     return j is Map ? '${j['balance']} ${j['currency'] ?? ''}'.trim() : '$j';
   }
 
-  /// Tạo đơn, trả mã đơn.
+  /// Tạo đơn, trả mã đơn. Có bình luận thì luôn gửi (đơn từ báo giá không còn tên nhóm dịch vụ để nhận ra).
   Future<String> add(SmmService s, String link, int qty, {String comments = ''}) async {
-    final j = await call('add', {'service': int.tryParse(s.id) ?? s.id, 'link': link, 'quantity': qty, if (s.needsComments) 'comments': comments});
+    final j = await call('add', {
+      'service': int.tryParse(s.id) ?? s.id,
+      'link': link,
+      'quantity': qty,
+      if (s.needsComments || comments.trim().isNotEmpty) 'comments': comments,
+    });
     final id = j is Map ? (j['order'] ?? j['order_id'] ?? j['id']) : null;
     if (id == null) throw ApiError('Baostar không trả mã đơn: ${jsonEncode(j)}');
     return '$id';
@@ -422,10 +437,11 @@ Future<void> sendImageUrl(Conversation c, String url) => fbPost('/${c.page.id}/m
 });
 
 /// Gửi tin cho một khách theo PSID (gửi hàng loạt). Chỉ trong 24 giờ kể từ tin cuối của khách.
-Future<void> sendToPsid(FbPage page, String psid, String text) => fbPost('/${page.id}/messages', page.token, {
+/// test: tin "Gửi thử", gắn mã bot để máy chủ không cho bot im lặng 30 phút với chính bạn.
+Future<void> sendToPsid(FbPage page, String psid, String text, {bool test = false}) => fbPost('/${page.id}/messages', page.token, {
   'recipient': {'id': psid},
   'messaging_type': 'RESPONSE',
-  'message': {'text': text},
+  'message': {'text': text, if (test) 'metadata': 'mabot'},
 });
 
 // ── Bình luận ──

@@ -57,17 +57,25 @@ async function connect({ userToken, pageIds }) {
   return { pages: out };
 }
 
+// App Android cũ lưu câu trả lời vào mục 'text' (như khách gõ): chữ dài/nhiều từ là câu trả lời chứ không phải từ khoá.
+const looksLikeAnswer = v => { const t = String(v || '').trim(); return (/\s/.test(t) && t.length > 20) || t.split(/\s+/).length > 3; };
+
 async function profile({ pageId }) {
   const token = await pageToken(pageId);
   if (!token) throw new Error('Page chưa kết nối với máy chủ.');
   const s = (await db(`page_settings?page_id=eq.${pageId}&select=*`))?.[0] || {};
-  const action = m => m.type === 'url' ? { type: 'web_url', title: m.title.slice(0, 30), url: m.value } : { type: 'postback', title: m.title.slice(0, 30), payload: m.type === 'flow' ? `FLOW:${m.value}` : `TEXT:${m.value || m.title}` };
+  // type 'reply' (app Android "Trả lời"): bot gửi đúng chữ này; 'text' (PC "như khách gõ chữ"): xét như từ khoá. Payload tối đa 1000 ký tự.
+  const payloadOf = m => m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' || (m.type === 'text' && looksLikeAnswer(m.value)) ? `REPLY:${String(m.value).slice(0, 990)}` : `TEXT:${String(m.value || m.title).slice(0, 990)}`;
+  const action = m => m.type === 'url' ? { type: 'web_url', title: m.title.slice(0, 30), url: m.value } : { type: 'postback', title: m.title.slice(0, 30), payload: payloadOf(m) };
   const body = { get_started: { payload: 'GET_STARTED' } };
   if (s.greeting) body.greeting = [{ locale: 'default', text: s.greeting.slice(0, 160) }];
-  const menu = (s.persistent_menu || []).filter(m => m.title && m.value).slice(0, 20); // giống trang web: mục chưa có đích bị Facebook từ chối cả menu
+  // Giống trang web: mục chưa có đích (hoặc link sai) bị Facebook từ chối cả menu → bỏ riêng mục đó.
+  const all = (s.persistent_menu || []).filter(m => m.title && m.value);
+  const menu = all.filter(m => m.type !== 'url' || /^https?:\/\/\S+$/i.test(String(m.value).trim())).slice(0, 20);
+  const skipped = all.length - menu.length;
   if (menu.length) body.persistent_menu = [{ locale: 'default', composer_input_disabled: false, call_to_actions: menu.map(action) }];
   const ice = (s.ice_breakers || []).filter(q => q.question).slice(0, 4);
-  if (ice.length) body.ice_breakers = [{ locale: 'default', call_to_actions: ice.map(q => ({ question: q.question.slice(0, 80), payload: q.flow_id ? `FLOW:${q.flow_id}` : `TEXT:${q.text || q.question}` })) }];
+  if (ice.length) body.ice_breakers = [{ locale: 'default', call_to_actions: ice.map(q => ({ question: q.question.slice(0, 80), payload: q.flow_id ? `FLOW:${q.flow_id}` : q.text ? `REPLY:${String(q.text).slice(0, 990)}` : `TEXT:${q.question}` })) }];
   let menuBlocked = false;
   try { await fb('/me/messenger_profile', token, body); }
   catch (e) {
@@ -79,10 +87,9 @@ async function profile({ pageId }) {
   // Mục để trống thì xoá. Facebook chỉ nhận tên viết hoa và không cho xoá lời chào qua API.
   const remove = [['persistent_menu', 'PERSISTENT_MENU'], ['ice_breakers', 'ICE_BREAKERS']].filter(([k]) => !body[k] && !(k === 'persistent_menu' && menuBlocked)).map(([, f]) => f);
   if (remove.length) await fb('/me/messenger_profile', token, { fields: remove }, 'DELETE');
-  // Đọc lại từ Facebook để app báo đúng cái đang chạy (lỗi đọc thì bỏ qua).
-  const got = (await fb('/me/messenger_profile?fields=persistent_menu,ice_breakers', token).catch(() => null))?.data?.[0];
-  const live = got ? { menu: got.persistent_menu?.[0]?.call_to_actions?.length || 0, ice: got.ice_breakers?.[0]?.call_to_actions?.length || 0 } : null;
-  return { ok: true, menuBlocked, live };
+  // Không đọc lại từ Facebook: Messenger Profile chỉ cho 10 lần gọi / 10 phút / Page; lệnh trên thành công nghĩa là đã áp.
+  const live = menuBlocked ? null : { menu: menu.length, ice: ice.length };
+  return { ok: true, menuBlocked, live, skipped };
 }
 
 async function status() {
@@ -118,13 +125,18 @@ async function publish_due() {
 
 // ── Kho theo tài khoản Facebook: tin mẫu, gói bán, API key, tài khoản ngân hàng… ──
 // Xác minh token người dùng thuộc đúng app này (debug_token) rồi dùng user_id Facebook làm khoá; không cần đăng nhập máy chủ.
+// Lưu tạm 10 phút theo token: app hỏi máy chủ mỗi 10–15 giây, gọi debug_token mỗi lần sẽ hết hạn mức gọi Graph của app.
+const userCache = new Map(), pagesCache = new Map(), CACHE_TTL = 10 * 60e3;
+const cacheGet = (m, k) => { const h = m.get(k); return h && h.until > Date.now() ? h.v : undefined; };
+const cacheSet = (m, k, v, until = Date.now() + CACHE_TTL) => { if (m.size > 1000) m.clear(); m.set(k, { v, until: Math.min(until, Date.now() + CACHE_TTL) }); return v; };
 async function fbUser(userToken) {
+  const hit = cacheGet(userCache, userToken); if (hit) return hit;
   const secret = env('FB_APP_SECRET');
   if (!secret) throw new Error('Chưa dán FB_APP_SECRET vào Secrets của Edge Functions.');
   if (!userToken) throw new Error('Thiếu token Facebook.');
   const d = (await fb(`/debug_token?input_token=${encodeURIComponent(userToken)}`, `${APP_ID}|${secret}`)).data || {};
   if (!d.is_valid || String(d.app_id) !== APP_ID || !/^\d+$/.test(String(d.user_id || ''))) throw new Error('Token Facebook không hợp lệ.');
-  return String(d.user_id);
+  return cacheSet(userCache, userToken, String(d.user_id), Number(d.expires_at) ? Number(d.expires_at) * 1000 : Infinity);
 }
 async function vault_get({ userToken }) {
   const id = await fbUser(userToken);
@@ -163,6 +175,7 @@ async function push_register({ userToken, fcmToken }) {
   const id = await fbUser(userToken);
   if (!/^[\w:-]{20,4096}$/.test(String(fcmToken || ''))) throw new Error('Mã thông báo không hợp lệ.');
   const ids = await myPages(userToken);
+  pagesCache.delete(userToken);
   await db('push_devices?on_conflict=token', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { token: fcmToken, fb_user_id: id, page_ids: ids, updated_at: new Date().toISOString() } });
   // Page đã kết nối từ trước: đăng ký thêm "standby" (một lần mỗi lần mở app, lỗi thì bỏ qua).
   await Promise.all(ids.map(async pid => { const t = await pageToken(pid).catch(() => ''); if (t) await subscribe(pid, t).catch(() => {}); }));
@@ -172,8 +185,9 @@ async function push_register({ userToken, fcmToken }) {
 // Có pageId + psid → tin nhắn của một khách; không có → danh sách hội thoại mới nhất.
 async function userPages(userToken) {
   const id = await fbUser(userToken);
+  const hit = cacheGet(pagesCache, userToken); if (hit) return hit;
   const ids = [...new Set(((await db(`push_devices?fb_user_id=eq.${id}&select=page_ids`)) || []).flatMap(r => r.page_ids || []))];
-  return ids.length ? ids : myPages(userToken);
+  return cacheSet(pagesCache, userToken, ids.length ? ids : await myPages(userToken));
 }
 async function inbox({ userToken, pageId, psid }) {
   const ids = await userPages(userToken);
@@ -183,6 +197,8 @@ async function inbox({ userToken, pageId, psid }) {
       db(`messages?page_id=eq.${pageId}&psid=eq.${psid}&order=created_at.desc&limit=50&select=from_page,text,created_at`),
       db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}&select=read_watermark,last_customer_at&limit=1`).catch(() => []),
     ]);
+    // Mở hội thoại trên app = đã đọc (không thì số chưa đọc quay lại ở lần tải sau).
+    await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}&unread=gt.0`, { method: 'PATCH', body: { unread: 0 } }).catch(() => {});
     // readAt: khách đã xem mọi tin Page gửi trước mốc này (webhook message_reads).
     return { messages, readAt: conv?.[0]?.read_watermark || null, lastCustomerAt: conv?.[0]?.last_customer_at || null };
   }
@@ -193,7 +209,7 @@ async function inbox({ userToken, pageId, psid }) {
 // App Android: bật/tắt bot từng Page, tạm dừng bot với một khách (minutes = 0 → bật lại ngay).
 // App Android: đọc/sửa cài đặt bot (page_settings), câu trả lời theo từ khoá (rules kind=message), menu Messenger.
 // set: chỉ nhận các cột dưới đây; rules: {upsert:[...], remove:[id]}; apply: đẩy lời chào/menu/câu hỏi gợi ý lên Messenger.
-const SETTING_KEYS = ['bot_enabled', 'pause_minutes', 'fallback_text', 'greeting', 'persistent_menu', 'ice_breakers', 'hide_phone', 'hide_link', 'like_comments'];
+const SETTING_KEYS = ['bot_enabled', 'pause_minutes', 'fallback_text', 'welcome_flow_id', 'greeting', 'persistent_menu', 'ice_breakers', 'hide_phone', 'hide_link', 'like_comments'];
 const RULE_KEYS = ['name', 'keywords', 'match', 'reply', 'enabled', 'priority'];
 async function bot_settings({ userToken, pageId, set, rules, apply }) {
   const ids = await userPages(userToken);
@@ -202,6 +218,7 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
   let applied = null;
   if (pageId !== undefined) {
     const row = pick(set, SETTING_KEYS);
+    if ('welcome_flow_id' in row && !/^[0-9a-f-]{36}$/i.test(String(row.welcome_flow_id))) row.welcome_flow_id = null;
     if (Object.keys(row).length) await db('page_settings?on_conflict=page_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { ...row, page_id: String(pageId), updated_at: new Date().toISOString() } });
     for (const r of rules?.upsert || []) {
       const body = { ...pick(r, RULE_KEYS), kind: 'message', page_id: String(pageId) };
@@ -209,7 +226,8 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
       else await db('rules', { method: 'POST', body });
     }
     for (const id of rules?.remove || []) if (/^[0-9a-f-]{36}$/i.test(String(id))) await db(`rules?id=eq.${id}&page_id=eq.${pageId}`, { method: 'DELETE' });
-    if (apply) applied = await profile({ pageId: String(pageId) });
+    // Đã lưu CSDL; Facebook từ chối thì báo riêng để app không nói nhầm là chưa lưu.
+    if (apply) applied = await profile({ pageId: String(pageId) }).catch(e => ({ ok: false, error: e.message }));
   }
   if (!ids.length) return { settings: [], rules: [], flows: [] };
   const [settings, list, flows] = await Promise.all([
@@ -277,4 +295,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve };
+if (typeof module !== 'undefined') module.exports = { serve, looksLikeAnswer };

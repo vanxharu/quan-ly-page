@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
+import 'package:quanlypage/botsettings.dart';
+import 'package:quanlypage/testsend.dart';
 import 'package:quanlypage/update.dart';
 
 void main() {
@@ -105,6 +107,15 @@ void main() {
     expect([back.id, back.customerName, back.pic, back.snippet], ['t_1', 'Lan', 'pic.jpg', 'mới']);
   });
 
+  test('merge: same timestamp keeps unread cleared by opening the chat', () {
+    final p = FbPage('P', 'Shop', 't', '');
+    final opened = Conversation(p, 't_1', 'hi', 'U', 'Lan', DateTime.parse('2026-12-14T11:00:00Z'), 0);
+    final again = Conversation(p, 't_1', 'hi', 'U', 'Lan', DateTime.parse('2026-12-14T11:00:00Z'), 3);
+    expect(mergeConversations([opened], [again]).first.unread, 0);
+    final newer = Conversation(p, 't_1', 'mới', 'U', 'Lan', DateTime.parse('2026-12-14T11:05:00Z'), 1);
+    expect(mergeConversations([opened], [newer]).first.unread, 1);
+  });
+
   test('vault templates, variables, Baostar key', () {
     final v = Vault.fromData({
       'tpl': {
@@ -160,5 +171,23 @@ void main() {
     ])!;
     expect([r.build, r.name, r.apk], [12, '1.0.12', 'https://g/a12.apk']);
     expect(latestRelease([]), isNull);
+  });
+
+  test('old app answers saved as text become reply; test menu fits Facebook limits', () {
+    expect(oldReplyFix({'type': 'text', 'value': 'Có ship toàn quốc ạ'})['type'], 'reply');
+    expect(oldReplyFix({'type': 'text', 'value': 'bảng giá'})['type'], 'text');
+    final m = menuMessages([
+      {'type': 'reply', 'title': 'Tên nút dài hơn hai mươi ký tự', 'value': 'ok'},
+      {'type': 'url', 'title': 'Web', 'value': 'shop.vn'},
+    ]);
+    final buttons = (m.single['attachment'] as Map)['payload']['buttons'] as List;
+    expect(buttons.length, 1, reason: 'bad link skipped');
+    expect('${buttons.single['title']}'.length, 20);
+    expect(
+      iceMessage([
+        {'question': 'Q', 'flow_id': ''},
+      ])['quick_replies'][0]['payload'],
+      'TEXT:Q',
+    );
   });
 }

@@ -212,14 +212,16 @@
   // Facebook: lệnh xoá chỉ nhận tên viết hoa (PERSISTENT_MENU, ICE_BREAKERS…) và không có GREETING; menu cố định cần app là
   // "ứng dụng chính" của Page. Lỗi menu không được làm hỏng lời chào, nút Bắt đầu và câu hỏi gợi ý.
   const NOT_PRIMARY = /ứng dụng chính|primary|default app|chưa đặt ứng dụng|not.*(primary|default).*app|thread owner/i;
+  // Mục 'text' do app điện thoại cũ lưu thực ra là câu trả lời (giống looksLikeAnswer ở server/fb-admin.ts).
+  const looksLikeAnswer = v => { const t = String(v || '').trim(); return (/\s/.test(t) && t.length > 20) || t.split(/\s+/).length > 3; };
   App.messengerProfileBody = s => {
-    const action = m => m.type === 'url' ? { type: 'web_url', title: m.title.slice(0, 30), url: m.value } : { type: 'postback', title: m.title.slice(0, 30), payload: m.type === 'flow' ? `FLOW:${m.value}` : `TEXT:${m.value || m.title}` };
+    const action = m => m.type === 'url' ? { type: 'web_url', title: m.title.slice(0, 30), url: m.value } : { type: 'postback', title: m.title.slice(0, 30), payload: m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' || (m.type === 'text' && looksLikeAnswer(m.value)) ? `REPLY:${m.value.slice(0, 990)}` : `TEXT:${m.value || m.title}` };
     const body = { get_started: { payload: 'GET_STARTED' } };
     if (s.greeting) body.greeting = [{ locale: 'default', text: s.greeting.slice(0, 160) }];
     const menu = (s.persistent_menu || []).filter(m => m.title && m.value).slice(0, 20);
     if (menu.length) body.persistent_menu = [{ locale: 'default', composer_input_disabled: false, call_to_actions: menu.map(action) }];
     const ice = (s.ice_breakers || []).filter(q => q.question).slice(0, 4);
-    if (ice.length) body.ice_breakers = [{ locale: 'default', call_to_actions: ice.map(q => ({ question: q.question.slice(0, 80), payload: q.flow_id ? `FLOW:${q.flow_id}` : `TEXT:${q.question}` })) }];
+    if (ice.length) body.ice_breakers = [{ locale: 'default', call_to_actions: ice.map(q => ({ question: q.question.slice(0, 80), payload: q.flow_id ? `FLOW:${q.flow_id}` : q.text ? `REPLY:${q.text.slice(0, 990)}` : `TEXT:${q.question}` })) }];
     return body;
   };
   App.applyMessengerProfile = async (page, s, call = api) => {
@@ -309,15 +311,17 @@
       h('h4', { className: 'card-title section-gap', textContent: 'Menu cố định (≤ 20 mục)' }),
       ...s.persistent_menu.map((m, i) => h('div', { className: 'meta', style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px' },
         h('input', { type: 'text', value: m.title || '', placeholder: 'Tên mục (≤ 30 ký tự)', maxLength: 30, style: 'width:180px', oninput: e => { m.title = e.target.value; } }),
-        h('select', { style: 'width:auto', onchange: e => { m.type = e.target.value; m.value = ''; draw(); } }, ...[['flow', 'chạy kịch bản'], ['url', 'mở link'], ['text', 'như khách gõ chữ']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (m.type || 'flow') === v }))),
+        h('select', { style: 'width:auto', onchange: e => { m.type = e.target.value; m.value = ''; draw(); } }, ...[['flow', 'chạy kịch bản'], ['url', 'mở link'], ['text', 'như khách gõ chữ'], ['reply', 'bot trả lời chữ này']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (m.type || 'flow') === v }))),
         (m.type || 'flow') === 'flow' ? (() => { const sel = flowSelect('m', m.value || '', '— chọn kịch bản —'); sel.style.width = 'auto'; sel.onchange = e => { m.value = e.target.value; }; return sel; })()
-          : h('input', { type: m.type === 'url' ? 'url' : 'text', value: m.value || '', placeholder: m.type === 'url' ? 'https://…' : 'VD: giá', style: 'width:200px', oninput: e => { m.value = e.target.value; } }),
+          : h('input', { type: m.type === 'url' ? 'url' : 'text', value: m.value || '', placeholder: m.type === 'url' ? 'https://…' : m.type === 'reply' ? 'VD: Giá 100k ạ' : 'VD: giá', style: 'width:200px', oninput: e => { m.value = e.target.value; } }),
         h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '×', onclick: () => { s.persistent_menu.splice(i, 1); draw(); } }))),
       h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'margin-top:6px', textContent: '+ Mục menu', onclick: () => { s.persistent_menu.push({ title: '', type: 'flow', value: '' }); draw(); } }),
       h('h4', { className: 'card-title section-gap', textContent: 'Câu hỏi gợi ý khi khách mở chat lần đầu (≤ 4)' }),
       ...s.ice_breakers.map((b, i) => h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px' },
         h('input', { type: 'text', value: b.question || '', placeholder: 'VD: Shop ship tỉnh không?', maxLength: 80, style: 'width:240px', oninput: e => { b.question = e.target.value; } }),
-        (() => { const sel = flowSelect('i', b.flow_id || '', '→ như khách gõ câu này'); sel.style.width = 'auto'; sel.onchange = e => { b.flow_id = e.target.value || undefined; }; return sel; })(),
+        (() => { const sel = flowSelect('i', b.flow_id || '', '→ như khách gõ câu này'); sel.style.width = 'auto'; sel.onchange = e => { b.flow_id = e.target.value || undefined; draw(); }; return sel; })(),
+        // Không chạy kịch bản: có chữ thì bot trả lời chữ này (REPLY:), trống thì xét như khách gõ câu hỏi.
+        b.flow_id ? null : h('input', { type: 'text', value: b.text || '', placeholder: 'Bot trả lời… (trống = như khách gõ câu này)', style: 'width:240px', oninput: e => { b.text = e.target.value; } }),
         h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '×', onclick: () => { s.ice_breakers.splice(i, 1); draw(); } }))),
       s.ice_breakers.length < 4 ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'margin-top:6px', textContent: '+ Câu hỏi gợi ý', onclick: () => { s.ice_breakers.push({ question: '' }); draw(); } }) : null,
       h('div', { className: 'row section-gap' }, h('button', { className: 'btn btn-primary', textContent: `Lưu & áp dụng cho ${pages.length} Page`, onclick: save })),

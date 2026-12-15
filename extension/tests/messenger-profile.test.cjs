@@ -28,5 +28,14 @@ function caller(fail){const calls=[];return {calls,call:async(path,params,method
   const ev={object:'page',entry:[{id:'P',standby:[{sender:{id:'U'},recipient:{id:'P'},message:{mid:'m',text:'giá'}}]}]};
   await wh.handle(ev);await wh.handle(ev);
   const warn=logs.filter(l=>l.detail?.where==='standby');assert.equal(warn.length,1,'standby warning logged once per Page, not per message');assert.match(warn[0].detail.message,/msgr_conversation_routing/);
+  // Nút "Trả lời" (REPLY:) gửi đúng chữ, kể cả khi bot đang im lặng vì nhân viên vừa chat tay; tin khách gõ thì vẫn im lặng.
+  const sent=[];global.fetch=async(url,opt={})=>{const u=new URL(url),t=u.pathname.split('/').pop();
+    if(u.hostname==='graph.facebook.com'){if(t==='messages')sent.push(JSON.parse(opt.body));return {json:async()=>({message_id:'mid'})};}
+    const out=t==='page_tokens'?[{token:'pt'}]:t==='page_settings'?[{bot_enabled:true}]:t==='conversations'&&opt.method==='GET'?[{psid:'U',name:'Lan Anh',unread:0,bot_paused_until:new Date(Date.now()+6e5).toISOString()}]:[];
+    return {ok:true,text:async()=>JSON.stringify(out),json:async()=>out};};
+  await wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'U'},recipient:{id:'P'},postback:{title:'Giá',payload:'REPLY:Chào {tên}, giá 100k'}}]}]});
+  assert.equal(sent.length,1);assert.equal(sent[0].message.text,'Chào Anh, giá 100k');assert.equal(sent[0].message.metadata,'mabot');
+  await wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'U'},recipient:{id:'P'},message:{mid:'m2',text:'giá'}}]}]});
+  assert.equal(sent.length,1,'typed message still waits while staff pause is on');
   console.log('PASS: Messenger profile deletes with uppercase fields (never greeting), menu blocked by non-primary app falls back without breaking greeting/ice breakers or deleting the old menu, other errors surface, fresh login token used, webhook warns once on standby-only delivery.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
