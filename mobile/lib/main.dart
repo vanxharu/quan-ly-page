@@ -308,6 +308,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const Divider(height: 32),
         Text('Thông báo', style: Theme.of(context).textTheme.titleMedium),
         ValueListenableBuilder(valueListenable: Push.status, builder: (_, s, __) => Text(s)),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.troubleshoot),
+          title: const Text('Kiểm tra nhận tin nhắn'),
+          subtitle: const Text('Xem tin khách mắc ở đâu: Facebook → máy chủ → điện thoại'),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DiagScreen())),
+        ),
         ValueListenableBuilder(
           valueListenable: Push.battery,
           builder: (_, ok, _) => ListTile(
@@ -346,3 +353,117 @@ Widget avatar(String url, String name, {double r = 18, VoidCallback? onBroken}) 
   onForegroundImageError: url.isEmpty ? null : (_, _) => onBroken?.call(),
   child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(), style: TextStyle(fontSize: r * .8)),
 );
+
+/// Kiểm tra từng mắt xích nhận tin: webhook của app trên Facebook, đăng ký từng Page, tin khách cuối máy chủ lưu, máy nhận thông báo.
+class DiagScreen extends StatefulWidget {
+  const DiagScreen({super.key});
+  @override
+  State<DiagScreen> createState() => _DiagScreenState();
+}
+
+class _DiagScreenState extends State<DiagScreen> {
+  Map<String, dynamic>? r;
+  String error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    run();
+  }
+
+  Future<void> run() async {
+    setState(() {
+      r = null;
+      error = '';
+    });
+    try {
+      // Đăng ký lại thông báo trước (tự kết nối Page còn thiếu), rồi mới kiểm tra.
+      await Push.register(session.token!);
+      final x = await server('diag', {'userToken': session.token});
+      if (mounted) setState(() => r = x);
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    }
+  }
+
+  String _ago(String? iso) {
+    final t = DateTime.tryParse(iso ?? '');
+    if (t == null) return 'chưa có';
+    final d = DateTime.now().difference(t.toLocal());
+    return d.inMinutes < 1
+        ? 'vừa xong'
+        : d.inHours < 1
+        ? '${d.inMinutes} phút trước'
+        : d.inDays < 1
+        ? '${d.inHours} giờ trước'
+        : '${d.inDays} ngày trước';
+  }
+
+  Widget _row(bool ok, String title, String sub) => ListTile(
+    leading: Icon(ok ? Icons.check_circle : Icons.error, color: ok ? Colors.green : Colors.red),
+    title: Text(title),
+    subtitle: Text(sub),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final app = (r?['app'] as Map?) ?? {};
+    final fields = (app['fields'] as List? ?? []).map((f) => '$f').toList();
+    final devices = (r?['devices'] as List? ?? []).whereType<Map>().toList();
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Kiểm tra nhận tin'),
+        actions: [IconButton(onPressed: run, icon: const Icon(Icons.refresh))],
+      ),
+      body: error.isNotEmpty
+          ? Padding(padding: const EdgeInsets.all(16), child: Text('Lỗi: $error'))
+          : r == null
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              children: [
+                _row(
+                  app['active'] == true && fields.contains('messages'),
+                  'Webhook của app trên Facebook',
+                  app['error'] != null
+                      ? 'Lỗi: ${app['error']}'
+                      : app['active'] == true
+                      ? 'Đang bật: ${fields.join(', ')}${fields.contains('messages') ? '' : ' (THIẾU messages)'}'
+                      : 'Đang TẮT: vào developers.facebook.com › app VNPAGE › Webhooks › Page, bật lại',
+                ),
+                _row(
+                  devices.isNotEmpty,
+                  'Máy nhận thông báo',
+                  devices.isEmpty
+                      ? 'Chưa có máy nào: bật quyền thông báo cho app'
+                      : '${devices.length} máy, mới nhất đăng ký ${_ago('${devices.first['updated_at']}')}',
+                ),
+                _row(
+                  Push.battery.value != false,
+                  'Chạy nền không giới hạn pin',
+                  Push.battery.value == false ? 'Chưa bật: máy có thể chặn thông báo' : 'Đã bật',
+                ),
+                const Divider(),
+                for (final p in (r?['pages'] as List? ?? []).whereType<Map>())
+                  _row(
+                    p['token'] == true && p['fields'] is List && (p['fields'] as List).contains('messages'),
+                    '${p['name']}',
+                    [
+                      p['token'] != true
+                          ? 'Máy chủ chưa có quyền Page'
+                          : (p['fields'] is List ? 'Đăng ký: ${(p['fields'] as List).join(', ')}' : '${p['fields']}'),
+                      'Tin khách cuối máy chủ nhận: ${_ago(p['lastCustomerAt'] as String?)}',
+                      if (p['lastError'] is Map)
+                        'Lỗi gần nhất (${_ago('${p['lastError']['created_at']}')}): ${(p['lastError']['detail'] as Map?)?['message'] ?? ''}',
+                    ].join('\n'),
+                  ),
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'Thử: dùng nick khác nhắn vào Page rồi bấm ⟳. "Tin khách cuối" phải thành "vừa xong". Nếu không đổi: Facebook không gửi tin về máy chủ (xem dòng webhook / đăng ký Page).',
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Biểu tượng nhỏ trên thanh thông báo (Android cần hình một màu). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M12,2C6.48,2 2,6.15 2,11.27c0,2.91 1.45,5.5 3.71,7.2V22l3.39,-1.86c0.9,0.25 1.87,0.39 2.9,0.39 5.52,0 10,-4.15 10,-9.27S17.52,2 12,2zM13,14.5l-2.55,-2.72L5.5,14.5l5.45,-5.78 2.6,2.72 4.9,-2.72L13,14.5z"/>
+</vector>

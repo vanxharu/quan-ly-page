@@ -106,10 +106,15 @@ async function pushNewMessage(pageId, psid, name, text, pic = '') {
   const devices = await db(`push_devices?page_ids=cs.%7B${pageId}%7D&select=token`);
   if (!devices?.length) return;
   const sa = JSON.parse(raw), auth = await fcmToken(sa), page = await one(`pages?id=eq.${pageId}&select=name`);
+  const title = `${name || 'Khách'} · ${page?.name || 'Page'}`;
+  const data = { pageId: String(pageId), psid: String(psid), name: String(name || ''), pic: String(pic || ''), text: String(text || '').slice(0, 1000), at: new Date().toISOString(), title, pageName: String(page?.name || '') };
+  // Mã "d:…": app mới tự hiện thông báo có ô Trả lời → chỉ gửi dữ liệu, ưu tiên cao. Mã thường: Android tự hiện thông báo như cũ.
+  const msgFor = tok => tok.startsWith('d:')
+    ? { token: tok.slice(2), data, android: { priority: 'HIGH', collapse_key: `${pageId}_${psid}` } }
+    : { token: tok, notification: { title, body: String(text || '').slice(0, 200) }, data, android: { priority: 'HIGH', collapse_key: `${pageId}_${psid}`, notification: { channel_id: 'messages', sound: 'default', notification_priority: 'PRIORITY_HIGH' } } };
   for (const d of devices) {
     const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, { method: 'POST', headers: { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: { token: d.token, notification: { title: `${name || 'Khách'} · ${page?.name || 'Page'}`, body: String(text || '').slice(0, 200) },
-        data: { pageId: String(pageId), psid: String(psid), name: String(name || ''), pic: String(pic || ''), text: String(text || '').slice(0, 1000), at: new Date().toISOString() }, android: { priority: 'HIGH', collapse_key: `${pageId}_${psid}`, notification: { channel_id: 'messages', sound: 'default', notification_priority: 'PRIORITY_HIGH' } } } }) });
+      body: JSON.stringify({ message: msgFor(d.token) }) });
     // Máy đã gỡ app / mã hết hạn → xoá để lần sau khỏi gửi.
     if (r.status === 404 || r.status === 400) { const e = await r.text(); if (/UNREGISTERED|INVALID_ARGUMENT/.test(e)) await db(`push_devices?token=eq.${encodeURIComponent(d.token)}`, { method: 'DELETE' }).catch(() => {}); }
   }

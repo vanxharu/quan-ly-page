@@ -35,7 +35,7 @@ async function fb(path, token, body, method = body ? 'POST' : 'GET') {
 }
 const pageToken = async id => (await db(`page_tokens?page_id=eq.${id}&select=token`))?.[0]?.token;
 
-async function connect({ userToken, pageIds }) {
+async function connect({ userToken, pageIds, botOff = false }) {
   const secret = env('FB_APP_SECRET');
   if (!secret) throw new Error('Chưa dán FB_APP_SECRET vào Secrets của Edge Functions.');
   // Token người dùng dài hạn (60 ngày) → token Page lấy từ đó không hết hạn.
@@ -49,7 +49,7 @@ async function connect({ userToken, pageIds }) {
     try {
       await db('pages', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { id: p.id, name: p.name, picture: p.picture?.data?.url || '' } });
       await db('page_tokens', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { page_id: p.id, token: p.access_token, updated_at: new Date().toISOString() } });
-      await db('page_settings', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: p.id } });
+      await db('page_settings', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: botOff ? { page_id: p.id, bot_enabled: false } : { page_id: p.id } });
       await subscribe(p.id, p.access_token);
     } catch (e) { row.ok = false; row.error = e.message; }
     out.push(row);
@@ -169,15 +169,37 @@ async function myPages(userToken) {
   for (let i = 0; next && i < 5; i++) { const r = await fb(next); ids.push(...(r.data || []).map(p => String(p.id))); next = r.paging?.next; }
   return ids;
 }
+// App Android › Kiểm tra nhận tin: từng mắt xích Facebook → máy chủ → điện thoại, để thấy chỗ hỏng.
+async function diag({ userToken }) {
+  const id = await fbUser(userToken), ids = await myPages(userToken);
+  const sub = await fb(`/${APP_ID}/subscriptions`, `${APP_ID}|${env('FB_APP_SECRET')}`).then(r => (r.data || []).find(s => s.object === 'page') || null, e => ({ error: e.message }));
+  const app = sub?.error ? { error: sub.error } : { active: !!sub?.active, url: sub?.callback_url || '', fields: (sub?.fields || []).map(f => f.name || f) };
+  const pages = await Promise.all(ids.map(async pid => {
+    const token = await pageToken(pid).catch(() => '');
+    const fields = token ? await fb(`/${pid}/subscribed_apps`, token).then(r => (r.data || []).find(a => a.id === APP_ID)?.subscribed_fields || [], e => 'Lỗi: ' + e.message) : [];
+    const last = (await db(`messages?page_id=eq.${pid}&from_page=eq.false&order=created_at.desc&limit=1&select=created_at`))?.[0]?.created_at || null;
+    const err = (await db(`logs?page_id=eq.${pid}&kind=eq.error&order=created_at.desc&limit=1&select=created_at,detail`))?.[0] || null;
+    const name = (await db(`pages?id=eq.${pid}&select=name`))?.[0]?.name || pid;
+    return { id: pid, name, token: !!token, fields, lastCustomerAt: last, lastError: err };
+  }));
+  const devices = ((await db(`push_devices?fb_user_id=eq.${id}&select=token,updated_at`)) || []).map(d => ({ reply: d.token.startsWith('d:'), updated_at: d.updated_at }));
+  return { app, pages, devices };
+}
 // App Android: lưu mã FCM của máy cùng các Page tài khoản Facebook này quản lý → webhook báo tin khách mới về máy.
-async function push_register({ userToken, fcmToken }) {
+async function push_register({ userToken, fcmToken, mode }) {
   const id = await fbUser(userToken);
   if (!/^[\w:-]{20,4096}$/.test(String(fcmToken || ''))) throw new Error('Mã thông báo không hợp lệ.');
   const ids = await myPages(userToken);
   pagesCache.delete(userToken);
-  await db('push_devices?on_conflict=token', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { token: fcmToken, fb_user_id: id, page_ids: ids, updated_at: new Date().toISOString() } });
-  // Page đã kết nối từ trước: đăng ký thêm "standby" (một lần mỗi lần mở app, lỗi thì bỏ qua).
-  await Promise.all(ids.map(async pid => { const t = await pageToken(pid).catch(() => ''); if (t) await subscribe(pid, t).catch(() => {}); }));
+  // mode 'data': app tự hiện thông báo (có ô Trả lời) → lưu mã kèm tiền tố "d:" để webhook gửi tin chỉ có dữ liệu; xoá dòng kiểu kia để không báo 2 lần.
+  const data = mode === 'data', key = (data ? 'd:' : '') + fcmToken, other = (data ? '' : 'd:') + fcmToken;
+  await db('push_devices?on_conflict=token', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { token: key, fb_user_id: id, page_ids: ids, updated_at: new Date().toISOString() } });
+  await db(`push_devices?token=eq.${encodeURIComponent(other)}`, { method: 'DELETE' }).catch(() => {});
+  // Page chưa từng "Kết nối" trên PC thì máy chủ không có token và Facebook không gửi tin về → app không nhận được gì
+  // cho tới khi tải lại. Tự kết nối các Page đó (bot để tắt, không tự trả lời khách); Page đã kết nối thì đăng ký lại webhook.
+  const missing = [];
+  await Promise.all(ids.map(async pid => { const t = await pageToken(pid).catch(() => ''); if (t) await subscribe(pid, t).catch(() => {}); else missing.push(pid); }));
+  if (missing.length) await connect({ userToken, pageIds: missing, botOff: true }).catch(() => {});
   return { ok: true, pages: ids.length };
 }
 // App Android: hộp thư đọc thẳng từ CSDL máy chủ bot (nhanh, có tên + ảnh khách), chỉ Page của đúng tài khoản Facebook đó.
@@ -285,7 +307,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    const appFn = { push_register, inbox, bot, stats, bot_settings }[peek.action];
+    const appFn = { push_register, inbox, bot, stats, bot_settings, diag }[peek.action];
     if (appFn) { try { return json(await appFn(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }

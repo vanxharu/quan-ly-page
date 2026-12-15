@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.vanxharu.quanlypage"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37 // flutter_local_notifications / androidx.core mới cần SDK 37 để biên dịch (targetSdk giữ nguyên)
     ndkVersion = flutter.ndkVersion
 
     buildFeatures { resValues = true }
@@ -14,6 +14,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true // flutter_local_notifications cần
     }
 
     defaultConfig {
@@ -62,4 +63,5 @@ flutter {
 
 dependencies {
     implementation("androidx.core:core:1.13.1") // FileProvider cho cập nhật trong app
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
