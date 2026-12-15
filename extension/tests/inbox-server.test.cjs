@@ -68,5 +68,14 @@ const assert=require('assert');
   assert.deepEqual(Object.keys((await call({action:'vault_get'})).data),['tpl','crm'],'no have: everything');
   assert.deepEqual(Object.keys((await call({action:'vault_get',have:{tpl:5,crm:8}})).data),['crm'],'only changed parts');
   global.fetch=f2;
+  // Page app tự nối (bot tắt) không được tự ẩn/thích bình luận (cột mặc định bật).
+  const ps=[];global.fetch=async(u,o={})=>{u=String(u);let out=[];
+    if(u.includes('/me/accounts'))out={data:[{id:'4',name:'P4',access_token:'pt4'}]};else if(u.includes('oauth/access_token'))out={access_token:'L'};
+    else if(u.includes('/rest/v1/page_tokens')&&!o.method)out=[];else if(u.includes('/rest/v1/page_settings')&&o.method==='POST')ps.push(JSON.parse(o.body));
+    else if(u.includes('debug_token'))out={data:{is_valid:true,app_id:'1062977306762250',user_id:'77'}};else if(u.includes('subscribed_apps'))out={success:true};
+    return {ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out};};
+  await call({action:'push_register',userToken:'T2',fcmToken:'x'.repeat(30)});
+  assert.deepEqual(ps,[{page_id:'4',bot_enabled:false,hide_phone:false,hide_link:false,like_comments:false}],'auto-connected Page: no comment automation');
+  global.fetch=f2;
   console.log('inbox-server ok');
 })().catch(e=>{console.error(e);process.exit(1);});

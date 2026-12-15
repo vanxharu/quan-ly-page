@@ -35,6 +35,7 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
   }
 
   Future<void> run([Map<String, dynamic> body = const {}]) async {
+    if (!mounted) return;
     setState(() => loading = true);
     try {
       final r = await botSettings(body);
@@ -82,7 +83,7 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
               ),
               onTap: () async {
                 await Navigator.push(context, MaterialPageRoute(builder: (_) => PageBotScreen(p)));
-                run();
+                if (mounted) run();
               },
             ),
           const Padding(
@@ -110,6 +111,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
   Map s = {};
   List<Map> rules = [];
   bool loading = true, saving = false;
+  String loadError = ''; // tải lỗi: không hiện form trống (Lưu sẽ xoá menu, câu hỏi gợi ý thật)
   final fallback = TextEditingController(), pause = TextEditingController(), greeting = TextEditingController();
   List<Map> menu = [], ice = [];
   List<Map> flows = []; // kịch bản tạo trên PC (id, name)
@@ -138,10 +140,14 @@ class _PageBotScreenState extends State<PageBotScreen> {
   }
 
   Future<void> load() async {
+    setState(() {
+      loading = true;
+      loadError = '';
+    });
     try {
       _take(await botSettings());
     } catch (e) {
-      if (mounted) snack(context, '$e');
+      loadError = '$e';
     }
     if (mounted) setState(() => loading = false);
   }
@@ -340,6 +346,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
     final keys = TextEditingController(text: (r?['keywords'] as List? ?? []).join(', '));
     final reply = TextEditingController(text: '${r?['reply'] ?? ''}');
     var exact = r?['match'] == 'exact';
+    String? replyErr;
     final ok = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -369,7 +376,10 @@ class _PageBotScreenState extends State<PageBotScreen> {
                 controller: reply,
                 minLines: 3,
                 maxLines: 8,
-                decoration: const InputDecoration(labelText: 'Bot trả lời'),
+                decoration: InputDecoration(labelText: 'Bot trả lời', errorText: replyErr),
+                onChanged: (_) {
+                  if (replyErr != null) set(() => replyErr = null);
+                },
               ),
               const SizedBox(height: 12),
               Row(
@@ -377,7 +387,10 @@ class _PageBotScreenState extends State<PageBotScreen> {
                   TestButton(page: widget.page, send: (me) => sendToPsid(widget.page, me.customerId, reply.text.trim(), test: true)),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
+                    child: FilledButton(
+                      onPressed: () => reply.text.trim().isEmpty ? set(() => replyErr = 'Nhập câu bot trả lời') : Navigator.pop(ctx, true),
+                      child: const Text('Lưu'),
+                    ),
                   ),
                 ],
               ),
@@ -388,7 +401,6 @@ class _PageBotScreenState extends State<PageBotScreen> {
     );
     if (ok != true) return;
     final words = keys.text.split(',').map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
-    if (reply.text.trim().isEmpty) return snack(context, 'Nhập câu bot trả lời.');
     save({
       'rules': {
         'upsert': [
@@ -553,21 +565,25 @@ class _PageBotScreenState extends State<PageBotScreen> {
       FilledButton.icon(
         onPressed: saving
             ? null
-            : () => save({
-                'set': {
-                  'greeting': greeting.text.trim(),
-                  'welcome_flow_id': welcome,
-                  'persistent_menu': [
-                    for (final m in menu)
-                      if ('${m['title']}'.trim().isNotEmpty && '${m['value']}'.trim().isNotEmpty) m,
-                  ],
-                  'ice_breakers': [
-                    for (final q in ice)
-                      if ('${q['question']}'.trim().isNotEmpty) {...q}..removeWhere((k, v) => k == 'flow_id' && '${v ?? ''}'.isEmpty),
-                  ],
-                },
-                'apply': true,
-              }, 'Đã lưu và cập nhật lên Messenger'),
+            : () async {
+                final keepMenu = [
+                  for (final m in menu)
+                    if ('${m['title']}'.trim().isNotEmpty && '${m['value']}'.trim().isNotEmpty) m,
+                ];
+                final keepIce = [
+                  for (final q in ice)
+                    if ('${q['question']}'.trim().isNotEmpty) {...q}..removeWhere((k, v) => k == 'flow_id' && '${v ?? ''}'.isEmpty),
+                ];
+                final dropped = menu.length - keepMenu.length + ice.length - keepIce.length;
+                if (dropped > 0 &&
+                    !await confirm(context, 'Bỏ $dropped mục chưa có nội dung?', 'Mục menu cần đủ tên nút và nội dung; câu hỏi gợi ý cần câu hỏi.')) {
+                  return;
+                }
+                save({
+                  'set': {'greeting': greeting.text.trim(), 'welcome_flow_id': welcome, 'persistent_menu': keepMenu, 'ice_breakers': keepIce},
+                  'apply': true,
+                }, 'Đã lưu và cập nhật lên Messenger');
+              },
         icon: const Icon(Icons.cloud_upload_outlined),
         label: const Text('Lưu và áp lên Messenger'),
       ),
@@ -661,7 +677,11 @@ class _PageBotScreenState extends State<PageBotScreen> {
         title: Text(widget.page.name),
         actions: [
           if (session.pages.length > 1)
-            IconButton(tooltip: 'Áp dụng cho Page khác', icon: const Icon(Icons.copy_all_outlined), onPressed: loading || saving ? null : copyToPages),
+            IconButton(
+              tooltip: 'Áp dụng cho Page khác',
+              icon: const Icon(Icons.copy_all_outlined),
+              onPressed: loading || saving || loadError.isNotEmpty ? null : copyToPages,
+            ),
         ],
         bottom: TabBar(
           tabs: const [
@@ -673,6 +693,20 @@ class _PageBotScreenState extends State<PageBotScreen> {
       ),
       body: loading
           ? const Center(child: CircularProgressIndicator())
+          : loadError.isNotEmpty
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Chưa tải được cài đặt bot: $loadError', textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton(onPressed: load, child: const Text('Thử lại')),
+                  ],
+                ),
+              ),
+            )
           : Column(
               children: [
                 if (saving) const LinearProgressIndicator(minHeight: 2),
@@ -691,7 +725,24 @@ class QuickRepliesScreen extends StatefulWidget {
 }
 
 class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
-  bool saving = false;
+  bool saving = false, loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+  }
+
+  /// Tải kho mới nhất (mẫu vừa thêm trên PC).
+  Future<void> refresh() async {
+    try {
+      await Cloud.load(session.token!);
+    } catch (e) {
+      if (mounted) snack(context, 'Chưa tải được tin mẫu: $e');
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
   List<Map> get list => (Cloud.part('tpl')['templates'] as List? ?? []).whereType<Map>().toList();
 
   /// Sửa trên bản mới nhất vừa tải về (không dùng bản cũ trong máy, kẻo mất mẫu PC vừa thêm / kho chưa tải được).
@@ -816,45 +867,48 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Tin nhắn nhanh'),
-        bottom: saving ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+        bottom: saving || loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
       ),
       floatingActionButton: FloatingActionButton.extended(onPressed: saving ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('Thêm mẫu')),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 88),
-        children: [
-          if (l.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(32),
-              child: Text('Chưa có tin mẫu.', textAlign: TextAlign.center),
-            ),
-          for (final t in l)
-            ListTile(
-              leading: tplThumb(Template('', '', '', '${t['imageData'] ?? ''}')) ?? const Icon(Icons.bolt),
-              title: Text('${t['title']}${'${t['shortcut'] ?? ''}'.isEmpty ? '' : '  /${'${t['shortcut']}'.replaceFirst('/', '')}'}'),
-              subtitle: Text('${t['content'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis),
-              onTap: saving ? null : () => edit(t),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(tooltip: 'Gửi thử', icon: const Icon(Icons.send_to_mobile_outlined), onPressed: () => testTemplate(t)),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: saving
-                        ? null
-                        : () async {
-                            if (await confirm(context, 'Xoá mẫu?', '${t['title']}'))
-                              _save(
-                                (l) => [
-                                  for (final x in l)
-                                    if (x['id'] != t['id']) x,
-                                ],
-                              );
-                          },
-                  ),
-                ],
+      body: RefreshIndicator(
+        onRefresh: refresh,
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 88),
+          children: [
+            if (l.isEmpty && !loading)
+              const Padding(
+                padding: EdgeInsets.all(32),
+                child: Text('Chưa có tin mẫu.', textAlign: TextAlign.center),
               ),
-            ),
-        ],
+            for (final t in l)
+              ListTile(
+                leading: tplThumb(Template('', '', '', '${t['imageData'] ?? ''}')) ?? const Icon(Icons.bolt),
+                title: Text('${t['title']}${'${t['shortcut'] ?? ''}'.isEmpty ? '' : '  /${'${t['shortcut']}'.replaceFirst('/', '')}'}'),
+                subtitle: Text('${t['content'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                onTap: saving ? null : () => edit(t),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(tooltip: 'Gửi thử', icon: const Icon(Icons.send_to_mobile_outlined), onPressed: () => testTemplate(t)),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              if (await confirm(context, 'Xoá mẫu?', '${t['title']}'))
+                                _save(
+                                  (l) => [
+                                    for (final x in l)
+                                      if (x['id'] != t['id']) x,
+                                  ],
+                                );
+                            },
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

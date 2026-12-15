@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
@@ -60,7 +61,8 @@ class Updater {
       if (latest != null && latest.build > mine) {
         available = latest;
         state.value = 'Có bản mới ${latest.name} (đang dùng ${info.version})';
-        if (silent) _prompt(latest);
+        // "Để sau" một bản thì không hỏi lại mỗi lần mở app, chỉ hỏi khi có bản mới hơn nữa.
+        if (silent && ((await SharedPreferences.getInstance()).getInt('skipUpdate') ?? 0) < latest.build) _prompt(latest);
       } else {
         available = null;
         state.value = 'Đang dùng bản mới nhất (${info.version})';
@@ -79,7 +81,13 @@ class Updater {
         title: const Text('Có bản cập nhật'),
         content: Text('Bản ${r.name} đã sẵn sàng. App tự tải rồi mở trình cài đặt, dữ liệu vẫn giữ nguyên.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Để sau')),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(c);
+              SharedPreferences.getInstance().then((p) => p.setInt('skipUpdate', r.build));
+            },
+            child: const Text('Để sau'),
+          ),
           FilledButton(
             onPressed: () {
               Navigator.pop(c);
@@ -113,9 +121,21 @@ class Updater {
             ValueListenableBuilder(
               valueListenable: state,
               builder: (_, s, _) => s.startsWith('Lỗi')
-                  ? TextButton(
-                      onPressed: () => launchUrl(Uri.parse(r.apk), mode: LaunchMode.externalApplication),
-                      child: const Text('Tải bằng trình duyệt'),
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextButton(
+                          onPressed: () => launchUrl(Uri.parse(r.apk), mode: LaunchMode.externalApplication),
+                          child: const Text('Tải bằng trình duyệt'),
+                        ),
+                        FilledButton(
+                          onPressed: () {
+                            Navigator.pop(c);
+                            install(r);
+                          },
+                          child: const Text('Thử lại'),
+                        ),
+                      ],
                     )
                   // Tệp đã tải giữ lại: bấm lại chỉ mở trình cài đặt, không tải lại.
                   : s.startsWith('Đã tải xong') || s.startsWith('Bật "Cho phép')
@@ -160,7 +180,7 @@ class Updater {
             await sink.close();
           }
         } on TimeoutException {
-          throw Exception('mạng chậm hoặc mất kết nối khi tải, bấm Cập nhật để thử lại');
+          throw Exception('mạng chậm hoặc mất kết nối khi tải, bấm Thử lại');
         } finally {
           cl.close();
         }

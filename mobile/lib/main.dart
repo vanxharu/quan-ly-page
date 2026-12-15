@@ -88,13 +88,14 @@ class Session extends ChangeNotifier {
       if (pages.isEmpty) error = 'Tài khoản này chưa quản lý Page nào (hoặc chưa cấp quyền Page khi đăng nhập).';
     } on ApiError catch (e) {
       error = e.tokenExpired ? 'Phiên đăng nhập hết hạn, đăng nhập lại.' : e.message;
-      if (e.tokenExpired) await signOut(notify: false);
+      if (e.tokenExpired) await signOut(notify: false, keepBaostar: true);
     } catch (e) {
       error = 'Không tải được Page: $e';
     }
   }
 
-  Future<void> signOut({bool notify = true}) async {
+  /// keepBaostar: phiên hết hạn (cùng người đăng nhập lại) thì giữ API key Baostar.
+  Future<void> signOut({bool notify = true, bool keepBaostar = false}) async {
     token = null;
     pages = [];
     TestSend.forget();
@@ -105,7 +106,11 @@ class Session extends ChangeNotifier {
     Cloud.clearCache();
     Cloud.token = null;
     await Push.unregister();
-    for (final k in ['fbToken', 'pages', 'baostarKey', 'baostarUrl']) {
+    for (final k in [
+      'fbToken',
+      'pages',
+      if (!keepBaostar) ...['baostarKey', 'baostarUrl'],
+    ]) {
       await storage.delete(key: k);
     }
     final prefs = await SharedPreferences.getInstance();
@@ -125,7 +130,7 @@ void main() {
     // Đang đăng nhập / mở app thì _loadPages tự xử lý; chỉ đăng xuất một lần.
     if (session.token == null || session.loading) return;
     session.error = 'Phiên đăng nhập hết hạn, đăng nhập lại.';
-    session.signOut();
+    session.signOut(keepBaostar: true);
   };
   session.restore().then((_) {
     if (session.token != null) Push.register(session.token!);
@@ -239,11 +244,19 @@ class _HomeState extends State<Home> {
   Widget build(BuildContext context) => Scaffold(
     body: IndexedStack(
       index: tab,
-      children: [const InboxScreen(), const CommentsScreen(), OrdersScreen(), const MoreScreen()],
+      children: [
+        const InboxScreen(),
+        CommentsScreen(key: commentsKey),
+        OrdersScreen(),
+        const MoreScreen(),
+      ],
     ), // OrdersScreen không const: đổi tab là vẽ lại từ Cloud.items
     bottomNavigationBar: NavigationBar(
       selectedIndex: tab,
-      onDestinationSelected: (i) => setState(() => tab = i),
+      onDestinationSelected: (i) {
+        if (i == 1 && tab != 1) commentsKey.currentState?.refresh();
+        setState(() => tab = i);
+      },
       destinations: const [
         NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Tin nhắn'),
         NavigationDestination(icon: Icon(Icons.comment_outlined), label: 'Bình luận'),
@@ -260,13 +273,26 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
   final key = TextEditingController(), url = TextEditingController();
   String msg = '';
+
+  // Quay lại từ hộp thoại pin của Android: xem lại đã được chạy nền chưa.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) Push.batteryOk();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     Push.batteryOk();
     BaostarStore.load().then((b) {
       if (mounted) {
@@ -351,7 +377,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Text('${session.pages.length} Page', style: Theme.of(context).textTheme.titleMedium),
         for (final p in session.pages) ListTile(dense: true, leading: avatar(p.picture, p.name), title: Text(p.name)),
         const SizedBox(height: 16),
-        OutlinedButton(onPressed: session.signOut, child: const Text('Đăng xuất Facebook')),
+        OutlinedButton(
+          onPressed: () async {
+            if (await confirm(context, 'Đăng xuất?', 'Phải đăng nhập Facebook lại; API key Baostar trên máy sẽ bị xoá.')) session.signOut();
+          },
+          child: const Text('Đăng xuất Facebook'),
+        ),
       ],
     ),
   );
@@ -508,6 +539,7 @@ class _FollowupScreenState extends State<FollowupScreen> {
   }
 
   Future<void> save() async {
+    if (enabled && text.text.trim().isEmpty) text.text = defText; // chữ trống: máy chủ bỏ qua, không nhắc ai
     setState(() => saving = true);
     try {
       await Cloud.load(session.token!);

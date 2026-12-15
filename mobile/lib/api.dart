@@ -470,7 +470,7 @@ class FbComment {
   final FbPage page;
   final String id, postId, postText, fromId, fromName, message;
   final DateTime at;
-  bool hidden, liked;
+  bool hidden, liked, privateSent = false;
   int replies;
   FbComment(this.page, this.id, this.postId, this.postText, this.fromId, this.fromName, this.message, this.at, this.hidden, this.liked, this.replies);
   bool get byPage => fromId == page.id;

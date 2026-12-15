@@ -49,7 +49,9 @@ async function connect({ userToken, pageIds, botOff = false }) {
     try {
       await db('pages', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { id: p.id, name: p.name, picture: p.picture?.data?.url || '' } });
       await db('page_tokens', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { page_id: p.id, token: p.access_token, updated_at: new Date().toISOString() } });
-      await db('page_settings', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: botOff ? { page_id: p.id, bot_enabled: false } : { page_id: p.id } });
+      // Page app Android tự nối (botOff): tắt cả ẩn/thích bình luận, giống mặc định PC (js/bot.js) khi Page chưa có cài đặt.
+      const off = { page_id: p.id, bot_enabled: false, hide_phone: false, hide_link: false, like_comments: false };
+      await db('page_settings', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: botOff ? off : { page_id: p.id } });
       await subscribe(p.id, p.access_token);
     } catch (e) { row.ok = false; row.error = e.message; }
     out.push(row);
@@ -217,7 +219,7 @@ async function diag({ userToken }) {
     const name = (await db(`pages?id=eq.${pid}&select=name`))?.[0]?.name || pid;
     return { id: pid, name, token: !!token, fields, lastCustomerAt: last, lastError: err };
   }));
-  const devices = ((await db(`push_devices?fb_user_id=eq.${id}&select=token,updated_at`)) || []).map(d => ({ reply: d.token.startsWith('d:'), updated_at: d.updated_at }));
+  const devices = ((await db(`push_devices?fb_user_id=eq.${id}&select=token,updated_at&order=updated_at.desc`)) || []).map(d => ({ reply: d.token.startsWith('d:'), updated_at: d.updated_at }));
   return { app, pages, devices };
 }
 // App Android: lưu mã FCM của máy cùng các Page tài khoản Facebook này quản lý → webhook báo tin khách mới về máy.
