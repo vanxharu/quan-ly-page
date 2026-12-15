@@ -860,6 +860,20 @@ Future<bool> confirm(BuildContext context, String title, String body) async =>
     ) ==
     true;
 
+/// Giá bán cuối cho cả báo giá (sửa tay): chia lại giá từng dòng theo tỉ lệ giá cũ (đều nhau nếu chưa có giá),
+/// làm tròn tới đồng, phần lẻ dồn vào dòng cuối để tổng đúng bằng [total]. Không sửa dòng gốc.
+List<Map> withTotal(List<Map> lines, num total) {
+  final old = lines.fold<num>(0, (t, l) => t + ((l['sell'] ?? 0) as num));
+  final out = <Map>[];
+  var left = total.round();
+  for (var i = 0; i < lines.length; i++) {
+    final v = i == lines.length - 1 ? left : (old > 0 ? total * ((lines[i]['sell'] ?? 0) as num) / old : total / lines.length).round();
+    left -= v;
+    out.add({...lines[i], 'sell': v});
+  }
+  return out;
+}
+
 /// Kết quả khi mở từ hội thoại: báo giá cần gửi cho khách, hoặc mã đơn vừa tạo.
 class OrderResult {
   final Map? quote;
@@ -1089,6 +1103,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   final search = TextEditingController(), link = TextEditingController(), qty = TextEditingController(), comments = TextEditingController();
   final price = TextEditingController();
   bool priceTouched = false;
+  int? finalTotal; // giá bán cuối cho khách (sửa tay ở thanh dưới); null = cộng giá từng dòng
+  bool more = false; // đã có dòng trong báo giá: ô nhập link lẻ thu gọn, bấm "Thêm link lẻ" mới mở
   String msg = '';
   String? platform;
   bool busy = false;
@@ -1144,18 +1160,20 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         if (dupOf({'link': l, 'serviceId': s.id}, orders: Cloud.items('orders'), quotes: Cloud.items('quotes')).isEmpty) l,
     ];
     var added = 0;
-    // Nhiều link: các link trước vào báo giá, link cuối để ở ô nhập (sửa được). Chưa có giá thì không điền hàng loạt (dòng đã thêm không sửa được giá).
+    // Nhiều link: mỗi link 1 dòng trong báo giá, ô nhập link lẻ thu gọn lại (giá cuối sửa ở thanh dưới).
+    // Chưa có giá thì không điền hàng loạt: để link đầu ở ô nhập cho nhập giá.
     if (links.length > 1 && sell > 0 && check() == null) {
-      for (final l in links.take(links.length - 1)) {
+      for (final l in links) {
         link.text = l;
         if (check() != null) continue;
         cart.addAll(_newLines());
         added++;
       }
-      link.text = links.last;
+      link.text = added > 0 ? '' : links.first;
     }
+    more = false;
     filled = [
-      '${added + 1} link',
+      '${added > 0 ? added : 1} link',
       friendlyName(s),
       if (n != null) 'SL ${count(n)}',
       guess != null ? 'máy chủ #${s.id} dùng lần trước' : 'máy chủ #${s.id} tự chọn (đổi được)',
@@ -1179,6 +1197,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   void _pick(SmmService s) => setState(() {
     svc = s;
+    more = true; // vừa chọn dịch vụ: mở ô nhập để thêm dòng
     fam = reactionFamily(all, s, tree);
     rx = {if (fam.isNotEmpty) s.id};
     priceTouched = false;
@@ -1227,7 +1246,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   }
 
   /// Dòng đang nhập có tính không: đã có dòng thêm trước mà ô link để trống → bỏ qua.
-  bool get _draft => cart.isEmpty || link.text.trim().isNotEmpty;
+  bool get _draft => cart.isEmpty || (more && link.text.trim().isNotEmpty);
 
   /// Mọi dòng của báo giá (đã thêm + đang nhập); lỗi → hiện lỗi, trả null.
   List<Map>? _lines() {
@@ -1236,7 +1255,37 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       setState(() => msg = err);
       return null;
     }
-    return [...cart, if (_draft) ..._newLines()];
+    final ls = [...cart, if (_draft) ..._newLines()];
+    return finalTotal == null ? ls : withTotal(ls, finalTotal!);
+  }
+
+  /// Sửa giá bán cuối cho khách (cả báo giá). Để trống = cộng giá từng dòng như cũ.
+  Future<void> editTotal(num current) async {
+    _hideKeyboard();
+    final c = TextEditingController(text: current > 0 ? '${current.round()}' : '');
+    final v = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Giá bán cuối cho khách'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'vd 20k', helperText: 'Chia lại giá từng dòng cho khớp tổng. Để trống = tự cộng.'),
+          onSubmitted: (t) => Navigator.pop(d, t),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(d, c.text), child: const Text('Lưu')),
+        ],
+      ),
+    );
+    _hideKeyboard();
+    if (v == null || !mounted) return;
+    final n = parseMoney(v);
+    setState(() {
+      finalTotal = v.trim().isEmpty ? null : (n > 0 ? n : finalTotal);
+      msg = v.trim().isNotEmpty && n <= 0 ? 'Giá không hợp lệ, vd 20k hoặc 20000.' : '';
+    });
   }
 
   /// Thêm dòng đang nhập vào báo giá, giữ dịch vụ để nhập link tiếp (bấm Đổi để chọn dịch vụ khác).
@@ -1248,6 +1297,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     if (!await _dupOk([...cart, ...ls], only: ls) || !mounted) return;
     setState(() {
       cart.addAll(ls);
+      finalTotal = null;
+      more = true;
       link.clear();
       msg = '';
     });
@@ -1748,7 +1799,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final cs = Theme.of(context).colorScheme, s = svc!;
     final quick = {s.min, 100, 500, 1000, 2000, 5000, 10000}.where((n) => n >= s.min && n <= s.max).toList()..sort();
     final cost = s.cost(q);
-    final n = cart.length + (_draft ? 1 : 0), total = cart.fold<num>(0, (t, l) => t + (l['sell'] as num)) + (_draft ? sell : 0);
+    final n = cart.length + (_draft ? 1 : 0), sum = cart.fold<num>(0, (t, l) => t + (l['sell'] as num)) + (_draft ? sell : 0);
+    final total = finalTotal ?? sum, open = cart.isEmpty || more;
     final totalCost = cart.fold<num>(0, (t, l) => t + ((l['cost'] ?? 0) as num)) + (_draft ? cost : 0);
     final split = {for (final (x, k) in parts) x.id: k};
     var step = 0;
@@ -1798,12 +1850,26 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(money(l['sell'] as num), style: const TextStyle(fontWeight: FontWeight.w600)),
-                          IconButton(tooltip: 'Bỏ dòng này', icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => cart.remove(l))),
+                          IconButton(tooltip: 'Bỏ dòng này', icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() {
+                            cart.remove(l);
+                            finalTotal = null;
+                          }),
+                        ),
                         ],
                       ),
                     ),
                   ),
-                Text('Thêm dòng nữa bên dưới, hoặc để trống link nếu đã đủ.', style: Theme.of(context).textTheme.bodySmall),
+                if (open)
+                  Text('Thêm dòng nữa bên dưới, hoặc để trống link nếu đã đủ.', style: Theme.of(context).textTheme.bodySmall)
+                else
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => setState(() => more = true),
+                      icon: const Icon(Icons.add_link),
+                      label: const Text('Thêm link lẻ'),
+                    ),
+                  ),
               ],
               if (!inChat) ...[
                 _step(++step, 'Khách nhận báo giá'),
@@ -1820,6 +1886,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   ),
                 ),
               ],
+              if (open) ...[
               _step(++step, 'Link cần chạy'),
               TextField(
                 controller: link,
@@ -1935,6 +2002,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     ),
                   ),
                 ),
+              ],
               _step(++step, 'Lên đơn'),
               Wrap(
                 spacing: 6,
@@ -1954,12 +2022,28 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   padding: EdgeInsets.only(top: 4),
                   child: Text('Máy chủ tự tạo đơn đúng giờ, kể cả khi tắt app.', style: TextStyle(fontSize: 12, color: Bs.text2)),
                 ),
-              const SizedBox(height: 12),
-              TextButton.icon(
-                onPressed: busy ? null : addLine,
-                icon: const Icon(Icons.add_link),
-                label: const Text('Thêm link / dịch vụ khác vào cùng báo giá'),
-              ),
+              if (open) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextButton.icon(
+                        onPressed: busy ? null : addLine,
+                        icon: const Icon(Icons.add_link),
+                        label: const Text('Thêm link / dịch vụ khác vào cùng báo giá'),
+                      ),
+                    ),
+                    if (cart.isNotEmpty)
+                      TextButton(
+                        onPressed: () => setState(() {
+                          more = false;
+                          link.clear();
+                        }),
+                        child: const Text('Thu gọn'),
+                      ),
+                  ],
+                ),
+              ],
               if (msg.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -1982,11 +2066,29 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 children: [
                   Row(
                     children: [
-                      Text(n > 1 ? 'Tổng $n dòng' : 'Khách trả', style: const TextStyle(color: Bs.text2)),
-                      const Spacer(),
-                      Text(
-                        total > 0 ? money(total) : '—',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: cs.primary),
+                      Expanded(child: Text(n > 1 ? 'Tổng $n dòng' : 'Khách trả', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Bs.text2))),
+                      // Chạm tổng tiền để sửa giá bán cuối cho khách (vd làm tròn, giảm giá đơn nhiều link).
+                      InkWell(
+                        onTap: busy ? null : () => editTotal(total),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (finalTotal != null && sum != finalTotal) ...[
+                                Text(money(sum), style: const TextStyle(fontSize: 12, color: Bs.text3, decoration: TextDecoration.lineThrough)),
+                                const SizedBox(width: 6),
+                              ],
+                              Text(
+                                total > 0 ? money(total) : '—',
+                                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: cs.primary),
+                              ),
+                              const SizedBox(width: 2),
+                              Icon(Icons.edit, size: 16, color: cs.primary),
+                            ],
+                          ),
+                        ),
                       ),
                       if (total > 0) ...[
                         const SizedBox(width: 8),
