@@ -140,6 +140,112 @@ class _PageBotScreenState extends State<PageBotScreen> {
     if (mounted) setState(() => loading = false);
   }
 
+  /// Áp cài đặt của Page này cho nhiều Page khác (chọn Page + phần cần chép). Từ khoá: thay toàn bộ từ khoá cũ của Page đích.
+  Future<void> copyToPages() async {
+    final others = session.pages.where((p) => p.id != pid).toList();
+    final picked = <String>{for (final p in others) p.id};
+    var general = true, keywords = true, menuToo = true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: const Text('Áp dụng cho Page khác'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Chép phần nào:', style: TextStyle(fontWeight: FontWeight.w600)),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Chung (bật bot, ẩn/thích bình luận, trả lời mặc định)'),
+                  value: general,
+                  onChanged: (v) => set(() => general = v!),
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Từ khoá (${rules.length}, thay từ khoá cũ)'),
+                  value: keywords,
+                  onChanged: (v) => set(() => keywords = v!),
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Lời chào, menu, câu hỏi gợi ý'),
+                  value: menuToo,
+                  onChanged: (v) => set(() => menuToo = v!),
+                ),
+                const Divider(),
+                const Text('Cho Page:', style: TextStyle(fontWeight: FontWeight.w600)),
+                for (final p in others)
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    secondary: avatar(p.picture, p.name, r: 14),
+                    title: Text(p.name),
+                    value: picked.contains(p.id),
+                    onChanged: (v) => set(() => v! ? picked.add(p.id) : picked.remove(p.id)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Thôi')),
+            FilledButton(
+              onPressed: picked.isEmpty || !(general || keywords || menuToo) ? null : () => Navigator.pop(c, true),
+              child: Text('Áp dụng (${picked.length})'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    setState(() => saving = true);
+    final failed = <String>[];
+    try {
+      final all = await botSettings();
+      final oldRules = (all['rules'] as List? ?? []).whereType<Map>();
+      for (final p in others.where((p) => picked.contains(p.id))) {
+        try {
+          await botSettings({
+            'pageId': p.id,
+            'set': {
+              if (general) ...{
+                for (final k in ['bot_enabled', 'pause_minutes', 'fallback_text', 'hide_phone', 'hide_link', 'like_comments'])
+                  if (s.containsKey(k)) k: s[k],
+              },
+              if (menuToo) ...{
+                for (final k in ['greeting', 'persistent_menu', 'ice_breakers'])
+                  if (s.containsKey(k)) k: s[k],
+              },
+            },
+            if (keywords)
+              'rules': {
+                'remove': [for (final r in oldRules.where((r) => r['page_id'] == p.id)) r['id']],
+                'upsert': [
+                  for (final r in rules)
+                    {
+                      for (final k in ['name', 'keywords', 'match', 'reply', 'enabled', 'priority'])
+                        if (r.containsKey(k)) k: r[k],
+                    },
+                ],
+              },
+            'apply': menuToo,
+          });
+        } catch (e) {
+          failed.add(p.name);
+        }
+      }
+    } catch (e) {
+      failed.add('$e');
+    }
+    if (!mounted) return;
+    setState(() => saving = false);
+    snack(context, failed.isEmpty ? 'Đã áp dụng cho ${picked.length} Page' : 'Chưa áp được cho: ${failed.join(', ')}');
+  }
+
   Future<void> save(Map<String, dynamic> body, [String done = 'Đã lưu']) async {
     setState(() => saving = true);
     try {
@@ -472,6 +578,10 @@ class _PageBotScreenState extends State<PageBotScreen> {
     child: Scaffold(
       appBar: AppBar(
         title: Text(widget.page.name),
+        actions: [
+          if (session.pages.length > 1)
+            IconButton(tooltip: 'Áp dụng cho Page khác', icon: const Icon(Icons.copy_all_outlined), onPressed: loading || saving ? null : copyToPages),
+        ],
         bottom: TabBar(
           tabs: const [
             Tab(text: 'Chung'),
