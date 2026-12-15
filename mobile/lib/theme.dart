@@ -1,0 +1,377 @@
+import 'package:flutter/material.dart';
+
+/// Bảng màu và giao diện chung, theo phong cách công cụ quản lý doanh nghiệp (kiểu Business Suite):
+/// nền xám nhạt, khối trắng bo 8px, chữ xám đậm, nút xanh dương phẳng, nút phụ xám, viền mảnh.
+abstract final class Bs {
+  static const blue = Color(0xFF0866FF); // màu chính: nút, liên kết, mục đang chọn
+  static const blueDark = Color(0xFF0551CC);
+  static const blueSoft = Color(0xFFEBF3FF); // nền mục đang chọn / nhãn xanh
+  static const bg = Color(0xFFF0F2F5); // nền trang
+  static const surface = Colors.white; // khối, thẻ, thanh trên/dưới
+  static const field = Color(0xFFF5F6F7); // nền ô nhập
+  static const grayBtn = Color(0xFFE4E6EB); // nút phụ
+  static const text = Color(0xFF1C2B33); // chữ chính
+  static const text2 = Color(0xFF65676B); // chữ phụ
+  static const text3 = Color(0xFF8A8D91); // chữ mờ (giờ, gợi ý)
+  static const border = Color(0xFFDADDE1);
+  static const divider = Color(0xFFE4E6EB);
+  static const green = Color(0xFF31A24C);
+  static const greenSoft = Color(0xFFE6F4EA);
+  static const red = Color(0xFFE41E3F);
+  static const redSoft = Color(0xFFFDE8EB);
+  static const orange = Color(0xFFE07800);
+  static const orangeSoft = Color(0xFFFFF1E0);
+  static const bubbleIn = Color(0xFFE4E6EB); // bong bóng tin khách
+
+  static final radius = BorderRadius.circular(8);
+  static final shape = RoundedRectangleBorder(borderRadius: radius);
+  static final btnShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(6));
+
+  // Phông hệ thống Android; ghi rõ để mọi chữ trong theme dùng cùng một họ phông.
+  static const _font = 'Roboto';
+
+  static ThemeData theme() {
+    final cs = ColorScheme.fromSeed(seedColor: blue).copyWith(
+      primary: blue,
+      onPrimary: Colors.white,
+      primaryContainer: blueSoft,
+      onPrimaryContainer: blueDark,
+      secondaryContainer: blueSoft,
+      onSecondaryContainer: blueDark,
+      surface: surface,
+      onSurface: text,
+      onSurfaceVariant: text2,
+      surfaceTint: Colors.transparent,
+      surfaceContainerLowest: surface,
+      surfaceContainerLow: surface,
+      surfaceContainer: surface,
+      surfaceContainerHigh: surface,
+      surfaceContainerHighest: field,
+      outline: border,
+      outlineVariant: divider,
+      error: red,
+    );
+    const label = TextStyle(fontFamily: _font, fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 0);
+    final base = ThemeData(useMaterial3: true, colorScheme: cs);
+    final tt = base.textTheme
+        .apply(bodyColor: text, displayColor: text)
+        .copyWith(
+          headlineMedium: const TextStyle(fontFamily: _font, fontSize: 24, fontWeight: FontWeight.w700, color: text),
+          headlineSmall: const TextStyle(fontFamily: _font, fontSize: 22, fontWeight: FontWeight.w700, color: text),
+          titleLarge: const TextStyle(fontFamily: _font, fontSize: 20, fontWeight: FontWeight.w700, color: text),
+          titleMedium: const TextStyle(fontFamily: _font, fontSize: 16, fontWeight: FontWeight.w600, color: text),
+          titleSmall: const TextStyle(fontFamily: _font, fontSize: 14, fontWeight: FontWeight.w600, color: text),
+          bodyLarge: const TextStyle(fontFamily: _font, fontSize: 15, color: text),
+          bodyMedium: const TextStyle(fontFamily: _font, fontSize: 14, color: text),
+          bodySmall: const TextStyle(fontFamily: _font, fontSize: 12, color: text2),
+          labelLarge: label,
+        );
+    return base.copyWith(
+      scaffoldBackgroundColor: bg,
+      textTheme: tt,
+      dividerColor: divider,
+      splashFactory: InkRipple.splashFactory,
+      dividerTheme: const DividerThemeData(color: divider, thickness: 1, space: 1),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: surface,
+        foregroundColor: text,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+        titleTextStyle: TextStyle(fontFamily: _font, fontSize: 20, fontWeight: FontWeight.w700, color: text),
+        iconTheme: IconThemeData(color: text),
+        actionsIconTheme: IconThemeData(color: text),
+        shape: Border(bottom: BorderSide(color: divider)),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: blueSoft,
+        indicatorShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        height: 64,
+        elevation: 0,
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (s) => TextStyle(
+            fontFamily: _font,
+            fontSize: 12,
+            fontWeight: s.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w500,
+            color: s.contains(WidgetState.selected) ? blue : text2,
+          ),
+        ),
+        iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(size: 24, color: s.contains(WidgetState.selected) ? blue : text2)),
+      ),
+      cardTheme: CardThemeData(
+        color: surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        margin: const EdgeInsets.all(4),
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: const BorderSide(color: divider),
+        ),
+        clipBehavior: Clip.antiAlias,
+      ),
+      listTileTheme: const ListTileThemeData(
+        iconColor: text2,
+        textColor: text,
+        titleTextStyle: TextStyle(fontFamily: _font, fontSize: 15, fontWeight: FontWeight.w500, color: text),
+        subtitleTextStyle: TextStyle(fontFamily: _font, fontSize: 13, color: text2),
+        contentPadding: EdgeInsets.symmetric(horizontal: 16),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: blue,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: grayBtn,
+          disabledForegroundColor: text3,
+          minimumSize: const Size(64, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          shape: btnShape,
+          textStyle: label,
+          elevation: 0,
+        ),
+      ),
+      // Nút phụ kiểu Business Suite: nền xám, chữ đậm, không viền.
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          backgroundColor: grayBtn,
+          foregroundColor: text,
+          disabledForegroundColor: text3,
+          side: BorderSide.none,
+          minimumSize: const Size(64, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          shape: btnShape,
+          textStyle: label,
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: grayBtn,
+          foregroundColor: text,
+          elevation: 0,
+          minimumSize: const Size(64, 44),
+          shape: btnShape,
+          textStyle: label,
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(foregroundColor: blue, shape: btnShape, textStyle: label.copyWith(fontSize: 14)),
+      ),
+      iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(foregroundColor: text2)),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: blue,
+        foregroundColor: Colors.white,
+        elevation: 2,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: surface,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        labelStyle: const TextStyle(fontFamily: _font, color: text2),
+        hintStyle: const TextStyle(fontFamily: _font, color: text3),
+        helperStyle: const TextStyle(fontFamily: _font, color: text2),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: const BorderSide(color: border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: const BorderSide(color: border),
+        ),
+        disabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: const BorderSide(color: divider),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: const BorderSide(color: blue, width: 1.5),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(6),
+          borderSide: const BorderSide(color: red),
+        ),
+      ),
+      searchBarTheme: SearchBarThemeData(
+        elevation: const WidgetStatePropertyAll(0),
+        backgroundColor: const WidgetStatePropertyAll(bg),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        constraints: const BoxConstraints(minHeight: 40, maxHeight: 40),
+        shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
+        padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12)),
+        hintStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: _font, color: text3, fontSize: 15)),
+        textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: _font, color: text, fontSize: 15)),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: grayBtn,
+        selectedColor: blueSoft,
+        disabledColor: field,
+        side: BorderSide.none,
+        shape: const StadiumBorder(),
+        labelStyle: const TextStyle(fontFamily: _font, fontSize: 13, fontWeight: FontWeight.w600, color: text),
+        secondaryLabelStyle: const TextStyle(fontFamily: _font, fontSize: 13, fontWeight: FontWeight.w600, color: blue),
+        checkmarkColor: blue,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: const WidgetStatePropertyAll(Colors.white),
+        trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? blue : const Color(0xFFBCC0C4)),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        side: const BorderSide(color: text3, width: 1.5),
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(color: blue, linearTrackColor: blueSoft),
+      dialogTheme: DialogThemeData(
+        backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        titleTextStyle: const TextStyle(fontFamily: _font, fontSize: 18, fontWeight: FontWeight.w700, color: text),
+        contentTextStyle: const TextStyle(fontFamily: _font, fontSize: 15, color: text2),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        modalBackgroundColor: surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+        dragHandleColor: Color(0xFFBCC0C4),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 4,
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        textStyle: const TextStyle(fontFamily: _font, fontSize: 15, color: text),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: text,
+        contentTextStyle: const TextStyle(fontFamily: _font, color: Colors.white, fontSize: 14),
+        actionTextColor: const Color(0xFF7EB2FF),
+        shape: RoundedRectangleBorder(borderRadius: radius),
+      ),
+      badgeTheme: const BadgeThemeData(backgroundColor: red, textColor: Colors.white),
+      tabBarTheme: const TabBarThemeData(
+        labelColor: blue,
+        unselectedLabelColor: text2,
+        indicatorColor: blue,
+        dividerColor: divider,
+        labelStyle: TextStyle(fontFamily: _font, fontSize: 14, fontWeight: FontWeight.w600),
+      ),
+      expansionTileTheme: const ExpansionTileThemeData(shape: Border(), collapsedShape: Border(), iconColor: text2, collapsedIconColor: text2, textColor: text),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: SegmentedButton.styleFrom(
+          selectedBackgroundColor: blueSoft,
+          selectedForegroundColor: blue,
+          side: const BorderSide(color: border),
+          shape: btnShape,
+        ),
+      ),
+      dropdownMenuTheme: const DropdownMenuThemeData(
+        textStyle: TextStyle(fontFamily: _font, fontSize: 15, color: text),
+      ),
+    );
+  }
+}
+
+/// Tiêu đề nhóm nhỏ phía trên một khối (chữ xám đậm, như "Công cụ", "Tài khoản").
+class SectionHeader extends StatelessWidget {
+  const SectionHeader(this.text, {super.key, this.trailing});
+  final String text;
+  final Widget? trailing;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            text,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Bs.text),
+          ),
+        ),
+        ?trailing,
+      ],
+    ),
+  );
+}
+
+/// Khối trắng bo góc chứa một nhóm dòng; các dòng ngăn bằng đường mảnh thụt lề.
+class BsGroup extends StatelessWidget {
+  const BsGroup({super.key, required this.children, this.padding, this.margin = const EdgeInsets.symmetric(horizontal: 12)});
+  final List<Widget> children;
+  final EdgeInsetsGeometry? padding;
+  final EdgeInsetsGeometry margin;
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: margin,
+    padding: padding,
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
+      color: Bs.surface,
+      borderRadius: Bs.radius,
+      border: Border.all(color: Bs.divider),
+    ),
+    child: Material(
+      type: MaterialType.transparency,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[if (i > 0 && padding == null) const Divider(indent: 16, endIndent: 0), children[i]],
+        ],
+      ),
+    ),
+  );
+}
+
+/// Biểu tượng trong ô vuông bo góc có nền nhạt (danh sách công cụ, cài đặt).
+class BsIcon extends StatelessWidget {
+  const BsIcon(this.icon, {super.key, this.color = Bs.blue, this.size = 36});
+  final IconData icon;
+  final Color color;
+  final double size;
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(8)),
+    child: Icon(icon, size: size * .56, color: color),
+  );
+}
+
+/// Nhãn nhỏ dạng viên thuốc: trạng thái (xanh lá/đỏ/cam) hoặc nhãn khách (xanh dương).
+class BsTag extends StatelessWidget {
+  const BsTag(this.text, {super.key, this.color = Bs.blue, this.bg});
+  final String text;
+  final Color color;
+  final Color? bg;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    decoration: BoxDecoration(color: bg ?? color.withValues(alpha: .12), borderRadius: BorderRadius.circular(10)),
+    child: Text(
+      text,
+      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
+    ),
+  );
+}
+
+/// Dòng cảnh báo có nền nhạt (lỗi tải, thiếu quyền…).
+Widget errorBanner(String text, {Color color = Bs.orange, EdgeInsetsGeometry margin = const EdgeInsets.fromLTRB(12, 8, 12, 0)}) => Container(
+  margin: margin,
+  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+  decoration: BoxDecoration(color: color == Bs.red ? Bs.redSoft : Bs.orangeSoft, borderRadius: Bs.radius),
+  child: Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(color == Bs.red ? Icons.error_outline : Icons.warning_amber_rounded, size: 18, color: color),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Text(text, style: const TextStyle(fontSize: 13, color: Bs.text)),
+      ),
+    ],
+  ),
+);

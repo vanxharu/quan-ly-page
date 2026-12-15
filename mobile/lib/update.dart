@@ -207,11 +207,18 @@ class UpdateTile extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: Updater.state,
     builder: (_, s, _) => ListTile(
-      contentPadding: EdgeInsets.zero,
       title: Text(s.isEmpty ? 'Chưa kiểm tra' : s),
       trailing: Updater.available != null
-          ? FilledButton(onPressed: () => Updater.install(Updater.available!), child: const Text('Cập nhật'))
-          : OutlinedButton(onPressed: () => Updater.check(), child: const Text('Kiểm tra')),
+          ? FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(56, 36)),
+              onPressed: () => Updater.install(Updater.available!),
+              child: const Text('Cập nhật'),
+            )
+          : OutlinedButton(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(56, 36)),
+              onPressed: () => Updater.check(),
+              child: const Text('Kiểm tra'),
+            ),
     ),
   );
 }
