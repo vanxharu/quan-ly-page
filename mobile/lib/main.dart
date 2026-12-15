@@ -196,7 +196,10 @@ class _KeyboardInsetFixState extends State<KeyboardInsetFix> {
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
     if (typing || mq.viewInsets.bottom == 0) return widget.child;
-    return MediaQuery(data: mq.copyWith(viewInsets: mq.viewInsets.copyWith(bottom: 0)), child: widget.child);
+    return MediaQuery(
+      data: mq.copyWith(viewInsets: mq.viewInsets.copyWith(bottom: 0)),
+      child: widget.child,
+    );
   }
 }
 

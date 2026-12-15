@@ -257,7 +257,10 @@ Future<List<Message>> loadMessages(Conversation c) async {
         final files = atts.where((a) => a['image_data'] == null).map((a) => '[${a['name'] ?? 'tệp đính kèm'}]');
         // Khách chia sẻ bài viết / video qua Messenger: link nằm ở shares, không có trong chữ của tin.
         final msg = '${m['message'] ?? ''}';
-        final shared = (m['shares']?['data'] as List? ?? []).map((x) => '${x is Map ? x['link'] ?? '' : ''}').where((l) => l.isNotEmpty && !msg.contains(l));
+        // Tin đã có link (vd facebook.com/share/r/…) thì bỏ link shares (cùng bài, dạng /reel/…): 1 tin = 1 link.
+        final shared = linksIn(msg).isNotEmpty
+            ? const <String>[]
+            : (m['shares']?['data'] as List? ?? []).map((x) => '${x is Map ? x['link'] ?? '' : ''}').where((l) => l.isNotEmpty).take(1);
         final text = [if (msg.isNotEmpty) msg, ...shared, ...files].join('\n');
         return Message(text, '${m['from']?['id'] ?? ''}', DateTime.tryParse('${m['created_time']}')?.toLocal() ?? DateTime(2000), imgs, id: '${m['id'] ?? ''}');
       })
