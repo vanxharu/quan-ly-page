@@ -884,7 +884,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final mineAt = msgs.where((m) => m.fromId != c.page.id).map((m) => m.at).fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
     final recent = mineAt == null ? <Message>[] : msgs.where((m) => m.fromId != c.page.id && mineAt.difference(m.at).inHours < 6).toList();
     final asks = [for (final m in recent.reversed) m.text].where((t) => t.trim().isNotEmpty).take(20).toList();
-    final batch = picks ?? (pick != null ? [pick] : [for (final m in recent) ...orderLinksIn(m.text).take(1)].toSet().take(10).toList());
+    final batch = picks ?? (pick != null ? [pick] : [for (final m in recent) ...orderLinksIn(m.text).take(1)].toSet().toList());
     FocusManager.instance.primaryFocus?.unfocus(); // đóng bàn phím của ô nhắn trước khi mở tấm trượt
     // Báo giá ngay trong hội thoại: mở dạng tấm trượt lên, khung chat vẫn ở phía sau.
     // Không vuốt xuống để đóng (dễ mất các dòng đã thêm); chạm ra ngoài / nút back vẫn hỏi trước khi bỏ.
