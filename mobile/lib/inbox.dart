@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -8,7 +7,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'baostar.dart';
-import 'cloud.dart';
 import 'crm.dart';
 import 'main.dart';
 import 'push.dart';
@@ -607,6 +605,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> menu(String v) async {
     try {
+      if (v == 'history') return await showCustomerHistory(context, c);
       if (v == 'crm') {
         if (await editCrm(context, c) && mounted) setState(() {});
         return;
@@ -650,6 +649,7 @@ class _ChatScreenState extends State<ChatScreen> {
           PopupMenuButton<String>(
             onSelected: menu,
             itemBuilder: (_) => [
+              const PopupMenuItem(value: 'history', child: Text('Lịch sử đơn của khách')),
               const PopupMenuItem(value: 'crm', child: Text('Nhãn & ghi chú')),
               if (c.botPaused?.isAfter(DateTime.now()) ?? false)
                 const PopupMenuItem(value: 'resume', child: Text('Bật lại bot'))

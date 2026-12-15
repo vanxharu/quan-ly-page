@@ -138,7 +138,8 @@ String qrUrl(Map inv, Map q) => '${inv['bin'] ?? ''}'.isEmpty || '${inv['acc'] ?
     : 'https://img.vietqr.io/image/${inv['bin']}-${Uri.encodeComponent('${inv['acc']}')}-qr_only.png'
           '?amount=${quoteDue(q)}&addInfo=${Uri.encodeComponent('${q['payCode']}')}&accountName=${Uri.encodeComponent('${inv['holder'] ?? ''}')}';
 
-Map<String, dynamic> newQuote({
+/// Một dòng báo giá (= 1 đơn Baostar khi khách trả tiền), cùng dạng với PC.
+Map<String, dynamic> newLine({
   required SmmService svc,
   required String link,
   required int qty,
@@ -146,22 +147,24 @@ Map<String, dynamic> newQuote({
   String comments = '',
   String? displayName,
   String packageId = '',
-  required Conversation c,
-}) {
-  final shown = displayName ?? svc.name;
-  final t = now(), cost = svc.cost(qty).round();
-  final line = {
-    'id': uid('ln'),
-    'serviceId': svc.id,
-    'serviceName': svc.name,
-    'displayName': shown,
-    'packageId': packageId,
-    'qty': qty,
-    'sell': sell,
-    'cost': cost,
-    'link': link,
-    'comments': comments,
-  };
+}) => {
+  'id': uid('ln'),
+  'serviceId': svc.id,
+  'serviceName': svc.name,
+  'displayName': displayName ?? svc.name,
+  'packageId': packageId,
+  'qty': qty,
+  'sell': sell,
+  'cost': svc.cost(qty).round(),
+  'link': link,
+  'comments': comments,
+};
+
+/// Báo giá 1 hoặc nhiều dòng, như makeQuote của PC (js/services.js): tổng SL/tiền/gốc, tên "N dịch vụ: …" khi nhiều dòng.
+Map<String, dynamic> newQuote(List<Map> lines, Conversation c) {
+  final t = now(), first = lines.first;
+  num sum(String k) => lines.fold<num>(0, (s, l) => s + ((l[k] ?? 0) as num));
+  final names = '${lines.length} dịch vụ: ${lines.map((l) => '${l['displayName']}').toSet().join(', ')}';
   return {
     'id': uid('quo'),
     'payCode': newPayCode(),
@@ -169,16 +172,16 @@ Map<String, dynamic> newQuote({
     'expiresAt': t + 24 * 3600000,
     'state': 'quote',
     'paidAmount': 0,
-    'lines': [line],
-    'link': link,
-    'qty': qty,
-    'sell': sell,
-    'cost': cost,
-    'comments': comments,
-    'displayName': shown,
-    'packageId': packageId,
-    'serviceId': svc.id,
-    'serviceName': svc.name,
+    'lines': lines,
+    'link': first['link'],
+    'qty': sum('qty'),
+    'sell': sum('sell'),
+    'cost': sum('cost'),
+    'comments': first['comments'],
+    'displayName': lines.length == 1 ? first['displayName'] : names.substring(0, min(120, names.length)),
+    'packageId': first['packageId'],
+    'serviceId': first['serviceId'],
+    'serviceName': first['serviceName'],
     'customerKey': crmKey(c.page.id, c.customerName),
     'pageKey': c.page.id,
     'pageName': c.page.name,
@@ -211,6 +214,7 @@ Map<String, dynamic> orderRecord({required String providerOrderId, required Stri
     'link': line['link'],
     'comments': line['comments'] ?? '',
     'customerKey': quote['customerKey'] ?? '',
+    'psid': quote['psid'] ?? '',
     'pageKey': quote['pageKey'] ?? '',
     'pageName': quote['pageName'] ?? '',
     'pageAvatar': quote['pageAvatar'] ?? '',
@@ -232,3 +236,9 @@ num orderSell(Map o) =>
     (o['sell'] as num?) ??
     (o['items'] as List? ?? []).fold<num>(0, (s, i) => s + ((i['price'] ?? 0) as num) * ((i['qty'] ?? 0) as num)) - ((o['discount'] ?? 0) as num);
 num orderCost(Map o) => (o['items'] as List? ?? []).fold<num>(0, (s, i) => s + ((i['cost'] ?? 0) as num) * ((i['qty'] ?? 0) as num));
+
+/// Báo giá + đơn của một khách (theo PSID, hoặc crmKey cho đơn tạo ở PC), mới nhất trước.
+List<Map> customerHistory(String psid, String key, {required List<Map> quotes, required List<Map> orders}) {
+  bool mine(Map x) => (psid.isNotEmpty && '${x['psid'] ?? ''}' == psid) || (key.isNotEmpty && '${x['customerKey'] ?? ''}' == key);
+  return [...quotes.where(mine), ...orders.where(mine)]..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
+}
