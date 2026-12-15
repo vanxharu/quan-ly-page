@@ -209,7 +209,10 @@ bool orderMatches(Map o, String q) {
   return foldVi(q).replaceAll('#', ' ').split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every(hay.contains);
 }
 
-final _platPrefix = RegExp(r'^\s*(facebook|fb|instagram|ig|tiktok|tik tok|youtube|yt|shopee|threads|telegram|twitter|google)\b\s*[-|:·]?\s*', caseSensitive: false);
+final _platPrefix = RegExp(
+  r'^\s*(facebook|fb|instagram|ig|tiktok|tik tok|youtube|yt|shopee|threads|telegram|twitter|google)\b\s*[-|:·]?\s*',
+  caseSensitive: false,
+);
 final _rawName = RegExp(r'\||\bS\d+\b|\bKBH\b|\bBH\b|tài nguyên|server|\bsv\s?\d|#\d|\bmc\s?\d', caseSensitive: false);
 
 /// Đoán tên dịch vụ cho khách từ tên máy chủ: loại (like, follow, view…) + nền tảng. Không lộ tên máy chủ.
@@ -548,7 +551,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final ok = await confirm(
       context,
       q['state'] == 'paid' ? 'Tạo đơn cho ${q['payCode']}?' : 'Đã nhận ${money(quoteDue(q))} từ ${q['customer']?['name'] ?? 'khách'}?',
-      scheduledLater(q) ? 'Báo giá đang hẹn lên lúc ${whenText(scheduleOf(q))}. Tạo đơn ngay bây giờ, không chờ giờ hẹn?' : 'App sẽ tạo đơn Baostar cho báo giá ${q['payCode']}.',
+      scheduledLater(q)
+          ? 'Báo giá đang hẹn lên lúc ${whenText(scheduleOf(q))}. Tạo đơn ngay bây giờ, không chờ giờ hẹn?'
+          : 'App sẽ tạo đơn Baostar cho báo giá ${q['payCode']}.',
     );
     if (!ok) return;
     setState(() => busy.add('${q['id']}'));
@@ -876,7 +881,11 @@ String whenText(int ms) {
   final t = DateTime.fromMillisecondsSinceEpoch(ms), d = DateTime.now();
   final days = DateTime(t.year, t.month, t.day).difference(DateTime(d.year, d.month, d.day)).inDays;
   String two(int v) => v.toString().padLeft(2, '0');
-  return '${two(t.hour)}:${two(t.minute)} ${days == 0 ? 'hôm nay' : days == 1 ? 'ngày mai' : '${two(t.day)}/${two(t.month)}'}';
+  return '${two(t.hour)}:${two(t.minute)} ${days == 0
+      ? 'hôm nay'
+      : days == 1
+      ? 'ngày mai'
+      : '${two(t.day)}/${two(t.month)}'}';
 }
 
 /// Nền tảng của dịch vụ (đoán theo tên/nhóm) + logo, để chọn dịch vụ bằng mắt.
@@ -1023,6 +1032,7 @@ List<String> usedServiceIds(List<Map> orders, List<Map> quotes, SvcTree t) {
     final k = '${id ?? ''}', root = (t[k]?.$1 ?? '').isNotEmpty ? t[k]!.$1 : k;
     if (root.isNotEmpty) n[root] = (n[root] ?? 0) + 1;
   }
+
   for (final o in orders) {
     add(o['serviceId']);
   }
@@ -1035,7 +1045,19 @@ List<String> usedServiceIds(List<Map> orders, List<Map> quotes, SvcTree t) {
 }
 
 /// Biểu tượng cảm xúc như Facebook; máy chủ gốc không ghi cảm xúc = Like. Không nhận ra → null (hiện chữ).
-const rxEmoji = {'like': '👍', 'mặc định': '👍', 'love': '❤️', 'tim': '❤️', 'thả tim': '❤️', 'care': '🥰', 'thương thương': '🥰', 'haha': '😆', 'wow': '😮', 'sad': '😢', 'angry': '😡'};
+const rxEmoji = {
+  'like': '👍',
+  'mặc định': '👍',
+  'love': '❤️',
+  'tim': '❤️',
+  'thả tim': '❤️',
+  'care': '🥰',
+  'thương thương': '🥰',
+  'haha': '😆',
+  'wow': '😮',
+  'sad': '😢',
+  'angry': '😡',
+};
 String? rxIcon(SmmService x, SvcTree t) => rxEmoji[rxLabel(x, t).toLowerCase()];
 
 String rxLabel(SmmService x, SvcTree t) => (t[x.id]?.$2 ?? '').isEmpty ? 'Mặc định' : t[x.id]!.$2;
@@ -1135,7 +1157,14 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final guess = byId[root] ?? byId[id];
     final s =
         guess ??
-        suggestServer(all, tree, kind: kind ?? (plat != null ? 'Like bài viết' : null), platform: plat, qty: n, prices: Cloud.part('svc')['prices'] as Map? ?? const {});
+        suggestServer(
+          all,
+          tree,
+          kind: kind ?? (plat != null ? 'Like bài viết' : null),
+          platform: plat,
+          qty: n,
+          prices: Cloud.part('svc')['prices'] as Map? ?? const {},
+        );
     if (s == null) return;
     if (n != null) qty.text = '$n';
     _pick(s);
@@ -1394,7 +1423,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     if (!await _dupOk(lines) || !mounted) return;
     final quote = _quote(lines)..['sentAt'] = now();
     final qr = qrUrl(invoice, quote);
-    _startSteps(['Lưu báo giá (PC cũng thấy)', 'Gửi tin báo giá cho ${cust!.customerName}', if (qr.isNotEmpty) 'Gửi mã QR chuyển khoản ${money(quoteDue(quote))}']);
+    _startSteps([
+      'Lưu báo giá (PC cũng thấy)',
+      'Gửi tin báo giá cho ${cust!.customerName}',
+      if (qr.isNotEmpty) 'Gửi mã QR chuyển khoản ${money(quoteDue(quote))}',
+    ]);
     var saved = false;
     try {
       await Cloud.saveList('quotes', upsert: [quote]);
@@ -1423,8 +1456,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           context,
           'Hẹn lên ${lines.length > 1 ? '${lines.length} đơn' : 'đơn'} lúc $when?',
           '${lines.map((l) => '${l['displayName']} · SL ${count(l['qty'] as num)}').join('\n')}'
-          '\n\nMáy chủ tự tạo đơn Baostar đúng giờ, kể cả khi tắt app và PC. Muốn lên sớm: tab Đơn hàng › Tạo đơn.'
-          '${cust != null ? '\nApp sẽ nhắn ${cust!.customerName} giờ lên đơn.' : ''}',
+              '\n\nMáy chủ tự tạo đơn Baostar đúng giờ, kể cả khi tắt app và PC. Muốn lên sớm: tab Đơn hàng › Tạo đơn.'
+              '${cust != null ? '\nApp sẽ nhắn ${cust!.customerName} giờ lên đơn.' : ''}',
         )) {
       return;
     }
@@ -1651,9 +1684,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
               subtitle: Text('${e.value.length} máy chủ · từ ${money(e.value.map((s) => s.rate).reduce(min))}/1.000', style: const TextStyle(fontSize: 12)),
-              children: [
-                for (final s in e.value..sort((a, b) => a.rate.compareTo(b.rate))) _svcTile(s),
-              ],
+              children: [for (final s in e.value..sort((a, b) => a.rate.compareTo(b.rate))) _svcTile(s)],
             ),
           ),
         if (all.isNotEmpty && groups.isEmpty)
@@ -1733,7 +1764,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         CircleAvatar(
           radius: 11,
           backgroundColor: Theme.of(context).colorScheme.primary,
-          child: Text('$i', style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w700)),
+          child: Text(
+            '$i',
+            style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.w700),
+          ),
         ),
         const SizedBox(width: 8),
         Text(t, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
@@ -1766,7 +1800,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 color: cs.primaryContainer.withValues(alpha: .5),
                 child: ListTile(
                   leading: platformLogo('${s.category} ${s.name}', size: 36),
-                  title: Text(svcTitle(s, tree), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  title: Text(
+                    svcTitle(s, tree),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                   subtitle: Text('Giá gốc ${money(s.rate)}/1.000 · #${s.id}', style: const TextStyle(fontSize: 12)),
                   trailing: TextButton(onPressed: () => setState(() => svc = null), child: const Text('Đổi')),
                 ),
@@ -1827,8 +1866,13 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(hintText: 'Dán link, hoặc chạm link bên dưới', prefixIcon: Icon(Icons.link)),
               ),
-              if (_links.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: _linkChips()),
-              _step(++step, 'Số lượng', trailing: Text('${count(s.min)} – ${count(s.max)}', style: const TextStyle(fontSize: 12, color: Bs.text2))),
+              // Lên đơn hàng loạt (đã có dòng trong báo giá): không hiện chip link, đỡ rối.
+              if (_links.isNotEmpty && cart.isEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: _linkChips()),
+              _step(
+                ++step,
+                'Số lượng',
+                trailing: Text('${count(s.min)} – ${count(s.max)}', style: const TextStyle(fontSize: 12, color: Bs.text2)),
+              ),
               TextField(
                 controller: qty,
                 keyboardType: TextInputType.number,
@@ -1880,7 +1924,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                         label: Text.rich(
                           TextSpan(
                             children: [
-                              TextSpan(text: rxIcon(x, tree) ?? rxLabel(x, tree), style: TextStyle(fontSize: rxIcon(x, tree) != null ? 22 : 14)),
+                              TextSpan(
+                                text: rxIcon(x, tree) ?? rxLabel(x, tree),
+                                style: TextStyle(fontSize: rxIcon(x, tree) != null ? 22 : 14),
+                              ),
                               if (split[x.id] != null && q > 0) TextSpan(text: '  ${count(split[x.id]!)}', style: const TextStyle(fontSize: 13)),
                             ],
                           ),
@@ -1988,10 +2035,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                         total > 0 ? money(total) : '—',
                         style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: cs.primary),
                       ),
-                      if (total > 0) ...[
-                        const SizedBox(width: 8),
-                        _pill('lãi ${money(total - totalCost)}', total >= totalCost ? Bs.green : Bs.red),
-                      ],
+                      if (total > 0) ...[const SizedBox(width: 8), _pill('lãi ${money(total - totalCost)}', total >= totalCost ? Bs.green : Bs.red)],
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -2000,30 +2044,32 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     duration: const Duration(milliseconds: 200),
                     child: AnimatedSwitcher(
                       duration: const Duration(milliseconds: 250),
-                      child: stepNames.isNotEmpty ? _progressView() : Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: busy ? null : placeNow,
-                          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                          child: Text(
-                            schedAt != null ? (cust != null ? 'Đã trả, hẹn đơn' : 'Hẹn đơn') : (cust != null ? 'Đã trả, tạo đơn' : 'Tạo đơn ngay'),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        flex: 3,
-                        child: FilledButton.icon(
-                          onPressed: busy ? null : sendQuote,
-                          icon: const Icon(Icons.send, size: 18),
-                          label: Text(busy ? 'Đang gửi…' : (hasBank ? 'Gửi báo giá + QR' : 'Gửi báo giá')),
-                          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                        ),
-                      ),
-                    ],
-                  ),
+                      child: stepNames.isNotEmpty
+                          ? _progressView()
+                          : Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton(
+                                    onPressed: busy ? null : placeNow,
+                                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                                    child: Text(
+                                      schedAt != null ? (cust != null ? 'Đã trả, hẹn đơn' : 'Hẹn đơn') : (cust != null ? 'Đã trả, tạo đơn' : 'Tạo đơn ngay'),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 3,
+                                  child: FilledButton.icon(
+                                    onPressed: busy ? null : sendQuote,
+                                    icon: const Icon(Icons.send, size: 18),
+                                    label: Text(busy ? 'Đang gửi…' : (hasBank ? 'Gửi báo giá + QR' : 'Gửi báo giá')),
+                                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                                  ),
+                                ),
+                              ],
+                            ),
                     ),
                   ),
                   if (!hasBank && stepNames.isEmpty)
