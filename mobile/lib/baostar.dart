@@ -875,8 +875,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     link.text = widget.link;
     platform = platformOf(widget.link)?.$1; // nền tảng Baostar không có: vẫn hiện chip để bấm bỏ lọc (xem _picker)
     _setCustomer(widget.conv);
-    BaostarStore.load()
-        .then((b) => b.services(usdRate: usdRate))
+    // Mỗi lần mở: tải lại kho chung (gói, giá, nhóm cảm xúc từ PC) và danh sách dịch vụ Baostar; lỗi mạng kho thì dùng bản trên máy.
+    Future.wait([Cloud.load(session.token!).catchError((_) {}), BaostarStore.load()])
+        .then((r) => (r[1] as Baostar).services(usdRate: usdRate))
         .then(
           (l) => mounted
               ? setState(() {
