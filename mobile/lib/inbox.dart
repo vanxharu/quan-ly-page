@@ -92,7 +92,15 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   }
 
   Future<void> refresh() async {
-    if (loading || session.token == null || session.pages.isEmpty) return;
+    if (loading || session.token == null) return;
+    if (session.pages.isEmpty) {
+      // Chưa có Page (lần đầu lỗi mạng / chưa cấp quyền): kéo xuống thì tải lại danh sách Page.
+      setState(() => loading = true);
+      await session.reloadPages();
+      if (mounted) setState(() => loading = false);
+      if (session.pages.isNotEmpty && mounted) return refresh();
+      return;
+    }
     setState(() => loading = true);
     errors.clear();
     try {
@@ -225,7 +233,17 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
                 ),
               ),
             if (shown.isEmpty)
-              SliverFillRemaining(hasScrollBody: false, child: Center(child: Text(loading ? 'Đang tải…' : 'Chưa có hội thoại. Kéo xuống để tải lại.'))),
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Text(
+                    loading
+                        ? 'Đang tải…'
+                        : '${session.pages.isEmpty && session.error.isNotEmpty ? '${session.error}\n' : ''}Chưa có hội thoại. Kéo xuống để tải lại.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
             SliverList.builder(itemCount: shown.length, itemBuilder: (_, i) => _tile(shown[i])),
           ],
         ),
@@ -400,7 +418,8 @@ class _ChatScreenState extends State<ChatScreen> {
     load();
     // Phòng khi thông báo không tới: 10 giây hỏi máy chủ bot một lần, có tin mới hơn thì tải lại.
     _poll = Timer.periodic(const Duration(seconds: 10), (_) async {
-      if (session.token == null || pending.isNotEmpty) return;
+      // Chỉ chờ khi đang gửi; tin gửi lỗi (vẫn nằm trong pending để chạm gửi lại) không được chặn việc tải tin mới.
+      if (session.token == null || pending.any((m) => !failed.containsKey(m))) return;
       try {
         final r = await serverMessages(session.token!, c);
         // So với lần hỏi máy chủ trước (giờ máy chủ lưu luôn trễ hơn giờ Facebook nên không so giờ được).

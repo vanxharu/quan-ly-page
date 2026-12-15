@@ -212,10 +212,8 @@
   // Facebook: lệnh xoá chỉ nhận tên viết hoa (PERSISTENT_MENU, ICE_BREAKERS…) và không có GREETING; menu cố định cần app là
   // "ứng dụng chính" của Page. Lỗi menu không được làm hỏng lời chào, nút Bắt đầu và câu hỏi gợi ý.
   const NOT_PRIMARY = /ứng dụng chính|primary|default app|chưa đặt ứng dụng|not.*(primary|default).*app|thread owner/i;
-  // Mục 'text' do app điện thoại cũ lưu thực ra là câu trả lời (giống looksLikeAnswer ở server/fb-admin.ts).
-  const looksLikeAnswer = v => { const t = String(v || '').trim(); return (/\s/.test(t) && t.length > 20) || t.split(/\s+/).length > 3; };
   App.messengerProfileBody = s => {
-    const action = m => m.type === 'url' ? { type: 'web_url', title: m.title.slice(0, 30), url: m.value } : { type: 'postback', title: m.title.slice(0, 30), payload: m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' || (m.type === 'text' && looksLikeAnswer(m.value)) ? `REPLY:${m.value.slice(0, 990)}` : `TEXT:${m.value || m.title}` };
+    const action = m => m.type === 'url' ? { type: 'web_url', title: m.title.slice(0, 30), url: m.value } : { type: 'postback', title: m.title.slice(0, 30), payload: m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' ? `REPLY:${m.value.slice(0, 990)}` : `TEXT:${m.value || m.title}` };
     const body = { get_started: { payload: 'GET_STARTED' } };
     if (s.greeting) body.greeting = [{ locale: 'default', text: s.greeting.slice(0, 160) }];
     const menu = (s.persistent_menu || []).filter(m => m.title && m.value).slice(0, 20);

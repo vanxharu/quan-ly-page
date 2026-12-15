@@ -57,15 +57,12 @@ async function connect({ userToken, pageIds }) {
   return { pages: out };
 }
 
-// App Android cũ lưu câu trả lời vào mục 'text' (như khách gõ): chữ dài/nhiều từ là câu trả lời chứ không phải từ khoá.
-const looksLikeAnswer = v => { const t = String(v || '').trim(); return (/\s/.test(t) && t.length > 20) || t.split(/\s+/).length > 3; };
-
 async function profile({ pageId }) {
   const token = await pageToken(pageId);
   if (!token) throw new Error('Page chưa kết nối với máy chủ.');
   const s = (await db(`page_settings?page_id=eq.${pageId}&select=*`))?.[0] || {};
   // type 'reply' (app Android "Trả lời"): bot gửi đúng chữ này; 'text' (PC "như khách gõ chữ"): xét như từ khoá. Payload tối đa 1000 ký tự.
-  const payloadOf = m => m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' || (m.type === 'text' && looksLikeAnswer(m.value)) ? `REPLY:${String(m.value).slice(0, 990)}` : `TEXT:${String(m.value || m.title).slice(0, 990)}`;
+  const payloadOf = m => m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' ? `REPLY:${String(m.value).slice(0, 990)}` : `TEXT:${String(m.value || m.title).slice(0, 990)}`;
   const action = m => m.type === 'url' ? { type: 'web_url', title: m.title.slice(0, 30), url: m.value } : { type: 'postback', title: m.title.slice(0, 30), payload: payloadOf(m) };
   const body = { get_started: { payload: 'GET_STARTED' } };
   if (s.greeting) body.greeting = [{ locale: 'default', text: s.greeting.slice(0, 160) }];
@@ -210,7 +207,7 @@ async function inbox({ userToken, pageId, psid }) {
 // App Android: đọc/sửa cài đặt bot (page_settings), câu trả lời theo từ khoá (rules kind=message), menu Messenger.
 // set: chỉ nhận các cột dưới đây; rules: {upsert:[...], remove:[id]}; apply: đẩy lời chào/menu/câu hỏi gợi ý lên Messenger.
 const SETTING_KEYS = ['bot_enabled', 'pause_minutes', 'fallback_text', 'welcome_flow_id', 'greeting', 'persistent_menu', 'ice_breakers', 'hide_phone', 'hide_link', 'like_comments'];
-const RULE_KEYS = ['name', 'keywords', 'match', 'reply', 'enabled', 'priority'];
+const RULE_KEYS = ['name', 'keywords', 'match', 'reply', 'enabled', 'priority', 'flow_id', 'image_url', 'quick_replies'];
 async function bot_settings({ userToken, pageId, set, rules, apply }) {
   const ids = await userPages(userToken);
   if (pageId !== undefined && !ids.includes(String(pageId))) throw new Error('Không có quyền với Page này.');
@@ -253,11 +250,17 @@ async function bot({ userToken, pageId, enabled, psid, minutes }) {
 // App Android: số liệu 7 ngày từ CSDL máy chủ bot (tin khách, khách, giờ đông khách) cho các Page của người dùng.
 async function stats({ userToken, days = 7 }) {
   const ids = await userPages(userToken);
-  if (!ids.length) return { pages: {}, hours: [] };
+  if (!ids.length) return { pages: {}, hours: Array(24).fill(0) };
   const since = new Date(Date.now() - Math.min(Number(days) || 7, 30) * 864e5).toISOString();
-  const rows = await db(`messages?page_id=in.(${ids.join(',')})&created_at=gte.${since}&select=page_id,psid,from_page,created_at&order=created_at.desc&limit=20000`);
+  // Supabase trả tối đa 1000 dòng mỗi lần → đọc từng trang 1000 dòng (tối đa 50 trang) cho đủ số liệu.
+  const rows = [];
+  for (let off = 0; off < 50000; off += 1000) {
+    const part = (await db(`messages?page_id=in.(${ids.join(',')})&created_at=gte.${since}&select=page_id,psid,from_page,created_at&order=id.desc&limit=1000&offset=${off}`)) || [];
+    rows.push(...part);
+    if (part.length < 1000) break;
+  }
   const pages = {}, hours = Array(24).fill(0);
-  for (const r of rows || []) {
+  for (const r of rows) {
     const p = (pages[r.page_id] ||= { inbound: 0, outbound: 0, customers: new Set() });
     if (r.from_page) p.outbound++; else { p.inbound++; p.customers.add(r.psid); hours[(new Date(r.created_at).getUTCHours() + 7) % 24]++; }
   }
@@ -295,4 +298,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve, looksLikeAnswer };
+if (typeof module !== 'undefined') module.exports = { serve };

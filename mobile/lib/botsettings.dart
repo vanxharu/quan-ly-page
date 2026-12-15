@@ -132,7 +132,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
     if (has('pause_minutes')) pause.text = '${s['pause_minutes'] ?? 30}';
     if (has('greeting')) greeting.text = '${s['greeting'] ?? ''}';
     if (has('welcome_flow_id')) welcome = s['welcome_flow_id'] == null ? null : '${s['welcome_flow_id']}';
-    if (has('persistent_menu')) menu = [for (final m in s['persistent_menu'] as List? ?? []) oldReplyFix(Map.of(m as Map))];
+    if (has('persistent_menu')) menu = [for (final m in s['persistent_menu'] as List? ?? []) Map.of(m as Map)];
     if (has('ice_breakers')) ice = [for (final q in s['ice_breakers'] as List? ?? []) Map.of(q as Map)];
     if (r['flows'] is List) flows = (r['flows'] as List).whereType<Map>().toList();
   }
@@ -233,7 +233,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                 'upsert': [
                   for (final r in rules)
                     {
-                      for (final k in ['name', 'keywords', 'match', 'reply', 'enabled', 'priority'])
+                      for (final k in ['name', 'keywords', 'match', 'reply', 'enabled', 'priority', 'flow_id', 'image_url', 'quick_replies'])
                         if (r.containsKey(k)) k: r[k],
                     },
                 ],
@@ -488,7 +488,11 @@ class _PageBotScreenState extends State<PageBotScreen> {
         key: ValueKey('welcome$welcome'),
         initialValue: flows.any((f) => '${f['id']}' == welcome) ? welcome : null,
         isExpanded: true,
-        decoration: const InputDecoration(labelText: 'Khi khách bấm "Bắt đầu": chạy kịch bản (tạo trên PC)'),
+        decoration: const InputDecoration(
+          labelText: 'Khi khách bấm "Bắt đầu": chạy kịch bản (tạo trên PC)',
+          helperText: 'Không chọn = gửi lời chào. Có câu hỏi gợi ý thì Messenger hiện câu hỏi, không hiện nút "Bắt đầu".',
+          helperMaxLines: 2,
+        ),
         items: [
           const DropdownMenuItem<String?>(value: null, child: Text('— không có —')),
           for (final f in flows)
@@ -677,13 +681,6 @@ class _PageBotScreenState extends State<PageBotScreen> {
             ),
     ),
   );
-}
-
-/// App bản cũ lưu câu trả lời vào mục 'text' (như khách gõ): chữ dài/nhiều từ là câu trả lời → đổi về 'reply' (giống máy chủ looksLikeAnswer).
-Map oldReplyFix(Map m) {
-  final v = '${m['value'] ?? ''}'.trim();
-  if (m['type'] == 'text' && ((v.contains(RegExp(r'\s')) && v.length > 20) || v.split(RegExp(r'\s+')).length > 3)) m['type'] = 'reply';
-  return m;
 }
 
 /// Tin nhắn nhanh (tin mẫu "/"): dùng chung với PC (phần 'tpl' trong kho).

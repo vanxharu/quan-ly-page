@@ -17,6 +17,9 @@ class ApiError implements Exception {
   String toString() => message;
 }
 
+/// Token Facebook hết hạn / không hợp lệ giữa chừng (Graph mã 190): main.dart gán để đăng xuất, mời đăng nhập lại.
+void Function()? onTokenExpired;
+
 http.Client client = http.Client();
 
 /// Mạng yếu làm một lời gọi treo mãi thì hộp thư không bao giờ tự tải lại: quá 20 giây là lỗi.
@@ -40,7 +43,11 @@ Future<Map<String, dynamic>> fbPost(String path, String token, Map<String, dynam
 Map<String, dynamic> _graphResult(http.Response r) {
   final j = _json(r.body);
   final e = j['error'];
-  if (e is Map) throw ApiError('${e['message'] ?? 'Lỗi Facebook'}', (e['code'] as num?)?.toInt());
+  if (e is Map) {
+    final err = ApiError('${e['message'] ?? 'Lỗi Facebook'}', (e['code'] as num?)?.toInt());
+    if (err.tokenExpired) onTokenExpired?.call();
+    throw err;
+  }
   if (r.statusCode >= 400) throw ApiError('Facebook trả lỗi HTTP ${r.statusCode}');
   return j;
 }
@@ -307,7 +314,12 @@ Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {D
     }
   }
   final j = _json(r.body);
-  if (j['error'] != null) throw ApiError('${j['error']}');
+  if (j['error'] != null) {
+    // Máy chủ báo token người dùng sai / hết hạn → coi như mã 190. Lỗi token Page lưu trên máy chủ thì không đăng xuất (đăng nhập lại không sửa được).
+    final msg = '${j['error']}', bad = RegExp(r'Token Facebook không hợp lệ').hasMatch(msg);
+    if (bad) onTokenExpired?.call();
+    throw ApiError(msg, bad ? 190 : null);
+  }
   if (r.statusCode >= 400) throw ApiError('Máy chủ trả lỗi HTTP ${r.statusCode}');
   return j;
 }
@@ -347,7 +359,8 @@ class SmmService {
 num? _num(dynamic v) => v is num ? v : num.tryParse('$v');
 
 /// Danh sách dịch vụ có thể là mảng, { data: [...] }, { services: [...] } hoặc object theo mã dịch vụ.
-List<SmmService> parseServices(dynamic v) {
+/// Giống PC (services.js): giá API /1000 phần lớn < 100 → giá theo USD, nhân tỉ giá usdRate để ra VND.
+List<SmmService> parseServices(dynamic v, {num usdRate = 27000}) {
   final List raw = v is List
       ? v
       : v is Map && v['data'] is List
@@ -357,6 +370,9 @@ List<SmmService> parseServices(dynamic v) {
       : v is Map
       ? v.values.whereType<Map>().toList()
       : [];
+  double rate(Map x) => (_num(x['rate'] ?? x['price']) ?? 0).toDouble();
+  final rates = raw.whereType<Map>().map(rate).where((r) => r != 0).toList()..sort();
+  final mul = rates.isNotEmpty && rates[rates.length >> 1] < 100 ? usdRate.toDouble() : 1.0;
   return raw
       .whereType<Map>()
       .map(
@@ -364,7 +380,7 @@ List<SmmService> parseServices(dynamic v) {
           '${x['service'] ?? x['id'] ?? x['service_id']}',
           '${x['name'] ?? ''}',
           '${x['category'] ?? ''}',
-          (_num(x['rate'] ?? x['price']) ?? 0).toDouble(),
+          rate(x) * mul,
           (_num(x['min']) ?? 1).toInt(),
           (_num(x['max']) ?? 1000000000).toInt(),
         ),
@@ -392,8 +408,8 @@ class Baostar {
     return unwrapSmm(j);
   }
 
-  Future<List<SmmService>> services() async {
-    final list = parseServices(await call('services'));
+  Future<List<SmmService>> services({num usdRate = 27000}) async {
+    final list = parseServices(await call('services'), usdRate: usdRate);
     if (list.isEmpty) throw ApiError('Baostar không trả về dịch vụ nào. Kiểm tra lại API key.');
     return list;
   }

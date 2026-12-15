@@ -11,7 +11,7 @@ const assert=require('assert');
     else if(url.includes('/rest/v1/messages'))out=[{from_page:false,text:'hi'}];
     else if(url.includes('/rest/v1/page_settings'))out=[{page_id:'1',bot_enabled:false}];
     return {ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out};};
-  const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const {serve,looksLikeAnswer}=require('../../server/fb-admin.ts');require.extensions['.ts']=ext;
+  const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const {serve}=require('../../server/fb-admin.ts');require.extensions['.ts']=ext;
   const call=async b=>(await serve(new Request('https://x/',{method:'POST',body:JSON.stringify({action:'inbox',userToken:'T',...b})}))).json();
   const a=await call({});
   assert.deepEqual(a.conversations,[{page_id:'1',psid:'9',name:'Lan',read_watermark:'2026-12-14T05:00:00Z'}]);
@@ -40,7 +40,7 @@ const assert=require('assert');
   assert.match((await call({action:'bot',pageId:'5',enabled:true})).error,/Không có quyền/);
   const st=await call({action:'stats'});
   assert.deepEqual(st.pages['1'],{inbound:2,outbound:1,customers:1});
-  assert.equal(st.hours[9],2,'02:xx UTC counts as 9h Vietnam time');
+  assert.equal(st.hours[9],2,'02:xx UTC counts as 9h Vietnam time');assert.ok(req.some(u=>u.includes('limit=1000&offset=0')),'stats read in 1000-row pages (Supabase max rows)');
   assert.equal(req.filter(u=>u.includes('debug_token')).length,1,'Facebook token checked once, then cached (polling must not burn the Graph limit)');
   assert.ok(req.some(u=>u.includes('conversations?page_id=eq.2&psid=eq.9&unread=gt.0')),'opening a chat clears unread');
   // Lưu + áp menu: mục "Trả lời" gửi REPLY:, link sai bị bỏ riêng, lỗi Facebook vẫn báo là đã lưu.
@@ -51,12 +51,16 @@ const assert=require('assert');
     return f1(u,o);};
   let r=await call({action:'bot_settings',pageId:'1',set:{greeting:'Chào'},apply:true});
   const acts=prof.persistent_menu[0].call_to_actions;
-  assert.deepEqual(acts.map(a=>a.payload||a.url),['REPLY:Giá 100k','TEXT:giá','REPLY:Shop ship toàn quốc 2-3 ngày'],'reply item sends its text, PC keyword item unchanged, old-app answer saved as text still replies, bad link skipped');
+  assert.deepEqual(acts.map(a=>a.payload||a.url),['REPLY:Giá 100k','TEXT:giá','TEXT:Shop ship toàn quốc 2-3 ngày'],'reply item sends its text, text items always TEXT: (PC "như khách gõ"; webhook answers old-app answers), bad link skipped');
   assert.deepEqual(prof.ice_breakers[0].call_to_actions.map(a=>a.payload),['REPLY:Có ship toàn quốc','TEXT:Còn hàng?']);
   assert.equal(r.applied.skipped,1);assert.deepEqual(r.applied.live,{menu:3,ice:2});
   fbFail=true;r=await call({action:'bot_settings',pageId:'1',set:{greeting:'Chào'},apply:true});
   assert.equal(r.error,undefined,'saved settings are not reported as a failure');assert.equal(r.applied.ok,false);assert.match(r.applied.error,/613/);
-  // Mục 'text' do app cũ lưu câu trả lời: chữ dài/nhiều từ → REPLY:, từ khoá ngắn giữ TEXT:.
+  // Chép từ khoá sang Page khác giữ kịch bản / ảnh / nút trả lời nhanh.
+  req.length=0;await call({action:'bot_settings',pageId:'1',rules:{upsert:[{name:'giá',keywords:['giá'],reply:'',flow_id:'f',image_url:'i',quick_replies:[{title:'A'}]}]}});
+  const nr=bodies[req.filter(u=>u.endsWith('/rest/v1/rules')).at(-1)];assert.deepEqual([nr.flow_id,nr.image_url,nr.quick_replies],['f','i',[{title:'A'}]]);
+  // Mục 'text' do app cũ lưu câu trả lời (webhook): chữ dài/nhiều từ là câu trả lời, từ khoá ngắn thì không.
+  const {looksLikeAnswer}=(()=>{const e=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];try{return require('../../server/fb-webhook.ts');}finally{require.extensions['.ts']=e;}})();
   for(const v of ['giá','bảng giá','ship cod hcm',''])assert.equal(looksLikeAnswer(v),false,v);
   for(const v of ['Có ship toàn quốc ạ','Giá100k/bộ nha bạn ơi'])assert.equal(looksLikeAnswer(v),true,v);  console.log('inbox-server ok');
 })().catch(e=>{console.error(e);process.exit(1);});

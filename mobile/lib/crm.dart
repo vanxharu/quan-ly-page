@@ -47,7 +47,10 @@ class Crm {
   }.toList()..sort();
 
   static Future<void> save(Conversation c, Crm x) {
-    final manual = {...(x.raw['manualLabels'] as List? ?? const []).map((l) => '$l'), ...x.labels.where((l) => !(Crm.of(c).labels.contains(l)))};
+    final old = Crm.of(c).labels;
+    final manual = {...(x.raw['manualLabels'] as List? ?? const []).map((l) => '$l'), ...x.labels.where((l) => !old.contains(l))};
+    // Như PC: nhãn bỏ đi thì ghi vào noAuto để PC không tự gắn lại; gắn lại tay thì bỏ khỏi noAuto.
+    final noAuto = {...(x.raw['noAuto'] as List? ?? const []).map((l) => '$l'), ...old.where((l) => !x.labels.contains(l))}..removeAll(x.labels);
     return Cloud.saveList(
       'crm',
       upsert: [
@@ -60,6 +63,7 @@ class Crm {
           'psid': c.customerId,
           'labels': x.labels,
           'manualLabels': manual.where(x.labels.contains).toList(),
+          'noAuto': noAuto.toList(),
           'notes': x.notes,
           'readAt': now(),
         },

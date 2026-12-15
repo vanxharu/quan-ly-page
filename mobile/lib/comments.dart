@@ -40,7 +40,9 @@ class _CommentsScreenState extends State<CommentsScreen> {
       if (mounted) setState(() {});
       return true;
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: $e')));
+      // (#200) thiếu quyền: tài khoản đăng nhập từ bản cũ chưa cấp quyền bình luận.
+      final hint = '$e'.contains('(#200)') ? '\nĐăng xuất rồi đăng nhập lại để cấp quyền bình luận.' : '';
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: $e$hint')));
       return false;
     }
   }
@@ -83,11 +85,12 @@ class _CommentsScreenState extends State<CommentsScreen> {
         title: const Text('Bình luận'),
         actions: [
           if (session.pages.length > 1)
-            PopupMenuButton<String?>(
+            PopupMenuButton<String>(
               icon: const Icon(Icons.filter_list),
-              onSelected: (v) => setState(() => pageFilter = v),
+              // '' = tất cả: Flutter coi kết quả null là huỷ chọn nên không gọi onSelected.
+              onSelected: (v) => setState(() => pageFilter = v.isEmpty ? null : v),
               itemBuilder: (_) => [
-                const PopupMenuItem(value: null, child: Text('Tất cả Page')),
+                const PopupMenuItem(value: '', child: Text('Tất cả Page')),
                 for (final p in session.pages)
                   PopupMenuItem(
                     value: p.id,

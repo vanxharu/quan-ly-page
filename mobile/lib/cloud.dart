@@ -82,7 +82,7 @@ num quoteDue(Map q) => max(0, ((q['sell'] ?? 0) as num) - ((q['paidAmount'] ?? 0
 bool quoteExpired(Map q) => q['state'] == 'quote' && now() > ((q['expiresAt'] ?? 1e15) as num);
 
 /// Ảnh QR VietQR (số tiền + nội dung chuyển khoản = mã báo giá), như bản PC.
-String qrUrl(Map inv, Map q) => inv['bin'] == null || '${inv['acc'] ?? ''}'.isEmpty
+String qrUrl(Map inv, Map q) => '${inv['bin'] ?? ''}'.isEmpty || '${inv['acc'] ?? ''}'.isEmpty
     ? ''
     : 'https://img.vietqr.io/image/${inv['bin']}-${Uri.encodeComponent('${inv['acc']}')}-qr_only.png'
           '?amount=${quoteDue(q)}&addInfo=${Uri.encodeComponent('${q['payCode']}')}&accountName=${Uri.encodeComponent('${inv['holder'] ?? ''}')}';
@@ -135,6 +135,9 @@ Map<String, dynamic> newQuote({
 /// Đơn dịch vụ đã tạo trên Baostar, cùng dạng với PC (để tab Bán hàng / Dịch vụ trên PC thấy).
 Map<String, dynamic> orderRecord({required String providerOrderId, required String provider, required Map line, required Map quote}) {
   final qty = (line['qty'] as num).toInt(), sell = (line['sell'] ?? 0) as num, cost = (line['cost'] ?? 0) as num;
+  // Như PC: báo giá nhiều dòng → mỗi đơn ghi phần tiền đã thu theo tỉ lệ giá bán của dòng đó.
+  final lines = (quote['lines'] as List? ?? const []).length, total = (quote['sell'] ?? 0) as num, paid = quote['paidAmount'] as num?;
+  final share = total > 0 ? sell / total : 1 / max(lines, 1);
   return {
     'id': uid('ord'),
     'at': now(),
@@ -143,7 +146,8 @@ Map<String, dynamic> orderRecord({required String providerOrderId, required Stri
     'providerOrderId': providerOrderId,
     'payCode': quote['payCode'] ?? '',
     'quoteLineId': line['id'] ?? '',
-    'paidAmount': quote['paidAmount'] ?? sell,
+    'groupSize': max(lines, 1),
+    'paidAmount': paid == null ? sell : (paid * share).round(),
     'paidAt': quote['paidAt'] ?? now(),
     'serviceId': line['serviceId'],
     'serviceName': line['serviceName'],

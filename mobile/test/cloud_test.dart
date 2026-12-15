@@ -30,6 +30,7 @@ void main() {
     expect(u, contains('amount=50000'));
     expect(u, contains('addInfo=DVABC'));
     expect(qrUrl({}, {'sell': 1}), '');
+    expect(qrUrl({'bin': '', 'acc': '123', 'holder': ''}, {'sell': 1}), '', reason: 'PC saves empty fields as empty strings');
   });
 
   test('parseMoney / crmKey', () {
@@ -76,5 +77,25 @@ void main() {
     expect(platformOf('Tăng like bài viết Facebook')?.$1, 'Facebook');
     expect(platformOf('TikTok follow')?.$1, 'TikTok');
     expect(platformOf('abc'), isNull);
+  });
+
+  test('orderRecord splits a multi-line quote payment like PC', () {
+    final lines = [
+      {'id': 'l1', 'qty': 100, 'sell': 100000, 'cost': 10000},
+      {'id': 'l2', 'qty': 100, 'sell': 200000, 'cost': 10000},
+    ];
+    final q = {'sell': 300000, 'paidAmount': 300000, 'lines': lines};
+    final o = orderRecord(providerOrderId: '1', provider: 'x', line: lines[0], quote: q);
+    expect([o['paidAmount'], o['groupSize']], [100000, 2]);
+    expect(orderRecord(providerOrderId: '1', provider: 'x', line: lines[1], quote: {...q, 'paidAmount': null})['paidAmount'], 200000);
+  });
+
+  test('setSvcStatus maps status like PC mapStatus', () {
+    expect(setSvcStatus({}, 'Completed')['status'], 'done');
+    expect(setSvcStatus({}, 'Completed')['completedAt'], isNonZero);
+    expect(setSvcStatus({}, 'Refunded')['status'], 'cancelled');
+    expect(setSvcStatus({}, 'Refunded')['completedAt'], isNull);
+    expect(setSvcStatus({}, 'In progress')['status'], 'shipping');
+    expect(setSvcStatus({}, 'Pending')['status'], 'new');
   });
 }

@@ -37,5 +37,36 @@ function caller(fail){const calls=[];return {calls,call:async(path,params,method
   assert.equal(sent.length,1);assert.equal(sent[0].message.text,'Chào Anh, giá 100k');assert.equal(sent[0].message.metadata,'mabot');
   await wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'U'},recipient:{id:'P'},message:{mid:'m2',text:'giá'}}]}]});
   assert.equal(sent.length,1,'typed message still waits while staff pause is on');
+  // Nút trả lời nhanh của kịch bản vẫn chạy khi bot đang im lặng.
+  await wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'U'},recipient:{id:'P'},message:{mid:'m3',text:'Đặt',quick_reply:{payload:'REPLY:Ok {tên}'}}}]}]});
+  assert.equal(sent.length,2,'quick reply tap answered during pause');assert.equal(sent[1].message.text,'Ok Anh');
+  // Mục menu 'text' (như khách gõ): khớp từ khoá → chạy quy tắc; không khớp mà là câu trả lời cũ của app → gửi đúng chữ; Bắt đầu không có kịch bản → lời chào.
+  const patches=[],dbPosts=[];let rulesOut=[{id:'r1',enabled:true,keywords:['bảng giá'],reply:'Bảng giá: 50k'}],setOut={bot_enabled:true,greeting:'Chào {{user_first_name}}! {{page_name}}'};
+  global.fetch=async(url,opt={})=>{const u=new URL(url),t=u.pathname.split('/').pop();
+    if(u.hostname==='graph.facebook.com'){if(t==='messages')sent.push(JSON.parse(opt.body));return {json:async()=>({message_id:'mid'+sent.length})};}
+    if(opt.method==='PATCH')patches.push([u.pathname+u.search,JSON.parse(opt.body)]);if(opt.method==='POST'&&t==='messages')dbPosts.push({...JSON.parse(opt.body),_q:u.search,_prefer:opt.headers?.Prefer});
+    const out=t==='page_tokens'?[{token:'pt'}]:t==='page_settings'?[setOut]:t==='rules'?rulesOut:t==='conversations'&&opt.method==='GET'?[{psid:'U',name:'Lan Anh',unread:0}]:[];
+    return {ok:true,text:async()=>JSON.stringify(out),json:async()=>out};};
+  const tap=p=>wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'U'},recipient:{id:'P'},postback:{title:'x',payload:p}}]}]});
+  sent.length=0;await tap('TEXT:cho mình xin bảng giá');assert.equal(sent[0].message.text,'Bảng giá: 50k','PC "như khách gõ" phrase runs the keyword rule, not echoed back');
+  sent.length=0;await tap('TEXT:Shop ship toàn quốc 2-3 ngày');assert.equal(sent[0].message.text,'Shop ship toàn quốc 2-3 ngày','old app answer stored as text is sent as the reply');
+  sent.length=0;await tap('GET_STARTED');assert.equal(sent[0].message.text,'Chào Anh!','Get Started without a flow sends the greeting');
+  // Câu hỏi gợi ý / nút trả lời nhanh không có câu trả lời: không nhại lại câu khách bấm, gửi câu mặc định.
+  setOut={bot_enabled:true,fallback_text:'Shop sẽ trả lời ngay'};
+  sent.length=0;await wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'U'},recipient:{id:'P'},postback:{title:'Shop ở đâu vậy ạ?',payload:'TEXT:Shop ở đâu vậy ạ?'}}]}]});
+  assert.equal(sent[0].message.text,'Shop sẽ trả lời ngay','ice breaker without an answer gets the fallback, not an echo');
+  sent.length=0;await wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'U'},recipient:{id:'P'},message:{mid:'q1',text:'Mình muốn đặt hàng',quick_reply:{payload:'TEXT:Mình muốn đặt hàng'}}}]}]});
+  assert.equal(sent[0].message.text,'Shop sẽ trả lời ngay','quick reply TEXT: is not echoed back');
+  setOut={bot_enabled:true,greeting:'Chào {{user_full_name}}!'};sent.length=0;await tap('GET_STARTED');assert.equal(sent[0].message.text,'Chào Lan Anh!','{{user_full_name}} keeps the full name');
+  dbPosts.length=0;sent.length=0;await tap('REPLY:Ok');const botRow=dbPosts.find(m=>m.by_bot);
+  assert.equal(botRow._q,'?on_conflict=mid');assert.equal(botRow._prefer,'resolution=merge-duplicates','bot row wins over an earlier echo with the same mid');
+  setOut={bot_enabled:true,greeting:'Chào {{user_first_name}}! {{page_name}}'};
+  setOut={bot_enabled:true,fallback_text:'Shop sẽ trả lời ngay'};sent.length=0;await tap('GET_STARTED');assert.equal(sent[0].message.text,'Shop sẽ trả lời ngay','no greeting → fallback text');
+  // Tin gửi hàng loạt / gửi thử (gắn mabot): lưu tin, không cho bot im lặng; tin chỉ có ảnh của nhân viên → "[ảnh]".
+  patches.length=0;dbPosts.length=0;
+  await wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'P'},recipient:{id:'U'},message:{mid:'e1',is_echo:true,text:'Khuyến mãi',metadata:'mabot'}}]}]});
+  assert.equal(dbPosts[0].text,'Khuyến mãi');assert.equal(dbPosts[0].by_bot,undefined,'bulk/test echo is not by_bot (does not mute the 12h fallback)');assert.deepEqual(dbPosts[0].payload,{mabot:true});assert.ok(!patches.some(([,b])=>'bot_paused_until' in b),'bulk/test echo does not pause the bot');assert.equal(patches[0][1].last_text,'Khuyến mãi');
+  await wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'P'},recipient:{id:'U'},message:{mid:'e2',is_echo:true,attachments:[{type:'image'}]}}]}]});
+  assert.equal(dbPosts[1].text,'[ảnh]');const staff=patches.find(([,b])=>'bot_paused_until' in b);assert.ok(staff,'staff echo still pauses');assert.equal(staff[1].last_text,'[ảnh]');
   console.log('PASS: Messenger profile deletes with uppercase fields (never greeting), menu blocked by non-primary app falls back without breaking greeting/ice breakers or deleting the old menu, other errors surface, fresh login token used, webhook warns once on standby-only delivery.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

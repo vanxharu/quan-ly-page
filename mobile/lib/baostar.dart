@@ -33,6 +33,12 @@ const banks = {
 
 Map get invoice => Cloud.part('svc')['invoice'] as Map? ?? {};
 
+/// Tỉ giá USD trong cài đặt dịch vụ của PC (phần 'svc' trong kho); trống/0 → 27000 như PC.
+num get usdRate {
+  final r = num.tryParse('${Cloud.part('svc')['usdRate']}') ?? 0;
+  return r > 0 ? r : 27000;
+}
+
 /// Tạo đơn Baostar cho một dòng báo giá và lưu đơn vào dữ liệu chung với PC. Trả mã đơn Baostar.
 Future<String> placeLine(Map quote, Map line) async {
   final b = await BaostarStore.load();
@@ -68,11 +74,28 @@ Future<List<String>> placeQuote(Map q) async {
   return ids;
 }
 
+// Trạng thái Baostar → trạng thái đơn chung, giống mapStatus của PC (js/services.js).
+final _final = RegExp(r'^(completed|partial|canceled|cancelled|refunded)$', caseSensitive: false);
+String mapStatus(String s) => RegExp(r'^(completed|partial)$', caseSensitive: false).hasMatch(s)
+    ? 'done'
+    : RegExp(r'^(canceled|cancelled|refunded)$', caseSensitive: false).hasMatch(s)
+    ? 'cancelled'
+    : RegExp('progress|processing', caseSensitive: false).hasMatch(s)
+    ? 'shipping'
+    : 'new';
+Map setSvcStatus(Map o, String st) {
+  o['svcStatus'] = st;
+  o['status'] = mapStatus(st);
+  if (_final.hasMatch(st) && o['status'] == 'done' && (o['completedAt'] ?? 0) == 0) o['completedAt'] = DateTime.now().millisecondsSinceEpoch;
+  return o;
+}
+
 String quoteText(Map q) {
   final inv = invoice;
-  final bank = inv['acc'] == null
+  // PC lưu ô trống là '' (không phải null) → kiểm tra rỗng như PC.
+  final bank = '${inv['acc'] ?? ''}'.isEmpty
       ? ''
-      : '\n🏦 ${banks['${inv['bin']}'] ?? 'Ngân hàng'} · STK ${inv['acc']}${inv['holder'] != null ? ' · ${inv['holder']}' : ''}';
+      : '\n🏦 ${banks['${inv['bin']}'] ?? 'Ngân hàng'} · STK ${inv['acc']}${'${inv['holder'] ?? ''}'.isNotEmpty ? ' · ${inv['holder']}' : ''}';
   return '🧾 Báo giá: ${q['displayName']}\n'
       'Số lượng: ${q['qty']}\n'
       '💰 Thành tiền: ${money(quoteDue(q))}$bank\n'
@@ -263,8 +286,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
             .take(20)) {
       try {
         final st = (await b.status('${o['providerOrderId']}')).split(' ·').first;
-        if (st != o['svcStatus']) changed.add(o..['svcStatus'] = st);
+        if (st != o['svcStatus']) changed.add(setSvcStatus(o, st));
       } catch (_) {}
+    }
+    // Đơn bản cũ của app chỉ ghi svcStatus (PC không xem lại đơn đã xong) → sửa trạng thái chung cho đúng.
+    for (final o in orders.where((o) => (o['status'] ?? 'new') == 'new' && _final.hasMatch('${o['svcStatus']}') && !changed.contains(o))) {
+      changed.add(setSvcStatus(o, '${o['svcStatus']}'));
     }
     if (changed.isNotEmpty) await Cloud.saveList('orders', upsert: changed).catchError((_) {});
     snack(changed.isEmpty ? 'Trạng thái đơn chưa đổi.' : 'Đã cập nhật ${changed.length} đơn.');
@@ -282,7 +309,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final orders = Cloud.items('orders')..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
     final t = DateTime.now(), day = DateTime(t.year, t.month, t.day).millisecondsSinceEpoch, month = DateTime(t.year, t.month).millisecondsSinceEpoch;
     Widget stat(String label, int from) {
-      final os = orders.where((o) => ((o['at'] ?? 0) as num) >= from);
+      // Như PC: đơn huỷ / hoàn tiền không tính doanh thu, lãi.
+      final os = orders.where(
+        (o) => ((o['at'] ?? 0) as num) >= from && o['status'] != 'cancelled' && !RegExp('cancel|refund', caseSensitive: false).hasMatch('${o['svcStatus']}'),
+      );
       final sell = os.fold<num>(0, (s, o) => s + orderSell(o)), cost = os.fold<num>(0, (s, o) => s + orderCost(o));
       return Expanded(
         child: Card(
@@ -492,7 +522,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     super.initState();
     link.text = widget.link;
     BaostarStore.load()
-        .then((b) => b.services())
+        .then((b) => b.services(usdRate: usdRate))
         .then((l) => mounted ? setState(() => all = l) : null)
         .catchError((e) => mounted ? setState(() => msg = '$e') : null);
   }

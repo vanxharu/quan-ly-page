@@ -51,6 +51,8 @@ function stepMessage(flow, step, data) {
     buttons: buttons.map(b => b.url ? { type: 'web_url', url: b.url, title: b.title.slice(0, 20) } : { type: 'postback', title: b.title.slice(0, 20), payload: payload(b) }) } } };
   return { text, quick_replies: buttons.filter(b => !b.url).slice(0, 13).map(b => ({ content_type: 'text', title: b.title.slice(0, 20), payload: payload(b) })) };
 }
+// App Android cũ lưu câu trả lời vào mục menu 'text' (như khách gõ): chữ dài/nhiều từ là câu trả lời chứ không phải từ khoá.
+const looksLikeAnswer = v => { const t = String(v || '').trim(); return (/\s/.test(t) && t.length > 20) || t.split(/\s+/).length > 3; };
 function ruleMessage(rule) {
   const qr = (rule.quick_replies || []).filter(q => q.title).slice(0, 13).map(q => ({ content_type: 'text', title: q.title.slice(0, 20), payload: q.payload || `TEXT:${q.title}` }));
   return { text: rule.reply, ...(qr.length ? { quick_replies: qr } : {}) };
@@ -59,7 +61,8 @@ function ruleMessage(rule) {
 // ── Gửi tin ────────────────────────────────────────────────
 async function send(ctx, message) {
   const res = await fb(`/${ctx.pageId}/messages`, ctx.token, { recipient: { id: ctx.psid }, messaging_type: 'RESPONSE', message: { ...message, metadata: BOT_TAG } });
-  await db('messages', { method: 'POST', body: { page_id: ctx.pageId, psid: ctx.psid, from_page: true, by_bot: true, mid: res.message_id || null,
+  // Upsert theo mid: tin vọng lại (echo) có thể lưu trước, khi đó vẫn đánh dấu by_bot cho đúng tin bot gửi.
+  await db('messages?on_conflict=mid', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { page_id: ctx.pageId, psid: ctx.psid, from_page: true, by_bot: true, mid: res.message_id || null,
     text: message.text || message.attachment?.payload?.text || (message.attachment ? '[ảnh]' : ''), payload: message } }).catch(() => {});
   return res;
 }
@@ -126,10 +129,17 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
   }
   if (ev.message?.is_echo) {
     const psid = ev.recipient.id;
-    if (ev.message.metadata === BOT_TAG) return;
-    // Nhân viên trả lời tay (Business Suite, trang web…): lưu tin và cho bot im lặng với khách này.
-    await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pageId, psid, from_page: true, mid: ev.message.mid, text: ev.message.text || '' } }).catch(() => {});
-    await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { bot_paused_until: new Date(Date.now() + (settings.pause_minutes ?? 30) * 60e3).toISOString(), unread: 0, last_text: ev.message.text || '', last_at: new Date().toISOString() } });
+    const said = ev.message.text || (ev.message.attachments ? '[ảnh]' : '');
+    // Tin có thẻ bot (bot, gửi thử, gửi hàng loạt): vẫn lưu (send() đã lưu thì trùng mid, bỏ qua) nhưng không làm bot im lặng.
+    // Không đặt by_bot (gửi hàng loạt không được tính là "bot đã trả lời" → vẫn có câu mặc định); đánh dấu trong payload.
+    const tagged = ev.message.metadata === BOT_TAG;
+    await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pageId, psid, from_page: true, mid: ev.message.mid, text: said, ...(tagged ? { payload: { mabot: true } } : {}) } }).catch(() => {});
+    if (tagged) {
+      await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: said, last_at: new Date().toISOString() } }).catch(() => {});
+      return;
+    }
+    // Nhân viên trả lời tay (Business Suite, trang web…): cho bot im lặng với khách này.
+    await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { bot_paused_until: new Date(Date.now() + (settings.pause_minutes ?? 30) * 60e3).toISOString(), unread: 0, last_text: said, last_at: new Date().toISOString() } });
     return;
   }
   // Chỉ tin nhắn và nút bấm: sự kiện khác (đã gửi, cảm xúc, referral…) không được tạo tin rỗng và tăng số chưa đọc.
@@ -156,11 +166,16 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
   await pushNewMessage(pageId, psid, conv.name, shown, conv.pic).catch(e => log(pageId, 'error', { where: 'push', message: e.message }));
 
   if (noBot || !settings.bot_enabled) return;
-  // Nhân viên vừa trả lời tay → bot im lặng; riêng nút bấm (menu, câu hỏi gợi ý, Bắt đầu) là khách tự yêu cầu nên vẫn trả lời.
-  if (!ev.postback && conv.bot_paused_until && new Date(conv.bot_paused_until) > new Date()) return;
+  // Nhân viên vừa trả lời tay → bot im lặng; riêng nút bấm (menu, câu hỏi gợi ý, Bắt đầu, nút trả lời nhanh) là khách tự yêu cầu nên vẫn trả lời.
+  if (!ev.postback && !ev.message?.quick_reply && conv.bot_paused_until && new Date(conv.bot_paused_until) > new Date()) return;
   const ctx = { pageId, psid, token, name: conv.name };
   // 1) Nút bấm / Bắt đầu
-  if (payload === 'GET_STARTED') return settings.welcome_flow_id ? runStep(ctx, settings.welcome_flow_id, null) : null;
+  if (payload === 'GET_STARTED') {
+    if (settings.welcome_flow_id) return runStep(ctx, settings.welcome_flow_id, null);
+    // Chưa chọn kịch bản chào: gửi lời chào (thay {{user_first_name}} bằng tên khách) hoặc câu trả lời mặc định.
+    const hi = String(settings.greeting || settings.fallback_text || '').replace(/\{\{user_first_name\}\}/g, (conv.name || '').split(' ').at(-1) || '').replace(/\{\{user_full_name\}\}/g, conv.name || '').replace(/\{\{[a-z_]+\}\}/g, '').replace(/ {2,}/g, ' ').trim();
+    return hi ? send(ctx, { text: hi.slice(0, 2000) }) : null;
+  }
   if (payload.startsWith('FLOW:')) return runStep(ctx, payload.slice(5), null);
   if (payload.startsWith('REPLY:')) return send(ctx, { text: fill(payload.slice(6), { name: conv.name, first: (conv.name || '').split(' ').at(-1) }).slice(0, 2000) || '…' });
   if (payload.startsWith('STEP:')) { const [, fid, sid] = payload.split(':'); return runStep(ctx, fid, sid, conv.flow?.data || {}); }
@@ -183,6 +198,9 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
     if (rule.reply) await send(ctx, ruleMessage(rule));
     return sendImage(ctx, rule.image_url);
   }
+  // Mục menu cũ do app Android lưu câu trả lời dưới dạng 'text': không khớp từ khoá nào → gửi đúng chữ đó.
+  // Chỉ nút menu (postback) có chữ khác tên nút; câu hỏi gợi ý (tên = câu hỏi) và nút trả lời nhanh không được nhại lại.
+  if (ev.postback && payload.startsWith('TEXT:') && said !== ev.postback.title && looksLikeAnswer(said)) return send(ctx, { text: fill(said, { name: conv.name, first: (conv.name || '').split(' ').at(-1) }).slice(0, 2000) });
   // 4) Không khớp: câu trả lời mặc định, tối đa 1 lần / 12 giờ / khách.
   if (settings.fallback_text && said) {
     const recent = await one(`messages?page_id=eq.${pageId}&psid=eq.${psid}&by_bot=eq.true&created_at=gt.${new Date(Date.now() - 12 * 3600e3).toISOString()}&select=id&limit=1`);
@@ -249,8 +267,9 @@ async function handle(body) {
       if (ev.message?.is_echo) {
         // Câu trả lời của app kia (AI của Meta): lưu để app/trang web thấy, không làm bot im lặng.
         const psid = String(ev.recipient?.id || ''); if (!psid) continue;
-        await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: entry.id, psid, from_page: true, mid: ev.message.mid, text: ev.message.text || '' } }).catch(() => {});
-        await db(`conversations?page_id=eq.${entry.id}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: ev.message.text || '', last_at: new Date().toISOString() } }).catch(() => {});
+        const said = ev.message.text || (ev.message.attachments ? '[ảnh]' : '');
+        await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: entry.id, psid, from_page: true, mid: ev.message.mid, text: said } }).catch(() => {});
+        await db(`conversations?page_id=eq.${entry.id}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: said, last_at: new Date().toISOString() } }).catch(() => {});
         continue;
       }
       if (!(ev.message || ev.postback) || !ev.sender?.id) continue;
@@ -278,4 +297,4 @@ async function serve(req) {
   return new Response('ok');
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve, handle, pushNewMessage, matchRule, stepMessage, fill, validSignature, VERIFY_TOKEN };
+if (typeof module !== 'undefined') module.exports = { serve, handle, pushNewMessage, matchRule, stepMessage, fill, looksLikeAnswer, validSignature, VERIFY_TOKEN };

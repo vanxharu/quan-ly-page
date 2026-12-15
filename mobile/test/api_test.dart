@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
-import 'package:quanlypage/botsettings.dart';
 import 'package:quanlypage/testsend.dart';
 import 'package:quanlypage/update.dart';
 
@@ -45,6 +44,13 @@ void main() {
       true,
     );
     expect(parseServices('oops'), isEmpty);
+    // Giá API theo USD (giá /1000 phần lớn < 100) → nhân tỉ giá như PC.
+    final usd = parseServices([
+      {'service': 1, 'rate': '0.45'},
+      {'service': 2, 'rate': 2},
+    ], usdRate: 25000);
+    expect(usd.first.rate, 11250);
+    expect(usd.first.cost(1000), 11250);
   });
 
   test('add order sends key/action and reads order id', () async {
@@ -173,9 +179,7 @@ void main() {
     expect(latestRelease([]), isNull);
   });
 
-  test('old app answers saved as text become reply; test menu fits Facebook limits', () {
-    expect(oldReplyFix({'type': 'text', 'value': 'Có ship toàn quốc ạ'})['type'], 'reply');
-    expect(oldReplyFix({'type': 'text', 'value': 'bảng giá'})['type'], 'text');
+  test('test menu fits Facebook limits', () {
     final m = menuMessages([
       {'type': 'reply', 'title': 'Tên nút dài hơn hai mươi ký tự', 'value': 'ok'},
       {'type': 'url', 'title': 'Web', 'value': 'shop.vn'},

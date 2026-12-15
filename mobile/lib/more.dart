@@ -63,7 +63,9 @@ class _StatsScreenState extends State<StatsScreen> {
     try {
       final r = await server('stats', {'userToken': session.token});
       pages = r['pages'] as Map? ?? {};
-      hours = [for (final h in (r['hours'] as List? ?? List.filled(24, 0))) (h as num).toInt()];
+      final hs = r['hours'];
+      // Máy chủ cũ trả [] khi chưa có Page: luôn giữ đủ 24 giờ để biểu đồ không lỗi.
+      hours = hs is List && hs.length == 24 ? [for (final h in hs) (h as num? ?? 0).toInt()] : List.filled(24, 0);
       error = '';
     } catch (e) {
       error = '$e';
@@ -227,8 +229,9 @@ class _BulkScreenState extends State<BulkScreen> {
       if (stop || !mounted) break;
       setState(() => result[c.key] = null);
       try {
-        if (text.isNotEmpty) await sendToPsid(c.page, c.customerId, fillTemplate(text, c.customerName, session.vault?.vars ?? const {}));
-        if (bytes != null) await sendImage(c, bytes, 'mau.jpg');
+        if (text.isNotEmpty) await sendToPsid(c.page, c.customerId, fillTemplate(text, c.customerName, session.vault?.vars ?? const {}), test: true);
+        // Gắn mã bot (test: true) để máy chủ không coi là nhân viên chat tay rồi cho bot im lặng với cả danh sách.
+        if (bytes != null) await sendImage(c, bytes, 'mau.jpg', test: true);
         ok++;
         result[c.key] = true;
       } on ApiError catch (e) {
