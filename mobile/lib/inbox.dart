@@ -96,7 +96,10 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   Future<void> _writeCache() async {
     _saveTimer?.cancel();
     _saveTimer = null;
-    await (await SharedPreferences.getInstance()).setString('convCache', jsonEncode([for (final c in convs.take(300)) c.toRow()]));
+    final prefs = await SharedPreferences.getInstance();
+    // Đăng xuất đóng hộp thư sau khi đã xoá convCache: không ghi lại danh sách khách của tài khoản cũ.
+    if (session.token == null) return;
+    await prefs.setString('convCache', jsonEncode([for (final c in convs.take(300)) c.toRow()]));
   }
 
   String _sig = '';

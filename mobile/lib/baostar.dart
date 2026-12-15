@@ -201,10 +201,10 @@ String foldVi(String s) {
   return t;
 }
 
-/// Tìm theo tên khách / mã chuyển khoản / mã đơn (bỏ dấu #), mọi từ phải khớp.
+/// Tìm theo tên khách / mã chuyển khoản / mã đơn (bỏ dấu #, không cần gõ dấu), mọi từ phải khớp.
 bool orderMatches(Map o, String q) {
-  final hay = '${o['customer']?['name'] ?? ''} ${o['payCode'] ?? ''} ${o['providerOrderId'] ?? ''}'.toLowerCase();
-  return q.toLowerCase().replaceAll('#', ' ').split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every(hay.contains);
+  final hay = foldVi('${o['customer']?['name'] ?? ''} ${o['payCode'] ?? ''} ${o['providerOrderId'] ?? ''}');
+  return foldVi(q).replaceAll('#', ' ').split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every(hay.contains);
 }
 
 /// Tin báo khách trạng thái một đơn.
