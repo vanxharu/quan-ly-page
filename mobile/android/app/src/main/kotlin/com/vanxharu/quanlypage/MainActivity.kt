@@ -21,7 +21,7 @@ class MainActivity : FlutterActivity() {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
                         startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
                         result.success("permission")
-                    } else {
+                    } else try {
                         val uri = FileProvider.getUriForFile(this, "$packageName.update_provider", File(call.arguments as String))
                         startActivity(
                             Intent(Intent.ACTION_VIEW)
@@ -29,6 +29,8 @@ class MainActivity : FlutterActivity() {
                                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                         )
                         result.success("ok")
+                    } catch (e: Exception) {
+                        result.error("install", e.toString(), null)
                     }
                 }
                 else -> result.notImplemented()

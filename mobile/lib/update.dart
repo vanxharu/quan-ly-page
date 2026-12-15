@@ -86,7 +86,7 @@ class Updater {
   /// Tệp APK đã tải xong của bản này (giữ lại: thoát ra rồi bấm Cập nhật lại thì cài ngay, khỏi tải lại).
   static Future<File> _file(Release r) async => File('${await _ch.invokeMethod<String>('dir')}/QuanLyPage-${r.build}.apk');
 
-  /// Tải APK trong app (hiện %), xong mở trình cài đặt của Android. Lỗi → mở link tải như cũ.
+  /// Tải APK trong app (hiện %), xong mở trình cài đặt của Android. Lỗi → hiện lỗi + nút tải bằng trình duyệt.
   static Future<void> install(Release r) async {
     if (_busy) return;
     _busy = true;
@@ -97,7 +97,18 @@ class Updater {
         builder: (c) => AlertDialog(
           title: Text('Cập nhật ${r.name}'),
           content: ValueListenableBuilder(valueListenable: state, builder: (_, s, _) => Text(s)),
-          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Ẩn'))],
+          actions: [
+            ValueListenableBuilder(
+              valueListenable: state,
+              builder: (_, s, _) => s.startsWith('Lỗi')
+                  ? TextButton(
+                      onPressed: () => launchUrl(Uri.parse(r.apk), mode: LaunchMode.externalApplication),
+                      child: const Text('Tải bằng trình duyệt'),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Ẩn')),
+          ],
         ),
       );
     }
@@ -128,8 +139,8 @@ class Updater {
         state.value = 'Bật "Cho phép từ nguồn này" cho Quản lý Page, quay lại rồi bấm Cập nhật lần nữa (không phải tải lại)';
       }
     } catch (e) {
-      state.value = 'Không tải được trong app ($e), mở link tải…';
-      await launchUrl(Uri.parse(r.apk), mode: LaunchMode.externalApplication);
+      // Không tự mở trình duyệt nữa: hiện lỗi để biết hỏng ở đâu, muốn thì bấm "Tải bằng trình duyệt".
+      state.value = 'Lỗi cập nhật: ${e is PlatformException ? e.message ?? e.code : e}';
     } finally {
       _busy = false;
     }
