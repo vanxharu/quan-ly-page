@@ -885,11 +885,6 @@ class _ChatScreenState extends State<ChatScreen> {
                       tooltip: 'Tin mẫu',
                       icon: const Icon(Icons.bolt, color: Bs.blue),
                     ),
-                    IconButton(
-                      onPressed: createOrder,
-                      tooltip: 'Báo giá',
-                      icon: const Icon(Icons.request_quote_outlined, color: Bs.blue),
-                    ),
                     Expanded(
                       child: TextField(
                         controller: box,
