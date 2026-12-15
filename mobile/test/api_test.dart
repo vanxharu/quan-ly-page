@@ -205,4 +205,11 @@ void main() {
       'TEXT:Q',
     );
   });
+
+  test('fbProfileLink keeps only real profile links', () {
+    expect(fbProfileLink('https://www.facebook.com/profile.php?id=100012345678'), 'https://www.facebook.com/profile.php?id=100012345678');
+    expect(fbProfileLink('https://m.facebook.com/nguyen.van/'), 'https://www.facebook.com/nguyen.van');
+    expect(fbProfileLink('https://www.facebook.com/groups'), '');
+    expect(fbProfileLink('http://evil.com/x'), '');
+  });
 }

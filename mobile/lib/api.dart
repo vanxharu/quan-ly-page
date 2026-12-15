@@ -527,3 +527,49 @@ Future<String> profilePic(Conversation c) async {
     return '';
   }
 }
+
+/// Link trang cá nhân Facebook của khách, nếu Facebook chịu trả (thường chỉ một số khách/Page; giống PC). Không có → ''.
+String fbProfileLink(dynamic v) {
+  final u = Uri.tryParse('${v ?? ''}');
+  if (u == null || u.scheme != 'https' || !{'www.facebook.com', 'facebook.com', 'm.facebook.com'}.contains(u.host)) return '';
+  final p = u.path.replaceAll(RegExp(r'^/+|/+$'), '');
+  if (p == 'profile.php' && RegExp(r'^\d{5,30}$').hasMatch(u.queryParameters['id'] ?? ''))
+    return 'https://www.facebook.com/profile.php?id=${u.queryParameters['id']}';
+  const bad = {
+    'login',
+    'checkpoint',
+    'help',
+    'privacy',
+    'settings',
+    'photo.php',
+    'l.php',
+    'home.php',
+    'watch',
+    'reel',
+    'groups',
+    'pages',
+    'recover',
+    'dialog',
+    'share',
+  };
+  return RegExp(r'^[a-zA-Z0-9.]{3,100}$').hasMatch(p) && !bad.contains(p.toLowerCase()) ? 'https://www.facebook.com/$p' : '';
+}
+
+Future<String> customerProfileLink(Conversation c) async {
+  try {
+    final l = fbProfileLink((await fbGet('/${c.customerId}', c.page.token, {'fields': 'link'}))['link']);
+    if (l.isNotEmpty) return l;
+  } catch (_) {}
+  if (c.id.isEmpty) return '';
+  try {
+    final t = await fbGet('/${c.id}', c.page.token, {'fields': 'participants,senders'});
+    for (final k in ['participants', 'senders']) {
+      for (final p in (t[k]?['data'] as List? ?? []).whereType<Map>()) {
+        if ('${p['id']}' == c.page.id) continue;
+        final l = fbProfileLink(p['link']);
+        if (l.isNotEmpty) return l;
+      }
+    }
+  } catch (_) {}
+  return '';
+}

@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -263,7 +264,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
     setState(() => busy.add('${q['id']}'));
     try {
       final ids = await placeQuote(q);
-      snack('Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}');
+      var told = '';
+      if (ids.isNotEmpty) {
+        try {
+          await tellQuoteCustomer(q, orderDoneText(ids));
+        } catch (e) {
+          told = ' (nhắn khách lỗi: $e)';
+        }
+      }
+      snack('Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}$told');
     } catch (e) {
       snack('Lỗi tạo đơn: $e');
     }
@@ -308,24 +317,30 @@ class _OrdersScreenState extends State<OrdersScreen> {
       ..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
     final orders = Cloud.items('orders')..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
     final t = DateTime.now(), day = DateTime(t.year, t.month, t.day).millisecondsSinceEpoch, month = DateTime(t.year, t.month).millisecondsSinceEpoch;
-    Widget stat(String label, int from) {
+    Widget stat(String label, int from, List<Color> colors) {
       // Như PC: đơn huỷ / hoàn tiền không tính doanh thu, lãi.
       final os = orders.where(
         (o) => ((o['at'] ?? 0) as num) >= from && o['status'] != 'cancelled' && !RegExp('cancel|refund', caseSensitive: false).hasMatch('${o['svcStatus']}'),
       );
       final sell = os.fold<num>(0, (s, o) => s + orderSell(o)), cost = os.fold<num>(0, (s, o) => s + orderCost(o));
+      const white = TextStyle(color: Colors.white);
       return Expanded(
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: const TextStyle(color: Colors.black54)),
-                Text(money(sell), style: Theme.of(context).textTheme.titleLarge),
-                Text('${os.length} đơn · lãi ${money(sell - cost)}', style: const TextStyle(fontSize: 12)),
-              ],
-            ),
+        child: Container(
+          margin: const EdgeInsets.all(4),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: white.copyWith(color: Colors.white70)),
+              const SizedBox(height: 4),
+              Text(money(sell), style: white.copyWith(fontSize: 22, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 2),
+              Text('${os.length} đơn · lãi ${money(sell - cost)}', style: white.copyWith(fontSize: 12)),
+            ],
           ),
         ),
       );
@@ -339,7 +354,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () async {
-          await Navigator.push(context, MaterialPageRoute(builder: (_) => const NewOrderScreen()));
+          final r = await Navigator.push<OrderResult>(context, MaterialPageRoute(builder: (_) => const NewOrderScreen()));
+          if (r?.error != null) snack(r!.error!);
           reload();
         },
         icon: const Icon(Icons.add),
@@ -350,7 +366,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(8, 8, 8, 88),
           children: [
-            Row(children: [stat('Hôm nay', day), stat('Tháng này', month)]),
+            Row(
+              children: [
+                stat('Hôm nay', day, [const Color(0xFF1877F2), const Color(0xFF4F9BFF)]),
+                stat('Tháng này', month, [const Color(0xFF7B3FE4), const Color(0xFFB06AF5)]),
+              ],
+            ),
             ListTile(dense: true, leading: const Icon(Icons.account_balance_wallet_outlined), title: Text('Số dư Baostar: $balance')),
             if (error.isNotEmpty)
               ListTile(
@@ -446,8 +467,8 @@ Future<bool> confirm(BuildContext context, String title, String body) async =>
 /// Kết quả khi mở từ hội thoại: báo giá cần gửi cho khách, hoặc mã đơn vừa tạo.
 class OrderResult {
   final Map? quote;
-  final String? orderId;
-  OrderResult({this.quote, this.orderId});
+  final String? orderId, error;
+  OrderResult({this.quote, this.orderId, this.error});
 }
 
 /// Nền tảng của dịch vụ (đoán theo tên/nhóm) + logo, để chọn dịch vụ bằng mắt.
@@ -489,10 +510,44 @@ Widget platformLogo(String text, {double size = 28}) {
   );
 }
 
+/// Gói bán cài ở PC (Dịch vụ › Gói bán), gắn với một máy chủ Baostar.
+class Pkg {
+  final Map m;
+  final SmmService svc;
+  Pkg(this.m, this.svc);
+  String get id => '${m['id']}';
+  String get name => '${m['name'] ?? ''}'.isEmpty ? svc.name : '${m['name']}';
+  bool get fixed => m['kind'] == 'fixed';
+  int get qty => (num.tryParse('${m['qty']}') ?? 0).toInt();
+  num get price => num.tryParse('${m['price']}') ?? 0;
+  num get unit => num.tryParse('${m['unitPrice']}') ?? 0;
+  String get priceText => fixed ? '${count(qty)} = ${money(price)}' : '${money(unit * 1000)}/1.000';
+}
+
+String count(num v) => money(v).replaceAll('đ', '');
+
+/// Giá bán gợi ý mỗi đơn vị cho máy chủ lẻ, như PC: bảng giá đã đặt › gốc × (1 + lãi% mặc định 600), làm tròn lên 10.000/1.000.
+num unitPriceOf(SmmService s) {
+  final cfg = Cloud.part('svc'), set = num.tryParse('${(cfg['prices'] as Map?)?[s.id] ?? ''}');
+  if (set != null) return set;
+  final k = num.tryParse('${cfg['markup'] ?? ''}') ?? 600;
+  return s.rate > 0 ? (s.rate * (1 + k / 100) / 10000).ceil() * 10000 / 1000 : 0;
+}
+
+/// Tin báo khách khi đơn đã chạy.
+String orderDoneText(List<String> ids) => 'Shop đã tạo đơn ${ids.map((i) => '#$i').join(', ')} cho bạn rồi ạ, đơn đang chạy, bạn để ý giúp shop nhé ❤️';
+
+/// Gửi tin cho khách của báo giá (theo Page + PSID lưu trong báo giá). Không có khách/Page → bỏ qua.
+Future<void> tellQuoteCustomer(Map q, String text) async {
+  final page = session.pages.where((p) => p.id == '${q['pageKey'] ?? ''}').firstOrNull, psid = '${q['psid'] ?? ''}';
+  if (page != null && psid.isNotEmpty) await sendToPsid(page, psid, text);
+}
+
 class NewOrderScreen extends StatefulWidget {
   final Conversation? conv; // mở từ hội thoại
   final String link;
-  const NewOrderScreen({super.key, this.conv, this.link = ''});
+  final List<String> links; // link khách đã gửi trong hội thoại, mới nhất trước
+  const NewOrderScreen({super.key, this.conv, this.link = '', this.links = const []});
   @override
   State<NewOrderScreen> createState() => _NewOrderScreenState();
 }
@@ -508,11 +563,26 @@ Widget _figure(String label, String value, Color color) => Column(
   ],
 );
 
+Widget _pill(String text, Color color) => Container(
+  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+  decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(10)),
+  child: Text(
+    text,
+    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
+  ),
+);
+
+String _shortLink(String l) => l.replaceFirst(RegExp(r'^https?://(www\.|m\.)?'), '');
+
 class _NewOrderScreenState extends State<NewOrderScreen> {
   List<SmmService> all = [];
   SmmService? svc;
+  Pkg? pkg;
+  Conversation? cust;
+  String profile = ''; // link nick Facebook của khách (nếu Facebook trả)
   final search = TextEditingController(), link = TextEditingController(), qty = TextEditingController(), comments = TextEditingController();
   final price = TextEditingController();
+  bool priceTouched = false;
   String msg = '';
   String? platform;
   bool busy = false;
@@ -521,43 +591,91 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   void initState() {
     super.initState();
     link.text = widget.link;
+    platform = platformOf(widget.link)?.$1;
+    _setCustomer(widget.conv);
     BaostarStore.load()
         .then((b) => b.services(usdRate: usdRate))
         .then((l) => mounted ? setState(() => all = l) : null)
         .catchError((e) => mounted ? setState(() => msg = '$e') : null);
   }
 
-  int get q => int.tryParse(qty.text.trim()) ?? 0;
+  void _setCustomer(Conversation? c) {
+    cust = c;
+    profile = '';
+    if (c == null) return;
+    customerProfileLink(c).then((l) => mounted && cust == c ? setState(() => profile = l) : null);
+  }
+
+  List<Pkg> get pkgs {
+    final byId = {for (final s in all) s.id: s};
+    return [
+      for (final m in (Cloud.part('svc')['packages'] as List? ?? []).whereType<Map>())
+        if (byId['${m['serviceId']}'] != null) Pkg(m, byId['${m['serviceId']}']!),
+    ];
+  }
+
+  int get q => pkg?.fixed == true ? pkg!.qty : int.tryParse(qty.text.trim().replaceAll('.', '')) ?? 0;
   int get sell => parseMoney(price.text);
+  num get autoSell => pkg == null ? unitPriceOf(svc!) * q : (pkg!.fixed ? pkg!.price : pkg!.unit * q);
+
+  void _autoPrice() {
+    if (!priceTouched && svc != null) price.text = q > 0 && autoSell > 0 ? money(autoSell) : '';
+  }
+
+  void _pick(SmmService s, [Pkg? p]) => setState(() {
+    svc = s;
+    pkg = p;
+    priceTouched = false;
+    msg = '';
+    if (p?.fixed != true && q == 0) qty.text = '${s.min > 1000 || s.max < 1000 ? s.min : 1000}';
+    _autoPrice();
+  });
 
   String? check() {
     final s = svc!;
     if (!RegExp(r'^https?://').hasMatch(link.text.trim())) return 'Link phải bắt đầu bằng http(s)://';
-    if (q < s.min || q > s.max) return 'Số lượng phải từ ${s.min} đến ${s.max}.';
+    if (q < s.min || q > s.max) return 'Số lượng phải từ ${count(s.min)} đến ${count(s.max)}.';
     return null;
   }
 
   Map _quote() {
-    final c = widget.conv ?? Conversation(FbPage('', '', '', ''), '', '', '', 'Khách lẻ', DateTime.now(), 0);
-    return newQuote(svc: svc!, link: link.text.trim(), qty: q, sell: sell, comments: svc!.needsComments ? comments.text.trim() : '', c: c);
+    final c = cust ?? Conversation(FbPage('', '', '', ''), '', '', '', 'Khách lẻ', DateTime.now(), 0);
+    return newQuote(
+      svc: svc!,
+      link: link.text.trim(),
+      qty: q,
+      sell: sell,
+      comments: svc!.needsComments ? comments.text.trim() : '',
+      displayName: pkg?.name,
+      packageId: pkg?.id ?? '',
+      c: c,
+    );
   }
 
-  /// Báo giá: lưu (PC cũng thấy) rồi trả về để khung chat gửi cho khách kèm QR.
+  /// Báo giá: lưu (PC cũng thấy) rồi gửi khách tin báo giá + mã QR chuyển khoản.
   Future<void> sendQuote() async {
     final err = check() ?? (sell <= 0 ? 'Nhập giá bán cho khách.' : null);
     if (err != null) return setState(() => msg = err);
     setState(() => busy = true);
+    Map? quote;
     try {
-      final quote = _quote()..['sentAt'] = now();
+      quote = _quote()..['sentAt'] = now();
       await Cloud.saveList('quotes', upsert: [quote]);
+      await sendTextTo(cust!, quoteText(quote));
+      final qr = qrUrl(invoice, quote);
+      if (qr.isNotEmpty) await sendImageUrl(cust!, qr);
       if (mounted) Navigator.pop(context, OrderResult(quote: quote));
     } catch (e) {
-      if (mounted) setState(() => msg = 'Chưa lưu được báo giá: $e');
+      // Đã lưu báo giá mà gửi lỗi: đóng màn để không tạo trùng báo giá khi bấm lại.
+      if (mounted)
+        quote == null
+            ? setState(() => msg = 'Chưa lưu được báo giá: $e')
+            : Navigator.pop(context, OrderResult(quote: quote, error: 'Đã lưu báo giá nhưng gửi khách lỗi: $e'));
     }
     if (mounted) setState(() => busy = false);
   }
 
-  /// Tạo đơn ngay (khách đã trả / chốt riêng).
+  /// Tạo đơn ngay (khách đã trả / chốt riêng), rồi báo khách.
   Future<void> placeNow() async {
     final err = check();
     if (err != null) return setState(() => msg = err);
@@ -565,7 +683,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     if (!await confirm(
       context,
       'Tạo đơn Baostar?',
-      '${s.name}\n${link.text.trim()}\nSL $q · tiền gốc ${money(s.cost(q))}${sell > 0 ? ' · bán ${money(sell)}' : ''}',
+      '${pkg?.name ?? s.name}\n${link.text.trim()}\nSL ${count(q)} · tiền gốc ${money(s.cost(q))}${sell > 0 ? ' · bán ${money(sell)}' : ''}'
+          '${cust != null ? '\nApp sẽ nhắn ${cust!.customerName} là đơn đã chạy.' : ''}',
     )) {
       return;
     }
@@ -573,150 +692,377 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       busy = true;
       msg = '';
     });
+    String? id;
     try {
       final quote = _quote()..addAll({'paidAmount': sell, 'paidAt': now(), 'payCode': ''});
-      final id = await placeLine(quote, (quote['lines'] as List).first as Map);
+      id = await placeLine(quote, (quote['lines'] as List).first as Map);
+      if (cust != null) await sendTextTo(cust!, orderDoneText([id]));
       if (mounted) Navigator.pop(context, OrderResult(orderId: id));
     } catch (e) {
-      if (mounted) setState(() => msg = '$e');
+      if (!mounted) return;
+      id == null ? setState(() => msg = '$e') : Navigator.pop(context, OrderResult(orderId: id, error: 'Đã tạo đơn #$id nhưng nhắn khách lỗi: $e'));
     }
     if (mounted) setState(() => busy = false);
   }
 
+  Future<void> pickCustomer() async {
+    final raw = (await SharedPreferences.getInstance()).getString('convCache') ?? '[]';
+    final pages = {for (final p in session.pages) p.id: p};
+    final list = [
+      for (final r in (jsonDecode(raw) as List).whereType<Map>())
+        if (pages['${r['page_id']}'] != null) Conversation.fromRow(pages['${r['page_id']}']!, r),
+    ];
+    if (!mounted) return;
+    final c = await showModalBottomSheet<Conversation>(context: context, isScrollControlled: true, builder: (_) => _CustomerPicker(list));
+    if (c != null) setState(() => _setCustomer(c));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final words = search.text.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
-    final found = all
-        .where((s) => platform == null || platformOf('${s.category} ${s.name}')?.$1 == platform)
-        .where((s) => words.every('${s.id} ${s.name} ${s.category}'.toLowerCase().contains))
-        .take(80)
-        .toList();
-    final have = {for (final s in all) platformOf('${s.category} ${s.name}')?.$1}.whereType<String>().toSet();
     final inChat = widget.conv != null;
-    final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: Text(inChat ? 'Đơn cho ${widget.conv!.customerName}' : 'Tạo đơn Baostar')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (svc == null) ...[
-            SizedBox(
-              height: 84,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final (name, _, _) in platforms.where((p) => have.contains(p.$1)))
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: InkWell(
+      appBar: AppBar(
+        title: Text(svc == null ? 'Chọn dịch vụ' : (cust != null ? 'Đơn cho ${cust!.customerName}' : 'Tạo đơn')),
+        leading: svc != null ? IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => setState(() => svc = pkg = null)) : null,
+      ),
+      body: svc == null ? _picker() : _form(inChat),
+    );
+  }
+
+  // ── Bước 1: chọn dịch vụ: gói bán của shop trước, máy chủ Baostar xếp theo nhóm ──
+  Widget _picker() {
+    final cs = Theme.of(context).colorScheme;
+    final words = search.text.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+    bool platOk(String text) => platform == null || platformOf(text)?.$1 == platform;
+    final packs = pkgs
+        .where((p) => platOk('${p.name} ${p.svc.category} ${p.svc.name}') && words.every('${p.name} ${p.svc.id}'.toLowerCase().contains))
+        .toList();
+    final groups = <String, List<SmmService>>{};
+    for (final s in all.where((s) => platOk('${s.category} ${s.name}') && words.every('${s.id} ${s.name} ${s.category}'.toLowerCase().contains))) {
+      (groups[s.category.isEmpty ? 'Khác' : s.category] ??= []).add(s);
+    }
+    final have = {for (final s in all) platformOf('${s.category} ${s.name}')?.$1}.whereType<String>().toSet();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+      children: [
+        SizedBox(
+          height: 82,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final (name, _, _) in platforms.where((p) => have.contains(p.$1)))
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => setState(() => platform = platform == name ? null : name),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      width: 74,
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(
+                        color: platform == name ? cs.primaryContainer : cs.surfaceContainerHighest.withValues(alpha: .5),
                         borderRadius: BorderRadius.circular(14),
-                        onTap: () => setState(() => platform = platform == name ? null : name),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          width: 76,
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          decoration: BoxDecoration(
-                            color: platform == name ? cs.primaryContainer : cs.surfaceContainerHighest.withValues(alpha: .5),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: platform == name ? cs.primary : Colors.transparent, width: 1.5),
-                          ),
-                          child: Column(
-                            children: [
-                              platformLogo(name, size: 32),
-                              const SizedBox(height: 6),
-                              Text(name, style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
-                            ],
-                          ),
-                        ),
+                        border: Border.all(color: platform == name ? cs.primary : Colors.transparent, width: 1.5),
+                      ),
+                      child: Column(
+                        children: [
+                          platformLogo(name, size: 30),
+                          const SizedBox(height: 6),
+                          Text(name, style: const TextStyle(fontSize: 12), overflow: TextOverflow.ellipsis),
+                        ],
                       ),
                     ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: search,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            hintText: platform == null ? 'Tìm dịch vụ (like, follow, mắt…)' : 'Tìm trong $platform',
+            prefixIcon: const Icon(Icons.search),
+            filled: true,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide.none),
+            isDense: true,
+          ),
+        ),
+        if (all.isEmpty && msg.isEmpty) const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator()),
+        if (msg.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(msg, style: const TextStyle(color: Colors.red)),
+          ),
+        if (packs.isNotEmpty) ...[
+          _section('Gói bán của shop', Icons.star_rounded),
+          for (final p in packs)
+            Card(
+              margin: const EdgeInsets.only(bottom: 6),
+              color: cs.primaryContainer.withValues(alpha: .35),
+              child: ListTile(
+                leading: platformLogo('${p.name} ${p.svc.category}', size: 34),
+                title: Text(p.name.replaceFirst(RegExp(r'^[^·]+·\s*'), ''), style: const TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text('${p.svc.min}–${count(p.svc.max)} · máy chủ #${p.svc.id}', style: const TextStyle(fontSize: 12)),
+                trailing: _pill(p.priceText, cs.primary),
+                onTap: () => _pick(p.svc, p),
+              ),
+            ),
+        ],
+        if (groups.isNotEmpty) _section('Máy chủ Baostar (${groups.length} nhóm)', Icons.dns_outlined),
+        for (final e in groups.entries.take(80))
+          Card(
+            margin: const EdgeInsets.only(bottom: 6),
+            clipBehavior: Clip.antiAlias,
+            child: ExpansionTile(
+              key: PageStorageKey('g${e.key}${words.join()}'),
+              initiallyExpanded: words.isNotEmpty && groups.length <= 3,
+              leading: platformLogo('${e.key} ${e.value.first.name}', size: 30),
+              title: Text(
+                e.key,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text('${e.value.length} máy chủ · từ ${money(e.value.map((s) => s.rate).reduce(min))}/1.000', style: const TextStyle(fontSize: 12)),
+              children: [
+                for (final s in e.value..sort((a, b) => a.rate.compareTo(b.rate)))
+                  ListTile(
+                    dense: true,
+                    title: Text(s.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    subtitle: Text('#${s.id} · ${count(s.min)}–${count(s.max)}'),
+                    trailing: _pill('${money(s.rate)}/1.000', Colors.blueGrey),
+                    onTap: () => _pick(s),
+                  ),
+              ],
+            ),
+          ),
+        if (all.isNotEmpty && packs.isEmpty && groups.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: Text('Không có dịch vụ phù hợp.')),
+          ),
+      ],
+    );
+  }
+
+  Widget _section(String t, IconData icon) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
+    child: Row(
+      children: [
+        Icon(icon, size: 18, color: Colors.black54),
+        const SizedBox(width: 6),
+        Text(t, style: Theme.of(context).textTheme.titleSmall),
+      ],
+    ),
+  );
+
+  // ── Bước 2: link, số lượng, giá; gửi báo giá + QR hoặc tạo đơn ──
+  Widget _form(bool inChat) {
+    final cs = Theme.of(context).colorScheme, s = svc!;
+    final links = <String>{if (profile.isNotEmpty) profile, ...widget.links}.toList();
+    final quick = {s.min, 100, 500, 1000, 2000, 5000, 10000}.where((n) => n >= s.min && n <= s.max).toList()..sort();
+    final cost = s.cost(q);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: [
+        Card(
+          color: cs.primaryContainer.withValues(alpha: .5),
+          child: ListTile(
+            leading: platformLogo('${pkg?.name ?? ''} ${s.category} ${s.name}', size: 38),
+            title: Text(pkg?.name ?? s.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+            subtitle: Text(pkg != null ? '${pkg!.priceText} · máy chủ #${s.id}' : '#${s.id} · gốc ${money(s.rate)}/1.000 · ${count(s.min)}–${count(s.max)}'),
+            trailing: TextButton(onPressed: () => setState(() => svc = pkg = null), child: const Text('Đổi')),
+          ),
+        ),
+        if (!inChat)
+          Card(
+            child: ListTile(
+              leading: cust == null ? const CircleAvatar(child: Icon(Icons.person_add_alt)) : avatar(cust!.pic, cust!.customerName),
+              title: Text(cust == null ? 'Chọn khách để gửi báo giá' : cust!.customerName),
+              subtitle: Text(cust == null ? 'Không bắt buộc' : 'Qua ${cust!.page.name}'),
+              trailing: cust == null
+                  ? const Icon(Icons.chevron_right)
+                  : IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => _setCustomer(null))),
+              onTap: pickCustomer,
+            ),
+          ),
+        const SizedBox(height: 8),
+        TextField(
+          controller: link,
+          keyboardType: TextInputType.url,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(labelText: 'Link cần chạy', prefixIcon: Icon(Icons.link)),
+        ),
+        if (links.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final l in links.take(6))
+                  ChoiceChip(
+                    avatar: Icon(l == profile ? Icons.person : Icons.link, size: 16),
+                    label: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 220),
+                      child: Text(l == profile ? 'Nick khách' : _shortLink(l), overflow: TextOverflow.ellipsis),
+                    ),
+                    selected: link.text.trim() == l,
+                    onSelected: (_) => setState(() => link.text = l),
+                  ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 8),
+        if (pkg?.fixed == true)
+          ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.numbers), title: Text('Số lượng cố định của gói: ${count(q)}'))
+        else ...[
+          TextField(
+            controller: qty,
+            keyboardType: TextInputType.number,
+            onChanged: (_) => setState(_autoPrice),
+            decoration: InputDecoration(labelText: 'Số lượng (${count(s.min)}–${count(s.max)})', prefixIcon: const Icon(Icons.numbers)),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(
+              spacing: 6,
+              children: [
+                for (final n in quick)
+                  ChoiceChip(
+                    label: Text(count(n)),
+                    selected: q == n,
+                    onSelected: (_) => setState(() {
+                      qty.text = '$n';
+                      _autoPrice();
+                    }),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: 8),
+        TextField(
+          controller: price,
+          keyboardType: TextInputType.text,
+          onChanged: (_) => setState(() => priceTouched = price.text.trim().isNotEmpty),
+          decoration: InputDecoration(
+            labelText: 'Giá bán cho khách',
+            helperText: priceTouched || autoSell <= 0 ? 'vd 70k' : 'Tự tính theo bảng giá PC, sửa được',
+            prefixIcon: const Icon(Icons.sell_outlined),
+          ),
+        ),
+        if (s.needsComments)
+          TextField(
+            controller: comments,
+            maxLines: 5,
+            decoration: const InputDecoration(labelText: 'Bình luận (mỗi dòng 1 bình luận)'),
+          ),
+        const SizedBox(height: 12),
+        if (q > 0)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  _figure('Tiền gốc', money(cost), Colors.black87),
+                  _figure('Khách trả', sell > 0 ? money(sell) : '—', cs.primary),
+                  _figure('Lãi', sell > 0 ? money(sell - cost) : '—', sell >= cost ? Colors.green.shade700 : Colors.red),
                 ],
               ),
             ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: search,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                labelText: platform == null ? 'Tìm dịch vụ (vd: like, follow)' : 'Tìm trong $platform',
-                prefixIcon: const Icon(Icons.search),
+          ),
+        if (cust != null && sell > 0)
+          Card(
+            color: Colors.green.shade50,
+            child: ListTile(
+              leading: Icon(Icons.qr_code_2, color: Colors.green.shade800, size: 32),
+              title: Text('Gửi ${cust!.customerName}: báo giá ${money(sell)}'),
+              subtitle: Text(
+                '${'${invoice['acc'] ?? ''}'.isEmpty ? 'Chưa có tài khoản ngân hàng ở PC nên không kèm QR' : 'Kèm mã QR ${banks['${invoice['bin']}'] ?? 'ngân hàng'} có sẵn số tiền'} · tự nhắc khi đã trả và tạo đơn',
+                style: const TextStyle(fontSize: 12),
               ),
             ),
-            if (all.isEmpty && msg.isEmpty) const LinearProgressIndicator(),
-            for (final s in found)
-              Card(
-                margin: const EdgeInsets.only(top: 8),
-                child: ListTile(
-                  leading: platformLogo('${s.category} ${s.name}'),
-                  title: Text(s.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  subtitle: Text('#${s.id} · ${money(s.rate)}/1000 · ${s.min}–${s.max}', style: const TextStyle(fontSize: 12)),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => setState(() => svc = s),
-                ),
-              ),
-          ] else ...[
-            Card(
-              color: cs.primaryContainer.withValues(alpha: .5),
-              child: ListTile(
-                leading: platformLogo('${svc!.category} ${svc!.name}', size: 36),
-                title: Text(svc!.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text('#${svc!.id} · ${money(svc!.rate)}/1000 · ${svc!.min}–${svc!.max}'),
-                trailing: IconButton(tooltip: 'Đổi dịch vụ', icon: const Icon(Icons.swap_horiz), onPressed: () => setState(() => svc = null)),
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: link,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(labelText: 'Link', prefixIcon: Icon(Icons.link)),
-            ),
-            TextField(
-              controller: qty,
-              keyboardType: TextInputType.number,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(labelText: 'Số lượng', prefixIcon: const Icon(Icons.numbers)),
-            ),
-            TextField(
-              controller: price,
-              keyboardType: TextInputType.text,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(labelText: 'Giá bán cho khách (vd 70k)', prefixIcon: Icon(Icons.sell_outlined)),
-            ),
-            if (svc!.needsComments)
-              TextField(
-                controller: comments,
-                maxLines: 5,
-                decoration: const InputDecoration(labelText: 'Bình luận (mỗi dòng 1 bình luận)'),
-              ),
-            const SizedBox(height: 12),
-            if (q > 0)
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: [
-                      _figure('Tiền gốc', money(svc!.cost(q)), Colors.black87),
-                      _figure('Giá bán', sell > 0 ? money(sell) : '—', cs.primary),
-                      _figure('Lãi', sell > 0 ? money(sell - svc!.cost(q)) : '—', sell >= svc!.cost(q) ? Colors.green.shade700 : Colors.red),
-                    ],
-                  ),
-                ),
-              ),
-            const SizedBox(height: 12),
-            if (inChat) ...[
-              FilledButton.icon(onPressed: busy ? null : sendQuote, icon: const Icon(Icons.qr_code_2), label: const Text('Gửi báo giá + QR cho khách')),
-              const SizedBox(height: 8),
-              OutlinedButton(onPressed: busy ? null : placeNow, child: Text(busy ? 'Đang xử lý…' : 'Khách đã trả, tạo đơn ngay')),
-            ] else
-              FilledButton(onPressed: busy ? null : placeNow, child: Text(busy ? 'Đang tạo…' : 'Tạo đơn')),
-          ],
-          if (msg.isNotEmpty)
+          ),
+        const SizedBox(height: 12),
+        if (cust != null) ...[
+          FilledButton.icon(
+            onPressed: busy ? null : sendQuote,
+            icon: const Icon(Icons.send),
+            label: Text(busy ? 'Đang gửi…' : 'Gửi báo giá + QR cho khách'),
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: busy ? null : placeNow,
+            icon: const Icon(Icons.bolt),
+            label: const Text('Khách đã trả: tạo đơn + báo khách'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          ),
+        ] else
+          FilledButton.icon(
+            onPressed: busy ? null : placeNow,
+            icon: const Icon(Icons.bolt),
+            label: Text(busy ? 'Đang tạo…' : 'Tạo đơn ngay'),
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          ),
+        if (msg.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(msg, style: const TextStyle(color: Colors.red)),
+          ),
+      ],
+    );
+  }
+}
+
+/// Chọn khách từ hộp thư đã lưu trên máy.
+class _CustomerPicker extends StatefulWidget {
+  final List<Conversation> list;
+  const _CustomerPicker(this.list);
+  @override
+  State<_CustomerPicker> createState() => _CustomerPickerState();
+}
+
+class _CustomerPickerState extends State<_CustomerPicker> {
+  String f = '';
+  @override
+  Widget build(BuildContext context) {
+    final shown = widget.list.where((c) => c.customerName.toLowerCase().contains(f)).take(100).toList();
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * .8,
+        child: Column(
+          children: [
             Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(msg, style: const TextStyle(color: Colors.red)),
+              padding: const EdgeInsets.all(12),
+              child: TextField(
+                autofocus: true,
+                onChanged: (v) => setState(() => f = v.toLowerCase().trim()),
+                decoration: const InputDecoration(hintText: 'Tìm khách', prefixIcon: Icon(Icons.search)),
+              ),
             ),
-        ],
+            Expanded(
+              child: shown.isEmpty
+                  ? const Center(child: Text('Mở tab Tin nhắn một lần để app nhớ danh sách khách.'))
+                  : ListView(
+                      children: [
+                        for (final c in shown)
+                          ListTile(
+                            leading: avatar(c.pic, c.customerName),
+                            title: Text(c.customerName),
+                            subtitle: Text(c.page.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            onTap: () => Navigator.pop(context, c),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

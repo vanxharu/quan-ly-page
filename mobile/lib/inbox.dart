@@ -588,27 +588,21 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> createOrder() async {
-    // Link khách gửi gần nhất trong hội thoại (bài viết, trang cá nhân, video…).
-    final link =
-        msgs.reversed.where((m) => m.fromId != c.page.id).map((m) => RegExp(r'https?://\S+').firstMatch(m.text)?[0]).whereType<String>().firstOrNull ?? '';
+    // Link khách gửi trong hội thoại (bài viết, trang cá nhân, video…), mới nhất trước.
+    final links = msgs.reversed
+        .where((m) => m.fromId != c.page.id)
+        .expand((m) => RegExp(r'https?://\S+').allMatches(m.text).map((x) => x[0]!))
+        .toSet()
+        .toList();
     final r = await Navigator.push<OrderResult>(
       context,
       MaterialPageRoute(
-        builder: (_) => NewOrderScreen(conv: c, link: link),
+        builder: (_) => NewOrderScreen(conv: c, link: links.firstOrNull ?? '', links: links),
       ),
     );
     if (r == null || !mounted) return;
-    if (r.orderId != null) box.text = 'Shop đã tạo đơn #${r.orderId} cho bạn rồi ạ, đơn đang chạy, bạn để ý giúp shop nhé ❤️';
-    final q = r.quote;
-    if (q == null) return;
-    try {
-      await sendTextTo(c, quoteText(q));
-      final qr = qrUrl(invoice, q);
-      if (qr.isNotEmpty) await sendImageUrl(c, qr);
-      await load();
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Đã lưu báo giá nhưng gửi khách lỗi: $e')));
-    }
+    if (r.error != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(r.error!)));
+    await load();
   }
 
   Future<void> menu(String v) async {

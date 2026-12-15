@@ -144,14 +144,18 @@ Map<String, dynamic> newQuote({
   required int qty,
   required int sell,
   String comments = '',
+  String? displayName,
+  String packageId = '',
   required Conversation c,
 }) {
+  final shown = displayName ?? svc.name;
   final t = now(), cost = svc.cost(qty).round();
   final line = {
     'id': uid('ln'),
     'serviceId': svc.id,
     'serviceName': svc.name,
-    'displayName': svc.name,
+    'displayName': shown,
+    'packageId': packageId,
     'qty': qty,
     'sell': sell,
     'cost': cost,
@@ -171,7 +175,8 @@ Map<String, dynamic> newQuote({
     'sell': sell,
     'cost': cost,
     'comments': comments,
-    'displayName': svc.name,
+    'displayName': shown,
+    'packageId': packageId,
     'serviceId': svc.id,
     'serviceName': svc.name,
     'customerKey': crmKey(c.page.id, c.customerName),
