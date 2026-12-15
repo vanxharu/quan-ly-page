@@ -65,6 +65,7 @@ Map iceMessage(List<Map> qs) => {
 class TestSend {
   static String _key(FbPage p) => 'testTo_${p.id}';
   static String? _myName;
+  static void forget() => _myName = null;
 
   /// Hội thoại của bạn với Page: nhớ lần trước; chưa có thì tìm theo tên Facebook, không thấy thì cho chọn.
   static Future<Conversation?> target(BuildContext context, FbPage page, {bool pick = false}) async {

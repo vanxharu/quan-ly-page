@@ -12,6 +12,7 @@ import 'comments.dart';
 import 'more.dart';
 import 'inbox.dart';
 import 'push.dart';
+import 'testsend.dart';
 import 'update.dart';
 
 const storage = FlutterSecureStorage();
@@ -87,6 +88,7 @@ class Session extends ChangeNotifier {
   Future<void> signOut({bool notify = true}) async {
     token = null;
     pages = [];
+    TestSend.forget();
     // Đóng các màn đang mở (Cài đặt…) để thấy màn đăng nhập; xoá dữ liệu tài khoản cũ để tài khoản sau không dùng nhầm.
     navKey.currentState?.popUntil((r) => r.isFirst);
     vault = null;
