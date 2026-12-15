@@ -873,6 +873,10 @@ List<String> usedServiceIds(List<Map> orders, List<Map> quotes, SvcTree t) {
   return (n.keys.toList()..sort((a, b) => n[b]!.compareTo(n[a]!)));
 }
 
+/// Biểu tượng cảm xúc như Facebook; máy chủ gốc không ghi cảm xúc = Like. Không nhận ra → null (hiện chữ).
+const rxEmoji = {'like': '👍', 'mặc định': '👍', 'love': '❤️', 'tim': '❤️', 'thả tim': '❤️', 'care': '🥰', 'thương thương': '🥰', 'haha': '😆', 'wow': '😮', 'sad': '😢', 'angry': '😡'};
+String? rxIcon(SmmService x, SvcTree t) => rxEmoji[rxLabel(x, t).toLowerCase()];
+
 String rxLabel(SmmService x, SvcTree t) => (t[x.id]?.$2 ?? '').isEmpty ? 'Mặc định' : t[x.id]!.$2;
 
 /// Chia số lượng cho các cảm xúc đã chọn: tự nhiên (Like nhiều nhất…) hoặc chia đều; phần dư chia lần lượt, như PC.
@@ -1464,8 +1468,17 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   children: [
                     for (final x in fam)
                       FilterChip(
-                        // Số lượng của từng cảm xúc hiện ngay trên chip.
-                        label: Text(split[x.id] != null && q > 0 ? '${rxLabel(x, tree)} · ${count(split[x.id]!)}' : rxLabel(x, tree)),
+                        // Icon cảm xúc thay chữ (không nhận ra thì ghi chữ); số lượng từng cảm xúc hiện ngay trên chip.
+                        showCheckmark: false,
+                        tooltip: rxLabel(x, tree),
+                        label: Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(text: rxIcon(x, tree) ?? rxLabel(x, tree), style: TextStyle(fontSize: rxIcon(x, tree) != null ? 22 : 14)),
+                              if (split[x.id] != null && q > 0) TextSpan(text: '  ${count(split[x.id]!)}', style: const TextStyle(fontSize: 13)),
+                            ],
+                          ),
+                        ),
                         selected: rx.contains(x.id),
                         onSelected: (on) => setState(() {
                           if (on) {
