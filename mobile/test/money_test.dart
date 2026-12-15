@@ -142,7 +142,9 @@ void main() {
       ],
     );
     await setVault(quotes: [q]);
-    final ids = await placeQuote(q, place: fakePlace());
+    final steps = <String>[];
+    final ids = await placeQuote(q, place: fakePlace(), onProgress: (d, n) => steps.add('$d/$n'));
+    expect(steps, ['0/2', '1/2', '2/2']);
     expect(placed, ['DVSKIP|b']);
     expect(ids, ['111', '91']);
     expect(vaultItems('quotes'), isEmpty);

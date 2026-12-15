@@ -104,7 +104,12 @@ class PlaceError implements Exception {
 
 /// Khách đã trả tiền: đọc lại báo giá trên kho (PC có thể đã huỷ / đã tạo đơn / đang tạo), tạo đơn cho mọi dòng chưa có,
 /// rồi bỏ báo giá khỏi danh sách chờ. Trả mã đơn của mọi dòng. Dòng lỗi → báo giá ở "Đã thu, chưa tạo đơn" để thử lại.
-Future<List<String>> placeQuote(Map quote, {Future<String> Function(Map quote, Map line) place = placeLine}) async {
+/// [onProgress] (đã xong, tổng) sau mỗi dòng, để hiện tiến trình khi tạo hàng loạt.
+Future<List<String>> placeQuote(
+  Map quote, {
+  Future<String> Function(Map quote, Map line) place = placeLine,
+  void Function(int done, int total)? onProgress,
+}) async {
   await Cloud.load(Cloud.token!);
   final fresh = Cloud.items('quotes').where((x) => x['id'] == quote['id']).firstOrNull;
   final why = quoteBlock(fresh, now());
@@ -121,7 +126,11 @@ Future<List<String>> placeQuote(Map quote, {Future<String> Function(Map quote, M
   if (!Cloud.items('quotes').any((x) => x['id'] == q['id'])) throw ApiError(quoteBlock(null, 0)!); // bị huỷ đúng lúc lưu
   final ids = <String>[], errors = <String>[];
   String? orderIdOf(String pid) => Cloud.items('orders').where((o) => '${o['providerOrderId']}' == pid).firstOrNull?['id']?.toString();
+  var done = 0;
+  onProgress?.call(0, lines.length);
   for (final l in lines) {
+    if (done > 0) onProgress?.call(done, lines.length);
+    done++;
     final key = '${q['payCode']}|${l['id']}';
     var id = placedId(q, l, Cloud.items('orders'), multi: multi) ?? _placed[key];
     if (id == null) {
@@ -140,6 +149,7 @@ Future<List<String>> placeQuote(Map quote, {Future<String> Function(Map quote, M
     ids.add(id);
     await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
   }
+  onProgress?.call(lines.length, lines.length);
   q['creatingAt'] = 0;
   if (errors.isEmpty) {
     // Đơn đã chạy hết: lỗi bỏ báo giá không được báo là lỗi tạo đơn.
@@ -374,6 +384,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   String balance = '', error = '';
   bool loading = false, syncing = false;
   final busy = <String>{};
+  final prog = <String, (int, int)>{}; // báo giá đang tạo đơn → (đã xong, tổng)
   String filter = 'all', search = '';
   Map<String, String> pics = {}; // ảnh khách theo psid và theo crmKey, lấy từ hộp thư đã lưu trên máy
   Map<String, String> psids = {}; // PSID theo crmKey (báo giá tạo ở PC không có PSID)
@@ -558,7 +569,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (!ok) return;
     setState(() => busy.add('${q['id']}'));
     try {
-      final ids = await placeQuote(q);
+      final ids = await placeQuote(q, onProgress: (d, n) => mounted ? setState(() => prog['${q['id']}'] = (d, n)) : null);
       var told = '';
       try {
         // Báo giá tạo ở PC không có PSID: tìm hội thoại của khách trong hộp thư đã lưu.
@@ -572,6 +583,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       snack('Lỗi tạo đơn: $e');
     }
     busy.remove('${q['id']}');
+    prog.remove('${q['id']}');
     reload();
   }
 
@@ -754,9 +766,23 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   ),
                 ),
                 trailing: busy.contains('${q['id']}')
-                    ? const Padding(
-                        padding: EdgeInsets.all(12),
-                        child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                    ? Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.4,
+                                value: prog['${q['id']}'] == null ? null : prog['${q['id']}']!.$1 / prog['${q['id']}']!.$2,
+                              ),
+                            ),
+                            if (prog['${q['id']}'] != null)
+                              Text('${prog['${q['id']}']!.$1}/${prog['${q['id']}']!.$2} đơn', style: const TextStyle(fontSize: 11)),
+                          ],
+                        ),
                       )
                     : PopupMenuButton<String>(
                         onSelected: (v) => v == 'paid' ? paid(q) : (v == 'extend' ? extend(q) : cancel(q)),
@@ -1636,7 +1662,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     try {
       await Cloud.saveList('quotes', upsert: [quote]);
       _advance();
-      final ids = await placeQuote(quote);
+      final step = stepNames[stepAt];
+      final ids = await placeQuote(quote, onProgress: (d, n) => n > 1 && mounted ? setState(() => stepNames[stepAt] = '$step ($d/$n)') : null);
       _advance();
       var told = '';
       try {
