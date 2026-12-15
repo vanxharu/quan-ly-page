@@ -1053,6 +1053,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   /// Thêm dòng đang nhập vào báo giá, giữ dịch vụ để nhập link tiếp (bấm Đổi để chọn dịch vụ khác).
   Future<void> addLine() async {
+    _hideKeyboard();
     final err = check();
     if (err != null) return setState(() => msg = err);
     final ls = _newLines();
@@ -1081,8 +1082,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     return q;
   }
 
+  /// Bỏ con trỏ khỏi ô đang gõ trước khi bấm nút: hộp xác nhận đóng lại thì Flutter trả con trỏ về ô cũ (thường là ô giá) và bật bàn phím.
+  void _hideKeyboard() => FocusManager.instance.primaryFocus?.unfocus();
+
   /// Chọn ngày + giờ lên đơn (trong 30 ngày, sau bây giờ ít nhất 2 phút).
   Future<void> pickSchedule() async {
+    _hideKeyboard();
     final n = DateTime.now(), init = schedAt ?? n.add(const Duration(hours: 1));
     final d = await showDatePicker(context: context, initialDate: init, firstDate: DateTime(n.year, n.month, n.day), lastDate: n.add(const Duration(days: 30)));
     if (d == null || !mounted) return;
@@ -1101,6 +1106,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   /// Báo giá: lưu (PC cũng thấy) rồi gửi khách tin báo giá + mã QR chuyển khoản cho tổng tiền.
   Future<void> sendQuote() async {
+    _hideKeyboard();
     if (cust == null) await pickCustomer(); // báo giá phải gửi cho một khách
     if (cust == null || !mounted) return;
     final lines = _lines();
@@ -1167,6 +1173,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   /// Tạo đơn ngay (khách đã trả / chốt riêng), rồi báo khách. Có hẹn giờ → hẹn thay vì tạo ngay.
   Future<void> placeNow() async {
+    _hideKeyboard();
     final lines = _lines();
     if (lines == null) return;
     if (!await _dupOk(lines)) return;
@@ -1462,6 +1469,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, // cuộn là ẩn bàn phím
             children: [
               // Dịch vụ đang chọn
               Card(
