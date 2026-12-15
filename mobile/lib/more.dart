@@ -29,10 +29,20 @@ class MoreScreen extends StatelessWidget {
         padding: const EdgeInsets.only(top: 12, bottom: 24),
         children: [
           // Thẻ tài khoản: các Page đang quản lý (giống ô chọn tài khoản doanh nghiệp).
-          BsGroup(
-            children: [
-              ListTile(
-                contentPadding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: Bs.gradBlue, begin: Alignment.topLeft, end: Alignment.bottomRight),
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: [BoxShadow(color: Bs.blue.withValues(alpha: .25), blurRadius: 10, offset: const Offset(0, 4))],
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: ListTile(
+                textColor: Colors.white,
+                iconColor: Colors.white,
+                contentPadding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
                 leading: SizedBox(
                   width: 52,
                   height: 40,
@@ -43,7 +53,7 @@ class MoreScreen extends StatelessWidget {
                           left: i * 12.0,
                           child: CircleAvatar(radius: 20, backgroundColor: Bs.surface, child: avatar(pages[i].picture, pages[i].name, r: 18)),
                         ),
-                      if (pages.isEmpty) const BsIcon(Icons.storefront_outlined, size: 40),
+                      if (pages.isEmpty) const BsIcon(Icons.storefront_outlined, color: Colors.white, size: 40),
                     ],
                   ),
                 ),
@@ -53,18 +63,23 @@ class MoreScreen extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                subtitle: Text(pages.length > 1 ? pages.map((p) => p.name).join(', ') : 'Trang đang quản lý', maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                  pages.length > 1 ? pages.map((p) => p.name).join(', ') : 'Trang đang quản lý',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Colors.white.withValues(alpha: .9)),
+                ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => open(const SettingsScreen()),
               ),
-            ],
+            ),
           ),
           const SectionHeader('Công cụ'),
           BsGroup(
             children: [
               item(Icons.insights_outlined, Bs.blue, 'Số liệu Page', 'Tin khách, khách mới, giờ đông khách (7 ngày)', const StatsScreen()),
               item(Icons.campaign_outlined, Bs.orange, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
-              item(Icons.bolt, const Color(0xFF8B5CF6), 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
+              item(Icons.bolt, Bs.purple, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
             ],
           ),
           const SectionHeader('Tự động hoá'),
@@ -72,7 +87,7 @@ class MoreScreen extends StatelessWidget {
             children: [item(Icons.smart_toy_outlined, Bs.green, 'Cài đặt bot', 'Bật/tắt, trả lời theo từ khoá, menu Messenger', const BotSettingsScreen())],
           ),
           const SectionHeader('Cài đặt'),
-          BsGroup(children: [item(Icons.settings_outlined, Bs.text2, 'Cài đặt', 'Baostar, thông báo, cập nhật, tài khoản', const SettingsScreen())]),
+          BsGroup(children: [item(Icons.settings_outlined, Bs.teal, 'Cài đặt', 'Baostar, thông báo, cập nhật, tài khoản', const SettingsScreen())]),
         ],
       ),
     );
@@ -139,11 +154,11 @@ class _StatsScreenState extends State<StatsScreen> {
             ),
             Row(
               children: [
-                _box(Icons.chat_bubble_outline, 'Tin khách gửi', '${sum('inbound')}'),
+                _box(Icons.chat_bubble_outline, 'Tin khách gửi', '${sum('inbound')}', Bs.gradBlue),
                 const SizedBox(width: 8),
-                _box(Icons.person_outline, 'Khách nhắn', '${sum('customers')}'),
+                _box(Icons.person_outline, 'Khách nhắn', '${sum('customers')}', Bs.gradPurple),
                 const SizedBox(width: 8),
-                _box(Icons.reply, 'Page trả lời', '${sum('outbound')}'),
+                _box(Icons.reply, 'Page trả lời', '${sum('outbound')}', Bs.gradGreen),
               ],
             ),
             const SizedBox(height: 12),
@@ -207,16 +222,25 @@ class _StatsScreenState extends State<StatsScreen> {
     );
   }
 
-  Widget _box(IconData icon, String label, String v) => Expanded(
-    child: BsGroup(
-      margin: EdgeInsets.zero,
+  Widget _box(IconData icon, String label, String v, List<Color> colors) => Expanded(
+    child: Container(
       padding: const EdgeInsets.all(12),
-      children: [
-        Icon(icon, size: 20, color: Bs.text2),
-        const SizedBox(height: 8),
-        Text(v, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-        Text(label, style: const TextStyle(fontSize: 12, color: Bs.text2)),
-      ],
+      decoration: BoxDecoration(
+        gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 20, color: Colors.white),
+          const SizedBox(height: 8),
+          Text(
+            v,
+            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: Colors.white),
+          ),
+          Text(label, style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: .9))),
+        ],
+      ),
     ),
   );
 }

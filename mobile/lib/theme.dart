@@ -22,6 +22,19 @@ abstract final class Bs {
   static const orange = Color(0xFFE07800);
   static const orangeSoft = Color(0xFFFFF1E0);
   static const bubbleIn = Color(0xFFE4E6EB); // bong bóng tin khách
+  static const purple = Color(0xFF7B61FF);
+  static const pink = Color(0xFFE4407B);
+  static const teal = Color(0xFF00A3A3);
+  static const cyan = Color(0xFF1FB6FF);
+
+  /// Màu riêng cho mỗi tên (ảnh đại diện chữ cái, nhãn khách): cùng tên luôn cùng màu.
+  static const palette = [blue, purple, pink, orange, green, teal, Color(0xFFD9480F), Color(0xFF3B5BDB)];
+  static Color tint(String name) => palette[name.codeUnits.fold<int>(0, (h, c) => (h * 31 + c) & 0x7fffffff) % palette.length];
+
+  /// Nền chuyển màu cho thẻ số liệu nổi bật.
+  static const gradBlue = [Color(0xFF0866FF), Color(0xFF1FB6FF)];
+  static const gradPurple = [Color(0xFF7B61FF), Color(0xFFE4407B)];
+  static const gradGreen = [Color(0xFF31A24C), Color(0xFF00A3A3)];
 
   static final radius = BorderRadius.circular(8);
   static final shape = RoundedRectangleBorder(borderRadius: radius);
@@ -373,5 +386,33 @@ Widget errorBanner(String text, {Color color = Bs.orange, EdgeInsetsGeometry mar
         child: Text(text, style: const TextStyle(fontSize: 13, color: Bs.text)),
       ),
     ],
+  ),
+);
+
+/// Nút lọc có màu riêng: chưa chọn = chấm màu trên nền trắng, đang chọn = nền đặc màu đó, chữ trắng.
+Widget colorChip(String label, Color color, bool selected, VoidCallback onTap) => Material(
+  color: selected ? color : Bs.surface,
+  shape: StadiumBorder(side: BorderSide(color: selected ? color : Bs.divider)),
+  clipBehavior: Clip.antiAlias,
+  child: InkWell(
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: selected ? Colors.white : color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: selected ? Colors.white : Bs.text),
+          ),
+        ],
+      ),
+    ),
   ),
 );

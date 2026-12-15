@@ -209,7 +209,7 @@ class CommentsScreenState extends State<CommentsScreen> {
                           const Spacer(),
                           IconButton(
                             tooltip: 'Thích',
-                            icon: Icon(c.liked ? Icons.thumb_up : Icons.thumb_up_outlined, size: 20),
+                            icon: Icon(c.liked ? Icons.thumb_up : Icons.thumb_up_outlined, size: 20, color: Bs.blue),
                             onPressed: c.liked
                                 ? null
                                 : () => act(c, () async {
@@ -217,15 +217,19 @@ class CommentsScreenState extends State<CommentsScreen> {
                                     c.liked = true;
                                   }, 'Đã thích'),
                           ),
-                          IconButton(tooltip: 'Trả lời', icon: const Icon(Icons.reply, size: 20), onPressed: () => reply(c)),
+                          IconButton(
+                            tooltip: 'Trả lời',
+                            icon: const Icon(Icons.reply, size: 20, color: Bs.green),
+                            onPressed: () => reply(c),
+                          ),
                           IconButton(
                             tooltip: c.privateSent ? 'Đã nhắn riêng' : 'Nhắn riêng',
-                            icon: const Icon(Icons.send_outlined, size: 20),
+                            icon: Icon(Icons.send_outlined, size: 20, color: c.privateSent ? Bs.text3 : Bs.purple),
                             onPressed: c.privateSent ? null : () => reply(c, private: true),
                           ),
                           IconButton(
                             tooltip: c.hidden ? 'Hiện lại' : 'Ẩn',
-                            icon: Icon(c.hidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20),
+                            icon: Icon(c.hidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20, color: Bs.orange),
                             onPressed: () => act(c, () async {
                               await hideComment(c, !c.hidden);
                               c.hidden = !c.hidden;
