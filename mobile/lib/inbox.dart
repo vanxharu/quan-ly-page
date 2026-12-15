@@ -1023,30 +1023,29 @@ class _ChatScreenState extends State<ChatScreen> {
                               for (final l in orderLinksIn(m.text).take(1))
                                 // Link đã chạy Baostar: chip xanh ✓ #mã; đang trong báo giá: vàng; chưa làm: nút Tạo đơn.
                                 for (final (st, ref) in [linkState(l)])
+                                  // Nhãn nhỏ (link đã hiện trong tin): ✓ #mã đã chạy · báo giá chưa chạy · + Tạo đơn.
                                   Padding(
-                                    padding: const EdgeInsets.only(top: 6),
-                                    child: ActionChip(
-                                      backgroundColor: st == 'done' ? Colors.green.shade50 : (st == 'quote' ? Colors.amber.shade50 : null),
-                                      avatar: Icon(
-                                        st == 'done' ? Icons.check_circle : (st == 'quote' ? Icons.receipt_long : Icons.add_shopping_cart),
-                                        size: 16,
-                                        color: st == 'done' ? Colors.green.shade700 : (st == 'quote' ? Colors.amber.shade900 : null),
-                                      ),
-                                      label: ConstrainedBox(
-                                        constraints: BoxConstraints(maxWidth: maxW - 90),
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: InkWell(
+                                      onTap: () => createOrder(l),
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: st == 'done'
+                                              ? Colors.green.shade50
+                                              : (st == 'quote' ? Colors.amber.shade50 : Colors.black.withValues(alpha: .05)),
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
                                         child: Text(
-                                          st == 'done'
-                                              ? 'Đã chạy${ref.isNotEmpty ? ' #$ref' : ''} · ${l.replaceFirst(RegExp(r'^https?://(www\.|m\.)?'), '')}'
-                                              : st == 'quote'
-                                              ? 'Đã báo giá $ref · chưa chạy'
-                                              : 'Tạo đơn · ${l.replaceFirst(RegExp(r'^https?://(www\.|m\.)?'), '')}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontSize: 13),
+                                          st == 'done' ? '✓ Đã chạy${ref.isNotEmpty ? ' #$ref' : ''}' : (st == 'quote' ? '⏳ Báo giá $ref' : '+ Tạo đơn'),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: st == 'done' ? Colors.green.shade800 : (st == 'quote' ? Colors.amber.shade900 : Bs.blue),
+                                          ),
                                         ),
                                       ),
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: () => createOrder(l),
                                     ),
                                   ),
                             if (sending && m.text.isEmpty) const Text('Đang gửi ảnh…', style: TextStyle(color: Colors.white)),
