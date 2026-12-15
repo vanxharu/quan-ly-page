@@ -270,4 +270,35 @@ void main() {
     expect(friendlyName(SmmService('1', raw, 'Facebook-Tăng like bài viết', 1, 10, 100)), 'Tăng like bài viết');
     expect(friendlyName(SmmService('2', 'S12 Follow TikTok nhanh', 'TikTok | S12', 1, 10, 100)), 'Theo dõi TikTok');
   });
+  test('parseAsk: service + quantity from customer messages', () {
+    expect(parseAsk(['Like từ từ đừng nhanh quá', 'cho e 1k like bài này nha https://fb.com/p/123456']), ('Like bài viết', 1000));
+    expect(parseAsk(['follow 500 nha shop']), ('Theo dõi', 500));
+    expect(parseAsk(['2.000 view video này', 'chào shop']), ('Lượt xem', 2000));
+    expect(parseAsk(['https://fb.com/p/999999 like giúp e']), ('Like bài viết', null));
+    expect(parseAsk(['chào shop']), (null, null));
+  });
+  test('lastServerFor: same kind + platform, this customer first', () {
+    final rows = [
+      {'serviceId': '1', 'serviceName': 'FB like VN', 'link': 'https://facebook.com/p/1', 'at': 100, 'psid': 'x'},
+      {'serviceId': '2', 'serviceName': 'FB like Tây', 'link': 'https://facebook.com/p/2', 'at': 50, 'psid': 'me'},
+      {'serviceId': '3', 'serviceName': 'TikTok follow', 'link': 'https://tiktok.com/@a', 'at': 200, 'psid': 'me'},
+    ];
+    expect(lastServerFor(rows, kind: 'Like bài viết', platform: 'Facebook', psid: 'me'), '2');
+    expect(lastServerFor(rows, kind: 'Like bài viết', platform: 'Facebook', psid: 'other'), '1');
+    expect(lastServerFor(rows, kind: 'Theo dõi', platform: 'TikTok'), '3');
+    expect(lastServerFor(rows, kind: 'Lượt xem', platform: 'Facebook'), isNull);
+  });
+  test('suggestServer: right kind + platform, fits qty, priced first then cheapest', () {
+    final all = [
+      SmmService('1', 'Like VN rẻ', 'Facebook like bài viết', 5000, 50, 500),
+      SmmService('2', 'Like VN', 'Facebook like bài viết', 8000, 50, 100000),
+      SmmService('3', 'Like Tây', 'Facebook like bài viết', 9000, 50, 100000),
+      SmmService('4', 'Follow', 'TikTok follow', 1000, 10, 100000),
+    ];
+    expect(suggestServer(all, {}, kind: 'Like bài viết', platform: 'Facebook', qty: 1000)?.id, '2');
+    expect(suggestServer(all, {}, kind: 'Like bài viết', platform: 'Facebook', qty: 100)?.id, '1');
+    expect(suggestServer(all, {}, kind: 'Like bài viết', platform: 'Facebook', qty: 1000, prices: {'3': 20})?.id, '3');
+    expect(suggestServer(all, {}, kind: 'Theo dõi', platform: 'TikTok')?.id, '4');
+    expect(suggestServer(all, {}, kind: null, platform: 'Facebook'), isNull);
+  });
 }

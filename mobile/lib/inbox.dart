@@ -757,6 +757,11 @@ class _ChatScreenState extends State<ChatScreen> {
         for (final m in msgs.reversed.where((m) => (m.fromId == c.page.id) == mine)) ...linksIn(m.text),
     ].toSet().toList();
     if (pick != null) links..remove(pick)..insert(0, pick);
+    // Lượt nhắn gần nhất của khách (6 giờ quanh tin cuối): tin để đoán dịch vụ + số lượng, link để điền sẵn mỗi link 1 dòng.
+    final mineAt = msgs.where((m) => m.fromId != c.page.id).map((m) => m.at).fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
+    final recent = mineAt == null ? <Message>[] : msgs.where((m) => m.fromId != c.page.id && mineAt.difference(m.at).inHours < 6).toList();
+    final asks = [for (final m in recent.reversed) m.text].where((t) => t.trim().isNotEmpty).take(20).toList();
+    final batch = pick != null ? [pick] : [for (final m in recent) ...linksIn(m.text)].toSet().take(10).toList();
     FocusManager.instance.primaryFocus?.unfocus(); // đóng bàn phím của ô nhắn trước khi mở tấm trượt
     // Báo giá ngay trong hội thoại: mở dạng tấm trượt lên, khung chat vẫn ở phía sau.
     // Không vuốt xuống để đóng (dễ mất các dòng đã thêm); chạm ra ngoài / nút back vẫn hỏi trước khi bỏ.
@@ -769,7 +774,7 @@ class _ChatScreenState extends State<ChatScreen> {
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (_) => FractionallySizedBox(
         heightFactor: .92,
-        child: NewOrderScreen(conv: c, link: links.firstOrNull ?? '', links: links),
+        child: NewOrderScreen(conv: c, link: batch.isNotEmpty ? batch.last : (links.firstOrNull ?? ''), links: links, batch: batch, asks: asks),
       ),
     );
     FocusManager.instance.primaryFocus?.unfocus(); // đóng tấm trượt: không để con trỏ / bàn phím sót lại
