@@ -61,7 +61,8 @@ function ruleMessage(rule) {
 // ── Gửi tin ────────────────────────────────────────────────
 async function send(ctx, message) {
   const res = await fb(`/${ctx.pageId}/messages`, ctx.token, { recipient: { id: ctx.psid }, messaging_type: 'RESPONSE', message: { ...message, metadata: BOT_TAG } });
-  await db('messages', { method: 'POST', body: { page_id: ctx.pageId, psid: ctx.psid, from_page: true, by_bot: true, mid: res.message_id || null,
+  // Upsert theo mid: tin vọng lại (echo) có thể lưu trước, khi đó vẫn đánh dấu by_bot cho đúng tin bot gửi.
+  await db('messages?on_conflict=mid', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { page_id: ctx.pageId, psid: ctx.psid, from_page: true, by_bot: true, mid: res.message_id || null,
     text: message.text || message.attachment?.payload?.text || (message.attachment ? '[ảnh]' : ''), payload: message } }).catch(() => {});
   return res;
 }
@@ -130,8 +131,9 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
     const psid = ev.recipient.id;
     const said = ev.message.text || (ev.message.attachments ? '[ảnh]' : '');
     // Tin có thẻ bot (bot, gửi thử, gửi hàng loạt): vẫn lưu (send() đã lưu thì trùng mid, bỏ qua) nhưng không làm bot im lặng.
+    // Không đặt by_bot (gửi hàng loạt không được tính là "bot đã trả lời" → vẫn có câu mặc định); đánh dấu trong payload.
     const tagged = ev.message.metadata === BOT_TAG;
-    await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pageId, psid, from_page: true, ...(tagged ? { by_bot: true } : {}), mid: ev.message.mid, text: said } }).catch(() => {});
+    await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pageId, psid, from_page: true, mid: ev.message.mid, text: said, ...(tagged ? { payload: { mabot: true } } : {}) } }).catch(() => {});
     if (tagged) {
       await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: said, last_at: new Date().toISOString() } }).catch(() => {});
       return;
@@ -171,7 +173,7 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
   if (payload === 'GET_STARTED') {
     if (settings.welcome_flow_id) return runStep(ctx, settings.welcome_flow_id, null);
     // Chưa chọn kịch bản chào: gửi lời chào (thay {{user_first_name}} bằng tên khách) hoặc câu trả lời mặc định.
-    const hi = String(settings.greeting || settings.fallback_text || '').replace(/\{\{user_first_name\}\}/g, (conv.name || '').split(' ').at(-1) || '').replace(/\{\{[a-z_]+\}\}/g, '').replace(/ {2,}/g, ' ').trim();
+    const hi = String(settings.greeting || settings.fallback_text || '').replace(/\{\{user_first_name\}\}/g, (conv.name || '').split(' ').at(-1) || '').replace(/\{\{user_full_name\}\}/g, conv.name || '').replace(/\{\{[a-z_]+\}\}/g, '').replace(/ {2,}/g, ' ').trim();
     return hi ? send(ctx, { text: hi.slice(0, 2000) }) : null;
   }
   if (payload.startsWith('FLOW:')) return runStep(ctx, payload.slice(5), null);
@@ -197,7 +199,8 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
     return sendImage(ctx, rule.image_url);
   }
   // Mục menu cũ do app Android lưu câu trả lời dưới dạng 'text': không khớp từ khoá nào → gửi đúng chữ đó.
-  if (payload.startsWith('TEXT:') && looksLikeAnswer(said)) return send(ctx, { text: fill(said, { name: conv.name, first: (conv.name || '').split(' ').at(-1) }).slice(0, 2000) });
+  // Chỉ nút menu (postback) có chữ khác tên nút; câu hỏi gợi ý (tên = câu hỏi) và nút trả lời nhanh không được nhại lại.
+  if (ev.postback && payload.startsWith('TEXT:') && said !== ev.postback.title && looksLikeAnswer(said)) return send(ctx, { text: fill(said, { name: conv.name, first: (conv.name || '').split(' ').at(-1) }).slice(0, 2000) });
   // 4) Không khớp: câu trả lời mặc định, tối đa 1 lần / 12 giờ / khách.
   if (settings.fallback_text && said) {
     const recent = await one(`messages?page_id=eq.${pageId}&psid=eq.${psid}&by_bot=eq.true&created_at=gt.${new Date(Date.now() - 12 * 3600e3).toISOString()}&select=id&limit=1`);

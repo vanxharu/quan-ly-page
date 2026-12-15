@@ -63,7 +63,9 @@ class _StatsScreenState extends State<StatsScreen> {
     try {
       final r = await server('stats', {'userToken': session.token});
       pages = r['pages'] as Map? ?? {};
-      hours = [for (final h in (r['hours'] as List? ?? List.filled(24, 0))) (h as num).toInt()];
+      final hs = r['hours'];
+      // Máy chủ cũ trả [] khi chưa có Page: luôn giữ đủ 24 giờ để biểu đồ không lỗi.
+      hours = hs is List && hs.length == 24 ? [for (final h in hs) (h as num? ?? 0).toInt()] : List.filled(24, 0);
       error = '';
     } catch (e) {
       error = '$e';

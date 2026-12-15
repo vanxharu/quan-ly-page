@@ -40,7 +40,9 @@ class _CommentsScreenState extends State<CommentsScreen> {
       if (mounted) setState(() {});
       return true;
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: $e')));
+      // (#200) thiếu quyền: tài khoản đăng nhập từ bản cũ chưa cấp quyền bình luận.
+      final hint = '$e'.contains('(#200)') ? '\nĐăng xuất rồi đăng nhập lại để cấp quyền bình luận.' : '';
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: $e$hint')));
       return false;
     }
   }

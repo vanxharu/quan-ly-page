@@ -63,8 +63,16 @@ class Session extends ChangeNotifier {
     await _loadPages();
     loading = false;
     notifyListeners();
+    if (token == null) return; // _loadPages đã đăng xuất (token sai / hết hạn)
     Push.register(token!);
     _loadVault();
+  }
+
+  /// Kéo xuống ở hộp thư khi chưa có Page: tải lại danh sách Page (lần đầu lỗi mạng / chưa có Page).
+  Future<void> reloadPages() async {
+    error = '';
+    await _loadPages();
+    notifyListeners();
   }
 
   Future<void> _loadPages() async {
@@ -111,6 +119,12 @@ final session = Session();
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  onTokenExpired = () {
+    // Đang đăng nhập / mở app thì _loadPages tự xử lý; chỉ đăng xuất một lần.
+    if (session.token == null || session.loading) return;
+    session.error = 'Phiên đăng nhập hết hạn, đăng nhập lại.';
+    session.signOut();
+  };
   session.restore().then((_) {
     if (session.token != null) Push.register(session.token!);
     Updater.check(silent: true);

@@ -250,11 +250,17 @@ async function bot({ userToken, pageId, enabled, psid, minutes }) {
 // App Android: số liệu 7 ngày từ CSDL máy chủ bot (tin khách, khách, giờ đông khách) cho các Page của người dùng.
 async function stats({ userToken, days = 7 }) {
   const ids = await userPages(userToken);
-  if (!ids.length) return { pages: {}, hours: [] };
+  if (!ids.length) return { pages: {}, hours: Array(24).fill(0) };
   const since = new Date(Date.now() - Math.min(Number(days) || 7, 30) * 864e5).toISOString();
-  const rows = await db(`messages?page_id=in.(${ids.join(',')})&created_at=gte.${since}&select=page_id,psid,from_page,created_at&order=created_at.desc&limit=20000`);
+  // Supabase trả tối đa 1000 dòng mỗi lần → đọc từng trang 1000 dòng (tối đa 50 trang) cho đủ số liệu.
+  const rows = [];
+  for (let off = 0; off < 50000; off += 1000) {
+    const part = (await db(`messages?page_id=in.(${ids.join(',')})&created_at=gte.${since}&select=page_id,psid,from_page,created_at&order=id.desc&limit=1000&offset=${off}`)) || [];
+    rows.push(...part);
+    if (part.length < 1000) break;
+  }
   const pages = {}, hours = Array(24).fill(0);
-  for (const r of rows || []) {
+  for (const r of rows) {
     const p = (pages[r.page_id] ||= { inbound: 0, outbound: 0, customers: new Set() });
     if (r.from_page) p.outbound++; else { p.inbound++; p.customers.add(r.psid); hours[(new Date(r.created_at).getUTCHours() + 7) % 24]++; }
   }

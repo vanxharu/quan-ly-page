@@ -82,7 +82,7 @@ num quoteDue(Map q) => max(0, ((q['sell'] ?? 0) as num) - ((q['paidAmount'] ?? 0
 bool quoteExpired(Map q) => q['state'] == 'quote' && now() > ((q['expiresAt'] ?? 1e15) as num);
 
 /// Ảnh QR VietQR (số tiền + nội dung chuyển khoản = mã báo giá), như bản PC.
-String qrUrl(Map inv, Map q) => inv['bin'] == null || '${inv['acc'] ?? ''}'.isEmpty
+String qrUrl(Map inv, Map q) => '${inv['bin'] ?? ''}'.isEmpty || '${inv['acc'] ?? ''}'.isEmpty
     ? ''
     : 'https://img.vietqr.io/image/${inv['bin']}-${Uri.encodeComponent('${inv['acc']}')}-qr_only.png'
           '?amount=${quoteDue(q)}&addInfo=${Uri.encodeComponent('${q['payCode']}')}&accountName=${Uri.encodeComponent('${inv['holder'] ?? ''}')}';

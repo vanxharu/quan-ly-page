@@ -40,7 +40,7 @@ const assert=require('assert');
   assert.match((await call({action:'bot',pageId:'5',enabled:true})).error,/Không có quyền/);
   const st=await call({action:'stats'});
   assert.deepEqual(st.pages['1'],{inbound:2,outbound:1,customers:1});
-  assert.equal(st.hours[9],2,'02:xx UTC counts as 9h Vietnam time');
+  assert.equal(st.hours[9],2,'02:xx UTC counts as 9h Vietnam time');assert.ok(req.some(u=>u.includes('limit=1000&offset=0')),'stats read in 1000-row pages (Supabase max rows)');
   assert.equal(req.filter(u=>u.includes('debug_token')).length,1,'Facebook token checked once, then cached (polling must not burn the Graph limit)');
   assert.ok(req.some(u=>u.includes('conversations?page_id=eq.2&psid=eq.9&unread=gt.0')),'opening a chat clears unread');
   // Lưu + áp menu: mục "Trả lời" gửi REPLY:, link sai bị bỏ riêng, lỗi Facebook vẫn báo là đã lưu.
