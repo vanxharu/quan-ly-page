@@ -254,3 +254,44 @@ Future<void> pushBackground(RemoteMessage m) async {
   }
   await showMessage(Map.of(m.data));
 }
+
+/// Nhắn khách bằng token Page lưu trên máy (dùng ở luồng nền, khi app chưa mở). Thiếu Page/PSID hoặc Facebook từ chối → false.
+Future<bool> sendAsPage(String pageId, String psid, String text) async {
+  final token = await _pageToken(pageId);
+  if (token.isEmpty || psid.isEmpty) return false;
+  try {
+    final res = await http
+        .post(
+          Uri.parse('$_graph/me/messages?access_token=$token'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'recipient': {'id': psid},
+            'messaging_type': 'RESPONSE',
+            'message': {'text': text},
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    return (jsonDecode(res.body) as Map)['error'] == null;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Thông báo cho chủ shop về tiền vào (kênh riêng "Chuyển khoản").
+Future<void> bankAlert(String title, String body) async {
+  await initNotify();
+  await _plugin.show(
+    id: '$title$body'.hashCode & 0x7fffffff,
+    title: title,
+    body: body,
+    notificationDetails: NotificationDetails(
+      android: AndroidNotificationDetails(
+        'bank',
+        'Chuyển khoản',
+        importance: Importance.high,
+        priority: Priority.high,
+        styleInformation: BigTextStyleInformation(body),
+      ),
+    ),
+  );
+}

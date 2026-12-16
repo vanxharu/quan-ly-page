@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -52,6 +53,12 @@ class MainActivity : FlutterActivity() {
                 } catch (e: Exception) {
                     startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                     result.success(false)
+                }
+                // Tự nhận chuyển khoản: đã cho app đọc thông báo chưa / mở bảng cho phép.
+                "bankOk" -> result.success(NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName))
+                "bankAsk" -> {
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    result.success(true)
                 }
                 else -> result.notImplemented()
             }

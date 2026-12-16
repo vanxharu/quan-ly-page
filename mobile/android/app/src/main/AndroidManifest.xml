@@ -59,6 +59,16 @@
         </provider>
         <!-- Nút Trả lời / Đã đọc trên thông báo: plugin không tự khai báo, thiếu thì bấm gửi quay mãi. -->
         <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver" />
+        <!-- Tự nhận chuyển khoản: đọc thông báo biến động số dư (người dùng bật trong Cài đặt > Quyền đọc thông báo). -->
+        <service
+            android:name=".BankListener"
+            android:label="Quản lý Page: tự nhận chuyển khoản"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
@@ -66,6 +76,11 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- Đọc tên app ngân hàng gửi thông báo (getApplicationLabel) -->
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
         <provider android:authorities="com.facebook.katana.provider.PlatformProvider"/>
         <intent>
             <action android:name="android.intent.action.VIEW"/>

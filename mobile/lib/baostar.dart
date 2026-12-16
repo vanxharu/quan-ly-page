@@ -495,8 +495,9 @@ String quoteText(Map q) {
       : '🧾 Báo giá: ${custLabel(linesOf(q).first)}\nSố lượng: ${count((q['qty'] ?? 0) as num)}\n';
   return '$what'
       '💰 Thành tiền: ${money(quoteDue(q))}$bank\n'
-      'Nội dung chuyển khoản: ${q['payCode']}\n'
-      '${scheduleOf(q) > 0 ? 'Bạn chuyển khoản xong báo shop, shop lên đơn đúng ${whenText(scheduleOf(q))} ạ ❤️' : 'Bạn chuyển khoản xong báo shop, shop chạy đơn ngay ạ ❤️'}';
+      '⚠️ Nội dung chuyển khoản BẮT BUỘC ghi đúng: ${q['payCode']}\n'
+      '(ghi sai/thiếu mã shop không tự nhận được tiền)\n'
+      '${scheduleOf(q) > 0 ? 'Bạn chuyển khoản xong báo shop, shop lên đơn đúng ${whenText(scheduleOf(q))} ạ ❤️' : 'Bạn chuyển khoản xong shop tự nhận tiền và chạy đơn ngay ạ ❤️'}';
 }
 
 /// Tab Đơn hàng: số liệu hôm nay/tháng, báo giá chờ thanh toán, đơn gần đây (chung với PC).
