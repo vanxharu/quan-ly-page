@@ -21,6 +21,7 @@ jobs:
     defaults: { run: { working-directory: mobile } }
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 } # cần lịch sử + tag để ghi "có gì mới" từ bản trước
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17, cache: gradle, cache-dependency-path: "mobile/android/**/*.gradle*" } # Maven Central hay trả 429 cho máy CI: dùng lại thư viện Gradle đã tải
       - uses: subosito/flutter-action@v2
@@ -58,5 +59,9 @@ jobs:
           ls -la build/app/outputs/flutter-apk/
       # latest=false: bản "mới nhất" của kho là app Windows (bộ tự cập nhật Windows đọc bản đó).
       - if: github.event_name != 'pull_request'
-        run: gh release create android-1.0.${{ github.run_number }} "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-arm64-v8a.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-armeabi-v7a.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-x86_64.apk" --target ${{ github.sha }} --title "App Android 1.0.${{ github.run_number }}" --notes "Cài tay thì đa số điện thoại tải tệp arm64-v8a, máy rất cũ tải armeabi-v7a. Trong app bấm Cập nhật thì app tự chọn đúng tệp." --latest=false
+        # Ghi chú = tên các PR đã gộp từ bản Android trước (app hiện khi mở lần đầu sau cập nhật), sau dòng --- là hướng dẫn cài tay.
+        run: |
+          prev=$(git tag -l 'android-*' --sort=-v:refname | head -1)
+          { git log --no-merges --format='- %s' ${prev:+$prev..}HEAD | sed -E 's/ \(#[0-9]+\)$//' | head -30; echo; echo '---'; echo 'Cài tay thì đa số điện thoại tải tệp arm64-v8a, máy rất cũ tải armeabi-v7a. Trong app bấm Cập nhật thì app tự chọn đúng tệp.'; } > "$RUNNER_TEMP/notes.md"
+          gh release create android-1.0.${{ github.run_number }} "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-arm64-v8a.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-armeabi-v7a.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-x86_64.apk" --target ${{ github.sha }} --title "App Android 1.0.${{ github.run_number }}" --notes-file "$RUNNER_TEMP/notes.md" --latest=false
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
