@@ -1195,10 +1195,11 @@
       if (!touched(unit)) unit.value = p ? (p.kind === 'unit' ? p.unitPrice : '') : (svc ? s.prices[svc.id] ?? pkgs.find(k => String(k.serviceId) === svc.id && k.kind === 'unit')?.unitPrice ?? autoUnitPrice(svc.unitCost, Number(s.markup ?? 600)) : '');
       if (!touched(shown)) shown.value = p ? p.name : svc ? (svc.category || '') : '';
       const n = Math.max(0, Number(qty.value) || 0);
-      if (!touched(total)) total.value = p?.kind === 'fixed' ? p.price : unit.value === '' ? '' : Math.round(Number(unit.value) * n);
+      const up5 = v => Math.ceil(v / 5000) * 5000; // giá theo đơn vị: làm tròn lên 5.000đ mỗi dòng
+      if (!touched(total)) total.value = p?.kind === 'fixed' ? p.price : unit.value === '' ? '' : up5(Number(unit.value) * n);
       if (!touched(costIn)) costIn.value = svc ? Math.round(fam.length ? fam.reduce((t, x) => t + estCost(x, Math.round(Number(reactIns.get(x.id)?.value)) || 0), 0) : estCost(svc, n)) : '';
       if (!touched(termIn)) termIn.value = svc ? termOf(svc, p) : 0;
-      listPrice = p ? (p.kind === 'fixed' ? Number(p.price) || 0 : (Number(p.unitPrice) || 0) * n) : svc && s.prices[svc.id] != null ? s.prices[svc.id] * n : 0;
+      listPrice = p ? (p.kind === 'fixed' ? Number(p.price) || 0 : up5((Number(p.unitPrice) || 0) * n)) : svc && s.prices[svc.id] != null ? up5(s.prices[svc.id] * n) : 0;
       const sell = Number(total.value) || 0, cost = Number(costIn.value) || 0;
       if (svc) { const [st, cls] = stateOf(svc), sp = speedOf(svc);
         noteBox.replaceChildren(

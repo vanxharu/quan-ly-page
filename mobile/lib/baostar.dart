@@ -1477,7 +1477,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   int get q => parseMoney(qty.text); // 1.000 / 1,000 / 1k
   int get sell => parseMoney(price.text);
-  num get autoSell => unitPriceOf(svc!) * q;
+  num get autoSell => (unitPriceOf(svc!) * q / 5000).ceil() * 5000; // làm tròn lên 5.000đ mỗi dòng
 
   void _autoPrice() {
     if (!priceTouched && svc != null) price.text = q > 0 && autoSell > 0 ? money(autoSell) : '';
