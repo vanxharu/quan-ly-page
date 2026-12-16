@@ -64,7 +64,7 @@ List<Map<String, dynamic>>? sampleRules(List<Map> flows) {
       2,
       ['đặt đơn', 'lên đơn', 'tăng like', 'tăng follow', 'tăng view', 'tăng sub', 'mắt live', 'cần tăng'],
       'Dạ mình chọn dịch vụ để đặt đơn nhé 👇',
-      start,
+      price, // thẻ nền tảng có nút Đặt đơn, không gửi lại lời chào
     ),
     rule('Hỏi giá', 1, ['bảng giá', 'giá', 'bao nhiêu', 'nhiêu tiền', 'báo giá'], 'Dạ mình chọn dịch vụ để xem bảng giá nhé 👇', price),
   ];

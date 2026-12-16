@@ -203,6 +203,7 @@ function orderMenu(packages, platform) {
 }
 // Văn: giá theo đơn vị làm tròn LÊN bội 5.000đ cho từng dòng; tổng = cộng các dòng (gói cố định giữ giá Văn đặt).
 const linePrice = (p, qty) => p.kind === 'fixed' ? Number(p.price) || 0 : Math.ceil((Number(p.unitPrice) || 0) * qty / 5000) * 5000;
+const num = n => Number(n).toLocaleString('vi-VN').replace(/,/g, '.');
 const vnd = n => Math.round(Number(n) || 0).toLocaleString('vi-VN').replace(/,/g, '.') + 'đ';
 function parseQty(t) {
   const m = /(\d[\d.,]*)\s*(k|nghìn|ngàn)?/i.exec(String(t || ''));
@@ -299,16 +300,20 @@ async function orderInput(ctx, conv, text) {
   const order = { cart: [], ...(conv.flow?.order || {}) }, { packages } = await orderData(ctx);
   const p = packages.find(x => x.id === order.pkg);
   if (!pkgOk(p)) { await setFlow(ctx, null); return send(ctx, { text: 'Mình bấm Đặt đơn để chọn lại dịch vụ giúp shop nhé ❤️' }); }
+  // Giới hạn số lượng của máy chủ Văn chọn cho gói (app lưu min/max khi chọn máy chủ): khách không đặt được số máy chủ không nhận.
+  const min = Math.max(10, Number(p.min) || 0), max = Number(p.max) || 10e6;
   if (!order.link) {
     const link = LINK_RE.exec(text)?.[0];
     if (!link) return send(ctx, { text: 'Shop chưa thấy link 🙏 Mình dán đúng link (vd https://facebook.com/…) giúp shop nhé.' });
     order.link = link.startsWith('http') ? link : 'https://' + link;
     if (p.kind === 'fixed') return addToCart(ctx, order, p, Number(p.qty));
     await setOrder(ctx, order);
-    return send(ctx, { text: `Mình cần tăng bao nhiêu ạ? (gõ số, vd 500)\n💲 ${vnd(Number(p.unitPrice) * 1000)} / 1.000`, quick_replies: [100, 500, 1000, 5000].map(n => qr(n.toLocaleString('vi-VN').replace(/,/g, '.'), `TEXT:${n}`)) });
+    const picks = [100, 500, 1000, 5000].filter(n => n >= min && n <= max);
+    return send(ctx, { text: `Mình cần tăng bao nhiêu ạ? (gõ số, vd ${picks[1] || picks[0] || min})\n💲 ${vnd(Number(p.unitPrice) * 1000)} / 1.000${min > 10 ? ` · tối thiểu ${num(min)}` : ''}`,
+      ...(picks.length ? { quick_replies: picks.map(n => qr(num(n), `TEXT:${n}`)) } : {}) });
   }
   const qty = parseQty(text);
-  if (qty < 10 || qty > 10e6) return send(ctx, { text: 'Mình gõ số lượng giúp shop nhé (vd 500, 1000, 2k).' });
+  if (qty < min || qty > max) return send(ctx, { text: qty > max ? `Gói này tối đa ${num(max)} một đơn ạ, mình gõ số nhỏ hơn giúp shop nhé.` : `Mình gõ số lượng giúp shop nhé (từ ${num(min)}, vd ${num(Math.max(min, 1000))}).` });
   return addToCart(ctx, order, p, qty);
 }
 async function addToCart(ctx, order, p, qty) {
@@ -442,7 +447,15 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
     quick_replies: [qr('🛒 Tự đặt đơn', 'ORDER:')] });
   if (payload.startsWith('STEP:')) { const [, fid, sid] = payload.split(':'); return runStep(ctx, fid, sid, conv.flow?.data || {}); }
   // 2) Đang chờ khách trả lời câu hỏi của kịch bản / đặt đơn (link, số lượng)
-  if (conv.flow?.ask === 'order' && text) return orderInput(ctx, conv, payload.startsWith('TEXT:') ? payload.slice(5) : text);
+  const rules = await db(`rules?kind=eq.message&enabled=eq.true&select=*`);
+  const said = payload.startsWith('TEXT:') ? payload.slice(5) : text;
+  if (conv.flow?.ask === 'order' && text) {
+    // Đang chờ link / số lượng mà khách hỏi chuyện khác khớp từ khoá (vd "bảo hành", "stk"): thoát đặt đơn, trả lời theo từ khoá.
+    const fits = conv.flow.order?.link ? parseQty(said) > 0 : LINK_RE.test(said);
+    if (fits || !matchRule(rules.filter(r => r.keywords?.length), said, { pageId })) return orderInput(ctx, conv, said);
+    await setFlow(ctx, null);
+    conv.flow = null;
+  }
   if (conv.flow?.ask && text) {
     if (conv.flow.ask === 'phone' && !PHONE.test(text)) return send(ctx, { text: 'Số điện thoại chưa đúng, bạn nhập lại giúp shop nhé (VD: 0912345678).' });
     const data = { ...(conv.flow.data || {}), [conv.flow.ask]: conv.flow.ask === 'phone' ? text.match(PHONE)[0].replace(/[\s.-]/g, '') : text.trim() };
@@ -451,8 +464,6 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
     return step?.next ? runStep(ctx, flow.id, step.next, data) : setFlow(ctx, null);
   }
   // 3) Từ khoá
-  const rules = await db(`rules?kind=eq.message&enabled=eq.true&select=*`);
-  const said = payload.startsWith('TEXT:') ? payload.slice(5) : text;
   const rule = matchRule(rules, said, { pageId });
   if (rule) {
     await db('rpc/rule_hit', { method: 'POST', body: { rid: rule.id } }).catch(() => {});
