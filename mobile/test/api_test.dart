@@ -286,13 +286,15 @@ void main() {
       Message('', 'P', t.add(const Duration(seconds: 2)), const [], id: 'm2'),
       Message('', 'U', t, const []),
       Message('', 'P', t.add(const Duration(hours: 1)), const []),
+      Message('👇 Chọn tiếp nhé', 'P', t.add(const Duration(seconds: 5)), const []),
     ];
     final server = [
       Message('Dạ chào', 'P', t.add(const Duration(seconds: 1)), const []),
       Message('🃏 FB\n[Xem]', 'P', t.add(const Duration(seconds: 4)), const []),
+      Message('👇 Chọn tiếp nhé\n[Đặt đơn] [Gặp nhân viên]', 'P', t.add(const Duration(seconds: 6)), const []),
     ];
     final out = withBotText(graph, server, 'P');
-    expect(out.map((m) => m.text), ['Dạ chào', '🃏 FB\n[Xem]', '', '']);
+    expect(out.map((m) => m.text), ['Dạ chào', '🃏 FB\n[Xem]', '', '', '👇 Chọn tiếp nhé\n[Đặt đơn] [Gặp nhân viên]']);
     expect(out[1].id, 'm2');
   });
 }

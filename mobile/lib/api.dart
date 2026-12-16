@@ -232,16 +232,17 @@ class Message {
   );
 }
 
-/// Facebook không trả chữ của tin có nút / thẻ (bot gửi): lấy chữ máy chủ bot đã lưu cho tin của Page gần cùng lúc (≤ 2 phút).
+/// Facebook không trả chữ của thẻ, không trả nút của tin có nút (bot gửi): lấy chữ máy chủ bot đã lưu cho tin của Page gần cùng lúc (≤ 2 phút).
 List<Message> withBotText(List<Message> graph, List<Message> server, String pageId) {
   final shown = {for (final m in graph) m.text};
   final pool = server.where((m) => m.fromId == pageId && m.text.isNotEmpty && !shown.contains(m.text)).toList();
   return [
     for (final m in graph)
-      if (m.fromId == pageId && m.text.isEmpty && m.images.isEmpty)
+      if (m.fromId == pageId && m.images.isEmpty)
         () {
+          // Tin có nút: Facebook trả chữ nhưng không có nút → dùng bản máy chủ (cùng chữ + dòng [nút]).
           final hit = pool
-              .where((s) => s.at.difference(m.at).abs() < const Duration(minutes: 2))
+              .where((s) => s.at.difference(m.at).abs() < const Duration(minutes: 2) && (m.text.isEmpty || s.text.startsWith('${m.text}\n[')))
               .fold<Message?>(null, (b, s) => b == null || s.at.difference(m.at).abs() < b.at.difference(m.at).abs() ? s : b);
           if (hit == null) return m;
           pool.remove(hit);

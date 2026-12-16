@@ -89,5 +89,16 @@ const assert=require('assert');
   await call({action:'push_register',userToken:'T3',fcmToken:'y'.repeat(30)});
   assert.deepEqual(patched,[['db.test/rest/v1/page_settings?page_id=in.(5)',{hide_phone:false,hide_link:false,like_comments:false}]],'only the untouched auto-connected row');
   global.fetch=f2;
+  // Ứng dụng Meta chưa bật trường đã nhận / standby → push_register tự bật thêm (giữ trường cũ, cùng địa chỉ nhận), một lần.
+  const subs=[];global.fetch=async(u,o={})=>{u=String(u);let out=[];
+    if(u.includes('debug_token'))out={data:{is_valid:true,app_id:'1062977306762250',user_id:'77'}};else if(u.includes('/me/accounts'))out={data:[]};
+    else if(u.includes('/1062977306762250/subscriptions')){if(o.method==='POST')subs.push(JSON.parse(o.body));else out={data:[{object:'page',callback_url:'https://h/fb-webhook',fields:[{name:'messages'},{name:'message_reads'},{name:'feed'}]}]};}
+    return {ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out};};
+  await call({action:'push_register',userToken:'T4',fcmToken:'z'.repeat(30)});
+  await call({action:'push_register',userToken:'T4',fcmToken:'z'.repeat(30)});
+  assert.equal(subs.length,1,'app fields fixed once');
+  assert.equal(subs[0].callback_url,'https://h/fb-webhook');
+  assert.deepEqual(subs[0].fields.split(','),['messages','message_reads','feed','messaging_postbacks','message_echoes','message_deliveries','standby']);
+  global.fetch=f2;
   console.log('inbox-server ok');
 })().catch(e=>{console.error(e);process.exit(1);});
