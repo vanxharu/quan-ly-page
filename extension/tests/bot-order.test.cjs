@@ -1,14 +1,14 @@
 // Khách tự đặt đơn trong Messenger (nút "Đặt đơn" của kịch bản): chọn dịch vụ → gói VIP/thường → link → số lượng → báo giá + QR,
 // báo giá lưu vào kho chung (app điện thoại tự nhận chuyển khoản). Kịch bản có thẻ trượt ngang + gửi tin mẫu.
 const assert=require('assert/strict');
-let rules=[];const sent=[],state={conv:{page_id:'P',psid:'U',name:'Lan Anh',pic:'x',unread:0,flow:null}},vault={
+let rules=[];const ruleQs=[],sent=[],state={conv:{page_id:'P',psid:'U',name:'Lan Anh',pic:'x',unread:0,flow:null}},vault={
   svc:{at:1,value:{invoice:{bin:'970416',acc:'83301',holder:'NGUYEN HUU VAN'},packages:[
     {id:'a',name:'Facebook · Like bài viết VIP',kind:'unit',unitPrice:30,serviceId:11,min:100,max:50000},
     {id:'b',name:'Facebook · Like bài viết thường',kind:'unit',unitPrice:15,serviceId:12},
     {id:'c',name:'TikTok · Follow',kind:'fixed',qty:1000,price:90000,serviceId:13}]}},
   tpl:{at:1,value:{templates:[{shortcut:'/bgfb',content:'Chào {tên_khách}! Bảng giá FB:',imageData:'data:image/png;base64,iVBORw0KGgo='}]}},
   quotes:{at:1,value:{items:[],gone:{}}}};
-const flowRow={id:'f1',name:'Bảng giá',steps:[{id:'s1',text:'Chọn nhé',cards:[{title:'Facebook',image:'https://x/fb.jpg',buttons:[{title:'Xem bảng giá',next:'s2'},{title:'Đặt đơn',order:true,platform:'Facebook'}]}]},{id:'s2',tpl:'bgfb',buttons:[{title:'Đặt đơn',order:true}]}]};
+const flowRow={id:'f1',name:'Bảng giá',steps:[{id:'s1',text:'Chọn nhé {{user_first_name}}',cards:[{title:'Facebook',image:'https://x/fb.jpg',buttons:[{title:'Xem bảng giá',next:'s2'},{title:'Đặt đơn',order:true,platform:'Facebook'}]}]},{id:'s2',tpl:'bgfb',buttons:[{title:'Đặt đơn',order:true}]}]};
 process.env.SUPABASE_URL='https://db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';
 global.fetch=async(url,opt={})=>{
   const u=new URL(url),method=opt.method||'GET',table=u.pathname.split('/').pop();
@@ -22,7 +22,7 @@ global.fetch=async(url,opt={})=>{
   if(table==='page_settings')return ok([{bot_enabled:true}]);
   if(table==='push_devices')return ok([{fb_user_id:'42'}]);
   if(table==='flows')return ok([flowRow]);
-  if(table==='rules')return ok(rules);
+  if(table==='rules'){ruleQs.push(u.search);return ok(rules);}
   if(table==='pages')return ok([{name:'Shop',picture:''}]);
   if(table==='conversations'){if(method==='GET')return ok([state.conv]);if(method==='PATCH')Object.assign(state.conv,JSON.parse(opt.body));return ok([]);}
   if(table==='user_vault'){
@@ -39,6 +39,7 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
 (async()=>{
   // Kịch bản: thẻ trượt ngang có ảnh, nút Đặt đơn theo nền tảng; bước gửi tin mẫu (chữ + ảnh tải lên Facebook).
   await post('FLOW:f1');
+  assert.equal(sent.at(-2).text,'Chọn nhé Anh','{{user_first_name}} in flow text');
   const cards=sent.at(-1).attachment.payload;
   assert.equal(cards.template_type,'generic');
   assert.equal(cards.elements[0].image_url,'https://x/fb.jpg');
@@ -68,6 +69,8 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   rules=[{id:'r1',enabled:true,keywords:['bảo hành'],match:'contains',reply:'BH nhé'}];
   await say('bảo hành sao bạn');
   assert.equal(sent.at(-1).text,'BH nhé');assert.equal(state.conv.flow,null);
+  // Hoà ưu tiên: quy tắc tạo trước thắng, như ô "Thử từ khoá" trên app (app nạp rules theo created_at).
+  assert.match(decodeURIComponent(ruleQs.at(-1)),/order=created_at\.asc/);
   rules=[];await post('ORDER:k:a');
   await say('làm giúp mình https://facebook.com/lan/posts/1 nha');
   assert.match(sent.at(-1).text,/bao nhiêu.*\n.*tối thiểu 100/);
@@ -75,6 +78,8 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   // Số lượng ngoài giới hạn máy chủ của gói: hỏi lại, không cho vào giỏ.
   await say('50');assert.match(sent.at(-1).text,/từ 100/);
   await say('60000');assert.match(sent.at(-1).text,/tối đa 50\.000/);
+  // Đang chờ số lượng mà khách dán lại link: hỏi lại số lượng, không lấy chữ số trong link làm số lượng.
+  await say('https://facebook.com/lan/posts/1');assert.match(sent.at(-1).text,/bao nhiêu/);
   await say('500');
   assert.match(sent.at(-1).attachment.payload.text,/Like bài viết VIP · SL 500 · 15\.000đ/);
   // Thêm link TikTok (gói cố định: không hỏi số lượng) rồi yêu cầu báo giá

@@ -22,4 +22,22 @@ void main() {
     expect(tierOf('Facebook · Like · thường'), ('Facebook · Like', 'thường'));
     expect(tierOf('Facebook · Comment'), ('Facebook · Comment', ''));
   });
+
+  test('giá có phần lẻ: ô sửa giữ nguyên 12,5, lưu lại đọc đúng, số chia nghìn không đổi nghĩa', () {
+    expect(priceText(0.0125 * 1000), '12,5');
+    expect(priceText(60 * 1000), '60.000');
+    expect(priceText(0.07 * 1000), '70');
+    expect(priceText(1234.56), '1.234,56');
+    for (final v in [12.5, 60000, 70, 1234.56, 0.5]) {
+      expect(parsePrice(priceText(v)), closeTo(v, 1e-9));
+    }
+    expect(parsePrice('12.5'), 12.5);
+    expect(parsePrice('12,5đ'), 12.5);
+    expect(parsePrice('1.500'), 1500);
+    expect(parsePrice('1,000'), 1000);
+    expect(parsePrice('70k'), 70000);
+    expect(parsePrice('1,5k'), 1500);
+    expect(parsePrice('abc'), 0);
+    expect(pkgPrice({'kind': 'unit', 'unitPrice': 0.0125}), '12,5đ / 1.000');
+  });
 }

@@ -1,4 +1,6 @@
 // Bảng giá bán (= "Gói bán của tôi" trên PC, kho chung svc.packages): bot bán theo bảng này, khách chọn VIP / thường theo tên gói.
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
 import 'api.dart' show SmmService;
@@ -85,7 +87,20 @@ Future<void> seedShopPrices() async {
   await Cloud.savePart('svc', {...Cloud.part('svc'), 'packages': parsePriceLines(shopPriceList).$1, 'priceListV1': now()});
 }
 
-String pkgPrice(Map p) => p['kind'] == 'fixed' ? '${money((p['price'] ?? 0) as num)} / ${p['qty']}' : '${money(((p['unitPrice'] ?? 0) as num) * 1000)} / 1.000';
+/// Giá in ra ô sửa, giữ phần lẻ (12,5 chứ không làm tròn 13): 12500 → "12.500", 12.5 → "12,5".
+String priceText(num v) {
+  final c = (v * 100).round(), frac = (c % 100).toString().padLeft(2, '0').replaceAll(RegExp(r'0+$'), '');
+  return money(c ~/ 100).replaceAll('đ', '') + (frac.isEmpty ? '' : ',$frac');
+}
+
+/// Như parseMoney nhưng nhận phần lẻ 1–2 số sau dấu , hoặc . ("12,5" / "12.5" → 12.5; "1.500" vẫn là 1500).
+num parsePrice(String s) {
+  final m = RegExp(r'^(.*\d)[.,](\d{1,2})$').firstMatch(s.trim().replaceAll(RegExp(r'\s|đ'), ''));
+  return m == null ? parseMoney(s) : parseMoney(m[1]!) + int.parse(m[2]!) / pow(10, m[2]!.length);
+}
+
+String pkgPrice(Map p) =>
+    p['kind'] == 'fixed' ? '${money((p['price'] ?? 0) as num)} / ${p['qty']}' : '${priceText(((p['unitPrice'] ?? 0) as num) * 1000)}đ / 1.000';
 
 class PriceListScreen extends StatefulWidget {
   const PriceListScreen({super.key});
@@ -107,10 +122,11 @@ class _PriceListState extends State<PriceListScreen> {
   List<Map> _read() =>
       [for (final p in Cloud.part('svc')['packages'] as List? ?? []) Map.of(p as Map)]..sort((a, b) => '${a['name']}'.compareTo('${b['name']}'));
 
-  void _say(String t) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
+  void _say(String t) => !mounted ? null : ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
 
   /// Đọc kho mới nhất rồi chỉ thay danh sách gói (giữ hoá đơn, API key… trong svc).
   Future<void> _save(List<Map> next, String done) async {
+    if (!mounted) return;
     setState(() => busy = true);
     try {
       await Cloud.load(session.token!);
@@ -185,7 +201,7 @@ class _PriceListState extends State<PriceListScreen> {
           final price = p == null ? 0 : (p['kind'] == 'fixed' ? (p['price'] ?? 0) as num : ((p['unitPrice'] ?? 0) as num) * 1000);
           return (
             p: p,
-            price: TextEditingController(text: price > 0 ? money(price).replaceAll('đ', '') : ''),
+            price: TextEditingController(text: price > 0 ? priceText(price) : ''),
             server: TextEditingController(text: '${p?['serviceId'] ?? ''}'),
             name: ValueNotifier('${p?['serverName'] ?? ''}'),
             splitRx: ValueNotifier(p?['splitRx'] != false), // VIP mặc định tách
@@ -209,7 +225,7 @@ class _PriceListState extends State<PriceListScreen> {
                 ),
               TextField(
                 controller: r.price,
-                keyboardType: TextInputType.number,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(labelText: fixed ? 'Giá cả gói (đ)' : 'Giá cho 1.000 (đ)'),
               ),
               TextField(
@@ -290,13 +306,13 @@ class _PriceListState extends State<PriceListScreen> {
     );
     if (ok != true) return;
     final n = parseMoney(qty.text), use = split ? ['VIP', 'thường'] : [''];
-    if (plat.text.trim().isEmpty || svc.text.trim().isEmpty || (fixed && n <= 0) || use.any((t) => parseMoney(rows[t]!.price.text) <= 0)) {
+    if (plat.text.trim().isEmpty || svc.text.trim().isEmpty || (fixed && n <= 0) || use.any((t) => parsePrice(rows[t]!.price.text) <= 0)) {
       return _say('Cần nền tảng, dịch vụ và giá cho ${split ? 'cả VIP và thường' : 'gói'}.');
     }
     final next = [
       for (final t in use)
         () {
-          final r = rows[t]!, v = parseMoney(r.price.text);
+          final r = rows[t]!, v = parsePrice(r.price.text);
           // Bỏ chia → gói "không chia" dùng lại gói VIP/thường cũ (giữ id cho báo giá đang chờ).
           final old = r.p ?? (t.isEmpty ? group.firstOrNull : null);
           return <String, dynamic>{
