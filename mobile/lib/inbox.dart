@@ -487,7 +487,8 @@ class _ChatScreenState extends State<ChatScreen> {
   // Mở hội thoại: hiện ngay tin đã lưu lần trước (hoặc tin cuối trong danh sách), tải mới ở nền.
   bool loaded = false;
   Future<void> _fromCache() async {
-    if (c.snippet.isNotEmpty) msgs = [Message(c.snippet, c.customerId, c.updated, const [])];
+    // Tin cuối trong danh sách: chưa biết ai gửi (có thể là tin shop) → fromId rỗng, không tính là tin khách khi tạo đơn.
+    if (c.snippet.isNotEmpty) msgs = [Message(c.snippet, '', c.updated, const [])];
     final prefs = await SharedPreferences.getInstance();
     try {
       final x = jsonDecode(prefs.getString('chatx_${c.key}') ?? '{}') as Map;
@@ -1016,8 +1017,10 @@ class _ChatScreenState extends State<ChatScreen> {
         ..remove(pick)
         ..insert(0, pick);
     // Lượt nhắn gần nhất của khách (6 giờ quanh tin cuối): tin để đoán dịch vụ + số lượng, link để điền sẵn mỗi link 1 dòng.
-    final mineAt = msgs.where((m) => m.fromId != c.page.id).map((m) => m.at).fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
-    final recent = mineAt == null ? <Message>[] : msgs.where((m) => m.fromId != c.page.id && mineAt.difference(m.at).inHours < 6).toList();
+    // Chỉ tin của khách (fromId = PSID khách), không lấy tin shop / tin chưa rõ người gửi (bảng giá shop nhắn không phải khách hỏi).
+    bool fromCust(Message m) => m.fromId == c.customerId || (m.fromId.isNotEmpty && m.fromId != c.page.id && !looksLikePriceList(m.text));
+    final mineAt = msgs.where(fromCust).map((m) => m.at).fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
+    final recent = mineAt == null ? <Message>[] : msgs.where((m) => fromCust(m) && mineAt.difference(m.at).inHours < 6).toList();
     final asks = [for (final m in recent.reversed) m.text].where((t) => t.trim().isNotEmpty).take(20).toList();
     final batch = picks ?? (pick != null ? [pick] : [for (final m in recent) ...orderLinksIn(m.text).take(1)].toSet().toList());
     FocusManager.instance.primaryFocus?.unfocus(); // đóng bàn phím của ô nhắn trước khi mở tấm trượt

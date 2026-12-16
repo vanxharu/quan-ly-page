@@ -298,6 +298,16 @@ void main() {
     expect(lastServerFor(rows, kind: 'Like bài viết', platform: 'Facebook', psid: 'other'), '1');
     expect(lastServerFor(rows, kind: 'Theo dõi', platform: 'TikTok'), '3');
     expect(lastServerFor(rows, kind: 'Lượt xem', platform: 'Facebook'), isNull);
+    // Khách không nói loại: chỉ lấy máy chủ khách này dùng, không lấy đơn khách khác.
+    expect(lastServerFor(rows, psid: 'me'), '3');
+    expect(lastServerFor(rows, psid: 'new'), isNull);
+  });
+  test('parseAsk: bỏ qua bảng giá shop nhắn', () {
+    const list = 'Bảng giá:\nFollow TikTok 1000 = 150k\nLike bài viết 1000 = 50k\nView 10k = 30k';
+    expect(looksLikePriceList(list), isTrue);
+    expect(looksLikePriceList('cho e 1k like bài này nha'), isFalse);
+    expect(parseAsk([list]), (null, null));
+    expect(parseAsk([list, 'like 500 nha']), ('Like bài viết', 500));
   });
   test('suggestServer: right kind + platform, fits qty, priced first then cheapest', () {
     final all = [
