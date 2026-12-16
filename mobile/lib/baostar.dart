@@ -124,6 +124,13 @@ Future<List<String>> placeQuote(
   final why = quoteBlock(fresh, now());
   if (why != null) throw ApiError(why);
   final q = fresh!, multi = (q['lines'] as List?)?.isNotEmpty == true, lines = linesOf(q);
+  // Báo giá bot tạo khi gói chưa chọn máy chủ: lấy máy chủ Văn đã gắn cho gói (Bảng giá bán) lúc tạo đơn.
+  final pkgs = {for (final p in Cloud.part('svc')['packages'] as List? ?? []) '${(p as Map)['id']}': p};
+  for (final l in lines) {
+    if ('${l['serviceId'] ?? ''}'.isEmpty) l['serviceId'] = '${pkgs['${l['packageId']}']?['serviceId'] ?? ''}';
+  }
+  final noServer = lines.where((l) => '${l['serviceId']}'.isEmpty).map((l) => l['displayName'] ?? l['serviceName']).toList();
+  if (noServer.isNotEmpty) throw ApiError('Gói ${noServer.join(', ')} chưa chọn máy chủ. Vào Cài đặt › Bảng giá bán chọn máy chủ rồi tạo đơn.');
   q['lines'] = lines;
   if (q['state'] != 'paid') {
     q['state'] = 'paid';
