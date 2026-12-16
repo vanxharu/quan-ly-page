@@ -78,6 +78,8 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   // Số lượng ngoài giới hạn máy chủ của gói: hỏi lại, không cho vào giỏ.
   await say('50');assert.match(sent.at(-1).text,/từ 100/);
   await say('60000');assert.match(sent.at(-1).text,/tối đa 50\.000/);
+  // Đang chờ số lượng mà khách dán lại link: hỏi lại số lượng, không lấy chữ số trong link làm số lượng.
+  await say('https://facebook.com/lan/posts/1');assert.match(sent.at(-1).text,/bao nhiêu/);
   await say('500');
   assert.match(sent.at(-1).attachment.payload.text,/Like bài viết VIP · SL 500 · 15\.000đ/);
   // Thêm link TikTok (gói cố định: không hỏi số lượng) rồi yêu cầu báo giá

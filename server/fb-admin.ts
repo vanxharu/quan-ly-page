@@ -78,7 +78,7 @@ async function profile({ pageId }) {
   const s = (await db(`page_settings?page_id=eq.${pageId}&select=*`))?.[0] || {};
   // type 'reply' (app Android "Trả lời"): bot gửi đúng chữ này; 'text' (PC "như khách gõ chữ"): xét như từ khoá. Payload tối đa 1000 ký tự.
   const payloadOf = m => m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' ? `REPLY:${String(m.value).slice(0, 990)}` : `TEXT:${String(m.value || m.title).slice(0, 990)}`;
-  const action = m => m.type === 'url' ? { type: 'web_url', title: m.title.slice(0, 30), url: m.value } : { type: 'postback', title: m.title.slice(0, 30), payload: payloadOf(m) };
+  const action = m => m.type === 'url' ? { type: 'web_url', title: Array.from(String(m.title)).slice(0, 30).join(''), url: m.value } : { type: 'postback', title: Array.from(String(m.title)).slice(0, 30).join(''), payload: payloadOf(m) };
   const body = { get_started: { payload: 'GET_STARTED' } };
   if (s.greeting) body.greeting = [{ locale: 'default', text: s.greeting.slice(0, 160) }];
   // Giống trang web: mục chưa có đích (hoặc link sai) bị Facebook từ chối cả menu → bỏ riêng mục đó.
