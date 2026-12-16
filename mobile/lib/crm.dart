@@ -102,22 +102,23 @@ class MetaLabels {
 
   static String _k(String name) => name.trim().toLowerCase();
 
-  static Future<Map<String, String>> _page(FbPage p) => _ids[p.id] ??= () async {
-    final out = <String, String>{};
-    var r = await fbGet('/${p.id}/custom_labels', p.token, {'fields': 'page_label_name', 'limit': '100'});
-    for (var i = 0; i < 20; i++) {
-      for (final x in (r['data'] as List? ?? const []).whereType<Map>()) {
-        out[_k('${x['page_label_name'] ?? ''}')] = '${x['id']}';
-      }
-      final next = r['paging']?['next'];
-      if (next is! String) break;
-      r = await fbGet(next, p.token);
-    }
-    return out;
-  }().catchError((Object e) {
-    _ids.remove(p.id);
-    throw e;
-  });
+  static Future<Map<String, String>> _page(FbPage p) => _ids[p.id] ??=
+      () async {
+        final out = <String, String>{};
+        var r = await fbGet('/${p.id}/custom_labels', p.token, {'fields': 'page_label_name', 'limit': '100'});
+        for (var i = 0; i < 20; i++) {
+          for (final x in (r['data'] as List? ?? const []).whereType<Map>()) {
+            out[_k('${x['page_label_name'] ?? ''}')] = '${x['id']}';
+          }
+          final next = r['paging']?['next'];
+          if (next is! String) break;
+          r = await fbGet(next, p.token);
+        }
+        return out;
+      }().catchError((Object e) {
+        _ids.remove(p.id);
+        throw e;
+      });
 
   static Future<String> _id(FbPage p, String name) async {
     final m = await _page(p);
@@ -162,8 +163,7 @@ List<String> detectAutoLabels(Iterable<String> customerTexts, [List? rules]) {
   return [
     for (final r in list)
       if ('${r['label'] ?? ''}'.isNotEmpty &&
-          ((r['phone'] == true && _phone.hasMatch(said)) ||
-              (r['words'] as List? ?? const []).any((w) => '$w'.isNotEmpty && said.contains('$w'.toLowerCase()))))
+          ((r['phone'] == true && _phone.hasMatch(said)) || (r['words'] as List? ?? const []).any((w) => '$w'.isNotEmpty && said.contains('$w'.toLowerCase()))))
         '${r['label']}',
   ];
 }
@@ -303,7 +303,24 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   @override
   void initState() {
     super.initState();
+    _profile = customerProfileLink(c);
     _load();
+  }
+
+  late Future<String> _profile; // link trang cá nhân của khách (Facebook chỉ trả cho một số khách / Page)
+
+  /// Như Meta Business Suite: mở trang cá nhân Facebook của khách (app Facebook nếu có cài).
+  /// Facebook không trả link thì tìm theo tên khách trên Facebook.
+  Future<void> _openFacebook() async {
+    final m = ScaffoldMessenger.of(context);
+    var link = await _profile;
+    if (link.isEmpty) {
+      link = 'https://www.facebook.com/search/people/?q=${Uri.encodeQueryComponent(c.customerName)}';
+      m.showSnackBar(const SnackBar(content: Text('Facebook không cho biết trang cá nhân của khách này, đang tìm theo tên trên Facebook')));
+    }
+    if (!await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication)) {
+      m.showSnackBar(const SnackBar(content: Text('Không mở được Facebook')));
+    }
   }
 
   Future<void> _load() async {
@@ -344,7 +361,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     if (t.isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
     try {
-      await _save(crm.labels, [...crm.notes, {'text': t, 'at': now()}]);
+      await _save(crm.labels, [
+        ...crm.notes,
+        {'text': t, 'at': now()},
+      ]);
       note.clear();
     } catch (_) {}
   }
@@ -363,7 +383,12 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       children: [
         Row(
           children: [
-            Expanded(child: Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Bs.text))),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Bs.text),
+              ),
+            ),
             ?action,
           ],
         ),
@@ -381,7 +406,12 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         children: [
           Icon(icon, color: Bs.text2, size: 24),
           const SizedBox(width: 14),
-          Expanded(child: DefaultTextStyle.merge(style: const TextStyle(fontSize: 16, color: Bs.text), child: text)),
+          Expanded(
+            child: DefaultTextStyle.merge(
+              style: const TextStyle(fontSize: 16, color: Bs.text),
+              child: text,
+            ),
+          ),
           if (onTap != null) const Icon(Icons.chevron_right, color: Bs.text3),
         ],
       ),
@@ -401,17 +431,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       backgroundColor: Bs.surface,
       appBar: AppBar(
         title: const Text('Chi tiết'),
-        actions: [
-          IconButton(
-            tooltip: 'Mở trên Meta Business Suite',
-            icon: const Icon(Icons.facebook, size: 28),
-            onPressed: () => launchUrl(
-              Uri.parse('https://business.facebook.com/latest/inbox/all?asset_id=${c.page.id}&selected_item_id=${c.customerId}'),
-              mode: LaunchMode.externalApplication,
-            ),
-          ),
-        ],
-        bottom: saving || (!ready && error.isEmpty) ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+        actions: [IconButton(tooltip: 'Mở trang Facebook của khách', icon: const Icon(Icons.facebook, size: 28), onPressed: _openFacebook)],
+        bottom: saving || (!ready && error.isEmpty)
+            ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2))
+            : null,
       ),
       body: ListView(
         children: [
@@ -422,7 +445,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                 avatar(c.pic, c.customerName, r: 36),
                 const SizedBox(width: 16),
                 Expanded(
-                  child: Text(c.customerName, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: Bs.text)),
+                  child: Text(
+                    c.customerName,
+                    style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: Bs.text),
+                  ),
                 ),
               ],
             ),
@@ -432,7 +458,9 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               child: Row(
                 children: [
-                  Expanded(child: Text(error, style: const TextStyle(color: Bs.red))),
+                  Expanded(
+                    child: Text(error, style: const TextStyle(color: Bs.red)),
+                  ),
                   TextButton(onPressed: _load, child: const Text('Thử lại')),
                 ],
               ),
@@ -440,8 +468,22 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
           _section(
             'Giới thiệu',
             children: [
-              _row(Icons.flag_rounded, Text.rich(TextSpan(children: [const TextSpan(text: 'Nhắn tới Page '), TextSpan(text: c.page.name, style: const TextStyle(fontWeight: FontWeight.w700, color: Bs.blue))]))),
-              if (c.lastCustomer case final t?) _row(Icons.schedule_rounded, Text('Tin cuối của khách: ${ago(t) == 'vừa xong' ? 'vừa xong' : '${ago(t)} trước'}')),
+              _row(
+                Icons.flag_rounded,
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      const TextSpan(text: 'Nhắn tới Page '),
+                      TextSpan(
+                        text: c.page.name,
+                        style: const TextStyle(fontWeight: FontWeight.w700, color: Bs.blue),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (c.lastCustomer case final t?)
+                _row(Icons.schedule_rounded, Text('Tin cuối của khách: ${ago(t) == 'vừa xong' ? 'vừa xong' : '${ago(t)} trước'}')),
               _row(Icons.smart_toy_rounded, Text(paused ? 'Bot tạm dừng tới ${hm(c.botPaused!)}' : 'Bot đang bật với khách này')),
               _row(
                 Icons.shopping_bag_rounded,
@@ -477,7 +519,11 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(MetaLabels.error == null ? Icons.sync_rounded : Icons.sync_problem_rounded, size: 18, color: MetaLabels.error == null ? Bs.text3 : Bs.amber),
+                    Icon(
+                      MetaLabels.error == null ? Icons.sync_rounded : Icons.sync_problem_rounded,
+                      size: 18,
+                      color: MetaLabels.error == null ? Bs.text3 : Bs.amber,
+                    ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
