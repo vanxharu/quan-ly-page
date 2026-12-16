@@ -332,4 +332,28 @@ void main() {
       expect([p.text, p.buttons.length, p.cards.length], [t, 0, 0], reason: t);
     }
   });
+
+  test('trang cá nhân khách: UID thật trong link hội thoại, như Business Suite', () async {
+    expect(uidFromThreadLink('https://business.facebook.com/latest/inbox/all?asset_id=P&selected_item_id=100012345678901', '2600001'), '100012345678901');
+    expect(uidFromThreadLink('/messages/t/100012345678901/', '2600001'), '100012345678901');
+    expect(uidFromThreadLink('/Shop/manager/messages/?threadid=user%3A100012345678901&folder=inbox', '2600001'), '100012345678901');
+    expect(uidFromThreadLink('/messages/t/2600001', '2600001'), ''); // chỉ là PSID
+    expect(uidFromThreadLink('https://evil.example/messages/t/100012345678901', '2600001'), '');
+    expect(uidFromThreadLink(null, '2600001'), '');
+
+    final p = FbPage('P', 'Shop', 't', '');
+    client = MockClient((r) async {
+      if (r.url.path.endsWith('/2600001'))
+        return http.Response(
+          jsonEncode({
+            'error': {'message': 'no link', 'code': 100},
+          }),
+          400,
+        );
+      if (r.url.path.endsWith('/t_1')) return http.Response(jsonEncode({'id': 't_1', 'link': '/Shop/inbox/?selected_item_id=100012345678901'}), 200);
+      return http.Response('{}', 404);
+    });
+    final c = Conversation(p, 't_1', 'hi', '2600001', 'Lan', DateTime.parse('2026-12-14T11:00:00Z'), 0);
+    expect(await customerProfileLink(c), 'https://www.facebook.com/profile.php?id=100012345678901');
+  });
 }

@@ -314,10 +314,8 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   Future<void> _openFacebook() async {
     final m = ScaffoldMessenger.of(context);
     var link = await _profile;
-    if (link.isEmpty) {
-      link = 'https://www.facebook.com/search/people/?q=${Uri.encodeQueryComponent(c.customerName)}';
-      m.showSnackBar(const SnackBar(content: Text('Facebook không cho biết trang cá nhân của khách này, đang tìm theo tên trên Facebook')));
-    }
+    // Không đọc được UID khách (hiếm): tìm theo tên trên Facebook.
+    if (link.isEmpty) link = 'https://www.facebook.com/search/people/?q=${Uri.encodeQueryComponent(c.customerName)}';
     if (!await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication)) {
       m.showSnackBar(const SnackBar(content: Text('Không mở được Facebook')));
     }
