@@ -140,6 +140,8 @@ async function publish_due() {
 // Chỉ nhắc 1 lần mỗi báo giá (đánh dấu app_config 'fu:<id>'), khi khách im từ lúc báo giá và vẫn trong 24 giờ Facebook cho nhắn.
 const fillFollowup = (t, q, name) => String(t).replace(/\{tên\}/g, String(name || '').trim().split(/\s+/).pop() || 'bạn')
   .replace(/\{mã\}/g, q.payCode || '').replace(/\{tiền\}/g, Math.max(0, Number(q.sell || 0) - Number(q.paidAmount || 0)).toLocaleString('vi-VN'));
+// Tìm khách theo đúng tên (không phân biệt hoa thường): thoát % _ \ để ilike không coi là ký tự đại diện.
+const likeName = n => encodeURIComponent(n.replace(/[*,()]/g, '').replace(/[\\%_]/g, '\\$&'));
 async function followups(now = Date.now()) {
   const rows = await db(`user_vault?select=fb_user_id,fu:data->followup,quotes:data->quotes&data->followup->value->>enabled=eq.true`);
   let sent = 0;
@@ -153,13 +155,13 @@ async function followups(now = Date.now()) {
       if (!/^\d+$/.test(pid) || !/^[\w-]{1,80}$/.test(String(q.id))) continue;
       if ((await db(`app_config?key=eq.fu:${q.id}&select=key`))?.length) continue;
       const conv = q.psid ? (await db(`conversations?page_id=eq.${pid}&psid=eq.${encodeURIComponent(q.psid)}&select=psid,name,last_customer_at`))?.[0]
-        : (await db(`conversations?page_id=eq.${pid}&name=ilike.${encodeURIComponent(name.replace(/[*,()]/g, ''))}&select=psid,name,last_customer_at&order=last_at.desc&limit=1`))?.[0];
+        : (await db(`conversations?page_id=eq.${pid}&name=ilike.${likeName(name)}&select=psid,name,last_customer_at&order=last_at.desc&limit=1`))?.[0];
       const lastCust = Date.parse(conv?.last_customer_at || '') || 0;
       // Khách đã nhắn sau khi báo giá (đang trao đổi) hoặc đã quá 24 giờ từ tin cuối của khách: không nhắc.
       if (!conv || lastCust > q.at || now - lastCust > 23 * 36e5) continue;
       // Giữ khoá trước khi gửi: 2 lượt cron chạy chồng không nhắc khách 2 lần.
+      const token = await pageToken(pid); if (!token) continue; // Page chưa có token: chưa giữ khoá, lượt sau thử lại
       if (!(await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { key: `fu:${q.id}`, value: String(now) } }))?.length) continue;
-      const token = await pageToken(pid); if (!token) continue;
       const msg = fillFollowup(text, q, conv.name || name);
       try {
         const res = await fb('/me/messages', token, { recipient: { id: conv.psid }, messaging_type: 'RESPONSE', message: { text: msg.slice(0, 2000), metadata: 'mabot' } });
@@ -296,7 +298,7 @@ async function orderWatch(now = Date.now()) {
         if (!/^[\w:.-]{1,100}$/.test(ref) || out.notified >= 30) continue;
         const o = group.find(x => x.status === 'done'), pid = String(o.pageKey), name = String(o.customer?.name || '');
         const conv = o.psid ? (await db(`conversations?page_id=eq.${pid}&psid=eq.${encodeURIComponent(o.psid)}&select=psid,name,last_customer_at`))?.[0]
-          : name ? (await db(`conversations?page_id=eq.${pid}&name=ilike.${encodeURIComponent(name.replace(/[*,()]/g, ''))}&select=psid,name,last_customer_at&order=last_at.desc&limit=1`))?.[0] : null;
+          : name ? (await db(`conversations?page_id=eq.${pid}&name=ilike.${likeName(name)}&select=psid,name,last_customer_at&order=last_at.desc&limit=1`))?.[0] : null;
         const lastCust = Date.parse(conv?.last_customer_at || '') || 0, token = conv ? await pageToken(pid) : null;
         if (!conv || !token || now - lastCust > 23.5 * 36e5) { // quá 24 giờ / Page chưa nối máy chủ: chờ khách nhắn lại
           for (const x of group) if (!x.doneWaitAt) patch(x, { doneWaitAt: now });
