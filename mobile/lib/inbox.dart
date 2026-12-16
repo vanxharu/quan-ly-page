@@ -465,6 +465,31 @@ class _ChatScreenState extends State<ChatScreen> {
   String error = '';
   bool fromGraph = false;
 
+  // Hiệu ứng tin mới: nhận diện tin theo nội dung (tin máy chủ chưa có mã, tải từ Facebook mới có mã) để
+  // đổi nguồn tải không làm cả khung chat nháy lại. Chỉ tin xuất hiện sau lần tải đầu mới có hiệu ứng.
+  final _seenSig = <String>{}, _animSig = <String>{};
+  bool _settled = false;
+  String _sig(Message m) {
+    final t = m.text.trim();
+    return '${m.fromId == c.page.id ? 'p' : 'k'}|${t.length > 60 ? t.substring(0, 60) : t}|${m.images.length}';
+  }
+
+  void _settle() {
+    if (_settled) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _settled = true);
+  }
+
+  /// Ghi nhận tin đang hiện; tin mới (sau lần tải đầu) được đánh dấu chạy hiệu ứng một lần.
+  void _markNew(List<Message> all) {
+    for (final m in all) {
+      final k = _sig(m);
+      if (_seenSig.add(k) && _settled) {
+        _animSig.add(k);
+        Future.delayed(const Duration(seconds: 2), () => _animSig.remove(k));
+      }
+    }
+  }
+
   Conversation get c => widget.conv;
 
   @override
@@ -656,10 +681,12 @@ class _ChatScreenState extends State<ChatScreen> {
           loaded = true;
           error = '';
         });
+      _settle();
       _saveMsgs();
       if (mounted) _syncLabels();
     } catch (e) {
       if (mounted) setState(() => error = '$e');
+      _settle();
     }
   }
 
@@ -1153,6 +1180,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final all = [...msgs, ...pending];
+    _markNew(all);
     final primary = Theme.of(context).colorScheme.primary, maxW = MediaQuery.sizeOf(context).width * .78;
     final imgH = (200 * MediaQuery.devicePixelRatioOf(context)).round();
     // Tính một lần thay vì quét cả danh sách cho từng bong bóng (cuộn khung chat dài khỏi giật).
@@ -1415,19 +1443,9 @@ class _ChatScreenState extends State<ChatScreen> {
                               ),
                           ],
                         );
-                        if (!sending) return FadeSlideIn(id: 'msg${m.id}', index: i < 12 ? i : 0, child: item);
-                        // Tin vừa gửi: trượt lên + hiện dần.
-                        return TweenAnimationBuilder<double>(
-                          key: ObjectKey(m),
-                          tween: Tween(begin: 0, end: 1),
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOutCubic,
-                          builder: (_, v, w) => Opacity(
-                            opacity: v,
-                            child: Transform.translate(offset: Offset(0, 16 * (1 - v)), child: w),
-                          ),
-                          child: item,
-                        );
+                        // Tin vừa gửi / tin mới đến: bật lên từ góc bong bóng như Messenger. Tin cũ đứng yên.
+                        if (!sending && !_animSig.contains(_sig(m))) return item;
+                        return BubbleIn(key: ObjectKey(m), mine: mine, child: item);
                       },
                     ),
                   ),

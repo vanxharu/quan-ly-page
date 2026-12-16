@@ -35,4 +35,34 @@ void main() {
     expect(loadingBar(true).preferredSize.height, 2);
     expect(loadingBar(false).preferredSize.height, 2);
   });
+
+  testWidgets('ProgressRing: đang chạy hiện số đã xong, xong hết thành dấu ✓, lỗi thành dấu !', (t) async {
+    await t.pumpWidget(_app(const ProgressRing(done: 2, total: 5)));
+    await t.pumpAndSettle();
+    expect(find.text('2/5'), findsOneWidget);
+    await t.pumpWidget(_app(const ProgressRing(done: 5, total: 5, finished: true)));
+    await t.pumpAndSettle();
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    await t.pumpWidget(_app(const ProgressRing(done: 3, total: 5, finished: true, failed: true)));
+    await t.pumpAndSettle();
+    expect(find.byIcon(Icons.priority_high_rounded), findsOneWidget);
+  });
+
+  testWidgets('SmoothProgress chạy mượt tới giá trị mới', (t) async {
+    await t.pumpWidget(_app(const SmoothProgress(value: .2)));
+    await t.pumpAndSettle();
+    await t.pumpWidget(_app(const SmoothProgress(value: .8)));
+    await t.pump(const Duration(milliseconds: 100));
+    final mid = t.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value!;
+    expect(mid, inExclusiveRange(.2, .8));
+    await t.pumpAndSettle();
+    expect(t.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, closeTo(.8, 1e-9));
+  });
+
+  testWidgets('BubbleIn: tin mới bật lên rồi đứng yên rõ hẳn', (t) async {
+    await t.pumpWidget(_app(const BubbleIn(mine: true, child: Text('hi'))));
+    expect(t.widget<Opacity>(find.byType(Opacity)).opacity, 0);
+    await t.pumpAndSettle();
+    expect(t.widget<Opacity>(find.byType(Opacity)).opacity, 1);
+  });
 }

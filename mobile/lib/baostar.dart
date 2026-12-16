@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
@@ -267,7 +268,9 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
   }
 }
 
-class _PlaceList extends StatelessWidget {
+/// Bảng tạo đơn: vòng tiến trình đếm số đơn, dòng đang tạo sáng xanh và tự cuộn tới, dòng xong chuyển xanh lá với dấu ✓ nảy ra,
+/// máy rung nhẹ mỗi đơn xong; xong cả loạt thì vòng thành dấu ✓ (lỗi: dấu ! đỏ).
+class _PlaceList extends StatefulWidget {
   final List<Map> lines;
   final int at;
   final bool finished;
@@ -276,63 +279,182 @@ class _PlaceList extends StatelessWidget {
   const _PlaceList(this.lines, this.at, this.finished, this.err, {required this.onClose});
 
   @override
+  State<_PlaceList> createState() => _PlaceListState();
+}
+
+class _PlaceListState extends State<_PlaceList> {
+  final rowKeys = <int, GlobalKey>{};
+  int _lastOk = 0, _lastAt = -1;
+  bool _lastFinished = false;
+
+  int get ok => widget.lines.where((l) => '${l['providerOrderId'] ?? ''}'.isNotEmpty).length;
+
+  @override
+  void didUpdateWidget(_PlaceList old) {
+    super.didUpdateWidget(old);
+    final n = ok;
+    if (widget.finished && !_lastFinished) {
+      widget.err == null ? HapticFeedback.mediumImpact() : HapticFeedback.heavyImpact();
+    } else if (n > _lastOk) {
+      HapticFeedback.selectionClick();
+    }
+    _lastOk = n;
+    _lastFinished = widget.finished;
+    // Nhiều đơn: tự cuộn tới dòng đang tạo.
+    if (widget.at != _lastAt && widget.at >= 0) {
+      _lastAt = widget.at;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = rowKeys[widget.at]?.currentContext;
+        if (c != null && c.mounted) Scrollable.ensureVisible(c, duration: Motion.normal, curve: Motion.curve, alignment: .5);
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final ok = lines.where((l) => '${l['providerOrderId'] ?? ''}'.isNotEmpty).length;
+    final lines = widget.lines, finished = widget.finished, err = widget.err, n = ok;
+    final title = finished
+        ? (err == null ? 'Đã tạo $n/${lines.length} đơn' : 'Tạo xong $n/${lines.length} đơn, có lỗi')
+        : 'Đang tạo đơn ${lines.isEmpty ? 0 : (n + 1).clamp(1, lines.length)}/${lines.length}…';
     return SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ListTile(
-            title: Text(
-              finished ? (err == null ? 'Đã tạo $ok/${lines.length} đơn' : 'Tạo xong $ok/${lines.length} đơn, có lỗi') : 'Đang tạo đơn $ok/${lines.length}…',
-            ),
-            subtitle: LinearProgressIndicator(value: lines.isEmpty ? null : (finished ? 1 : ok / lines.length)),
-          ),
-          Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                for (var i = 0; i < lines.length; i++)
-                  ListTile(
-                    dense: true,
-                    leading: platformLogo('${lines[i]['displayName']} ${lines[i]['serviceName']} ${lines[i]['link']}', size: 24),
-                    title: Text('${lines[i]['displayName']} · SL ${count((lines[i]['qty'] ?? 0) as num)}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(_shortLink('${lines[i]['link']}'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    trailing: _status(lines[i], i),
+      child: AnimatedSize(
+        duration: Motion.normal,
+        curve: Motion.curve,
+        alignment: Alignment.topCenter,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Row(
+                children: [
+                  ProgressRing(done: n, total: lines.length, finished: finished, failed: finished && err != null, size: 56),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        AnimatedSwitcher(
+                          duration: Motion.fast,
+                          layoutBuilder: (cur, prev) => Stack(alignment: Alignment.centerLeft, children: [...prev, ?cur]),
+                          child: Text(
+                            title,
+                            key: ValueKey(title),
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: finished ? (err == null ? Bs.greenDark : Bs.red) : Bs.text),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        SmoothProgress(
+                          value: lines.isEmpty ? null : (finished ? 1 : (n + (widget.at >= 0 ? .4 : 0)) / lines.length),
+                          color: finished ? (err == null ? Bs.green : Bs.red) : Bs.blue,
+                        ),
+                      ],
+                    ),
                   ),
-              ],
+                ],
+              ),
             ),
-          ),
-          if (finished && err != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text('$err', style: const TextStyle(color: Bs.red, fontSize: 12)),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                children: [for (var i = 0; i < lines.length; i++) FadeSlideIn(index: i, child: _row(lines[i], i))],
+              ),
             ),
-          if (finished && err != null)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: FilledButton(onPressed: onClose, child: const Text('Đóng')),
-            ),
-        ],
+            if (finished && err != null)
+              FadeSlideIn(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: Text('$err', style: const TextStyle(color: Bs.red, fontSize: 12)),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: FilledButton(onPressed: widget.onClose, child: const Text('Đóng')),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _status(Map l, int i) {
+  Widget _row(Map l, int i) {
     final id = '${l['providerOrderId'] ?? ''}', e = '${l['error'] ?? ''}';
-    if (id.isNotEmpty)
-      return Text(
-        '✓ #$id',
-        style: const TextStyle(color: Bs.green, fontWeight: FontWeight.w600),
-      );
-    if (e.isNotEmpty && (i < at || finished))
-      return const Text(
-        '✗ Lỗi',
-        style: TextStyle(color: Bs.red, fontWeight: FontWeight.w600),
-      );
-    if (i == at && !finished) return const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2));
-    return const Text('Chờ', style: TextStyle(color: Colors.black45));
+    final done = id.isNotEmpty, bad = !done && e.isNotEmpty && (i < widget.at || widget.finished);
+    final running = !done && !bad && i == widget.at && !widget.finished;
+    return AnimatedContainer(
+      key: rowKeys.putIfAbsent(i, GlobalKey.new),
+      duration: Motion.normal,
+      curve: Motion.curve,
+      margin: const EdgeInsets.symmetric(vertical: 2),
+      decoration: BoxDecoration(
+        color: running
+            ? Bs.blueSoft
+            : done
+            ? Bs.greenSoft.withValues(alpha: .6)
+            : bad
+            ? Bs.redSoft
+            : Colors.transparent,
+        borderRadius: Bs.radius,
+        border: Border.all(color: running ? Bs.blue.withValues(alpha: .35) : Colors.transparent),
+      ),
+      child: AnimatedOpacity(
+        duration: Motion.normal,
+        opacity: !done && !bad && !running && !widget.finished ? .55 : 1, // dòng chờ mờ đi
+        child: ListTile(
+          dense: true,
+          leading: platformLogo('${l['displayName']} ${l['serviceName']} ${l['link']}', size: 24),
+          title: Text('${l['displayName']} · SL ${count((l['qty'] ?? 0) as num)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(_shortLink('${l['link']}'), maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: StatusSwap(
+            child: done
+                ? Row(
+                    key: const ValueKey('ok'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.check_circle_rounded, color: Bs.green, size: 18),
+                      const SizedBox(width: 4),
+                      Text(
+                        '#$id',
+                        style: const TextStyle(color: Bs.greenDark, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  )
+                : bad
+                ? const Row(
+                    key: ValueKey('bad'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.error_rounded, color: Bs.red, size: 18),
+                      SizedBox(width: 4),
+                      Text(
+                        'Lỗi',
+                        style: TextStyle(color: Bs.red, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  )
+                : running
+                ? const SizedBox(
+                    key: ValueKey('run'),
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2.2, strokeCap: StrokeCap.round),
+                  )
+                : const Text(
+                    'Chờ',
+                    key: ValueKey('wait'),
+                    style: TextStyle(color: Bs.text3),
+                  ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -975,10 +1097,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             SizedBox(
                               width: 22,
                               height: 22,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.4,
-                                value: prog['${q['id']}'] == null ? null : prog['${q['id']}']!.$1 / prog['${q['id']}']!.$2,
-                              ),
+                              // Vòng chạy mượt tới số đơn đã tạo (không nhảy cục).
+                              child: prog['${q['id']}'] == null
+                                  ? const CircularProgressIndicator(strokeWidth: 2.4, strokeCap: StrokeCap.round)
+                                  : TweenAnimationBuilder<double>(
+                                      tween: Tween(end: prog['${q['id']}']!.$1 / prog['${q['id']}']!.$2),
+                                      duration: Motion.slow,
+                                      curve: Motion.curve,
+                                      builder: (_, v, _) => CircularProgressIndicator(strokeWidth: 2.4, strokeCap: StrokeCap.round, value: v),
+                                    ),
                             ),
                             if (prog['${q['id']}'] != null)
                               Text('${prog['${q['id']}']!.$1}/${prog['${q['id']}']!.$2} đơn', style: const TextStyle(fontSize: 11)),
@@ -1817,47 +1944,45 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     key: const ValueKey('steps'),
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      ClipRRect(
-        borderRadius: BorderRadius.circular(4),
-        child: LinearProgressIndicator(
-          value: stepNames.isEmpty ? null : (stepAt.clamp(0, stepNames.length) + (stepAt < stepNames.length && !stepFailed ? .5 : 0)) / stepNames.length,
-          minHeight: 6,
-          color: stepFailed ? Bs.red : (stepAt >= stepNames.length ? Bs.green : null),
-        ),
+      SmoothProgress(
+        value: stepNames.isEmpty ? null : (stepAt.clamp(0, stepNames.length) + (stepAt < stepNames.length && !stepFailed ? .5 : 0)) / stepNames.length,
+        color: stepFailed ? Bs.red : (stepAt >= stepNames.length ? Bs.green : Bs.blue),
       ),
       const SizedBox(height: 8),
       for (var i = 0; i < stepNames.length; i++)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 250),
-                  transitionBuilder: (w, a) => ScaleTransition(scale: a, child: w),
-                  child: i < stepAt
-                      ? const Icon(Icons.check_circle, key: ValueKey('ok'), color: Bs.green, size: 20)
-                      : i == stepAt && stepFailed
-                      ? const Icon(Icons.error, key: ValueKey('err'), color: Bs.red, size: 20)
-                      : i == stepAt
-                      ? const Padding(key: ValueKey('run'), padding: EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 2.4))
-                      : const Icon(Icons.radio_button_unchecked, key: ValueKey('wait'), color: Bs.text3, size: 20),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  stepNames[i],
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: i == stepAt ? FontWeight.w600 : FontWeight.normal,
-                    color: i == stepAt && stepFailed ? Bs.red : (i > stepAt ? Bs.text3 : Bs.text),
+        FadeSlideIn(
+          index: i,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: StatusSwap(
+                    child: i < stepAt
+                        ? const Icon(Icons.check_circle, key: ValueKey('ok'), color: Bs.green, size: 20)
+                        : i == stepAt && stepFailed
+                        ? const Icon(Icons.error, key: ValueKey('err'), color: Bs.red, size: 20)
+                        : i == stepAt
+                        ? const Padding(key: ValueKey('run'), padding: EdgeInsets.all(2), child: CircularProgressIndicator(strokeWidth: 2.4))
+                        : const Icon(Icons.radio_button_unchecked, key: ValueKey('wait'), color: Bs.text3, size: 20),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 10),
+                Expanded(
+                  child: AnimatedDefaultTextStyle(
+                    duration: Motion.normal,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: i == stepAt ? FontWeight.w600 : FontWeight.normal,
+                      color: i == stepAt && stepFailed ? Bs.red : (i > stepAt ? Bs.text3 : Bs.text),
+                    ),
+                    child: Text(stepNames[i]),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
     ],
@@ -2055,12 +2180,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         ),
         // Mở từ hội thoại có link khách gửi: chờ tải dịch vụ rồi tự điền, không hiện bước chọn link thoáng qua.
         body: svc == null && all.isEmpty && msg.isEmpty && widget.conv != null && widget.batch.isNotEmpty
-            ? Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [const CircularProgressIndicator(), const SizedBox(height: 12), Text('Đang điền sẵn ${widget.batch.length} link…')],
-                ),
-              )
+            ? BsLoading(label: 'Đang điền sẵn ${widget.batch.length} link…')
             : svc == null
             ? _picker()
             : _form(inChat),
