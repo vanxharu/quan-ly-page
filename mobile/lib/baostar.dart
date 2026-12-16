@@ -429,6 +429,10 @@ String guessService(String text) {
 }
 
 /// Khách nhắn muốn gì: loại dịch vụ + số lượng ("1k like", "follow 500", "2000 view"). texts: tin khách, mới nhất trước.
+/// Tin dạng bảng giá (shop gửi khách): từ 3 dòng có giá tiền trở lên. Không dùng để đoán khách cần gì.
+bool looksLikePriceList(String t) =>
+    t.split('\n').where((l) => RegExp(r'\d\s*(k|đ|vnđ|vnd|nghìn|ngàn)(?![a-zà-ỹ])', caseSensitive: false).hasMatch(l)).length >= 3;
+
 (String?, int?) parseAsk(List<String> texts) {
   const word = r'(like|lai|tim|cảm xúc|follow|fl|theo dõi|sub|đăng ký|view|lượt xem|mắt|cmt|comment|bình luận|share|chia sẻ|thành viên|mem)';
   const n = r'(\d+(?:[.,]\d+)?\s*(?:k|n|nghìn|ngàn|tr)?)';
@@ -436,6 +440,7 @@ String guessService(String text) {
   String? kind;
   int? qty;
   for (final raw in texts) {
+    if (looksLikePriceList(raw)) continue;
     final t = raw.replaceAll(RegExp(r'\S*https?://\S+|\S+\.(com|net|vn|me|be)/\S*'), ' '); // số trong link không phải số lượng
     final m = a.firstMatch(t), m2 = m == null ? b.firstMatch(t) : null;
     if (qty == null && (m ?? m2) != null) {
@@ -483,7 +488,8 @@ String? lastServerFor(List<Map> rows, {String? kind, String? platform, String ps
 
   final hits = rows.where(ok).toList()..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
   bool mine(Map r) => (psid.isNotEmpty && '${r['psid'] ?? ''}' == psid) || (key.isNotEmpty && '${r['customerKey'] ?? ''}' == key);
-  final r = hits.where(mine).firstOrNull ?? hits.firstOrNull;
+  // Khách không nói loại dịch vụ: chỉ lấy máy chủ chính khách này dùng lần trước, không lấy đơn của khách khác.
+  final r = hits.where(mine).firstOrNull ?? (kind != null ? hits.firstOrNull : null);
   return r == null ? null : '${r['serviceId']}';
 }
 
@@ -1557,7 +1563,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     }
     more = false;
     filled = [
-      '${added > 0 ? added : 1} link',
+      if (added > 0) '$added link' else if (link.text.trim().isNotEmpty) '1 link',
       added > 0 ? names.join(', ') : friendlyName(s),
       if (n != null) 'SL ${count(n)}',
       if (added == 0) used ? 'máy chủ #${s.id} dùng lần trước' : 'máy chủ #${s.id} tự chọn (đổi được)',
