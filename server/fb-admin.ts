@@ -549,6 +549,7 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
   if (pageId !== undefined) {
     const row = pick(set, SETTING_KEYS);
     if ('welcome_flow_id' in row && !/^[0-9a-f-]{36}$/i.test(String(row.welcome_flow_id))) row.welcome_flow_id = null;
+    if (set && 'typing_seconds' in set) await db('app_config?on_conflict=key', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key: `typing:${pageId}`, value: String(Math.max(0, Math.min(10, Number(set.typing_seconds) || 0))) } });
     if (Object.keys(row).length) await db('page_settings?on_conflict=page_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { ...row, page_id: String(pageId), updated_at: new Date().toISOString() } });
     for (const r of rules?.upsert || []) {
       const body = { ...pick(r, RULE_KEYS), kind: 'message', page_id: String(pageId) };
@@ -565,6 +566,9 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
     db(`rules?kind=eq.message&page_id=in.(${ids.join(',')})&select=id,page_id,${RULE_KEYS.join(',')},hits&order=priority.desc,created_at`),
     db('flows?select=id,name&order=created_at').catch(() => []),
   ]);
+  // Số giây "đang soạn tin" lưu ở app_config (không thêm cột CSDL).
+  const typing = await db(`app_config?key=in.(${ids.map(i => 'typing:' + i).join(',')})&select=key,value`).catch(() => []);
+  for (const t of typing || []) { const s = settings.find(x => `typing:${x.page_id}` === t.key); if (s) s.typing_seconds = Number(t.value); }
   return { settings, rules: list, flows, applied };
 }
 
