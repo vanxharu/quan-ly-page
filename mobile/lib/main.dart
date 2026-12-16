@@ -12,6 +12,7 @@ import 'botsettings.dart';
 import 'cloud.dart';
 import 'comments.dart';
 import 'more.dart';
+import 'pricelist.dart';
 import 'inbox.dart';
 import 'push.dart';
 import 'testsend.dart';
@@ -55,6 +56,7 @@ class Session extends ChangeNotifier {
       if (b.key.isEmpty && vault!.baostarKey.isNotEmpty) {
         await BaostarStore.save(vault!.baostarKey, vault!.baostarUrl.isEmpty ? baostarDefaultUrl : vault!.baostarUrl);
       }
+      await seedShopPrices().catchError((_) {});
       notifyListeners();
       checkPackageServers().catchError((_) {});
     } catch (_) {}
@@ -520,6 +522,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 setState(() => autoRun = v);
                 await (await SharedPreferences.getInstance()).setBool(bankAutoRunKey, v);
               },
+            ),
+            ListTile(
+              leading: const BsIcon(Icons.sell_outlined, color: Bs.green),
+              title: const Text('Bảng giá bán'),
+              subtitle: const Text('Gói bot bán cho khách: dịch vụ, VIP/thường, giá, máy chủ'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PriceListScreen())),
             ),
             ListTile(
               leading: const BsIcon(Icons.alarm, color: Bs.amber),

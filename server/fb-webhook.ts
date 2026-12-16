@@ -186,7 +186,8 @@ function splitTier(name) {
   return m ? [(n.slice(0, m.index) + ' ' + n.slice(m.index + m[0].length)).replace(/\s+/g, ' ').replace(/[\s·-]+$/, '').trim(), /vip/i.test(m[1]) ? 'vip' : 'thuong'] : [n, ''];
 }
 const TIER_INFO = '⭐ Gói VIP: tài khoản chất lượng cao, lên đều và tự nhiên, rất ít tụt, có bảo hành (tụt shop bù miễn phí).\n💰 Gói thường: giá rẻ hơn, chạy nhanh, có thể tụt một phần sau vài ngày, bảo hành ngắn hoặc không có.\n👉 Cần đẹp lâu dài, uy tín Page thì chọn VIP; cần số nhanh, tiết kiệm thì chọn thường ạ.';
-const pkgOk = p => p?.id && p.serviceId && (p.kind === 'fixed' ? Number(p.qty) > 0 && Number(p.price) > 0 : Number(p.unitPrice) > 0);
+// Gói chưa chọn máy chủ vẫn bán (Văn chọn máy chủ sau, app gắn máy chủ lúc tạo đơn).
+const pkgOk = p => p?.id && (p.kind === 'fixed' ? Number(p.qty) > 0 && Number(p.price) > 0 : Number(p.unitPrice) > 0);
 function orderMenu(packages, platform) {
   const pk = (packages || []).filter(pkgOk);
   if (!platform) return { platforms: [...new Set(pk.map(platOf))] };
@@ -318,7 +319,7 @@ async function makeBotQuote(ctx, order, uid, invoice) {
   const { packages } = await orderData(ctx), now = Date.now();
   const lines = order.cart.map(c => { const p = packages.find(x => x.id === c.pkg) || {};
     return { id: rid36('ln'), serviceId: String(p.serviceId || ''), serviceName: p.name || c.name, displayName: c.name, packageId: c.pkg, qty: c.qty, sell: c.sell, cost: 0, link: c.link, comments: '' }; });
-  if (lines.some(l => !l.serviceId)) { await setFlow(ctx, null); return send(ctx, { text: 'Dạ gói này vừa đổi, mình bấm Đặt đơn để chọn lại giúp shop nhé 🙏' }); }
+  if (order.cart.some(c => !packages.some(x => x.id === c.pkg))) { await setFlow(ctx, null); return send(ctx, { text: 'Dạ gói này vừa đổi, mình bấm Đặt đơn để chọn lại giúp shop nhé 🙏' }); }
   const page = await one(`pages?id=eq.${ctx.pageId}&select=name,picture`).catch(() => null), sum = k => lines.reduce((s, l) => s + Number(l[k] || 0), 0);
   const q = { id: rid36('quo'), payCode: 'DV' + rnd(6), at: now, expiresAt: now + 24 * 3600e3, state: 'quote', paidAmount: 0, source: 'bot', lines,
     link: lines[0].link, qty: sum('qty'), sell: sum('sell'), cost: 0, comments: '', displayName: lines.length === 1 ? lines[0].displayName : `${lines.length} dịch vụ: ${[...new Set(lines.map(l => l.displayName))].join(', ')}`.slice(0, 120),
