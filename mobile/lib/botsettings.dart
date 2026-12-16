@@ -94,6 +94,33 @@ List<Map<String, dynamic>>? sampleRules(List<Map> flows) {
   );
 }
 
+/// Bản Dart của matchRule (server/fb-webhook.ts) để "Thử từ khoá": giữ y hệt, sửa bên này thì sửa cả bên kia.
+/// Không bỏ dấu: "gia" không khớp "giá"; chỉ chữ thường + gộp khoảng trắng.
+// shortcut: server còn normalize('NFC'), Dart không có sẵn; bàn phím Android gõ NFC nên khớp, cần thì thêm gói unorm_dart.
+Map? matchRule(List<Map> rules, String text, {String? pageId, String? postId}) {
+  String fold(Object? s) => '${s ?? ''}'.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+  num prio(Map r) => num.tryParse('${r['priority']}') ?? 0;
+  int own(Map r) => (r['page_id'] != null ? 1 : 0) + (r['post_id'] != null ? 1 : 0);
+  final t = fold(text);
+  final list = rules
+      .where((r) => r['enabled'] == true && (r['page_id'] == null || r['page_id'] == pageId) && (r['post_id'] == null || r['post_id'] == postId))
+      .toList();
+  // List.sort của Dart không ổn định như Array.sort của JS: hoà điểm thì giữ thứ tự cũ bằng chỉ số.
+  final idx = {for (var i = 0; i < list.length; i++) list[i]: i};
+  list.sort((a, b) {
+    final c = prio(b).compareTo(prio(a));
+    return c != 0 ? c : (own(b) != own(a) ? own(b) - own(a) : idx[a]! - idx[b]!);
+  });
+  return list.where((r) {
+    final keys = [
+      for (final k in r['keywords'] as List? ?? [])
+        if (k != null && '$k'.isNotEmpty) fold(k),
+    ];
+    if ((r['keywords'] as List? ?? []).isEmpty) return true;
+    return keys.any((k) => r['match'] == 'exact' ? t == k : t.contains(k));
+  }).firstOrNull;
+}
+
 void snack(BuildContext context, String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
 /// Danh sách Page: bật/tắt nhanh, chạm để vào cài đặt chi tiết.
@@ -195,7 +222,11 @@ class _PageBotScreenState extends State<PageBotScreen> {
   List<Map> rules = [];
   bool loading = true, saving = false;
   String loadError = ''; // tải lỗi: không hiện form trống (Lưu sẽ xoá menu, câu hỏi gợi ý thật)
-  final fallback = TextEditingController(), pause = TextEditingController(), greeting = TextEditingController(), typing = TextEditingController(text: '2');
+  final fallback = TextEditingController(),
+      pause = TextEditingController(),
+      greeting = TextEditingController(),
+      typing = TextEditingController(text: '2'),
+      tryText = TextEditingController();
   List<Map> menu = [], ice = [];
   List<Map> flows = []; // kịch bản tạo trên PC (id, name)
   String? welcome; // kịch bản khi khách bấm "Bắt đầu"
@@ -553,6 +584,8 @@ class _PageBotScreenState extends State<PageBotScreen> {
     });
   }
 
+  String _answer(Map r) => flows.where((f) => '${f['id']}' == '${r['flow_id']}').map((f) => '▶ Kịch bản: ${f['name']}').firstOrNull ?? '${r['reply'] ?? ''}';
+
   Widget _rules() => Stack(
     children: [
       ListView(
@@ -580,6 +613,36 @@ class _PageBotScreenState extends State<PageBotScreen> {
               ),
             ),
           ),
+          if (rules.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: TextField(
+                controller: tryText,
+                decoration: const InputDecoration(
+                  labelText: 'Thử từ khoá',
+                  hintText: 'Gõ thử tin khách nhắn, vd "giá like"',
+                  prefixIcon: Icon(Icons.science_outlined),
+                  isDense: true,
+                ),
+              ),
+            ),
+          if (rules.isNotEmpty)
+            ValueListenableBuilder(
+              valueListenable: tryText,
+              builder: (_, v, _) {
+                if (v.text.trim().isEmpty) return const SizedBox.shrink();
+                final r = matchRule(rules, v.text, pageId: pid);
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text(
+                    r == null ? 'Không khớp từ khoá nào → câu mặc định' : '✅ ${r['name']} → ${_answer(r)}',
+                    style: TextStyle(color: r == null ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.primary),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                );
+              },
+            ),
           if (!loading && rules.isEmpty)
             const Padding(
               padding: EdgeInsets.all(32),
@@ -589,8 +652,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
             ListTile(
               title: Text('${r['name']}'),
               subtitle: Text(
-                '${(r['keywords'] as List? ?? []).isEmpty ? 'Mọi tin' : (r['keywords'] as List).join(', ')} → '
-                '${flows.where((f) => '${f['id']}' == '${r['flow_id']}').map((f) => '▶ Kịch bản: ${f['name']}').firstOrNull ?? r['reply']}',
+                '${(r['keywords'] as List? ?? []).isEmpty ? 'Mọi tin' : (r['keywords'] as List).join(', ')} → ${_answer(r)}',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
