@@ -195,7 +195,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
   List<Map> rules = [];
   bool loading = true, saving = false;
   String loadError = ''; // tải lỗi: không hiện form trống (Lưu sẽ xoá menu, câu hỏi gợi ý thật)
-  final fallback = TextEditingController(), pause = TextEditingController(), greeting = TextEditingController();
+  final fallback = TextEditingController(), pause = TextEditingController(), greeting = TextEditingController(), typing = TextEditingController(text: '2');
   List<Map> menu = [], ice = [];
   List<Map> flows = []; // kịch bản tạo trên PC (id, name)
   String? welcome; // kịch bản khi khách bấm "Bắt đầu"
@@ -215,6 +215,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
     rules = (r['rules'] as List? ?? []).whereType<Map>().where((x) => x['page_id'] == pid).toList();
     if (has('fallback_text')) fallback.text = '${s['fallback_text'] ?? ''}';
     if (has('pause_minutes')) pause.text = '${s['pause_minutes'] ?? 30}';
+    if (has('typing_seconds')) typing.text = '${s['typing_seconds'] ?? 2}';
     if (has('greeting')) greeting.text = '${s['greeting'] ?? ''}';
     if (has('welcome_flow_id')) welcome = s['welcome_flow_id'] == null ? null : '${s['welcome_flow_id']}';
     if (has('persistent_menu')) menu = [for (final m in s['persistent_menu'] as List? ?? []) Map.of(m as Map)];
@@ -397,6 +398,15 @@ class _PageBotScreenState extends State<PageBotScreen> {
             ),
             const SizedBox(height: 8),
             TextField(
+              controller: typing,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Hiện dấu "đang soạn tin" trước mỗi tin bot (giây)',
+                helperText: 'Dấu ba chấm của Messenger. 0 = tắt, tối đa 10 giây',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
               controller: fallback,
               minLines: 2,
               maxLines: 5,
@@ -412,7 +422,11 @@ class _PageBotScreenState extends State<PageBotScreen> {
                     onPressed: saving
                         ? null
                         : () => save({
-                            'set': {'pause_minutes': int.tryParse(pause.text.trim()) ?? 30, 'fallback_text': fallback.text.trim()},
+                            'set': {
+                              'pause_minutes': int.tryParse(pause.text.trim()) ?? 30,
+                              'fallback_text': fallback.text.trim(),
+                              'typing_seconds': num.tryParse(typing.text.trim().replaceAll(',', '.')) ?? 2,
+                            },
                           }),
                     child: const Text('Lưu'),
                   ),
