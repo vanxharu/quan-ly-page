@@ -279,4 +279,20 @@ void main() {
     expect(releaseNotes('Cài tay thì đa số điện thoại tải tệp arm64-v8a'), '');
     expect(releaseNotes('\r\n---\r\nCài tay'), '');
   });
+  test('withBotText: tin nút / thẻ lấy chữ máy chủ bot lưu gần cùng lúc', () {
+    final t = DateTime(2026, 12, 16, 12, 28);
+    final graph = [
+      Message('Dạ chào', 'P', t, const []),
+      Message('', 'P', t.add(const Duration(seconds: 2)), const [], id: 'm2'),
+      Message('', 'U', t, const []),
+      Message('', 'P', t.add(const Duration(hours: 1)), const []),
+    ];
+    final server = [
+      Message('Dạ chào', 'P', t.add(const Duration(seconds: 1)), const []),
+      Message('🃏 FB\n[Xem]', 'P', t.add(const Duration(seconds: 4)), const []),
+    ];
+    final out = withBotText(graph, server, 'P');
+    expect(out.map((m) => m.text), ['Dạ chào', '🃏 FB\n[Xem]', '', '']);
+    expect(out[1].id, 'm2');
+  });
 }

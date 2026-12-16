@@ -105,5 +105,8 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   assert.match(sent[0].text,/Admin đang kiểm tra/);
   assert.ok(vault.quotes.value.items[0].waitSentAt>0);
   assert.deepEqual(await ad.paidWaits(),{paidWaits:0},'only once');
+  // Chữ lưu cho tin có nút / thẻ (app hiện thay vì "Tin có nút bấm"):
+  assert.equal(wh.shownText({attachment:{type:'template',payload:{template_type:'generic',elements:[{title:'FB',buttons:[{title:'Xem'}]},{title:'TT'}]}}}),'🃏 FB\n[Xem]\n🃏 TT');
+  assert.equal(wh.shownText({text:'Hi',quick_replies:[{title:'A'},{title:'B'}]}),'Hi\n[A] [B]');
   console.log('bot-order ok');
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -480,6 +480,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Timer? _poll;
+  List<Message> srv = []; // tin máy chủ bot trả lần trước: có chữ + tên nút của tin bot gửi dạng nút / thẻ
   String? _serverMark; // tin cuối máy chủ trả lần trước
   String _mark(List<Message> m) => '${m.length}|${m.last.at.millisecondsSinceEpoch}|${m.last.text}';
 
@@ -597,6 +598,10 @@ class _ChatScreenState extends State<ChatScreen> {
     // Máy chủ lưu tin trước khi đẩy thông báo: lần tải/hỏi máy chủ có thể đã đưa tin này vào rồi.
     if (msgs.any((x) => x.fromId != c.page.id && x.text == m.text && x.at.difference(m.at).abs() < const Duration(minutes: 2))) return;
     setState(() => msgs = [...msgs, m]);
+    // Bot trả lời ngay sau tin khách (có 1–3 giây "đang soạn"): tải lại sớm, không chờ vòng 10 giây.
+    for (final sec in [3, 8]) {
+      Future.delayed(Duration(seconds: sec), () => mounted ? load() : null);
+    }
   }
 
   @override
@@ -617,7 +622,9 @@ class _ChatScreenState extends State<ChatScreen> {
           .then((r) {
             if (!mounted) return;
             if (r.messages.isNotEmpty) _serverMark = _mark(r.messages);
+            srv = r.messages;
             setState(() {
+              if (fromGraph) msgs = withBotText(msgs, srv, c.page.id);
               if (!fromGraph && r.messages.isNotEmpty) {
                 msgs = r.messages;
                 loaded = true;
@@ -629,7 +636,7 @@ class _ChatScreenState extends State<ChatScreen> {
           .catchError((_) {});
     }
     try {
-      final m = await loadMessages(c);
+      final m = withBotText(await loadMessages(c), srv, c.page.id);
       if (mounted)
         setState(() {
           msgs = m;
