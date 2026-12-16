@@ -1119,15 +1119,17 @@ Map withQty(Map l, int q) {
 }
 
 /// Giá bán cuối cho cả báo giá (sửa tay): chia lại giá từng dòng theo tỉ lệ giá cũ (đều nhau nếu chưa có giá),
-/// làm tròn tới đồng, phần lẻ dồn vào dòng cuối để tổng đúng bằng [total]. Không sửa dòng gốc.
+/// làm tròn tới đồng theo tổng cộng dồn (không dòng nào âm), tổng đúng bằng [total]. Không sửa dòng gốc.
 List<Map> withTotal(List<Map> lines, num total) {
-  final old = lines.fold<num>(0, (t, l) => t + ((l['sell'] ?? 0) as num));
+  final old = lines.fold<num>(0, (t, l) => t + ((l['sell'] ?? 0) as num)), t = total.round();
   final out = <Map>[];
-  var left = total.round();
+  num acc = 0;
+  var prev = 0;
   for (var i = 0; i < lines.length; i++) {
-    final v = i == lines.length - 1 ? left : (old > 0 ? total * ((lines[i]['sell'] ?? 0) as num) / old : total / lines.length).round();
-    left -= v;
-    out.add({...lines[i], 'sell': v});
+    acc += old > 0 ? ((lines[i]['sell'] ?? 0) as num) / old : 1 / lines.length;
+    final cur = i == lines.length - 1 ? t : (t * acc).round();
+    out.add({...lines[i], 'sell': cur - prev});
+    prev = cur;
   }
   return out;
 }

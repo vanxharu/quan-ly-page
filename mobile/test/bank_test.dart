@@ -37,4 +37,32 @@ void main() {
     expect(enoughBalance(15000, 'VND', 20000, 27000), isFalse);
     expect(enoughBalance(25000, '', 20000, 27000), isTrue);
   });
+  test('classifyBank labels each notification for the history', () {
+    final qs = <Map>[
+      {
+        'payCode': 'DV28SGHQ',
+        'state': 'quote',
+        'sell': 10000,
+        'customer': {'name': 'Lan'},
+      },
+      {'payCode': 'DVPAIDXX', 'state': 'paid', 'sell': 10000},
+    ];
+    final ok = classifyBank(acb, qs);
+    expect((ok.kind, ok.label, ok.code, ok.amount), ('ok', 'Đã khớp báo giá Lan · DV28SGHQ', 'DV28SGHQ', 10000));
+    expect(classifyBank(acb.replaceFirst('+ 10,000', '+ 5,000'), qs).label, 'Thiếu tiền (cần 10.000đ, nhận 5.000đ)');
+    expect(classifyBank(acb.replaceFirst('DV28SGHQ', 'DVPAIDXX'), qs).kind, 'dup');
+    expect(classifyBank(acb.replaceFirst('DV28SGHQ', 'DVZZZZZZ'), qs).kind, 'nomatch');
+    expect(classifyBank('ACB: + 10,000 chuyen tien', qs).kind, 'nocode');
+    final out = classifyBank('ACB: TK -10,000 DV28SGHQ', qs);
+    expect((out.kind, out.quote), ('out', null));
+  });
+  test('bank log keeps newest 50', () {
+    var log = <Map>[];
+    for (var i = 0; i < 60; i++) {
+      log = pushBankLog(log, {'at': i});
+    }
+    expect(log.length, 50);
+    expect(log.first['at'], 59);
+    expect(log.last['at'], 10);
+  });
 }

@@ -513,6 +513,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                       ),
               ),
             ),
+            ListTile(
+              leading: const BsIcon(Icons.receipt_long, color: Bs.teal),
+              title: const Text('Lịch sử nhận tiền'),
+              subtitle: const Text('50 thông báo ngân hàng gần nhất: đã khớp, thiếu tiền, không có mã… Gán tay tiền không mã cho báo giá'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BankLogScreen())),
+            ),
             SwitchListTile(
               secondary: const BsIcon(Icons.bolt, color: Bs.blue),
               title: const Text('Nhận đủ tiền thì tự tạo đơn Baostar'),

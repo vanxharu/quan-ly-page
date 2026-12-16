@@ -47,12 +47,18 @@ function matchRule(rules, text, { pageId, postId } = {}) {
 }
 // Cắt theo ký tự thật (không tách đôi emoji): Messenger từ chối tiêu đề có nửa emoji.
 const cut = (s, n) => Array.from(String(s)).slice(0, n).join('');
-// {{user_first_name}} / {{user_full_name}}: kiểu biến của Messenger, kịch bản mẫu PC/app có thể dùng.
-const fill = (text, data = {}) => String(text || '').replace(/\{\{user_first_name\}\}/g, data.first || 'bạn').replace(/\{\{user_full_name\}\}/g, data.name || 'bạn').replace(/\{(tên|tên_khách|name|sdt|phone|địa_chỉ|address)\}/g, (_, k) =>
-  ({ 'tên': data.first, 'tên_khách': data.name, name: data.name, sdt: data.phone, phone: data.phone, 'địa_chỉ': data.address, address: data.address })[k] || (k.startsWith('tên') || k === 'name' ? 'bạn' : ''));
+// {{user_first_name}} / {{user_full_name}}: kiểu biến của Messenger, kịch bản mẫu PC/app có thể dùng. Thiếu tên gọi thì lấy chữ cuối của họ tên.
+// Thay bằng hàm (không phải chuỗi): tên khách có "$" không bị hiểu thành mẫu thay thế.
+const fill = (text, data = {}) => String(text || '').replace(/\{\{user_(first|full)_name\}\}|\{(tên|tên_khách|name|sdt|phone|địa_chỉ|address)\}/g, (_, u, k) => {
+  const first = data.first || String(data.name || '').split(' ').at(-1);
+  if (u) return (u === 'first' ? first : data.name) || 'bạn';
+  return ({ 'tên': first, 'tên_khách': data.name, name: data.name, sdt: data.phone, phone: data.phone, 'địa_chỉ': data.address, address: data.address })[k] || (k.startsWith('tên') || k === 'name' ? 'bạn' : '');
+});
 // Tin Messenger cho một bước kịch bản: ≤3 nút → mẫu nút (có link được); nhiều hơn → nút trả lời nhanh.
 function stepMessage(flow, step, data) {
-  const text = fill(step.text, data).slice(0, 2000) || '…';
+  // Bước không có chữ (chỉ thẻ / tin mẫu, vd nhắn riêng bình luận): gửi tên các thẻ hoặc 1 dòng ngắn, không gửi "…" trơn.
+  const cards = (step.cards || []).filter(c => c.title).map(c => '• ' + c.title).join('\n');
+  const text = (fill(step.text, data).trim() || cards || ((step.buttons || []).some(b => b.title) ? '👇 Mình chọn tiếp giúp shop nhé' : 'Shop nhắn riêng bạn nè, bạn trả lời tin này để xem chi tiết nhé ❤️')).slice(0, 2000);
   const buttons = (step.buttons || []).filter(b => b.title);
   if (!buttons.length) return { text };
   const payload = b => btnPayload(flow, b);
@@ -127,7 +133,7 @@ async function runStep(ctx, flowId, stepId, data = {}, hops = 0) {
   if (cards) {
     if (step.text) await send(ctx, { text: fill(step.text, d).slice(0, 2000) });
     await send(ctx, cards);
-  } else if (step.text || step.buttons?.length) await send(ctx, stepMessage(flow, { ...step, text: step.text || '👇 Mình chọn tiếp giúp shop nhé' }, d));
+  } else if (step.text || step.buttons?.length) await send(ctx, stepMessage(flow, step, d));
   if (step.image) await sendImage(ctx, step.image);
   if (step.ask) return setFlow(ctx, { flow_id: flow.id, step: step.id, ask: step.ask, data });
   if (step.next && !choices) return runStep(ctx, flow.id, step.next, data, hops + 1);
@@ -498,7 +504,8 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
     const data = { ...(conv.flow.data || {}), [conv.flow.ask]: conv.flow.ask === 'phone' ? text.match(PHONE)[0].replace(/[\s.-]/g, '') : text.trim() };
     const flow = await one(`flows?id=eq.${conv.flow.flow_id}&select=*`);
     const step = flow?.steps?.find(s => s.id === conv.flow.step);
-    return step?.next ? runStep(ctx, flow.id, step.next, data) : setFlow(ctx, null);
+    // hops 1: bước "next" đã bị xoá thì kết thúc, không quay lại bước đầu ngay sau khi khách trả lời.
+    return step?.next ? runStep(ctx, flow.id, step.next, data, 1) : setFlow(ctx, null);
   }
   // 3) Từ khoá
   const rule = matchRule(rules, said, { pageId });

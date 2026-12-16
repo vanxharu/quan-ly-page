@@ -72,5 +72,12 @@ const ad=load('../../server/fb-admin.ts'),wh=load('../../server/fb-webhook.ts');
   assert.equal(wh.cardsMessage(f,{cards:[{subtitle:'x'}]}),null);
   assert.deepEqual(wh.cardsMessage(f,{cards:[{title:'T',image:'blob:abc'}]}).attachment.payload.elements,[{title:'T'}]);
   assert.equal(wh.fill('Chào {{user_full_name}}',{name:'Lan Anh'}),'Chào Lan Anh');
+  // Chỉ có họ tên (nhắn riêng bình luận): {tên} / {{user_first_name}} lấy chữ cuối; tên có "$" giữ nguyên.
+  assert.equal(wh.fill('{tên} {{user_first_name}} {tên_khách}',{name:'Lan Anh'}),'Anh Anh Lan Anh');
+  assert.equal(wh.fill('Chào {{user_full_name}} {name}',{name:'A $& $1'}),'Chào A $& $1 A $& $1');
+  assert.equal(wh.fill('Chào {tên}',{}),'Chào bạn');
+  // Bước chỉ có thẻ / tin mẫu (nhắn riêng bình luận gửi bằng stepMessage): không gửi "…" trơn.
+  assert.equal(wh.stepMessage(f,{cards:[{title:'Gói A'},{title:'Gói B'},{subtitle:'x'}]},{}).text,'• Gói A\n• Gói B');
+  const bare=wh.stepMessage(f,{tpl:'bgfb'},{}).text;assert.ok(bare.length>5&&bare!=='…');
   console.log('run-flow ok');
 })().catch(e=>{console.error(e);process.exit(1);});

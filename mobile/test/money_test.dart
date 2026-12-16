@@ -332,6 +332,12 @@ void main() {
       {'sell': 0},
     ], 7000);
     expect([zero[0]['sell'], zero[1]['sell']], [3500, 3500]);
+    // 6 dòng × 0,5đ: làm tròn từng dòng lên 1đ từng làm dòng cuối âm (-2đ).
+    final tiny = withTotal([
+      for (var i = 0; i < 6; i++) {'sell': 1000},
+    ], 3);
+    expect(tiny.every((l) => (l['sell'] as num) >= 0), isTrue);
+    expect(tiny.fold<num>(0, (t, l) => t + (l['sell'] as num)), 3);
   });
   test('withQty rescales sell and cost by the line unit price', () {
     final l = withQty({'qty': 50, 'sell': 2500, 'cost': 333, 'link': 'x'}, 120);
