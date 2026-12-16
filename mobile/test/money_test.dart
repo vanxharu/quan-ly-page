@@ -26,6 +26,15 @@ Future<void> setVault({List<Map> quotes = const [], List<Map> orders = const [],
 List<Map> vaultItems(String k) => ((store[k]?['value']?['items'] as List?) ?? []).whereType<Map>().toList();
 
 void main() {
+  test('closedPackages: only packages whose server left the Baostar list', () {
+    final pk = [
+      {'name': 'A', 'serviceId': 11},
+      {'name': 'B', 'serviceId': '12'},
+      {'name': 'C', 'serviceId': ''},
+    ];
+    expect(closedPackages(pk, {'11'}).map((p) => p['name']), ['B']);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
     failRemove = false;
