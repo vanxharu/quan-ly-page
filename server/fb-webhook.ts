@@ -138,9 +138,11 @@ async function saveQuote(uid, id, change) {
 const short = s => String(s || '').trim().replace(/^\//, '').toLowerCase();
 async function sendTemplate(ctx, shortcut, data) {
   const uid = await ownerOf(ctx.pageId);
-  const t = (((await vaultOf(uid, ['tpl'])).tpl.templates) || []).find(x => short(x.shortcut) === short(shortcut));
+  const v = await vaultOf(uid, ['tpl', 'vars']), t = (v.tpl.templates || []).find(x => short(x.shortcut) === short(shortcut));
   if (!t) return false;
-  if (String(t.content || '').trim()) await send(ctx, { text: fill(t.content, data).slice(0, 2000) });
+  // Biến của chủ shop ({stk}, {tên_shop}…) như app/PC; {tên_khách} = tên khách.
+  const text = fill(String(t.content || '').replace(/\{([^{}\s]+)\}/g, (m, k) => ['tên', 'tên_khách', 'name'].includes(k) || v.vars[k] == null || v.vars[k] === '' ? m : String(v.vars[k])), data);
+  if (text.trim()) await send(ctx, { text: text.slice(0, 2000) });
   if (t.imageData) await sendDataImage(ctx, t.imageData).catch(e => log(ctx.pageId, 'error', { where: 'template_image', message: e.message }));
   return true;
 }

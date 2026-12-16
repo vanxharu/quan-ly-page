@@ -505,7 +505,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
         initialValue: flows.any((f) => '${f['id']}' == welcome) ? welcome : null,
         isExpanded: true,
         decoration: const InputDecoration(
-          labelText: 'Khi khách bấm "Bắt đầu": chạy kịch bản (tạo trên PC)',
+          labelText: 'Khi khách bấm "Bắt đầu": chạy kịch bản',
           helperText: 'Không chọn = gửi lời chào. Có câu hỏi gợi ý thì Messenger hiện câu hỏi, không hiện nút "Bắt đầu".',
           helperMaxLines: 2,
         ),
@@ -642,7 +642,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                 key: ValueKey(m),
                 initialValue: flows.any((f) => '${f['id']}' == '${m[flowKey]}') ? '${m[flowKey]}' : null,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Chạy kịch bản (tạo trên PC)'),
+                decoration: const InputDecoration(labelText: 'Chạy kịch bản'),
                 items: [
                   for (final f in flows)
                     DropdownMenuItem(
