@@ -397,6 +397,13 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
       await db('conversations', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pageId, psid, read_watermark: iso } });
     return;
   }
+  // Tin của Page đã tới máy khách (message_deliveries): lưu mốc để app hiện "Đã nhận" như Messenger.
+  if (ev.delivery?.watermark) {
+    const psid = String(ev.sender?.id || ''), at = new Date(Number(ev.delivery.watermark));
+    if (!psid || psid === pageId || Number.isNaN(at.getTime())) return;
+    await db('app_config', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key: `dlv:${pageId}:${psid}`, value: at.toISOString() } }).catch(() => {});
+    return;
+  }
   if (ev.message?.is_echo) {
     const psid = ev.recipient.id;
     const said = ev.message.text || (ev.message.attachments ? '[ảnh]' : '');
@@ -570,6 +577,8 @@ async function handle(body) {
         await db(`conversations?page_id=eq.${entry.id}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: said, last_at: new Date().toISOString() } }).catch(() => {});
         continue;
       }
+      // Đã xem / đã nhận vẫn tới qua standby khi AI của Meta giữ hội thoại: lưu mốc như thường.
+      if (ev.read || ev.delivery) { await onMessaging(String(entry.id), token, settings, ev, true).catch(() => {}); continue; }
       if (!(ev.message || ev.postback) || !ev.sender?.id) continue;
       const took = settings.bot_enabled && await fb(`/${entry.id}/take_thread_control`, token, { recipient: { id: ev.sender.id }, metadata: BOT_TAG }).then(() => true, () => false);
       await onMessaging(String(entry.id), token, settings, ev, !took).catch(dropTokenOn(entry.id)).catch(e => log(entry.id, 'error', { where: 'message', message: e.message }));

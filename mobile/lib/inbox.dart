@@ -447,7 +447,7 @@ class _ChatScreenState extends State<ChatScreen> {
   List<Message> msgs = [];
   final pending = <Message>[]; // tin đang gửi: hiện ngay
   final failed = <Message, Future<void> Function()>{}; // gửi lỗi: chạm để gửi lại
-  DateTime? readAt, lastCustomer; // khách đã xem tới mốc nào / lần cuối khách nhắn
+  DateTime? readAt, lastCustomer, deliveredAt; // khách đã xem tới mốc nào / lần cuối khách nhắn
   final box = TextEditingController();
   final boxFocus = FocusNode();
   Message? replyTo; // đang trả lời tin này (bấm giữ tin › Trả lời)
@@ -630,6 +630,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 loaded = true;
               }
               readAt = r.readAt;
+              deliveredAt = r.deliveredAt;
               lastCustomer = r.lastCustomer;
             });
           })
@@ -682,6 +683,8 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Trạng thái tin của Page: đang gửi → đã gửi (✓) → đã nhận (✓✓) → đã xem (✓✓ xanh).
   /// [onBlue]: dấu nằm trên bong bóng xanh (chữ trắng); ảnh không bong bóng thì dùng màu xám / xanh.
   Widget _status(Message m, {bool onBlue = true}) {
+    // Như Messenger: trong bong bóng chỉ báo đang gửi / lỗi; đã gửi / đã nhận / đã xem hiện dưới tin mới nhất (_delivery).
+    if (!failed.containsKey(m) && !pending.contains(m)) return const SizedBox.shrink();
     var (IconData icon, Color color, String tip) = failed.containsKey(m)
         ? (Icons.error_outline, const Color(0xFFFFCDD5), 'Chưa gửi được, chạm để gửi lại')
         : pending.contains(m)
@@ -700,6 +703,29 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
   }
+
+  /// Dưới tin mới nhất của Page (khách chưa xem): vòng tròn rỗng ✓ = đã gửi, vòng tròn đặc ✓ = đã nhận (Facebook báo đã tới máy khách).
+  Widget _delivery(Message m) {
+    final got = deliveredAt != null && !m.at.isAfter(deliveredAt!);
+    return Tooltip(
+      message: got ? 'Đã nhận' : 'Đã gửi',
+      child: Icon(got ? Icons.check_circle : Icons.check_circle_outline, size: 15, color: got ? Theme.of(context).colorScheme.primary : Bs.text3),
+    );
+  }
+
+  bool tools = false; // đang gõ mà bấm › : hiện lại các nút ảnh / mẫu / kịch bản
+
+  /// Nút gọn cạnh ô nhập (như Messenger): icon tròn đặc màu chủ đạo, vùng chạm 40px.
+  Widget _tool(IconData icon, String tip, VoidCallback? onTap) => IconButton(
+    onPressed: onTap,
+    tooltip: tip,
+    icon: Icon(icon, size: 24),
+    color: Theme.of(context).colorScheme.primary,
+    disabledColor: Bs.text3,
+    visualDensity: VisualDensity.compact,
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints(minWidth: 38, minHeight: 40),
+  );
 
   Template? tplImage; // mẫu vừa chọn có ảnh: gửi ảnh sau chữ
   DateTime? _lastFromCustomer; // tin mới nhất của khách trong khung chat (tính một lần mỗi lần vẽ)
@@ -992,6 +1018,9 @@ class _ChatScreenState extends State<ChatScreen> {
     // Tính một lần thay vì quét cả danh sách cho từng bong bóng (cuộn khung chat dài khỏi giật).
     _lastFromCustomer = latestAt(msgs.where((x) => x.fromId != c.page.id));
     _seenMark = _later(_later(readAt, _lastFromCustomer), lastCustomer);
+    final newestMine = all
+        .where((x) => x.fromId == c.page.id && !pending.contains(x))
+        .fold<Message?>(null, (b, x) => b == null || !x.at.isBefore(b.at) ? x : b);
     final seenAt = _seenMark == null ? null : latestAt(all.where((x) => x.fromId == c.page.id && !pending.contains(x) && !x.at.isAfter(_seenMark!)));
     return Scaffold(
       backgroundColor: Bs.surface,
@@ -1057,6 +1086,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   final m = all[all.length - 1 - i], mine = m.fromId == c.page.id, sending = pending.contains(m), bad = failed.containsKey(m);
                   // Tin mới nhất khách đã xem: hiện ảnh nhỏ của khách bên dưới như Messenger.
                   final seenHere = mine && !sending && seenAt != null && m.at == seenAt;
+                  final lastMine = mine && !sending && !seenHere && m == newestMine;
                   // Tin chỉ có ảnh: hiện ảnh bo góc trơn như Messenger, không bọc bong bóng màu.
                   final bare = m.images.isNotEmpty && m.text.isEmpty && (m.replyText ?? quotes[m.id]) == null;
                   final bubble = Align(
@@ -1202,6 +1232,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             ),
                           ),
                         ),
+                      if (lastMine) Padding(padding: const EdgeInsets.only(top: 1, bottom: 4, right: 2), child: _delivery(m)),
                       if (seenHere)
                         Padding(
                           padding: const EdgeInsets.only(top: 1, bottom: 4, right: 2),
@@ -1295,34 +1326,38 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             child: SafeArea(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
+                padding: const EdgeInsets.fromLTRB(2, 6, 2, 6),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    IconButton(
-                      onPressed: pickImage,
-                      tooltip: 'Gửi ảnh',
-                      icon: const Icon(Icons.image_outlined, color: Bs.blue),
+                    // Như Messenger: đang gõ thì thu các nút về 1 nút ›, chạm để mở lại.
+                    ValueListenableBuilder(
+                      valueListenable: box,
+                      builder: (_, v, _) => v.text.isNotEmpty && !tools
+                          ? _tool(Icons.chevron_right, 'Thêm', () => setState(() => tools = true))
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _tool(Icons.image_rounded, 'Gửi ảnh', pickImage),
+                                _tool(Icons.bolt_rounded, 'Tin mẫu', openTemplates),
+                                _tool(Icons.account_tree_rounded, 'Gửi kịch bản', sendFlow),
+                              ],
+                            ),
                     ),
-                    IconButton(
-                      onPressed: openTemplates,
-                      tooltip: 'Tin mẫu',
-                      icon: const Icon(Icons.bolt, color: Bs.blue),
-                    ),
-                    IconButton(
-                      onPressed: sendFlow,
-                      tooltip: 'Gửi kịch bản',
-                      icon: const Icon(Icons.account_tree_outlined, color: Bs.blue),
-                    ),
+                    const SizedBox(width: 4),
                     Expanded(
                       child: TextField(
                         controller: box,
                         focusNode: boxFocus,
                         minLines: 1,
-                        maxLines: 5,
+                        maxLines: 2, // Văn: tự cao lên tối đa 2 dòng, dài hơn thì cuộn trong ô
+                        onTap: () => setState(() => tools = false),
                         textCapitalization: TextCapitalization.sentences,
                         decoration: InputDecoration(
-                          hintText: 'Nhắn tin, gõ / để chọn mẫu',
+                          hintText: 'Nhắn tin… (/ để chọn mẫu)',
+                          hintMaxLines: 1,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                           fillColor: Bs.bg,
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
                           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
@@ -1332,10 +1367,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                     ValueListenableBuilder(
                       valueListenable: box,
-                      builder: (_, v, _) => IconButton(
-                        onPressed: v.text.trim().isEmpty && tplImage == null ? null : sendText,
-                        icon: Icon(Icons.send, color: primary),
-                      ),
+                      builder: (_, v, _) => _tool(Icons.send_rounded, 'Gửi', v.text.trim().isEmpty && tplImage == null ? null : sendText),
                     ),
                   ],
                 ),

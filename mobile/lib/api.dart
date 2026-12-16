@@ -177,7 +177,7 @@ Future<List<Conversation>> serverConversations(String userToken, List<FbPage> pa
 }
 
 /// Tin nhắn từ máy chủ bot + mốc khách đã xem (readAt) và lần cuối khách nhắn (đã nhận tin trước đó).
-Future<({List<Message> messages, DateTime? readAt, DateTime? lastCustomer})> serverMessages(String userToken, Conversation c) async {
+Future<({List<Message> messages, DateTime? readAt, DateTime? lastCustomer, DateTime? deliveredAt})> serverMessages(String userToken, Conversation c) async {
   final j = await server('inbox', {'userToken': userToken, 'pageId': c.page.id, 'psid': c.customerId});
   final rows = j['messages'] as List? ?? [];
   return (
@@ -192,6 +192,7 @@ Future<({List<Message> messages, DateTime? readAt, DateTime? lastCustomer})> ser
     ],
     readAt: DateTime.tryParse('${j['readAt']}')?.toLocal(),
     lastCustomer: DateTime.tryParse('${j['lastCustomerAt']}')?.toLocal(),
+    deliveredAt: DateTime.tryParse('${j['deliveredAt']}')?.toLocal(),
   );
 }
 
