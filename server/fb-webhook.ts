@@ -437,7 +437,9 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
   }
   if (payload.startsWith('FLOW:')) return runStep(ctx, payload.slice(5), null);
   if (payload.startsWith('ORDER:')) return orderAction(ctx, conv, payload.slice(6));
-  if (payload.startsWith('REPLY:')) return send(ctx, { text: fill(payload.slice(6), { name: conv.name, first: (conv.name || '').split(' ').at(-1) }).slice(0, 2000) || '…' });
+  // Mục menu trả lời chữ (vd "Gặp nhân viên"): kèm nút Tự đặt đơn để khách không phải chờ.
+  if (payload.startsWith('REPLY:')) return send(ctx, { text: fill(payload.slice(6), { name: conv.name, first: (conv.name || '').split(' ').at(-1) }).slice(0, 2000) || '…',
+    quick_replies: [qr('🛒 Tự đặt đơn', 'ORDER:')] });
   if (payload.startsWith('STEP:')) { const [, fid, sid] = payload.split(':'); return runStep(ctx, fid, sid, conv.flow?.data || {}); }
   // 2) Đang chờ khách trả lời câu hỏi của kịch bản / đặt đơn (link, số lượng)
   if (conv.flow?.ask === 'order' && text) return orderInput(ctx, conv, payload.startsWith('TEXT:') ? payload.slice(5) : text);
