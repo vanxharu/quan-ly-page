@@ -178,7 +178,8 @@ async function sendDataImage(ctx, dataUrl) {
 // Báo giá lưu vào kho chung như báo giá tạo tay (state 'quote', mã DV…), app điện thoại tự nhận chuyển khoản rồi chạy đơn.
 const PLATS = [['Facebook', /facebook|\bfb\b|fanpage/i], ['TikTok', /tik ?tok/i], ['Instagram', /instagram|\big\b/i], ['YouTube', /youtube|\byt\b/i],
   ['Shopee', /shopee/i], ['Threads', /threads/i], ['Telegram', /telegram/i], ['X', /twitter|\bx\b/i], ['Google', /google|map/i]];
-const platOf = p => (PLATS.find(([, re]) => re.test(`${p.platform || ''} ${p.name || ''}`)) || ['Khác'])[0];
+// Nền tảng lạ (Văn tự thêm trong Bảng giá bán, vd Shopee): lấy phần đầu tên gói "Shopee · …".
+const platOf = p => (PLATS.find(([, re]) => re.test(`${p.platform || ''} ${p.name || ''}`)) || [String(p.name || '').split(' · ')[0].trim() || 'Khác'])[0];
 // "Facebook · Like bài viết VIP" → ["Facebook · Like bài viết", "vip"]
 function splitTier(name) {
   const n = String(name || '').trim(), m = /\s*[-(·|]?\s*\b(vip|thường|thuong|tiết kiệm|tiet kiem|giá rẻ)\b\s*\)?\s*/i.exec(n);
