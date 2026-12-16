@@ -231,6 +231,26 @@ class Message {
   );
 }
 
+/// Facebook không trả chữ của tin có nút / thẻ (bot gửi): lấy chữ máy chủ bot đã lưu cho tin của Page gần cùng lúc (≤ 2 phút).
+List<Message> withBotText(List<Message> graph, List<Message> server, String pageId) {
+  final shown = {for (final m in graph) m.text};
+  final pool = server.where((m) => m.fromId == pageId && m.text.isNotEmpty && !shown.contains(m.text)).toList();
+  return [
+    for (final m in graph)
+      if (m.fromId == pageId && m.text.isEmpty && m.images.isEmpty)
+        () {
+          final hit = pool
+              .where((s) => s.at.difference(m.at).abs() < const Duration(minutes: 2))
+              .fold<Message?>(null, (b, s) => b == null || s.at.difference(m.at).abs() < b.at.difference(m.at).abs() ? s : b);
+          if (hit == null) return m;
+          pool.remove(hit);
+          return Message(hit.text, m.fromId, m.at, m.images, id: m.id, replyText: m.replyText);
+        }()
+      else
+        m,
+  ];
+}
+
 /// Mốc giờ muộn nhất trong các tin (null khi không có tin).
 DateTime? latestAt(Iterable<Message> list) => list.isEmpty ? null : list.map((m) => m.at).reduce((a, b) => a.isAfter(b) ? a : b);
 

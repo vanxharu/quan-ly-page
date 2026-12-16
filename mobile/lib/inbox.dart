@@ -480,6 +480,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Timer? _poll;
+  List<Message> srv = []; // tin máy chủ bot trả lần trước: có chữ + tên nút của tin bot gửi dạng nút / thẻ
   String? _serverMark; // tin cuối máy chủ trả lần trước
   String _mark(List<Message> m) => '${m.length}|${m.last.at.millisecondsSinceEpoch}|${m.last.text}';
 
@@ -597,6 +598,10 @@ class _ChatScreenState extends State<ChatScreen> {
     // Máy chủ lưu tin trước khi đẩy thông báo: lần tải/hỏi máy chủ có thể đã đưa tin này vào rồi.
     if (msgs.any((x) => x.fromId != c.page.id && x.text == m.text && x.at.difference(m.at).abs() < const Duration(minutes: 2))) return;
     setState(() => msgs = [...msgs, m]);
+    // Bot trả lời ngay sau tin khách (có 1–3 giây "đang soạn"): tải lại sớm, không chờ vòng 10 giây.
+    for (final sec in [3, 8]) {
+      Future.delayed(Duration(seconds: sec), () => mounted ? load() : null);
+    }
   }
 
   @override
@@ -617,7 +622,9 @@ class _ChatScreenState extends State<ChatScreen> {
           .then((r) {
             if (!mounted) return;
             if (r.messages.isNotEmpty) _serverMark = _mark(r.messages);
+            srv = r.messages;
             setState(() {
+              if (fromGraph) msgs = withBotText(msgs, srv, c.page.id);
               if (!fromGraph && r.messages.isNotEmpty) {
                 msgs = r.messages;
                 loaded = true;
@@ -629,7 +636,7 @@ class _ChatScreenState extends State<ChatScreen> {
           .catchError((_) {});
     }
     try {
-      final m = await loadMessages(c);
+      final m = withBotText(await loadMessages(c), srv, c.page.id);
       if (mounted)
         setState(() {
           msgs = m;
@@ -673,14 +680,16 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   /// Trạng thái tin của Page: đang gửi → đã gửi (✓) → đã nhận (✓✓) → đã xem (✓✓ xanh).
-  Widget _status(Message m) {
-    final (IconData icon, Color color, String tip) = failed.containsKey(m)
+  /// [onBlue]: dấu nằm trên bong bóng xanh (chữ trắng); ảnh không bong bóng thì dùng màu xám / xanh.
+  Widget _status(Message m, {bool onBlue = true}) {
+    var (IconData icon, Color color, String tip) = failed.containsKey(m)
         ? (Icons.error_outline, const Color(0xFFFFCDD5), 'Chưa gửi được, chạm để gửi lại')
         : pending.contains(m)
         ? (Icons.schedule, Colors.white70, 'Đang gửi')
         : _seenMark != null && !m.at.isAfter(_seenMark!)
         ? (Icons.done_all, const Color(0xFF9BE7FF), 'Đã xem')
         : (Icons.done, Colors.white70, 'Đã gửi');
+    if (!onBlue) color = color == Colors.white70 ? Bs.text3 : (tip == 'Đã xem' ? Bs.blue : Bs.red);
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 250),
       transitionBuilder: (w, a) => ScaleTransition(scale: a, child: w),
@@ -1048,15 +1057,17 @@ class _ChatScreenState extends State<ChatScreen> {
                   final m = all[all.length - 1 - i], mine = m.fromId == c.page.id, sending = pending.contains(m), bad = failed.containsKey(m);
                   // Tin mới nhất khách đã xem: hiện ảnh nhỏ của khách bên dưới như Messenger.
                   final seenHere = mine && !sending && seenAt != null && m.at == seenAt;
+                  // Tin chỉ có ảnh: hiện ảnh bo góc trơn như Messenger, không bọc bong bóng màu.
+                  final bare = m.images.isNotEmpty && m.text.isEmpty && (m.replyText ?? quotes[m.id]) == null;
                   final bubble = Align(
                     alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
                     child: Opacity(
                       opacity: sending && !bad ? .75 : 1,
                       child: Container(
                         margin: const EdgeInsets.symmetric(vertical: 3),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        padding: bare ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                         constraints: BoxConstraints(maxWidth: maxW),
-                        decoration: BoxDecoration(color: mine ? primary : Bs.bubbleIn, borderRadius: BorderRadius.circular(18)),
+                        decoration: bare ? null : BoxDecoration(color: mine ? primary : Bs.bubbleIn, borderRadius: BorderRadius.circular(18)),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
@@ -1086,7 +1097,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                     height: 200,
                                     cacheHeight: imgH, // giải mã ở cỡ hiển thị, không phải ảnh gốc vài nghìn px
                                     // Link ảnh Facebook hết hạn sau vài ngày (tin lưu trên máy): hiện chỗ trống nhỏ thay vì ảnh vỡ.
-                                    errorBuilder: (_, _, _) => Text('[ảnh]', style: TextStyle(color: mine ? Colors.white70 : Bs.text3)),
+                                    errorBuilder: (_, _, _) => Text('[ảnh]', style: TextStyle(color: mine && !bare ? Colors.white70 : Bs.text3)),
                                     loadingBuilder: (_, w, p) => p == null
                                         ? w
                                         : const SizedBox(width: 150, height: 200, child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
@@ -1142,7 +1153,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                       ],
                                     ),
                                   ),
-                            if (sending && m.text.isEmpty) const Text('Đang gửi ảnh…', style: TextStyle(color: Colors.white)),
+                            if (sending && m.text.isEmpty) Text('Đang gửi ảnh…', style: TextStyle(color: bare ? Bs.text2 : Colors.white)),
                             // Tin bot gửi dạng nút bấm / thẻ: Facebook không trả chữ → ghi nhãn thay vì bong bóng trống.
                             if (!sending && m.text.isEmpty && m.images.isEmpty)
                               Text(
@@ -1155,9 +1166,9 @@ class _ChatScreenState extends State<ChatScreen> {
                               children: [
                                 Text(
                                   bad ? 'Chưa gửi được · chạm để gửi lại' : (sending ? 'Đang gửi…' : hm(m.at)),
-                                  style: TextStyle(fontSize: 11, color: mine ? Colors.white70 : Bs.text2),
+                                  style: TextStyle(fontSize: 11, color: mine && !bare ? Colors.white70 : Bs.text2),
                                 ),
-                                if (mine) ...[const SizedBox(width: 4), _status(m)],
+                                if (mine) ...[const SizedBox(width: 4), _status(m, onBlue: !bare)],
                               ],
                             ),
                           ],

@@ -85,12 +85,19 @@ async function typing(ctx, message) {
   await fb(`/${ctx.pageId}/messages`, ctx.token, { recipient: { id: ctx.psid }, sender_action: 'typing_on' }).catch(() => {});
   await new Promise(r => setTimeout(r, Math.min(ctx.typingSec, 10) * 1000));
 }
+// Chữ lưu cho tin bot (app hiện trong khung chat): tin có nút / thẻ ghi kèm tên nút, Facebook không trả phần này.
+function shownText(message) {
+  const p = message.attachment?.payload || {}, btns = b => (b || []).map(x => `[${x.title}]`).join(' ');
+  if (p.template_type === 'generic') return (p.elements || []).map(e => `🃏 ${e.title}${e.buttons?.length ? '\n' + btns(e.buttons) : ''}`).join('\n');
+  const text = message.text || p.text || '', more = btns(message.quick_replies || p.buttons);
+  return [text, more].filter(Boolean).join('\n') || (message.attachment ? '[ảnh]' : '');
+}
 async function send(ctx, message) {
   await typing(ctx, message);
   const res = await fb(`/${ctx.pageId}/messages`, ctx.token, { recipient: { id: ctx.psid }, messaging_type: 'RESPONSE', message: { ...message, metadata: BOT_TAG } });
   // Upsert theo mid: tin vọng lại (echo) có thể lưu trước, khi đó vẫn đánh dấu by_bot cho đúng tin bot gửi.
   await db('messages?on_conflict=mid', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { page_id: ctx.pageId, psid: ctx.psid, from_page: true, by_bot: true, mid: res.message_id || null,
-    text: message.text || message.attachment?.payload?.text || (message.attachment ? '[ảnh]' : ''), payload: message } }).catch(() => {});
+    text: shownText(message), payload: message } }).catch(() => {});
   return res;
 }
 const sendImage = (ctx, url) => url ? send(ctx, { attachment: { type: 'image', payload: { url, is_reusable: true } } }) : null;
@@ -593,4 +600,4 @@ async function serve(req) {
   return new Response('ok');
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve, handle, pushNewMessage, matchRule, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, looksLikeAnswer, validSignature, VERIFY_TOKEN };
+if (typeof module !== 'undefined') module.exports = { serve, handle, shownText, pushNewMessage, matchRule, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, looksLikeAnswer, validSignature, VERIFY_TOKEN };
