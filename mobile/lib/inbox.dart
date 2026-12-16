@@ -10,7 +10,7 @@ import 'api.dart';
 import 'baostar.dart';
 import 'cloud.dart';
 import 'crm.dart';
-import 'flows.dart' show flowsCall;
+import 'flows.dart' show flowsCall, stepLabel;
 import 'main.dart';
 import 'theme.dart';
 import 'push.dart';
@@ -789,9 +789,11 @@ class _ChatScreenState extends State<ChatScreen> {
       messenger.showSnackBar(const SnackBar(content: Text('Chưa có kịch bản. Tạo ở Thêm › Kịch bản bot.')));
       return;
     }
-    final f = await showModalBottomSheet<Map>(
+    // Chọn cả kịch bản (chạy từ bước đầu) hoặc một block con bên trong.
+    final pick = await showModalBottomSheet<(Map, Map?)>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (c) => SafeArea(
         child: ListView(
           shrinkWrap: true,
@@ -801,20 +803,36 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Text('Gửi kịch bản cho khách', style: TextStyle(fontWeight: FontWeight.w600)),
             ),
             for (final f in list)
-              ListTile(
+              ExpansionTile(
                 leading: const Icon(Icons.account_tree_outlined),
                 title: Text('${f['name']}'),
-                subtitle: Text('${(f['steps'] as List? ?? []).length} bước'),
-                onTap: () => Navigator.pop(c, f),
+                subtitle: Text('${(f['steps'] as List? ?? []).length} bước · chạm để chọn block'),
+                children: [
+                  ListTile(
+                    contentPadding: const EdgeInsets.only(left: 56, right: 16),
+                    leading: const Icon(Icons.play_arrow_rounded),
+                    title: const Text('Gửi từ đầu'),
+                    onTap: () => Navigator.pop(c, (f, null)),
+                  ),
+                  for (final st in (f['steps'] as List? ?? []).whereType<Map>())
+                    ListTile(
+                      contentPadding: const EdgeInsets.only(left: 56, right: 16),
+                      dense: true,
+                      leading: const Icon(Icons.subdirectory_arrow_right_rounded, size: 20),
+                      title: Text(stepLabel(st), maxLines: 2, overflow: TextOverflow.ellipsis),
+                      onTap: () => Navigator.pop(c, (f, st)),
+                    ),
+                ],
               ),
           ],
         ),
       ),
     );
-    if (f == null) return;
+    if (pick == null) return;
+    final (f, st) = pick;
     try {
-      await server('run_flow', {'userToken': session.token, 'pageId': c.page.id, 'psid': c.customerId, 'flowId': f['id']});
-      messenger.showSnackBar(SnackBar(content: Text('Đã gửi kịch bản "${f['name']}"')));
+      await server('run_flow', {'userToken': session.token, 'pageId': c.page.id, 'psid': c.customerId, 'flowId': f['id'], if (st != null) 'stepId': st['id']});
+      messenger.showSnackBar(SnackBar(content: Text(st == null ? 'Đã gửi kịch bản "${f['name']}"' : 'Đã gửi block "${stepLabel(st)}"')));
       Future.delayed(const Duration(seconds: 3), () => mounted ? load() : null);
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Chưa gửi được: $e')));

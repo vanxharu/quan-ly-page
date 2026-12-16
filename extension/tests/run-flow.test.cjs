@@ -3,7 +3,7 @@
 const assert=require('assert/strict');
 process.env.SUPABASE_URL='https://db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';process.env.FB_APP_SECRET='s3';
 const sent=[];let hook=null,fbErr=null;
-const flowRow={id:'11111111-1111-1111-1111-111111111111',name:'Chào',steps:[{id:'s1',text:'Xin chào {{user_first_name}}'}]};
+const flowRow={id:'11111111-1111-1111-1111-111111111111',name:'Chào',steps:[{id:'s1',text:'Xin chào {{user_first_name}}'},{id:'s2',text:'Bảng giá đây'}]};
 global.fetch=async(url,opt={})=>{
   const u=new URL(url),table=u.pathname.split('/').pop();
   const ok=out=>({ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out});
@@ -38,6 +38,12 @@ const ad=load('../../server/fb-admin.ts'),wh=load('../../server/fb-webhook.ts');
   assert.equal(sent.length,1);
   assert.equal(sent[0].recipient.id,'9');
   assert.match(JSON.stringify(sent[0].message),/Xin chào/);
+  // Gửi một block con: chạy đúng bước đó.
+  await wh.handle({object:'run_flow',pageId:'123',psid:'9',flowId:flowRow.id,stepId:'s2'});
+  assert.match(JSON.stringify(sent[1].message),/Bảng giá đây/);
+  await assert.rejects(ad.run_flow({userToken:'t',pageId:'P1',psid:'9',flowId:flowRow.id,stepId:'a b'}),/Bước/);
+  await ad.run_flow({userToken:'t',pageId:'P1',psid:'9',flowId:flowRow.id,stepId:'s2'});
+  assert.equal(JSON.parse(hook.raw).stepId,'s2');
   // Facebook từ chối (AI của Meta giữ hội thoại): webhook trả lỗi đồng bộ để app không báo "đã gửi".
   fbErr='(#10) This message is sent outside of allowed window.';
   const sign=async raw=>{const c=require('crypto');return 'sha256='+c.createHmac('sha256','s3').update(raw).digest('hex');};

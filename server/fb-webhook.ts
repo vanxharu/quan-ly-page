@@ -549,14 +549,15 @@ async function pageContext(pageId) {
 const dropTokenOn = pageId => e => { if (Number(e?.code) === 190) tokenCache.delete(String(pageId)); throw e; };
 const standbyWarned = new Set();
 // App gửi kịch bản cho 1 khách từ màn hội thoại (fb-admin run_flow ký bằng FB_APP_SECRET, đã kiểm tra quyền Page).
-async function runFlowFor({ pageId, psid, flowId }) {
+async function runFlowFor({ pageId, psid, flowId, stepId }) {
   if (!/^\d+$/.test(String(pageId)) || !/^\d+$/.test(String(psid))) return;
   const { token } = await pageContext(String(pageId));
   if (!token) return;
   const conv = await one(`conversations?page_id=eq.${pageId}&psid=eq.${psid}&select=name`);
   // Hội thoại đang do app khác giữ (vd AI của Meta): xin quyền trước, không được thì lỗi gửi tin báo về app.
   await fb(`/${pageId}/take_thread_control`, token, { recipient: { id: String(psid) }, metadata: BOT_TAG }).catch(() => {});
-  return runStep({ pageId: String(pageId), psid: String(psid), token, name: conv?.name }, String(flowId), null);
+  // stepId: gửi một block con của kịch bản (app chọn); không có thì chạy từ bước đầu.
+  return runStep({ pageId: String(pageId), psid: String(psid), token, name: conv?.name }, String(flowId), stepId ? String(stepId) : null);
 }
 async function handle(body) {
   if (body.object === 'run_flow') return runFlowFor(body);
