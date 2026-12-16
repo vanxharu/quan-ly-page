@@ -366,3 +366,91 @@ class SkeletonChat extends StatelessWidget {
     ),
   );
 }
+
+/// Thanh tiến trình chạy mượt tới giá trị mới (không nhảy cục). [value] null = chạy vô hạn.
+class SmoothProgress extends StatelessWidget {
+  const SmoothProgress({super.key, this.value, this.color, this.minHeight = 6});
+  final double? value;
+  final Color? color;
+  final double minHeight;
+  @override
+  Widget build(BuildContext context) {
+    final r = BorderRadius.circular(minHeight / 2);
+    if (value == null) return LinearProgressIndicator(minHeight: minHeight, color: color, borderRadius: r);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: value!.clamp(0, 1).toDouble()),
+      duration: Motion.off(context) ? Duration.zero : Motion.slow,
+      curve: Motion.curve,
+      builder: (_, v, _) => TweenAnimationBuilder<Color?>(
+        tween: ColorTween(end: color ?? Bs.blue),
+        duration: Motion.normal,
+        builder: (_, c, _) => LinearProgressIndicator(value: v, minHeight: minHeight, color: c, borderRadius: r),
+      ),
+    );
+  }
+}
+
+/// Vòng tiến trình lớn có số "đã xong/tổng" ở giữa; xong hết thì vòng xanh lá + dấu ✓ nảy ra, lỗi thì đỏ + dấu !.
+class ProgressRing extends StatelessWidget {
+  const ProgressRing({super.key, required this.done, required this.total, this.finished = false, this.failed = false, this.size = 64});
+  final int done, total;
+  final bool finished, failed;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final color = failed ? Bs.red : (finished ? Bs.green : Bs.blue);
+    final v = total == 0 ? 0.0 : done / total;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          TweenAnimationBuilder<double>(
+            tween: Tween(end: finished && !failed ? 1 : v),
+            duration: Motion.off(context) ? Duration.zero : Motion.slow,
+            curve: Motion.curve,
+            builder: (_, x, _) => CircularProgressIndicator(
+              value: !finished && total > 0 && done == 0 ? null : x,
+              strokeWidth: 5,
+              strokeCap: StrokeCap.round,
+              color: color,
+              backgroundColor: color.withValues(alpha: .14),
+            ),
+          ),
+          Center(
+            child: AnimatedSwitcher(
+              duration: Motion.normal,
+              transitionBuilder: (w, a) => ScaleTransition(
+                scale: CurvedAnimation(parent: a, curve: Curves.elasticOut),
+                child: w,
+              ),
+              child: finished
+                  ? Icon(failed ? Icons.priority_high_rounded : Icons.check_rounded, key: ValueKey(failed), size: size * .5, color: color)
+                  : Text(
+                      '$done/$total',
+                      key: ValueKey(done),
+                      style: TextStyle(fontSize: size * .24, fontWeight: FontWeight.w700, color: Bs.text),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Biểu tượng trạng thái nhỏ đổi bằng hiệu ứng nảy (chờ → đang chạy → ✓ / ✗).
+class StatusSwap extends StatelessWidget {
+  const StatusSwap({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: Motion.normal,
+    transitionBuilder: (w, a) => ScaleTransition(
+      scale: CurvedAnimation(parent: a, curve: Curves.easeOutBack),
+      child: FadeTransition(opacity: a, child: w),
+    ),
+    child: child,
+  );
+}
