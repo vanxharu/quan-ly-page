@@ -565,7 +565,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
           child: Text('Chỉ báo tin của Page đã "Kết nối Page" với máy chủ bot trên trang web.', style: TextStyle(fontSize: 12, color: Bs.text2)),
         ),
         const SectionHeader('Phiên bản'),
-        const BsGroup(children: [UpdateTile()]),
+        const BsGroup(children: [UpdateTile(), ChangelogTile()]),
         SectionHeader('Page đang quản lý (${session.pages.length})'),
         BsGroup(
           children: [
