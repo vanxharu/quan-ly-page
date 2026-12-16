@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'baostar.dart' show confirm;
 import 'cloud.dart';
 import 'main.dart';
 import 'theme.dart';
@@ -25,6 +26,7 @@ List<Map<String, dynamic>> priceSteps(String first, {String? intro, String? tpl}
   ];
   Map<String, dynamic> order(String plat) => {'title': 'Đặt đơn', 'order': true, if (plat.isNotEmpty) 'platform': plat};
   final nv = {'title': 'Gặp nhân viên', 'next': 'nv'};
+  final selfOrder = {'title': '🛒 Tự đặt đơn', 'order': true}; // ngay từ đầu, cạnh Gặp nhân viên
   return [
     {
       'id': first,
@@ -46,7 +48,7 @@ List<Map<String, dynamic>> priceSteps(String first, {String? intro, String? tpl}
           'title': 'Cần tư vấn?',
           'subtitle': 'Nhân viên trả lời ngay khi có thể',
           'image': '$botImg/support.jpg',
-          'buttons': [nv],
+          'buttons': [selfOrder, nv],
         },
       ],
     },
@@ -60,7 +62,11 @@ List<Map<String, dynamic>> priceSteps(String first, {String? intro, String? tpl}
           nv,
         ],
       },
-    {'id': 'nv', 'text': _nv},
+    {
+      'id': 'nv',
+      'text': _nv,
+      'buttons': [selfOrder],
+    },
   ];
 }
 
@@ -165,13 +171,16 @@ class _FlowsScreenState extends State<FlowsScreen> {
   Future<void> seed() async {
     setState(() => loading = true);
     try {
+      // Đã có kịch bản mẫu: ghi đè đúng kịch bản cùng tên (giữ mã để nút Bắt đầu / menu vẫn trỏ đúng).
+      String? idOf(String name) => flows.where((f) => f['name'] == name).map((f) => '${f['id']}').firstOrNull;
+      Map withId(Map f) => {...f, if (idOf('${f['name']}') != null) 'id': idOf('${f['name']}')};
       var list = await flowsCall({
         'save': [
-          {'name': 'Bảng giá theo nền tảng', 'steps': priceSteps('s1')},
+          withId({'name': 'Bảng giá theo nền tảng', 'steps': priceSteps('s1')}),
         ],
       });
       final priceId = '${list.lastWhere((f) => f['name'] == 'Bảng giá theo nền tảng')['id']}';
-      list = await flowsCall({'save': sampleFlows(priceId)});
+      list = await flowsCall({'save': sampleFlows(priceId).map(withId).toList()});
       flows = list;
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -203,14 +212,27 @@ class _FlowsScreenState extends State<FlowsScreen> {
           padding: const EdgeInsets.only(bottom: 90),
           children: [
             if (error.isNotEmpty) errorBanner(error),
-            if (!hasSamples && !loading)
+            if (!loading)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                child: FilledButton.icon(
-                  onPressed: seed,
-                  icon: const Icon(Icons.auto_awesome),
-                  label: const Text('Tạo 5 kịch bản mẫu (bảng giá có ảnh, đặt đơn)'),
-                ),
+                child: hasSamples
+                    ? OutlinedButton.icon(
+                        onPressed: () async {
+                          if (await confirm(
+                            context,
+                            'Cập nhật 5 kịch bản mẫu?',
+                            'Ghi đè kịch bản mẫu bằng bản mới nhất (có nút Tự đặt đơn). Kịch bản Văn tự tạo giữ nguyên.',
+                          ))
+                            seed();
+                        },
+                        icon: const Icon(Icons.auto_awesome),
+                        label: const Text('Cập nhật kịch bản mẫu bản mới'),
+                      )
+                    : FilledButton.icon(
+                        onPressed: seed,
+                        icon: const Icon(Icons.auto_awesome),
+                        label: const Text('Tạo 5 kịch bản mẫu (bảng giá có ảnh, đặt đơn)'),
+                      ),
               ),
             const SectionHeader('Kịch bản'),
             BsGroup(
