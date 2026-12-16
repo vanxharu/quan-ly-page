@@ -10,6 +10,7 @@ import 'api.dart';
 import 'baostar.dart';
 import 'cloud.dart';
 import 'crm.dart';
+import 'flows.dart' show flowsCall;
 import 'main.dart';
 import 'theme.dart';
 import 'push.dart';
@@ -738,6 +739,53 @@ class _ChatScreenState extends State<ChatScreen> {
     box.selection = TextSelection.collapsed(offset: box.text.length);
   }
 
+  /// Gửi kịch bản bot cho khách này: máy chủ bot chạy kịch bản như khách vừa bấm nút (khách bấm tiếp các nút trong đó).
+  Future<void> sendFlow() async {
+    final messenger = ScaffoldMessenger.of(context);
+    List<Map> list;
+    try {
+      list = await flowsCall();
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Không tải được kịch bản: $e')));
+      return;
+    }
+    if (!mounted) return;
+    if (list.isEmpty) {
+      messenger.showSnackBar(const SnackBar(content: Text('Chưa có kịch bản. Tạo ở Thêm › Kịch bản bot.')));
+      return;
+    }
+    final f = await showModalBottomSheet<Map>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text('Gửi kịch bản cho khách', style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            for (final f in list)
+              ListTile(
+                leading: const Icon(Icons.account_tree_outlined),
+                title: Text('${f['name']}'),
+                subtitle: Text('${(f['steps'] as List? ?? []).length} bước'),
+                onTap: () => Navigator.pop(c, f),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (f == null) return;
+    try {
+      await server('run_flow', {'userToken': session.token, 'pageId': c.page.id, 'psid': c.customerId, 'flowId': f['id']});
+      messenger.showSnackBar(SnackBar(content: Text('Đã gửi kịch bản "${f['name']}"')));
+      Future.delayed(const Duration(seconds: 3), () => mounted ? load() : null);
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Chưa gửi được: $e')));
+    }
+  }
+
   Future<void> openTemplates() async {
     if (_templates.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Chưa có tin mẫu. Tạo ở tab Mẫu tin trên web, app tự đồng bộ.')));
@@ -1249,6 +1297,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       onPressed: openTemplates,
                       tooltip: 'Tin mẫu',
                       icon: const Icon(Icons.bolt, color: Bs.blue),
+                    ),
+                    IconButton(
+                      onPressed: sendFlow,
+                      tooltip: 'Gửi kịch bản',
+                      icon: const Icon(Icons.account_tree_outlined, color: Bs.blue),
                     ),
                     Expanded(
                       child: TextField(

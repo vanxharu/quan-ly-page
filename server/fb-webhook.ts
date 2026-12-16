@@ -517,7 +517,16 @@ async function pageContext(pageId) {
 // Token hết hạn / bị thu hồi (190): bỏ bản tạm để lần sau đọc lại token mới từ CSDL.
 const dropTokenOn = pageId => e => { if (Number(e?.code) === 190) tokenCache.delete(String(pageId)); throw e; };
 const standbyWarned = new Set();
+// App gửi kịch bản cho 1 khách từ màn hội thoại (fb-admin run_flow ký bằng FB_APP_SECRET, đã kiểm tra quyền Page).
+async function runFlowFor({ pageId, psid, flowId }) {
+  if (!/^\d+$/.test(String(pageId)) || !/^\d+$/.test(String(psid))) return;
+  const { token } = await pageContext(String(pageId));
+  if (!token) return;
+  const conv = await one(`conversations?page_id=eq.${pageId}&psid=eq.${psid}&select=name`);
+  return runStep({ pageId: String(pageId), psid: String(psid), token, name: conv?.name }, String(flowId), null);
+}
 async function handle(body) {
+  if (body.object === 'run_flow') return runFlowFor(body);
   if (body.object !== 'page') return;
   for (const entry of body.entry || []) {
     const { token, settings } = await pageContext(String(entry.id));

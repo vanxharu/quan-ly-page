@@ -594,6 +594,18 @@ async function flows({ userToken, save, remove }) {
   return { flows: await db('flows?select=id,name,steps,created_at&order=created_at'), saved };
 }
 
+// App: gửi kịch bản cho 1 khách từ màn hội thoại. Hàm fb-webhook chạy kịch bản (nó có runStep); gửi qua chữ ký FB_APP_SECRET như Facebook.
+async function run_flow({ userToken, pageId, psid, flowId }) {
+  if (!(await userPages(userToken)).includes(String(pageId))) throw new Error('Không có quyền với Page này.');
+  if (!/^\d+$/.test(String(psid)) || !/^[0-9a-f-]{36}$/i.test(String(flowId || ''))) throw new Error('Thiếu khách hoặc kịch bản.');
+  const raw = JSON.stringify({ object: 'run_flow', pageId: String(pageId), psid: String(psid), flowId: String(flowId) });
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env('FB_APP_SECRET')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(raw)))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const r = await fetch(`${env('SUPABASE_URL')}/functions/v1/fb-webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': 'sha256=' + sig }, body: raw });
+  if (!r.ok) throw new Error(`Máy chủ bot trả lỗi ${r.status}`);
+  return { ok: true };
+}
+
 // ── Khách bấm "Tôi đã chuyển khoản" trên báo giá của bot mà 10 phút chưa thấy tiền (app chưa tự nhận): nhắn khách chờ admin, 1 lần ──
 async function paidWaits(now = Date.now()) {
   const rows = await db(`user_vault?select=fb_user_id,quotes:data->quotes&data->quotes->>value=like.*saidPaidAt*`);
@@ -677,7 +689,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    const appFn = { push_register, inbox, bot, stats, bot_settings, diag, flows }[peek.action];
+    const appFn = { push_register, inbox, bot, stats, bot_settings, diag, flows, run_flow }[peek.action];
     if (appFn) { try { return json(await appFn(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
@@ -692,4 +704,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { flows, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };
+if (typeof module !== 'undefined') module.exports = { flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };
