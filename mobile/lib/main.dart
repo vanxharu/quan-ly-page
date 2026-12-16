@@ -56,6 +56,7 @@ class Session extends ChangeNotifier {
       if (b.key.isEmpty && vault!.baostarKey.isNotEmpty) {
         await BaostarStore.save(vault!.baostarKey, vault!.baostarUrl.isEmpty ? baostarDefaultUrl : vault!.baostarUrl);
       }
+      await seedShopPrices().catchError((_) {});
       notifyListeners();
     } catch (_) {}
   }

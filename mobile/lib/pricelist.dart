@@ -34,6 +34,51 @@ String pkgName(String plat, String service, String tier) => [plat.trim(), servic
   return (out, bad);
 }
 
+/// Bảng giá shop của Văn (chép từ 4 ảnh /bgfb /bgtt /bgig /bgyt, 16/12/2026), chưa gắn máy chủ.
+const shopPriceList = '''
+Facebook | Follow cá nhân | thường | 70000
+Facebook | Follow cá nhân | VIP | 100000
+Facebook | Follow fanpage | thường | 80000
+Facebook | Follow fanpage | VIP | 140000
+Facebook | Thành viên nhóm | - | 100000
+Facebook | Like bài viết | - | 50000
+Facebook | Cảm xúc tuỳ chọn | - | 80000
+Facebook | Comment | - | 1000000
+Facebook | Share | thường | 50000
+Facebook | Share | VIP | 200000
+Facebook | View video | - | 20000
+Facebook | Like tự động 30 ngày | - | 150000 | 1
+TikTok | Follow | thường | 120000
+TikTok | Follow | VIP | 300000
+TikTok | Tim video | thường | 30000
+TikTok | Tim video | VIP | 80000
+TikTok | View video | thường | 10000
+TikTok | View video | VIP | 30000
+TikTok | Bình luận | - | 1500000
+TikTok | Share | - | 50000
+TikTok | Mắt live 30 phút | - | 300000
+TikTok | Tim live | - | 10000
+Instagram | Follow | thường | 70000
+Instagram | Follow | VIP | 100000
+Instagram | Like bài viết | thường | 50000
+Instagram | Like bài viết | VIP | 80000
+Instagram | Comment | thường | 500000
+Instagram | Comment | VIP | 800000
+Instagram | View story | - | 20000
+Instagram | Mắt live 60 phút | - | 500000
+YouTube | Sub | - | 999000
+YouTube | Like | - | 100000
+YouTube | Comment | - | 600000
+YouTube | Mắt live 60 phút | - | 500000
+YouTube | View | - | 100000
+''';
+
+/// Một lần cho cả tài khoản (cờ trong kho, máy khác / PC không nạp lại): thay toàn bộ gói cũ bằng bảng giá shop.
+Future<void> seedShopPrices() async {
+  if (Cloud.part('svc')['priceListV1'] != null) return;
+  await Cloud.savePart('svc', {...Cloud.part('svc'), 'packages': parsePriceLines(shopPriceList).$1, 'priceListV1': now()});
+}
+
 String pkgPrice(Map p) => p['kind'] == 'fixed' ? '${money((p['price'] ?? 0) as num)} / ${p['qty']}' : '${money(((p['unitPrice'] ?? 0) as num) * 1000)} / 1.000';
 
 class PriceListScreen extends StatefulWidget {

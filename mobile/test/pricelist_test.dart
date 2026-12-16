@@ -11,4 +11,10 @@ void main() {
     expect(bad.length, 2);
     expect(pkgPrice(pk[0]), '60.000đ / 1.000');
   });
+
+  test('shop price list parses fully', () {
+    final (pk, bad) = parsePriceLines(shopPriceList);
+    expect(pk.length, 35);
+    expect(bad, isEmpty);
+  });
 }
