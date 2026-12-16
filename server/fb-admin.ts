@@ -608,10 +608,11 @@ async function flows({ userToken, save, remove }) {
 }
 
 // App: gửi kịch bản cho 1 khách từ màn hội thoại. Hàm fb-webhook chạy kịch bản (nó có runStep); gửi qua chữ ký FB_APP_SECRET như Facebook.
-async function run_flow({ userToken, pageId, psid, flowId }) {
+async function run_flow({ userToken, pageId, psid, flowId, stepId }) {
   if (!(await userPages(userToken)).includes(String(pageId))) throw new Error('Không có quyền với Page này.');
   if (!/^\d+$/.test(String(psid)) || !/^[0-9a-f-]{36}$/i.test(String(flowId || ''))) throw new Error('Thiếu khách hoặc kịch bản.');
-  const raw = JSON.stringify({ object: 'run_flow', pageId: String(pageId), psid: String(psid), flowId: String(flowId) });
+  if (stepId != null && !/^[\w-]{1,64}$/.test(String(stepId))) throw new Error('Bước kịch bản không hợp lệ.');
+  const raw = JSON.stringify({ object: 'run_flow', pageId: String(pageId), psid: String(psid), flowId: String(flowId), ...(stepId ? { stepId: String(stepId) } : {}) });
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env('FB_APP_SECRET')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sig = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(raw)))].map(b => b.toString(16).padStart(2, '0')).join('');
   const r = await fetch(`${env('SUPABASE_URL')}/functions/v1/fb-webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': 'sha256=' + sig }, body: raw });

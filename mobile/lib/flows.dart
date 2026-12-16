@@ -125,6 +125,18 @@ List<Map<String, dynamic>> sampleFlows(String priceFlowId) => [
 ];
 
 /// Kiểm tra trước khi lưu (như PC): nút trỏ tới bước đã xoá, bước rỗng. null = được.
+/// Tên ngắn của một block (bước) để chọn gửi: dòng chữ đầu, tin mẫu /x, hoặc tên các thẻ.
+String stepLabel(Map s) {
+  final text = '${s['text'] ?? ''}'.trim().split('\n').first;
+  final cards = [for (final c in (s['cards'] as List? ?? []).whereType<Map>()) '${c['title'] ?? ''}'].where((t) => t.isNotEmpty);
+  final label = [
+    if ('${s['tpl'] ?? ''}'.isNotEmpty) 'Tin mẫu /${s['tpl']}',
+    if (text.isNotEmpty) text,
+    if (cards.isNotEmpty) '🃏 ${cards.join(' · ')}',
+  ].join(' · ');
+  return label.isEmpty ? 'Bước ${s['id']}' : label;
+}
+
 String? flowProblem(Map f) {
   final steps = (f['steps'] as List? ?? []).whereType<Map>().toList();
   if ('${f['name'] ?? ''}'.trim().isEmpty) return 'Đặt tên kịch bản.';

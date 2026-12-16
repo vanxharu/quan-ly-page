@@ -14,6 +14,21 @@ void main() {
     expect((cards.first['buttons'] as List)[1], {'title': 'Đặt đơn', 'order': true, 'platform': 'Facebook'});
     expect(((all[1]['steps'] as List).first as Map)['tpl'], 'chao');
   });
+  test('stepLabel names a block for the chat picker', () {
+    expect(stepLabel({'id': 'bg1', 'tpl': 'bgfb'}), 'Tin mẫu /bgfb');
+    expect(
+      stepLabel({
+        'id': 's1',
+        'text': 'Chào bạn\nDòng 2',
+        'cards': [
+          {'title': 'Facebook'},
+          {'title': 'TikTok'},
+        ],
+      }),
+      'Chào bạn · 🃏 Facebook · TikTok',
+    );
+    expect(stepLabel({'id': 'x'}), 'Bước x');
+  });
   test('flowProblem catches broken targets', () {
     expect(flowProblem({'name': '', 'steps': []}), isNotNull);
     expect(
