@@ -253,6 +253,31 @@ List<Message> withBotText(List<Message> graph, List<Message> server, String page
   ];
 }
 
+final _btnLine = RegExp(r'^\[[^\[\]\n]+\](?: \[[^\[\]\n]+\])*$'), _btnTitle = RegExp(r'\[([^\[\]]+)\]');
+
+/// Tách chữ máy chủ lưu cho tin bot (shownText): dòng cuối "[a] [b]" thành nút, "🃏 tên" + dòng nút dưới nó thành thẻ.
+/// Chỉ nhận dòng toàn nhóm [..] và không phải dòng đầu (tin "[ảnh]" một mình vẫn là chữ).
+({String text, List<String> buttons, List<({String title, List<String> buttons})> cards}) botParts(String text) {
+  List<String>? btns(String l) => _btnLine.hasMatch(l) ? [for (final m in _btnTitle.allMatches(l)) m[1]!] : null;
+  final lines = text.split('\n');
+  // Thẻ trượt: mọi dòng là "🃏 tên" hoặc một dòng nút ngay dưới tên thẻ.
+  final cards = <({String title, List<String> buttons})>[];
+  for (final l in lines) {
+    if (l.startsWith('🃏 ')) {
+      cards.add((title: l.substring('🃏 '.length), buttons: <String>[]));
+    } else if (btns(l) case final b? when cards.isNotEmpty && cards.last.buttons.isEmpty) {
+      cards.last.buttons.addAll(b);
+    } else {
+      cards.clear();
+      break;
+    }
+  }
+  if (cards.isNotEmpty) return (text: '', buttons: const [], cards: cards);
+  final last = lines.length > 1 ? btns(lines.last) : null;
+  if (last == null) return (text: text, buttons: const [], cards: const []);
+  return (text: lines.take(lines.length - 1).join('\n'), buttons: last, cards: const []);
+}
+
 /// Mốc giờ muộn nhất trong các tin (null khi không có tin).
 DateTime? latestAt(Iterable<Message> list) => list.isEmpty ? null : list.map((m) => m.at).reduce((a, b) => a.isAfter(b) ? a : b);
 
