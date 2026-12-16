@@ -394,7 +394,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
             TextField(
               controller: pause,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Bot im lặng sau khi bạn trả lời tay (phút)'),
+              decoration: const InputDecoration(labelText: 'Bot im lặng khi bạn trả lời tay hoặc khách bấm Gặp nhân viên (phút)'),
             ),
             const SizedBox(height: 8),
             TextField(
