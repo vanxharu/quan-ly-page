@@ -211,6 +211,24 @@ Future<bool> syncLabels(Conversation c, {Iterable<String> customerTexts = const 
   return !(labels.toSet().length == cur.labels.toSet().length && labels.toSet().containsAll(cur.labels));
 }
 
+/// Mở link Facebook ngay trong app Facebook (link https thường bị app Facebook bỏ qua và chỉ hiện Bảng feed):
+/// trang cá nhân theo UID → fb://profile/UID; link khác → fb://facewebmodal (app Facebook mở đúng trang web đó);
+/// không có app Facebook → trình duyệt.
+Future<bool> openInFacebook(String link) async {
+  final uid = RegExp(r'profile\.php\?id=(\d+)').firstMatch(link)?.group(1);
+  final tries = [if (uid != null) 'fb://profile/$uid', 'fb://facewebmodal/f?href=${Uri.encodeComponent(link)}'];
+  for (final u in tries) {
+    try {
+      if (await launchUrl(Uri.parse(u), mode: LaunchMode.externalNonBrowserApplication)) return true;
+    } catch (_) {}
+  }
+  try {
+    return await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication);
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Nhãn đánh dấu khách đã là khách hàng (nút "Đánh dấu là khách hàng" trên khung chat, như Meta Business Suite).
 const customerLabel = 'Khách hàng';
 
@@ -304,6 +322,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   void initState() {
     super.initState();
     _profile = customerProfileLink(c);
+    _profile.then((l) => mounted ? setState(() => _link = l) : null);
     _load();
   }
 
@@ -313,13 +332,16 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   /// Facebook không trả link thì tìm theo tên khách trên Facebook.
   Future<void> _openFacebook() async {
     final m = ScaffoldMessenger.of(context);
-    var link = await _profile;
-    // Không đọc được UID khách (hiếm): tìm theo tên trên Facebook.
-    if (link.isEmpty) link = 'https://www.facebook.com/search/people/?q=${Uri.encodeQueryComponent(c.customerName)}';
-    if (!await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication)) {
-      m.showSnackBar(const SnackBar(content: Text('Không mở được Facebook')));
-    }
+    final link = await _profile;
+    if (!mounted) return;
+    setState(() => _link = link);
+    // Không đọc được UID khách: tìm theo tên trên Facebook.
+    final web = link.isEmpty ? 'https://www.facebook.com/search/people/?q=${Uri.encodeQueryComponent(c.customerName)}' : link;
+    if (link.isEmpty) m.showSnackBar(const SnackBar(content: Text('Chưa tìm được UID khách, mở tìm theo tên trên Facebook')));
+    if (!await openInFacebook(web)) m.showSnackBar(const SnackBar(content: Text('Không mở được Facebook')));
   }
+
+  String? _link; // link trang cá nhân đã tìm (null: chưa tìm xong)
 
   Future<void> _load() async {
     setState(() => error = '');
@@ -479,6 +501,17 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                     ],
                   ),
                 ),
+              ),
+              _row(
+                Icons.facebook,
+                Text(
+                  _link == null
+                      ? 'Đang tìm trang Facebook của khách…'
+                      : (_link!.isEmpty ? 'Chưa tìm được trang Facebook của khách' : _link!.replaceFirst('https://www.facebook.com/', 'facebook.com/')),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: _openFacebook,
               ),
               if (c.lastCustomer case final t?)
                 _row(Icons.schedule_rounded, Text('Tin cuối của khách: ${ago(t) == 'vừa xong' ? 'vừa xong' : '${ago(t)} trước'}')),
