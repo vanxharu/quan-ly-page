@@ -187,7 +187,8 @@ function orderMenu(packages, platform) {
   }
   return { services: [...groups].map(([label, list]) => ({ label, list })) };
 }
-const linePrice = (p, qty) => p.kind === 'fixed' ? Number(p.price) || 0 : Math.ceil((Number(p.unitPrice) || 0) * qty / 1000) * 1000;
+// Văn: giá theo đơn vị làm tròn LÊN bội 5.000đ cho từng dòng; tổng = cộng các dòng (gói cố định giữ giá Văn đặt).
+const linePrice = (p, qty) => p.kind === 'fixed' ? Number(p.price) || 0 : Math.ceil((Number(p.unitPrice) || 0) * qty / 5000) * 5000;
 const vnd = n => Math.round(Number(n) || 0).toLocaleString('vi-VN').replace(/,/g, '.') + 'đ';
 function parseQty(t) {
   const m = /(\d[\d.,]*)\s*(k|nghìn|ngàn)?/i.exec(String(t || ''));
