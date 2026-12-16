@@ -51,6 +51,9 @@ BankMatch? matchBank(String text, List<Map> quotes) {
   return (quote: null, code: codes.first, amount: amount);
 }
 
+/// Số dư Baostar (VND hoặc USD theo tỉ giá) đủ trả giá gốc báo giá.
+bool enoughBalance(num bal, String cur, num cost, num rate) => (cur.toUpperCase() == 'USD' ? bal * rate : bal) >= cost;
+
 /// Bật tự tạo đơn Baostar sau khi khớp đủ tiền.
 const bankAutoRunKey = 'bankAutoRun';
 
@@ -106,6 +109,12 @@ Future<void> _process() async {
       continue;
     }
     try {
+      final cost = linesOf(q).fold<num>(0, (s, l) => s + ((l['cost'] ?? 0) as num));
+      final (bal, cur) = await (await BaostarStore.load()).balanceInfo();
+      if (!enoughBalance(bal, cur, cost, usdRate)) {
+        await bankAlert('Đã nhận ${money(m.amount)} · $name', 'Số dư Baostar không đủ (còn $bal $cur, cần ~${money(cost)}). Nạp tiền rồi mở app bấm Tạo đơn.');
+        continue;
+      }
       final ids = await placeQuote(q);
       final told = await sendAsPage('${q['pageKey'] ?? ''}', '${q['psid'] ?? ''}', orderDoneText(q, ids));
       await bankAlert(
