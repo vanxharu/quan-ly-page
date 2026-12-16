@@ -175,6 +175,7 @@ function splitTier(name) {
   const n = String(name || '').trim(), m = /\s*[-(·|]?\s*\b(vip|thường|thuong|tiết kiệm|tiet kiem|giá rẻ)\b\s*\)?\s*/i.exec(n);
   return m ? [(n.slice(0, m.index) + ' ' + n.slice(m.index + m[0].length)).replace(/\s+/g, ' ').replace(/[\s·-]+$/, '').trim(), /vip/i.test(m[1]) ? 'vip' : 'thuong'] : [n, ''];
 }
+const TIER_INFO = '⭐ Gói VIP: tài khoản chất lượng cao, lên đều và tự nhiên, rất ít tụt, có bảo hành (tụt shop bù miễn phí).\n💰 Gói thường: giá rẻ hơn, chạy nhanh, có thể tụt một phần sau vài ngày, bảo hành ngắn hoặc không có.\n👉 Cần đẹp lâu dài, uy tín Page thì chọn VIP; cần số nhanh, tiết kiệm thì chọn thường ạ.';
 const pkgOk = p => p?.id && p.serviceId && (p.kind === 'fixed' ? Number(p.qty) > 0 && Number(p.price) > 0 : Number(p.unitPrice) > 0);
 function orderMenu(packages, platform) {
   const pk = (packages || []).filter(pkgOk);
@@ -243,6 +244,11 @@ async function orderAction(ctx, conv, arg) {
     await setOrder(ctx, order, false);
     return send(ctx, { text: `Dịch vụ ${plat} mình cần là gì ạ? 👇`, quick_replies: menu.services.slice(0, 13).map(g => qr(g.label, 'ORDER:g:' + g.list[0].id)) });
   }
+  // Khách bấm "VIP khác gì?": giải thích rồi hiện lại nút chọn gói.
+  if (arg.startsWith('i:')) {
+    await send(ctx, { text: TIER_INFO });
+    return orderAction(ctx, conv, 'g:' + arg.slice(2));
+  }
   if (arg.startsWith('g:')) {
     const p0 = packages.find(p => p.id === arg.slice(2)); if (!pkgOk(p0)) return orderAction(ctx, conv, '');
     const same = packages.filter(p => pkgOk(p) && platOf(p) === platOf(p0) && splitTier(p.name)[0] === splitTier(p0.name)[0]);
@@ -253,7 +259,8 @@ async function orderAction(ctx, conv, arg) {
     await setOrder(ctx, order, false);
     return send(ctx, { attachment: { type: 'template', payload: { template_type: 'button',
       text: `${splitTier(p0.name)[0]}\n${sorted.map(p => `• ${tierName(p)}: ${price(p)}`).join('\n')}\n⭐ VIP: chất lượng cao, ít tụt, có bảo hành. Mình chọn gói nhé 👇`.slice(0, 640),
-      buttons: sorted.map(p => ({ type: 'postback', title: tierName(p).slice(0, 20), payload: 'ORDER:k:' + p.id })) } } });
+      buttons: [...sorted.map(p => ({ type: 'postback', title: tierName(p).slice(0, 20), payload: 'ORDER:k:' + p.id })),
+        ...(sorted.length < 3 ? [{ type: 'postback', title: '❓ VIP khác gì?', payload: 'ORDER:i:' + p0.id }] : [])] } } });
   }
   if (arg.startsWith('k:')) {
     const p = packages.find(x => x.id === arg.slice(2)); if (!pkgOk(p)) return orderAction(ctx, conv, '');
