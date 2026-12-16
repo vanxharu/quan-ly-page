@@ -39,6 +39,12 @@ void main() {
     expect(m(rules, 'giá', 'P2'), 'f');
     expect(m([...rules, g], 'xyz'), 'g'); // không từ khoá = mọi tin
     expect(m(rules, ''), isNull);
+    expect(
+      m([
+        r('z', ['giá'], 5, {'page_id': ''}),
+      ], 'giá'),
+      'z',
+    ); // page_id rỗng = mọi Page như máy chủ
   });
 
   test('sampleRules: paid beats "chuyển khoản", missing flow → text reply', () {

@@ -99,6 +99,13 @@ const assert=require('assert');
   assert.equal(subs.length,1,'app fields fixed once');
   assert.equal(subs[0].callback_url,'https://h/fb-webhook');
   assert.deepEqual(subs[0].fields.split(','),['messages','message_reads','feed','messaging_postbacks','message_echoes','message_deliveries','standby']);
+  // Facebook từ chối bật trường: đăng ký thông báo vẫn thành công và không gửi lại mỗi lần (bản hàm mới, chưa bật lần nào).
+  const path=require.resolve('../../server/fb-admin.ts');delete require.cache[path];
+  const fresh=(()=>{const e=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];try{return require(path);}finally{require.extensions['.ts']=e;}})();
+  const f3=global.fetch;global.fetch=async(u,o={})=>{if(String(u).includes('/1062977306762250/subscriptions')&&o.method==='POST'){subs.push(1);const out={error:{message:'Invalid field standby'}};return {ok:true,status:200,json:async()=>out};}return f3(u,o);};
+  subs.length=0;
+  for(const t of ['T5','T6'])assert.equal((await (await fresh.serve(new Request('https://x/',{method:'POST',body:JSON.stringify({action:'push_register',userToken:t,fcmToken:'w'.repeat(30)})}))).json()).ok,true,'push ok when Graph refuses');
+  assert.equal(subs.length,1,'refused app-field POST not retried every call');
   global.fetch=f2;
   console.log('inbox-server ok');
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -297,4 +297,22 @@ void main() {
     expect(out.map((m) => m.text), ['Dạ chào', '🃏 FB\n[Xem]', '', '', '👇 Chọn tiếp nhé\n[Đặt đơn] [Gặp nhân viên]']);
     expect(out[1].id, 'm2');
   });
+  test('botParts: tách nút / thẻ của tin bot, chữ thường giữ nguyên', () {
+    expect(botParts('Dạ chào').text, 'Dạ chào');
+    final b = botParts('👇 Chọn tiếp nhé\n[Đặt đơn] [Xem nền tảng khác] [Gặp nhân viên]');
+    expect(b.text, '👇 Chọn tiếp nhé');
+    expect(b.buttons, ['Đặt đơn', 'Xem nền tảng khác', 'Gặp nhân viên']);
+    final c = botParts('🃏 Facebook\n[Xem giá] [Đặt]\n🃏 TikTok\n🃏 Shopee\n[Xem giá]');
+    expect(c.text, '');
+    expect(c.cards.map((x) => x.title), ['Facebook', 'TikTok', 'Shopee']);
+    expect(c.cards.map((x) => x.buttons), [
+      ['Xem giá', 'Đặt'],
+      <String>[],
+      ['Xem giá'],
+    ]);
+    for (final t in ['[ảnh]', 'Gửi bạn\n[ảnh] đây nhé', 'Giá\n[a] b [c]', 'Dòng 1\n[a]\nDòng 3', '🃏 A\nchữ thường']) {
+      final p = botParts(t);
+      expect([p.text, p.buttons.length, p.cards.length], [t, 0, 0], reason: t);
+    }
+  });
 }

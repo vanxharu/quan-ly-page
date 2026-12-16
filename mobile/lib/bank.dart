@@ -206,7 +206,19 @@ class _BankLogScreenState extends State<BankLogScreen> {
     _ => Bs.text2,
   };
 
+  bool busy = false; // chạm 2 lần "Gán cho báo giá…" lúc đang tải: chỉ mở 1 bảng chọn
+
   Future<void> assign(Map e) async {
+    if (busy) return;
+    busy = true;
+    try {
+      await _assign(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  Future<void> _assign(Map e) async {
     final amount = e['amount'] as num;
     try {
       await Cloud.load(Cloud.token!);

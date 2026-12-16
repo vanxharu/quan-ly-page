@@ -683,6 +683,26 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Trong bong bóng tin của Page: chỉ đang gửi / lỗi.
   /// [onBlue]: dấu nằm trên bong bóng xanh (chữ trắng); ảnh không bong bóng thì dùng màu xám / xanh.
+  /// Nút của tin bot (như Messenger): viền mảnh, chữ nhỏ; trên bong bóng xanh thì màu trắng.
+  Widget _botChips(List<String> titles, {bool onBlue = false}) {
+    final color = onBlue ? Colors.white : Bs.blue;
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        for (final t in titles)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            decoration: BoxDecoration(
+              border: Border.all(color: color),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text(t, style: TextStyle(color: color, fontSize: 12)),
+          ),
+      ],
+    );
+  }
+
   Widget _status(Message m, {bool onBlue = true}) {
     // Như Messenger: trong bong bóng chỉ báo đang gửi / lỗi; đã gửi / đã nhận / đã xem hiện dưới tin mới nhất (_delivery).
     if (!failed.containsKey(m) && !pending.contains(m)) return const SizedBox.shrink();
@@ -773,7 +793,19 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   /// Gửi kịch bản bot cho khách này: máy chủ bot chạy kịch bản như khách vừa bấm nút (khách bấm tiếp các nút trong đó).
+  bool _sendingFlow = false; // chạm 2 lần lúc đang tải kịch bản: chỉ mở 1 bảng, không gửi 2 lần
+
   Future<void> sendFlow() async {
+    if (_sendingFlow) return;
+    _sendingFlow = true;
+    try {
+      await _sendFlow();
+    } finally {
+      _sendingFlow = false;
+    }
+  }
+
+  Future<void> _sendFlow() async {
     final messenger = ScaffoldMessenger.of(context);
     List<Map> list;
     try {
@@ -1106,6 +1138,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   final lastMine = mine && !sending && !seenHere && m == newestMine;
                   // Tin chỉ có ảnh: hiện ảnh bo góc trơn như Messenger, không bọc bong bóng màu.
                   final bare = m.images.isNotEmpty && m.text.isEmpty && (m.replyText ?? quotes[m.id]) == null;
+                  final bp = mine ? botParts(m.text) : (text: m.text, buttons: const <String>[], cards: const <({String title, List<String> buttons})>[]);
                   final bubble = Align(
                     alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
                     child: Opacity(
@@ -1152,7 +1185,36 @@ class _ChatScreenState extends State<ChatScreen> {
                                 ),
                               ),
                             // Chữ thường (SelectableText nuốt cú chạm / bấm giữ): bấm giữ tin có mục Sao chép.
-                            if (m.text.isNotEmpty) Text(m.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15)),
+                            if (bp.text.isNotEmpty) Text(bp.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15)),
+                            // Tin bot có nút / thẻ: hiện như khách thấy trên Messenger (bấm giữ vẫn sao chép chữ gốc).
+                            if (bp.buttons.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: _botChips(bp.buttons, onBlue: true)),
+                            if (bp.cards.isNotEmpty)
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: [
+                                    for (final (i, card) in bp.cards.indexed)
+                                      Container(
+                                        width: 150,
+                                        margin: EdgeInsets.only(left: i == 0 ? 0 : 6),
+                                        padding: const EdgeInsets.all(8),
+                                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              card.title,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontWeight: FontWeight.w600),
+                                            ),
+                                            if (card.buttons.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: _botChips(card.buttons)),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
                             // Như PC: link khách gửi có nút Tạo đơn ngay cạnh, bấm là mở tạo đơn với link đó.
                             if (!mine)
                               for (final l in orderLinksIn(m.text).take(1))
