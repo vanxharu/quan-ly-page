@@ -733,21 +733,54 @@ String fbProfileLink(dynamic v) {
   return RegExp(r'^[a-zA-Z0-9.]{3,100}$').hasMatch(p) && !bad.contains(p.toLowerCase()) ? 'https://www.facebook.com/$p' : '';
 }
 
+/// UID thật của khách trong link hội thoại Facebook trả về (giống PC, js/core.js): link dạng `/messages/t/<UID>`
+/// hoặc Business Suite `?selected_item_id=<UID>`. Mã trùng PSID (không phải UID) thì bỏ.
+String uidFromThreadLink(dynamic link, String psid) {
+  var t = '${link ?? ''}'.trim();
+  if (t.isEmpty) return '';
+  if (t.startsWith('/')) t = 'https://www.facebook.com$t';
+  final u = Uri.tryParse(t);
+  if (u == null || !{'facebook.com', 'www.facebook.com', 'business.facebook.com', 'm.facebook.com'}.contains(u.host)) return '';
+  final id =
+      RegExp(r'^/messages/t/(\d{5,30})/?$').firstMatch(u.path)?.group(1) ??
+      [
+        u.queryParameters['selected_item_id'],
+        u.queryParameters['threadid'],
+        u.queryParameters['thread_id'],
+      ].map((v) => (v ?? '').replaceFirst(RegExp(r'^user:'), '')).firstWhere((v) => RegExp(r'^\d{5,30}$').hasMatch(v), orElse: () => '');
+  return id == psid ? '' : id;
+}
+
+/// Link trang cá nhân Facebook của khách, như Meta Business Suite:
+/// link Facebook trả cho khách (ít khi có) → UID thật trong link hội thoại → ''.
 Future<String> customerProfileLink(Conversation c) async {
   try {
     final l = fbProfileLink((await fbGet('/${c.customerId}', c.page.token, {'fields': 'link'}))['link']);
     if (l.isNotEmpty) return l;
   } catch (_) {}
-  if (c.id.isEmpty) return '';
+  var convId = c.id;
+  if (convId.isEmpty) {
+    try {
+      convId = (await findConversation(c.page, c.customerId))?.id ?? '';
+    } catch (_) {}
+  }
+  if (convId.isEmpty) return '';
+  Map<String, dynamic> t = const {};
   try {
-    final t = await fbGet('/${c.id}', c.page.token, {'fields': 'participants,senders'});
-    for (final k in ['participants', 'senders']) {
-      for (final p in (t[k]?['data'] as List? ?? []).whereType<Map>()) {
-        if ('${p['id']}' == c.page.id) continue;
-        final l = fbProfileLink(p['link']);
-        if (l.isNotEmpty) return l;
-      }
+    t = await fbGet('/$convId', c.page.token, {'fields': 'link,participants,senders'});
+  } catch (_) {
+    // Page không được đọc participants / senders: vẫn thử riêng link hội thoại.
+    try {
+      t = await fbGet('/$convId', c.page.token, {'fields': 'link'});
+    } catch (_) {}
+  }
+  for (final k in ['participants', 'senders']) {
+    for (final p in (t[k]?['data'] as List? ?? []).whereType<Map>()) {
+      if ('${p['id']}' == c.page.id) continue;
+      final l = fbProfileLink(p['link']);
+      if (l.isNotEmpty) return l;
     }
-  } catch (_) {}
-  return '';
+  }
+  final uid = uidFromThreadLink(t['link'], c.customerId);
+  return uid.isEmpty ? '' : 'https://www.facebook.com/profile.php?id=$uid';
 }
