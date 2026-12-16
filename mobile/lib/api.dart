@@ -784,3 +784,19 @@ Future<String> customerProfileLink(Conversation c) async {
   final uid = uidFromThreadLink(t['link'], c.customerId);
   return uid.isEmpty ? '' : 'https://www.facebook.com/profile.php?id=$uid';
 }
+
+/// Link mở đúng hội thoại của khách mà Facebook trả về (trường `link` của hội thoại, thường là hộp thư Page / Business Suite).
+/// Lỗi hoặc không có → ''.
+Future<String> conversationLink(Conversation c) async {
+  var convId = c.id;
+  try {
+    if (convId.isEmpty) convId = (await findConversation(c.page, c.customerId))?.id ?? '';
+    if (convId.isEmpty) return '';
+    var l = '${(await fbGet('/$convId', c.page.token, {'fields': 'link'}))['link'] ?? ''}'.trim();
+    if (l.startsWith('/')) l = 'https://www.facebook.com$l';
+    final u = Uri.tryParse(l);
+    return u != null && u.scheme == 'https' && (u.host == 'facebook.com' || u.host.endsWith('.facebook.com')) ? l : '';
+  } catch (_) {
+    return '';
+  }
+}

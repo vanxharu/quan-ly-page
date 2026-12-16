@@ -342,9 +342,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       return;
     }
     m.showSnackBar(const SnackBar(content: Text('Mở hội thoại trong Meta Business Suite: chạm tên khách để vào trang cá nhân')));
-    final bs = Uri.parse(
-      'https://business.facebook.com/latest/inbox/messenger?asset_id=${c.page.id}&mailbox_id=${c.page.id}&selected_item_id=${c.customerId}&thread_type=FB_MESSAGE',
-    );
+    // Link hội thoại do Facebook trả (mở đúng khách). Không có thì mở hộp thư của đúng Page (khách vừa nhắn nằm trên cùng):
+    // Business Suite không nhận PSID làm selected_item_id (mở ra hội thoại trống).
+    final l = await conversationLink(c);
+    final bs = Uri.parse(l.isNotEmpty ? l : 'https://business.facebook.com/latest/inbox/messenger?asset_id=${c.page.id}&mailbox_id=${c.page.id}');
     try {
       if (await launchUrl(bs, mode: LaunchMode.externalNonBrowserApplication)) return;
     } catch (_) {}
