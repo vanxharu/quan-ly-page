@@ -86,6 +86,8 @@
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="https"/>
         </intent>
+        <!-- Nút Facebook ở trang Chi tiết mở hội thoại bằng app Meta Business Suite -->
+        <package android:name="com.facebook.pages.app"/>
         <!-- Mở trang cá nhân khách thẳng trong app Facebook (fb://profile/<UID>) -->
         <intent>
             <action android:name="android.intent.action.VIEW"/>
