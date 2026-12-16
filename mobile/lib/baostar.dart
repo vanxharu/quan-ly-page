@@ -146,11 +146,24 @@ Future<List<String>> placeQuote(
   final fresh = Cloud.items('quotes').where((x) => x['id'] == quote['id']).firstOrNull;
   final why = quoteBlock(fresh, now());
   if (why != null) throw ApiError(why);
-  final q = fresh!, multi = (q['lines'] as List?)?.isNotEmpty == true, lines = linesOf(q);
+  final q = fresh!;
+  var multi = (q['lines'] as List?)?.isNotEmpty == true, lines = linesOf(q);
   // Báo giá bot tạo khi gói chưa chọn máy chủ: lấy máy chủ Văn đã gắn cho gói (Bảng giá bán) lúc tạo đơn.
   final pkgs = {for (final p in Cloud.part('svc')['packages'] as List? ?? []) '${(p as Map)['id']}': p};
   for (final l in lines) {
     if ('${l['serviceId'] ?? ''}'.isEmpty) l['serviceId'] = '${pkgs['${l['packageId']}']?['serviceId'] ?? ''}';
+  }
+  // Gói VIP "tự tách cảm xúc" (Bảng giá bán): máy chủ có cảm xúc → mỗi cảm xúc 1 dòng / 1 đơn, chia tự nhiên như Tạo đơn.
+  bool wantsSplit(Map l) {
+    final p = pkgs['${l['packageId']}'];
+    return p != null && '${p['name']}'.endsWith(' · VIP') && p['kind'] != 'fixed' && p['splitRx'] != false && l['reaction'] == null;
+  }
+
+  if (lines.any(wantsSplit)) {
+    final all = await (await BaostarStore.load()).services(usdRate: usdRate);
+    final placed = Cloud.items('orders');
+    lines = splitRxLines(lines, all, svcTreeOf(all, Cloud.part('svcweb')), want: (l) => wantsSplit(l) && placedId(q, l, placed, multi: multi) == null);
+    multi = true;
   }
   final noServer = lines.where((l) => '${l['serviceId']}'.isEmpty).map((l) => l['displayName'] ?? l['serviceName']).toList();
   if (noServer.isNotEmpty) throw ApiError('Gói ${noServer.join(', ')} chưa chọn máy chủ. Vào Cài đặt › Bảng giá bán chọn máy chủ rồi tạo đơn.');
@@ -1299,6 +1312,38 @@ SvcTree svcTreeOf(List<SmmService> all, Map part) {
   }
   return t;
 }
+
+/// Tách dòng [want] theo họ cảm xúc của máy chủ (chia tự nhiên, tiền chia theo số lượng, dòng cuối nhận phần lẻ).
+/// Máy chủ không có cảm xúc / phần chia dưới mức tối thiểu → giữ nguyên dòng. Dòng đã xét đánh dấu reaction ('' = không tách).
+List<Map> splitRxLines(List<Map> lines, List<SmmService> all, SvcTree t, {required bool Function(Map) want}) => [
+  for (final l in lines)
+    ...() {
+      if (!want(l)) return [l];
+      final s = all.where((x) => x.id == '${l['serviceId']}').firstOrNull, q = ((l['qty'] ?? 0) as num).toInt(), sell = ((l['sell'] ?? 0) as num).toInt();
+      final fam = s == null ? <SmmService>[] : reactionFamily(all, s, t);
+      final ps = splitReactions(fam, q, true, t);
+      if (ps.length < 2 || ps.any((p) => p.$2 < p.$1.min))
+        return [
+          {...l, 'reaction': ''},
+        ];
+      final shares = [for (final (_, k) in ps) (sell * k / q).round()];
+      shares[shares.length - 1] = sell - shares.take(shares.length - 1).fold<int>(0, (a, b) => a + b);
+      return [
+        for (var i = 0; i < ps.length; i++)
+          {
+            ...l,
+            'id': '${l['id']}-$i',
+            'serviceId': ps[i].$1.id,
+            'serviceName': ps[i].$1.name,
+            'qty': ps[i].$2,
+            'sell': shares[i],
+            'cost': ps[i].$1.cost(ps[i].$2).round(),
+            'reaction': rxLabel(ps[i].$1, t),
+            'displayName': '${l['displayName']} (${rxLabel(ps[i].$1, t)})',
+          },
+      ];
+    }(),
+];
 
 /// Họ cảm xúc của máy chủ (gốc + con), như reactionFamily của PC; không phải họ cảm xúc → [].
 List<SmmService> reactionFamily(List<SmmService> all, SmmService s, SvcTree t) {

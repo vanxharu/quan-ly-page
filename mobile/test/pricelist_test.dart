@@ -17,4 +17,9 @@ void main() {
     expect(pk.length, 35);
     expect(bad, isEmpty);
   });
+  test('tierOf tách đuôi VIP / thường', () {
+    expect(tierOf('Facebook · Like · VIP'), ('Facebook · Like', 'VIP'));
+    expect(tierOf('Facebook · Like · thường'), ('Facebook · Like', 'thường'));
+    expect(tierOf('Facebook · Comment'), ('Facebook · Comment', ''));
+  });
 }

@@ -6,9 +6,14 @@ import 'baostar.dart';
 import 'cloud.dart';
 import 'main.dart';
 
-const tiers = {'': 'Không chia', 'VIP': 'VIP', 'thường': 'Thường'};
-
 /// Tên gói: "Nền tảng · Dịch vụ · VIP|thường" (bot tách nền tảng và gói VIP/thường từ tên).
+/// Tách đuôi loại gói: "Facebook · Like · VIP" → ("Facebook · Like", "VIP").
+(String, String) tierOf(String name) {
+  final p = name.split(' · '), last = p.length > 2 ? p.last : '';
+  final t = last == 'VIP' ? 'VIP' : (last.toLowerCase() == 'thường' ? 'thường' : '');
+  return (t.isEmpty ? name : p.take(p.length - 1).join(' · '), t);
+}
+
 String pkgName(String plat, String service, String tier) => [plat.trim(), service.trim(), tier].where((x) => x.isNotEmpty).join(' · ');
 
 /// Dán bảng giá, mỗi dòng: Nền tảng | Dịch vụ | VIP/thường/- | giá (đ / 1.000) [| số lượng → gói cố định giá trọn gói].
@@ -163,19 +168,79 @@ class _PriceListState extends State<PriceListScreen> {
     await _save([if (!replace) ...pkgs, ...add], 'Đã lưu ${add.length} gói${bad.isEmpty ? '' : ', bỏ ${bad.length} dòng sai'}');
   }
 
-  Future<void> _edit([Map? p]) async {
-    final parts = '${p?['name'] ?? ''}'.split(' · ');
-    final last = parts.length > 2 ? parts.last : '';
-    var tier = last == 'VIP' ? 'VIP' : (last.toLowerCase() == 'thường' ? 'thường' : '');
+  /// Sửa 1 dịch vụ (gộp gói VIP + thường cùng tên): mỗi loại có giá + máy chủ riêng. [group] rỗng = thêm mới.
+  Future<void> _edit([List<Map> group = const []]) async {
+    final (base, _) = group.isEmpty ? ('', '') : tierOf('${group.first['name']}');
+    final parts = base.split(' · ');
     final plat = TextEditingController(text: parts.first);
-    final svc = TextEditingController(text: parts.length > 1 ? parts.sublist(1, tier.isEmpty ? parts.length : parts.length - 1).join(' · ') : '');
-    var fixed = p?['kind'] == 'fixed';
-    final price = TextEditingController(
-      text: p == null ? '' : money(fixed ? (p['price'] ?? 0) as num : ((p['unitPrice'] ?? 0) as num) * 1000).replaceAll('đ', ''),
-    );
-    final qty = TextEditingController(text: fixed ? '${p?['qty'] ?? ''}' : '');
-    final server = TextEditingController(text: '${p?['serviceId'] ?? ''}');
-    var srvName = '${p?['serverName'] ?? ''}'; // tên máy chủ đã chọn, hiện dưới ô
+    final svc = TextEditingController(text: parts.skip(1).join(' · '));
+    var split = group.any((p) => tierOf('${p['name']}').$2.isNotEmpty);
+    var fixed = group.isNotEmpty && group.first['kind'] == 'fixed';
+    final qty = TextEditingController(text: fixed ? '${group.first['qty'] ?? ''}' : '');
+    // Mỗi loại: giá, máy chủ, tên máy chủ, tự tách cảm xúc.
+    final rows = {
+      for (final t in ['', 'VIP', 'thường'])
+        t: () {
+          final p = group.where((p) => tierOf('${p['name']}').$2 == t).firstOrNull;
+          final price = p == null ? 0 : (p['kind'] == 'fixed' ? (p['price'] ?? 0) as num : ((p['unitPrice'] ?? 0) as num) * 1000);
+          return (
+            p: p,
+            price: TextEditingController(text: price > 0 ? money(price).replaceAll('đ', '') : ''),
+            server: TextEditingController(text: '${p?['serviceId'] ?? ''}'),
+            name: ValueNotifier('${p?['serverName'] ?? ''}'),
+            splitRx: ValueNotifier(p?['splitRx'] != false), // VIP mặc định tách
+          );
+        }(),
+    };
+    Widget tierBox(BuildContext c, StateSetter set, String t) {
+      final r = rows[t]!;
+      return Card(
+        margin: const EdgeInsets.only(top: 10),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (t.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(t == 'VIP' ? '⭐ VIP' : '💰 Thường', style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              TextField(
+                controller: r.price,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(labelText: fixed ? 'Giá cả gói (đ)' : 'Giá cho 1.000 (đ)'),
+              ),
+              TextField(
+                controller: r.server,
+                readOnly: true,
+                onTap: () async {
+                  final s = await Navigator.push<SmmService>(c, MaterialPageRoute(builder: (_) => NewOrderScreen(pickOnly: true, platform: plat.text.trim())));
+                  if (s != null) set(() => (r.server.text = s.id, r.name.value = s.name));
+                },
+                decoration: InputDecoration(
+                  labelText: 'Máy chủ Baostar (chạm để chọn)',
+                  helperText: r.name.value.isNotEmpty ? r.name.value : 'Để trống được, chọn sau. Chưa có máy chủ thì đơn không tự chạy.',
+                  helperMaxLines: 2,
+                  suffixIcon: r.server.text.isEmpty
+                      ? const Icon(Icons.chevron_right)
+                      : IconButton(icon: const Icon(Icons.close), onPressed: () => set(() => (r.server.text = '', r.name.value = ''))),
+                ),
+              ),
+              if (t == 'VIP' && !fixed)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Tự tách đơn theo cảm xúc'),
+                  subtitle: const Text('Máy chủ có cảm xúc: chia like/love/care/haha/wow tự nhiên, mỗi cảm xúc 1 đơn.'),
+                  value: r.splitRx.value,
+                  onChanged: (v) => set(() => r.splitRx.value = v),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final ok = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -183,77 +248,94 @@ class _PriceListState extends State<PriceListScreen> {
       builder: (c) => StatefulBuilder(
         builder: (c, set) => Padding(
           padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(c).viewInsets.bottom),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: plat,
-                decoration: const InputDecoration(labelText: 'Nền tảng (Facebook, TikTok…)'),
-              ),
-              TextField(
-                controller: svc,
-                decoration: const InputDecoration(labelText: 'Dịch vụ (khách thấy)'),
-              ),
-              DropdownButtonFormField<String>(
-                initialValue: tier,
-                decoration: const InputDecoration(labelText: 'Loại gói'),
-                items: [for (final e in tiers.entries) DropdownMenuItem(value: e.key == 'Thường' ? 'thường' : e.key, child: Text(e.value))],
-                onChanged: (v) => tier = v ?? '',
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Gói trọn gói (số lượng cố định)'),
-                value: fixed,
-                onChanged: (v) => set(() => fixed = v),
-              ),
-              if (fixed)
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 TextField(
-                  controller: qty,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Số lượng'),
+                  controller: plat,
+                  decoration: const InputDecoration(labelText: 'Nền tảng (Facebook, TikTok…)'),
                 ),
-              TextField(
-                controller: price,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(labelText: fixed ? 'Giá cả gói (đ)' : 'Giá cho 1.000 (đ)'),
-              ),
-              TextField(
-                controller: server,
-                readOnly: true,
-                onTap: () async {
-                  final s = await Navigator.push<SmmService>(c, MaterialPageRoute(builder: (_) => NewOrderScreen(pickOnly: true, platform: plat.text.trim())));
-                  if (s != null) set(() => (server.text = s.id, srvName = s.name));
-                },
-                decoration: InputDecoration(
-                  labelText: 'Máy chủ Baostar (chạm để chọn)',
-                  helperText: srvName.isNotEmpty ? srvName : 'Để trống được, chọn sau. Chưa có máy chủ thì đơn không tự chạy.',
-                  helperMaxLines: 2,
-                  suffixIcon: server.text.isEmpty
-                      ? const Icon(Icons.chevron_right)
-                      : IconButton(icon: const Icon(Icons.close), onPressed: () => set(() => (server.text = '', srvName = ''))),
+                TextField(
+                  controller: svc,
+                  decoration: const InputDecoration(labelText: 'Dịch vụ (khách thấy)'),
                 ),
-              ),
-              const SizedBox(height: 12),
-              FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lưu gói')),
-            ],
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Chia gói VIP / thường'),
+                  value: split,
+                  onChanged: (v) => set(() => split = v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Gói trọn gói (số lượng cố định)'),
+                  value: fixed,
+                  onChanged: (v) => set(() => fixed = v),
+                ),
+                if (fixed)
+                  TextField(
+                    controller: qty,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Số lượng'),
+                  ),
+                for (final t in split ? ['VIP', 'thường'] : ['']) tierBox(c, set, t),
+                const SizedBox(height: 12),
+                FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lưu')),
+              ],
+            ),
           ),
         ),
       ),
     );
     if (ok != true) return;
-    final v = parseMoney(price.text), n = parseMoney(qty.text);
-    if (plat.text.trim().isEmpty || svc.text.trim().isEmpty || v <= 0 || (fixed && n <= 0)) return _say('Cần nền tảng, dịch vụ và giá.');
-    final next = <String, dynamic>{
-      ...?p?.cast<String, dynamic>(),
-      'id': p?['id'] ?? uid('pkg'),
-      'name': pkgName(plat.text, svc.text, tier),
-      'serviceId': server.text.trim(),
-      'serverName': server.text.isEmpty ? '' : srvName,
-      'kind': fixed ? 'fixed' : 'unit',
-      'auto': false,
-    }..removeWhere((k, _) => ['qty', 'price', 'unitPrice'].contains(k));
-    fixed ? next.addAll({'qty': n, 'price': v}) : next['unitPrice'] = v / 1000;
-    await _save([for (final x in pkgs) x['id'] == next['id'] ? next : x, if (p == null) next], 'Đã lưu gói');
+    final n = parseMoney(qty.text), use = split ? ['VIP', 'thường'] : [''];
+    if (plat.text.trim().isEmpty || svc.text.trim().isEmpty || (fixed && n <= 0) || use.any((t) => parseMoney(rows[t]!.price.text) <= 0)) {
+      return _say('Cần nền tảng, dịch vụ và giá cho ${split ? 'cả VIP và thường' : 'gói'}.');
+    }
+    final next = [
+      for (final t in use)
+        () {
+          final r = rows[t]!, v = parseMoney(r.price.text);
+          // Bỏ chia → gói "không chia" dùng lại gói VIP/thường cũ (giữ id cho báo giá đang chờ).
+          final old = r.p ?? (t.isEmpty ? group.firstOrNull : null);
+          return <String, dynamic>{
+              ...?old?.cast<String, dynamic>(),
+              'id': old?['id'] ?? uid('pkg'),
+              'name': pkgName(plat.text, svc.text, t),
+              'serviceId': r.server.text.trim(),
+              'serverName': r.server.text.isEmpty ? '' : r.name.value,
+              'splitRx': t == 'VIP' && !fixed && r.splitRx.value,
+              'kind': fixed ? 'fixed' : 'unit',
+              'auto': false,
+            }
+            ..removeWhere((k, _) => ['qty', 'price', 'unitPrice'].contains(k))
+            ..addAll(fixed ? {'qty': n, 'price': v} : {'unitPrice': v / 1000});
+        }(),
+    ];
+    final gone = {for (final p in group) p['id']};
+    await _save([
+      for (final x in pkgs)
+        if (!gone.contains(x['id'])) x,
+      ...next,
+    ], 'Đã lưu');
+  }
+
+  /// Gói gộp theo dịch vụ (bỏ đuôi VIP / thường), giữ thứ tự tên.
+  Map<String, List<Map>> get groups {
+    final g = <String, List<Map>>{};
+    for (final p in pkgs) {
+      (g[tierOf('${p['name']}').$1] ??= []).add(p);
+    }
+    for (final l in g.values) {
+      l.sort((a, b) => (tierOf('${b['name']}').$2 == 'VIP' ? 1 : 0) - (tierOf('${a['name']}').$2 == 'VIP' ? 1 : 0));
+    }
+    return g;
+  }
+
+  String _line(Map p) {
+    final t = tierOf('${p['name']}').$2, srv = '${p['serviceId'] ?? ''}';
+    return '${t.isEmpty ? '' : '${t == 'VIP' ? 'VIP' : 'Thường'}: '}${pkgPrice(p)} · '
+        '${srv.isEmpty ? '⚠️ chưa chọn máy chủ' : 'MC $srv${t == 'VIP' && p['kind'] != 'fixed' && p['splitRx'] != false ? ' · tách cảm xúc' : ''}'}';
   }
 
   @override
@@ -274,7 +356,7 @@ class _PriceListState extends State<PriceListScreen> {
         ),
       ],
     ),
-    floatingActionButton: FloatingActionButton.extended(onPressed: busy ? null : _edit, icon: const Icon(Icons.add), label: const Text('Thêm gói')),
+    floatingActionButton: FloatingActionButton.extended(onPressed: busy ? null : _edit, icon: const Icon(Icons.add), label: const Text('Thêm dịch vụ')),
     body: Column(
       children: [
         if (busy) const LinearProgressIndicator(),
@@ -289,22 +371,23 @@ class _PriceListState extends State<PriceListScreen> {
               : ListView(
                   padding: const EdgeInsets.only(bottom: 88),
                   children: [
-                    for (final p in pkgs)
+                    for (final e in groups.entries)
                       ListTile(
-                        title: Text('${p['name']}'),
+                        title: Text(e.key),
                         subtitle: Text(
-                          '${pkgPrice(p)} · ${'${p['serviceId'] ?? ''}'.isEmpty ? '⚠️ chưa chọn máy chủ' : 'MC ${p['serviceId']}${'${p['serverName'] ?? ''}'.isEmpty ? '' : ' · ${p['serverName']}'}'}',
-                          style: TextStyle(color: '${p['serviceId'] ?? ''}'.isEmpty ? Colors.orange.shade800 : null),
+                          e.value.map(_line).join('\n'),
+                          style: TextStyle(color: e.value.any((p) => '${p['serviceId'] ?? ''}'.isEmpty) ? Colors.orange.shade800 : null),
                         ),
-                        onTap: busy ? null : () => _edit(p),
+                        isThreeLine: e.value.length > 1,
+                        onTap: busy ? null : () => _edit(e.value),
                         trailing: IconButton(
                           icon: const Icon(Icons.delete_outline),
                           onPressed: busy
                               ? null
                               : () => _save([
                                   for (final x in pkgs)
-                                    if (x['id'] != p['id']) x,
-                                ], 'Đã xoá gói'),
+                                    if (!e.value.contains(x)) x,
+                                ], 'Đã xoá ${e.key}'),
                         ),
                       ),
                   ],
