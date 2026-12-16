@@ -247,7 +247,7 @@ void main() {
     expect(whenText(at.millisecondsSinceEpoch), endsWith('ngày mai'));
     expect(quoteText(q), contains('shop lên đơn đúng'));
     expect(scheduledLater({'scheduleAt': 0}), isFalse);
-    expect(quoteText({...q, 'scheduleAt': 0}), contains('shop chạy đơn ngay'));
+    expect(quoteText({...q, 'scheduleAt': 0}), allOf(contains('chạy đơn ngay'), contains('BẮT BUỘC ghi đúng')));
   });
   test('orderDoneText: service, qty, order id, link, amount', () {
     final q = {

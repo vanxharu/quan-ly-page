@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'baostar.dart';
+import 'bank.dart';
 import 'botsettings.dart';
 import 'cloud.dart';
 import 'comments.dart';
@@ -381,11 +382,15 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
   final key = TextEditingController(), url = TextEditingController();
   String msg = '';
+  bool autoRun = true;
 
   // Quay lại từ hộp thoại pin của Android: xem lại đã được chạy nền chưa.
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.resumed) Push.batteryOk();
+    if (s == AppLifecycleState.resumed) {
+      Push.batteryOk();
+      checkBank();
+    }
   }
 
   @override
@@ -399,6 +404,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Push.batteryOk();
+    checkBank();
+    SharedPreferences.getInstance().then((p) => mounted ? setState(() => autoRun = p.getBool(bankAutoRunKey) ?? true) : null);
     BaostarStore.load().then((b) {
       if (mounted) {
         setState(() {
@@ -483,6 +490,35 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                         child: const Text('Bật'),
                       ),
               ),
+            ),
+            ValueListenableBuilder(
+              valueListenable: bankOk,
+              builder: (_, ok, _) => ListTile(
+                leading: BsIcon(Icons.account_balance, color: ok == true ? Bs.green : Bs.amber),
+                title: const Text('Tự nhận khách chuyển khoản'),
+                subtitle: Text(
+                  ok == true
+                      ? 'Đang bật: thông báo biến động số dư có đúng mã DV… và đủ tiền thì tự xác nhận đã nhận tiền'
+                      : 'Cho app đọc thông báo của app ngân hàng để tự nhận tiền theo mã báo giá',
+                ),
+                trailing: ok == true
+                    ? const Icon(Icons.check_circle, color: Bs.green)
+                    : FilledButton(
+                        style: FilledButton.styleFrom(minimumSize: const Size(56, 36)),
+                        onPressed: askBank,
+                        child: const Text('Bật'),
+                      ),
+              ),
+            ),
+            SwitchListTile(
+              secondary: const BsIcon(Icons.bolt, color: Bs.blue),
+              title: const Text('Nhận đủ tiền thì tự tạo đơn Baostar'),
+              subtitle: const Text('Tắt: chỉ đánh dấu đã nhận tiền, bạn tự bấm Tạo đơn'),
+              value: autoRun,
+              onChanged: (v) async {
+                setState(() => autoRun = v);
+                await (await SharedPreferences.getInstance()).setBool(bankAutoRunKey, v);
+              },
             ),
             ListTile(
               leading: const BsIcon(Icons.alarm, color: Bs.amber),
