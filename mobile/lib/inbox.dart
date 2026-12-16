@@ -647,6 +647,7 @@ class _ChatScreenState extends State<ChatScreen> {
           error = '';
         });
       _saveMsgs();
+      if (mounted) _syncLabels();
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     }
@@ -1042,13 +1043,86 @@ class _ChatScreenState extends State<ChatScreen> {
     await load();
   }
 
+  Future<void> openDetail() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => CustomerDetailScreen(c)));
+    if (mounted) setState(() {});
+  }
+
+  bool _marking = false;
+  Future<void> markCustomer(bool on) async {
+    if (_marking) return;
+    setState(() => _marking = true);
+    final m = ScaffoldMessenger.of(context);
+    try {
+      await toggleLabel(c, customerLabel, on);
+      m.showSnackBar(
+        SnackBar(
+          content: Text(on ? 'Đã đánh dấu ${c.customerName} là khách hàng' : 'Đã bỏ đánh dấu khách hàng'),
+          action: SnackBarAction(label: 'Hoàn tác', onPressed: () => markCustomer(!on)),
+        ),
+      );
+    } catch (e) {
+      m.showSnackBar(SnackBar(content: Text('Chưa lưu được: $e')));
+    } finally {
+      if (mounted) setState(() => _marking = false);
+    }
+  }
+
+  /// Hàng nút nhanh trên ô nhắn tin, như Meta Business Suite: Tạo đơn đặt hàng, Đánh dấu là khách hàng.
+  Widget _quickActions(List<String> labels) {
+    final marked = labels.contains(customerLabel);
+    Widget chip(IconData icon, String text, VoidCallback? onTap, {bool on = false}) => Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: on ? Bs.blueSoft : Bs.bg,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 20, color: on ? Bs.blue : Bs.text),
+                const SizedBox(width: 8),
+                Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: on ? Bs.blue : Bs.text)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(12, 4, 4, 6),
+      child: Row(
+        children: [
+          chip(Icons.receipt_long_rounded, 'Tạo đơn đặt hàng', () => createOrder()),
+          marked
+              ? chip(Icons.how_to_reg_rounded, 'Khách hàng', _marking ? null : () => markCustomer(false), on: true)
+              : chip(Icons.badge_outlined, 'Đánh dấu là khách hàng', _marking ? null : () => markCustomer(true)),
+          chip(Icons.sell_outlined, labels.isEmpty ? 'Thêm nhãn' : 'Nhãn (${labels.length})', openDetail),
+        ],
+      ),
+    );
+  }
+
+  bool _labelsSynced = false;
+  /// Mở hội thoại: tự gắn nhãn theo lời khách + khớp nhãn với Meta Business Suite (một lần, sau khi tải tin Facebook).
+  void _syncLabels() {
+    if (_labelsSynced) return;
+    _labelsSynced = true;
+    syncLabels(c, customerTexts: msgs.where((m) => m.fromId != c.page.id).map((m) => m.text))
+        .then((changed) => changed && mounted ? setState(() {}) : null)
+        .catchError((_) {});
+  }
+
   Future<void> menu(String v) async {
     try {
       if (v == 'history') return await showCustomerHistory(context, c);
-      if (v == 'crm') {
-        if (await editCrm(context, c) && mounted) setState(() {});
-        return;
-      }
+      if (v == 'crm') return await openDetail();
       final minutes = v == 'pause' ? 60 : (v == 'pause24' ? 1440 : 0);
       await server('bot', {'userToken': session.token, 'pageId': c.page.id, 'psid': c.customerId, 'minutes': minutes});
       if (mounted) setState(() => c.botPaused = minutes == 0 ? null : DateTime.now().add(Duration(minutes: minutes)));
@@ -1070,45 +1144,48 @@ class _ChatScreenState extends State<ChatScreen> {
     final newestMine = all
         .where((x) => x.fromId == c.page.id && !pending.contains(x))
         .fold<Message?>(null, (b, x) => b == null || !x.at.isBefore(b.at) ? x : b);
+    final labels = Crm.of(c).labels;
     final seenAt = _seenMark == null ? null : latestAt(all.where((x) => x.fromId == c.page.id && !pending.contains(x) && !x.at.isAfter(_seenMark!)));
     return Scaffold(
       backgroundColor: Bs.surface,
       appBar: AppBar(
         titleSpacing: 0,
-        title: Row(
-          children: [
-            customerAvatar(c, r: 18),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    c.customerName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
-                  Text(
-                    c.page.name,
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: Bs.text2),
-                  ),
-                ],
+        // Như Meta Business Suite: chạm tên khách mở trang Chi tiết (giới thiệu, nhãn, ghi chú).
+        title: InkWell(
+          onTap: openDetail,
+          borderRadius: BorderRadius.circular(8),
+          child: Row(
+            children: [
+              customerAvatar(c, r: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      c.customerName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                    Text(
+                      labels.isEmpty ? '+ Thêm chi tiết và nhãn' : labels.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: labels.isEmpty ? Bs.text2 : Bs.blue),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         actions: [
-          IconButton(
-            onPressed: () => createOrder(),
-            tooltip: 'Báo giá / tạo đơn',
-            icon: const Icon(Icons.add_shopping_cart, color: Bs.blue),
-          ),
           PopupMenuButton<String>(
             onSelected: menu,
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'history', child: Text('Lịch sử đơn của khách')),
-              const PopupMenuItem(value: 'crm', child: Text('Nhãn & ghi chú')),
+              const PopupMenuItem(value: 'crm', child: Text('Chi tiết, nhãn & ghi chú')),
               if (c.botPaused?.isAfter(DateTime.now()) ?? false)
                 const PopupMenuItem(value: 'resume', child: Text('Bật lại bot'))
               else ...[
@@ -1399,6 +1476,7 @@ class _ChatScreenState extends State<ChatScreen> {
               title: const Text('Ảnh kèm tin mẫu, gửi sau chữ'),
               trailing: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => tplImage = null)),
             ),
+          _quickActions(labels),
           DecoratedBox(
             decoration: const BoxDecoration(
               border: Border(top: BorderSide(color: Bs.divider)),
