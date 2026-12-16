@@ -273,4 +273,10 @@ void main() {
     expect(linksIn('www.youtube.com/watch?v=x'), ['https://www.youtube.com/watch?v=x']);
     expect(linksIn('không có link nào, gmail.com'), isEmpty);
   });
+
+  test('releaseNotes: lấy phần có gì mới, bỏ hướng dẫn cài tay', () {
+    expect(releaseNotes('- Bot: nút Tự đặt đơn\n- Cài đặt bot: số giây\n\n---\nCài tay thì...'), '- Bot: nút Tự đặt đơn\n- Cài đặt bot: số giây');
+    expect(releaseNotes('Cài tay thì đa số điện thoại tải tệp arm64-v8a'), '');
+    expect(releaseNotes('\r\n---\r\nCài tay'), '');
+  });
 }

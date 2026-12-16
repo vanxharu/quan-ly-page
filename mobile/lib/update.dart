@@ -42,6 +42,12 @@ Release? latestRelease(List releases, [String? abi]) {
   return best;
 }
 
+/// Phần "đã cập nhật gì" trong ghi chú bản phát hành (trước dòng ---, sau đó là hướng dẫn cài tay).
+String releaseNotes(String body) {
+  final parts = body.split(RegExp(r'\r?\n---'));
+  return parts.length < 2 ? '' : parts.first.trim(); // bản cũ chỉ có hướng dẫn cài tay
+}
+
 class Updater {
   static final state = ValueNotifier('');
   static Release? available;
@@ -75,6 +81,39 @@ class Updater {
     } catch (e) {
       state.value = 'Không kiểm tra được cập nhật: ${'$e'.replaceFirst('Exception: ', '')}';
     }
+  }
+
+  /// Mở app lần đầu sau khi cập nhật: báo bản này có gì mới. "Không hiện nữa" thì chỉ hiện lại ở bản sau.
+  static Future<void> whatsNew() async {
+    final prefs = await SharedPreferences.getInstance();
+    final v = (await PackageInfo.fromPlatform()).version;
+    if (prefs.getString('seenNotes') == v) return;
+    var notes = '';
+    try {
+      final r = await client
+          .get(Uri.parse('https://api.github.com/repos/vanxharu/quan-ly-page/releases/tags/android-$v'), headers: {'accept': 'application/vnd.github+json'})
+          .timeout(httpTimeout);
+      if (r.statusCode == 200) notes = releaseNotes('${(jsonDecode(r.body) as Map)['body'] ?? ''}');
+    } catch (_) {} // không hỏi được GitHub: vẫn báo số bản
+    final ctx = navKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    showDialog(
+      context: ctx,
+      builder: (c) => AlertDialog(
+        title: Text('Đã cập nhật bản $v'),
+        content: SingleChildScrollView(child: Text(notes.isEmpty ? 'App đã lên bản $v.' : 'Có gì mới:\n$notes')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Đóng')),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(c);
+              prefs.setString('seenNotes', v);
+            },
+            child: const Text('Không hiện nữa'),
+          ),
+        ],
+      ),
+    );
   }
 
   static void _prompt(Release r) {

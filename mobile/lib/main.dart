@@ -141,7 +141,7 @@ void main() {
   };
   session.restore().then((_) {
     if (session.token != null) Push.register(session.token!);
-    Updater.check(silent: true);
+    Updater.whatsNew().whenComplete(() => Updater.check(silent: true));
   });
   runApp(const App());
 }
