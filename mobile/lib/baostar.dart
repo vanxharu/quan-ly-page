@@ -307,7 +307,7 @@ class _PlaceList extends StatelessWidget {
           if (finished && err != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text('$err', style: const TextStyle(color: Colors.red, fontSize: 12)),
+              child: Text('$err', style: const TextStyle(color: Bs.red, fontSize: 12)),
             ),
           if (finished && err != null)
             Padding(
@@ -324,12 +324,12 @@ class _PlaceList extends StatelessWidget {
     if (id.isNotEmpty)
       return Text(
         '✓ #$id',
-        style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w600),
+        style: const TextStyle(color: Bs.green, fontWeight: FontWeight.w600),
       );
     if (e.isNotEmpty && (i < at || finished))
       return const Text(
         '✗ Lỗi',
-        style: TextStyle(color: Colors.red, fontWeight: FontWeight.w600),
+        style: TextStyle(color: Bs.red, fontWeight: FontWeight.w600),
       );
     if (i == at && !finished) return const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2));
     return const Text('Chờ', style: TextStyle(color: Colors.black45));
@@ -561,6 +561,7 @@ class OrdersScreen extends StatefulWidget {
 class _OrdersScreenState extends State<OrdersScreen> {
   String balance = '', error = '';
   bool loading = false, syncing = false;
+  int _cardIndex = 0; // thứ tự thẻ trong lần vẽ này (hiện lần lượt)
   final busy = <String>{};
   final prog = <String, (int, int)>{}; // báo giá đang tạo đơn → (đã xong, tổng)
   String filter = 'all', search = '';
@@ -613,88 +614,96 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final pageName = '${o['pageName'] ?? ''}'.isNotEmpty ? '${o['pageName']}' : page?.name ?? '';
     final pic = _pic(o);
     final service = '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 48,
-                height: 48,
-                child: Stack(
-                  children: [
-                    avatar(pic, name, r: 22),
-                    if (pagePic.isNotEmpty || pageName.isNotEmpty)
-                      Positioned(
-                        right: 0,
-                        bottom: 0,
-                        child: CircleAvatar(radius: 10, backgroundColor: Bs.surface, child: avatar(pagePic, pageName, r: 8.5)),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+    // Thẻ đơn hiện dần lần đầu xuất hiện (lần lượt theo thứ tự), bấm thì lún nhẹ.
+    return FadeSlideIn(
+      id: 'order${o['id'] ?? o['payCode'] ?? identityHashCode(o)}',
+      index: _cardIndex++,
+      child: Pressable(
+        scale: .985,
+        child: Card(
+          margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Stack(
                       children: [
-                        Expanded(
-                          child: Text(
-                            name,
+                        avatar(pic, name, r: 22),
+                        if (pagePic.isNotEmpty || pageName.isNotEmpty)
+                          Positioned(
+                            right: 0,
+                            bottom: 0,
+                            child: CircleAvatar(radius: 10, backgroundColor: Bs.surface, child: avatar(pagePic, pageName, r: 8.5)),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            Text(
+                              amount,
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: color),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            platformLogo('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}', size: 18),
+                            const SizedBox(width: 6),
+                            Expanded(child: Text(service, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            BsTag(status, color: color),
+                            if (profit != null)
+                              Text(
+                                'lãi ${money(profit)}',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: profit >= 0 ? Bs.green : Bs.red),
+                              ),
+                            if (extra.isNotEmpty) Text(extra, style: const TextStyle(fontSize: 12, color: Bs.text2)),
+                          ],
+                        ),
+                        if (pageName.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            'Chốt ở $pageName',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                            style: const TextStyle(fontSize: 11, color: Bs.text3),
                           ),
-                        ),
-                        Text(
-                          amount,
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: color),
-                        ),
+                        ],
                       ],
                     ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        platformLogo('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}', size: 18),
-                        const SizedBox(width: 6),
-                        Expanded(child: Text(service, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        BsTag(status, color: color),
-                        if (profit != null)
-                          Text(
-                            'lãi ${money(profit)}',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: profit >= 0 ? Bs.green : Bs.red),
-                          ),
-                        if (extra.isNotEmpty) Text(extra, style: const TextStyle(fontSize: 12, color: Bs.text2)),
-                      ],
-                    ),
-                    if (pageName.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        'Chốt ở $pageName',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11, color: Bs.text3),
-                      ),
-                    ],
-                  ],
-                ),
+                  ),
+                  ?trailing,
+                ],
               ),
-              ?trailing,
-            ],
+            ),
           ),
         ),
       ),
@@ -820,6 +829,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _cardIndex = 0;
     final allQuotes = Cloud.items('quotes')..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
     final orders = Cloud.items('orders')..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
     final quotes = allQuotes.where((q) => inFilter(q, filter, quote: true) && orderMatches(q, search)).toList();
@@ -857,7 +867,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
               FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
-                child: Text(money(sell), style: white.copyWith(fontSize: 22, fontWeight: FontWeight.w700)),
+                child: CountUp(
+                  sell,
+                  format: money,
+                  style: white.copyWith(fontSize: 22, fontWeight: FontWeight.w700),
+                ),
               ),
               const SizedBox(height: 2),
               Text('${os.length} đơn · lãi ${money(sell - cost)}', style: white.copyWith(fontSize: 12, color: Colors.white.withValues(alpha: .9))),
@@ -871,7 +885,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       appBar: AppBar(
         title: const Text('Đơn hàng'),
         actions: [IconButton(onPressed: syncing ? null : () => refreshStatus(orders), tooltip: 'Cập nhật trạng thái đơn', icon: const Icon(Icons.sync))],
-        bottom: loading || syncing ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+        bottom: loadingBar(loading || syncing),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () async {
@@ -982,10 +996,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
               ),
             if (filter != 'quote') _header('Đơn gần đây', Bs.blue),
             if (filter != 'quote' && shown.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: Text('Không có đơn.')),
-              ),
+              loading && orders.isEmpty ? const SkeletonList(count: 4, card: true) : const EmptyState(icon: Icons.receipt_long_outlined, text: 'Không có đơn.'),
             for (final o in shown.take(100))
               _card(
                 o,

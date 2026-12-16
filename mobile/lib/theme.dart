@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
+
+export 'motion.dart';
+
 /// Bảng màu và giao diện chung, theo phong cách công cụ quản lý doanh nghiệp (kiểu Business Suite):
 /// nền xám nhạt, khối trắng bo 8px, chữ xám đậm, nút xanh dương phẳng, nút phụ xám, viền mảnh.
 abstract final class Bs {
@@ -17,10 +21,12 @@ abstract final class Bs {
   static const divider = Color(0xFFE4E6EB);
   static const green = Color(0xFF31A24C);
   static const greenSoft = Color(0xFFE6F4EA);
+  static const greenDark = Color(0xFF1B7A43); // chữ xanh lá trên nền greenSoft
   static const red = Color(0xFFE41E3F);
   static const redSoft = Color(0xFFFDE8EB);
   static const amber = Color(0xFFC99A00); // cảnh báo, chờ trả: vàng (không dùng cam)
   static const amberSoft = Color(0xFFFFF6D6);
+  static const amberDark = Color(0xFF8A6A00); // chữ vàng trên nền amberSoft (đủ tương phản)
   static const bubbleIn = Color(0xFFE4E6EB); // bong bóng tin khách
   static const teal = Color(0xFF00A3A3);
   static const cyan = Color(0xFF1FB6FF);
@@ -82,7 +88,9 @@ abstract final class Bs {
       scaffoldBackgroundColor: bg,
       textTheme: tt,
       dividerColor: divider,
-      splashFactory: InkRipple.splashFactory,
+      splashFactory: InkSparkle.splashFactory,
+      // Chuyển màn mượt: trượt nhẹ + hiện dần (motion.dart).
+      pageTransitionsTheme: const PageTransitionsTheme(builders: {TargetPlatform.android: BsPageTransitionsBuilder()}),
       dividerTheme: const DividerThemeData(color: divider, thickness: 1, space: 1),
       appBarTheme: const AppBarTheme(
         backgroundColor: surface,
@@ -236,7 +244,12 @@ abstract final class Bs {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
         side: const BorderSide(color: text3, width: 1.5),
       ),
-      progressIndicatorTheme: const ProgressIndicatorThemeData(color: blue, linearTrackColor: blueSoft),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        color: blue,
+        linearTrackColor: blueSoft,
+        circularTrackColor: Colors.transparent,
+        refreshBackgroundColor: surface,
+      ),
       dialogTheme: DialogThemeData(
         backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
@@ -389,28 +402,37 @@ Widget errorBanner(String text, {Color color = Bs.amber, EdgeInsetsGeometry marg
 );
 
 /// Nút lọc có màu riêng: chưa chọn = chấm màu trên nền trắng, đang chọn = nền đặc màu đó, chữ trắng.
-Widget colorChip(String label, Color color, bool selected, VoidCallback onTap) => Material(
-  color: selected ? color : Bs.surface,
-  shape: StadiumBorder(side: BorderSide(color: selected ? color : Bs.divider)),
-  clipBehavior: Clip.antiAlias,
-  child: InkWell(
-    onTap: onTap,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(color: selected ? Colors.white : color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: selected ? Colors.white : Bs.text),
-          ),
-        ],
+Widget colorChip(String label, Color color, bool selected, VoidCallback onTap) => AnimatedContainer(
+  duration: Motion.fast,
+  curve: Motion.curve,
+  decoration: ShapeDecoration(
+    color: selected ? color : Bs.surface,
+    shape: StadiumBorder(side: BorderSide(color: selected ? color : Bs.divider)),
+    shadows: selected ? [BoxShadow(color: color.withValues(alpha: .28), blurRadius: 8, offset: const Offset(0, 2))] : const [],
+  ),
+  child: Material(
+    type: MaterialType.transparency,
+    shape: const StadiumBorder(),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: selected ? Colors.white : color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: selected ? Colors.white : Bs.text),
+            ),
+          ],
+        ),
       ),
     ),
   ),

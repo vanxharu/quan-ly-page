@@ -192,11 +192,25 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         title: Row(
           children: [
             const Text('Hộp thư'),
-            if (unread > 0) ...[const SizedBox(width: 8), Badge(label: Text('$unread'), largeSize: 20, padding: const EdgeInsets.symmetric(horizontal: 7))],
+            // Số chưa đọc: nảy nhẹ khi đổi.
+            AnimatedSwitcher(
+              duration: Motion.fast,
+              transitionBuilder: (w, a) => ScaleTransition(
+                scale: CurvedAnimation(parent: a, curve: Curves.easeOutBack),
+                child: w,
+              ),
+              child: unread > 0
+                  ? Padding(
+                      key: ValueKey(unread),
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Badge(label: Text('$unread'), largeSize: 20, padding: const EdgeInsets.symmetric(horizontal: 7)),
+                    )
+                  : const SizedBox.shrink(),
+            ),
           ],
         ),
         actions: [if (session.pages.length > 1) _pagePicker()],
-        bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+        bottom: loadingBar(loading),
       ),
       body: RefreshIndicator(
         onRefresh: refresh,
@@ -262,30 +276,25 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
             const SliverToBoxAdapter(child: SizedBox(height: 8)),
             for (final e in errors) SliverToBoxAdapter(child: errorBanner(e, margin: const EdgeInsets.fromLTRB(12, 0, 12, 8))),
             const SliverToBoxAdapter(child: Divider()),
-            if (shown.isEmpty)
+            // Lần đầu tải (chưa có hội thoại nào): khung xương thay cho chữ "Đang tải…".
+            if (shown.isEmpty && loading && convs.isEmpty)
+              const SkeletonList(count: 9, sliver: true)
+            else if (shown.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const BsIcon(Icons.forum_outlined, size: 56),
-                        const SizedBox(height: 12),
-                        Text(
-                          loading
-                              ? 'Đang tải…'
-                              : '${session.pages.isEmpty && session.error.isNotEmpty ? '${session.error}\n' : ''}Chưa có hội thoại. Kéo xuống để tải lại.',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: Bs.text2),
-                        ),
-                      ],
-                    ),
+                  child: EmptyState(
+                    icon: Icons.forum_outlined,
+                    text: loading
+                        ? 'Đang tải…'
+                        : '${session.pages.isEmpty && session.error.isNotEmpty ? '${session.error}\n' : ''}Chưa có hội thoại. Kéo xuống để tải lại.',
                   ),
                 ),
               ),
-            SliverList.builder(itemCount: shown.length, itemBuilder: (_, i) => _tile(shown[i])),
+            SliverList.builder(
+              itemCount: shown.length,
+              itemBuilder: (_, i) => FadeSlideIn(id: 'conv${shown[i].page.id}:${shown[i].customerId}', index: i < 14 ? i : 0, child: _tile(shown[i])),
+            ),
           ],
         ),
       ),
@@ -936,12 +945,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final paid = q['state'] == 'paid';
     final hint = !paid && customerSaysPaid(q, msgs.where((m) => m.fromId != c.page.id));
     return Material(
-      color: hint ? Colors.green.shade50 : Colors.amber.shade50,
+      color: hint ? Bs.greenSoft : Bs.amberSoft,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
         child: Row(
           children: [
-            Icon(hint ? Icons.payments : Icons.receipt_long, color: hint ? Colors.green.shade800 : Colors.amber.shade900),
+            Icon(hint ? Icons.payments : Icons.receipt_long, color: hint ? Bs.greenDark : Bs.amberDark),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
@@ -987,7 +996,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget _pickedBar() => picked.isEmpty
       ? const SizedBox.shrink()
       : Material(
-          color: Colors.blue.shade50,
+          color: Bs.blueSoft,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 8, 4),
             child: Row(
@@ -1090,7 +1099,10 @@ class _ChatScreenState extends State<ChatScreen> {
               children: [
                 Icon(icon, size: 20, color: on ? Bs.blue : Bs.text),
                 const SizedBox(width: 8),
-                Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: on ? Bs.blue : Bs.text)),
+                Text(
+                  text,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: on ? Bs.blue : Bs.text),
+                ),
               ],
             ),
           ),
@@ -1113,13 +1125,15 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   bool _labelsSynced = false;
+
   /// Mở hội thoại: tự gắn nhãn theo lời khách + khớp nhãn với Meta Business Suite (một lần, sau khi tải tin Facebook).
   void _syncLabels() {
     if (_labelsSynced) return;
     _labelsSynced = true;
-    syncLabels(c, customerTexts: msgs.where((m) => m.fromId != c.page.id).map((m) => m.text))
-        .then((changed) => changed && mounted ? setState(() {}) : null)
-        .catchError((_) {});
+    syncLabels(
+      c,
+      customerTexts: msgs.where((m) => m.fromId != c.page.id).map((m) => m.text),
+    ).then((changed) => changed && mounted ? setState(() {}) : null).catchError((_) {});
   }
 
   Future<void> menu(String v) async {
@@ -1201,220 +1215,222 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       body: Column(
         children: [
-          if (!loaded) const LinearProgressIndicator(minHeight: 2),
-          _quoteBar(),
-          _pickedBar(),
+          loadingBar(!loaded),
+          AnimatedSize(duration: Motion.fast, curve: Motion.curve, child: _quoteBar()),
+          AnimatedSize(duration: Motion.fast, curve: Motion.curve, child: _pickedBar()),
           Expanded(
-            child: RefreshIndicator(
-              onRefresh: load,
-              child: ListView.builder(
-                reverse: true,
-                padding: const EdgeInsets.all(12),
-                itemCount: all.length,
-                itemBuilder: (_, i) {
-                  final m = all[all.length - 1 - i], mine = m.fromId == c.page.id, sending = pending.contains(m), bad = failed.containsKey(m);
-                  // Tin mới nhất khách đã xem: hiện ảnh nhỏ của khách bên dưới như Messenger.
-                  final seenHere = mine && !sending && seenAt != null && m.at == seenAt;
-                  final lastMine = mine && !sending && !seenHere && m == newestMine;
-                  // Tin chỉ có ảnh: hiện ảnh bo góc trơn như Messenger, không bọc bong bóng màu.
-                  final bare = m.images.isNotEmpty && m.text.isEmpty && (m.replyText ?? quotes[m.id]) == null;
-                  final bp = mine ? botParts(m.text) : (text: m.text, buttons: const <String>[], cards: const <({String title, List<String> buttons})>[]);
-                  final bubble = Align(
-                    alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-                    child: Opacity(
-                      opacity: sending && !bad ? .75 : 1,
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(vertical: 3),
-                        padding: bare ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        constraints: BoxConstraints(maxWidth: maxW),
-                        decoration: bare ? null : BoxDecoration(color: mine ? primary : Bs.bubbleIn, borderRadius: BorderRadius.circular(18)),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            if (m.replyText ?? quotes[m.id] case final q?)
-                              Container(
-                                margin: const EdgeInsets.only(bottom: 6),
-                                padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-                                decoration: BoxDecoration(
-                                  color: (mine ? Colors.white : Colors.black).withValues(alpha: .12),
-                                  border: Border(left: BorderSide(color: mine ? Colors.white70 : Bs.blue, width: 3)),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  q,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 13, color: mine ? Colors.white70 : Bs.text2),
-                                ),
-                              ),
-                            for (final u in m.images)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: Image.network(
-                                    u,
-                                    height: 200,
-                                    cacheHeight: imgH, // giải mã ở cỡ hiển thị, không phải ảnh gốc vài nghìn px
-                                    // Link ảnh Facebook hết hạn sau vài ngày (tin lưu trên máy): hiện chỗ trống nhỏ thay vì ảnh vỡ.
-                                    errorBuilder: (_, _, _) => Text('[ảnh]', style: TextStyle(color: mine && !bare ? Colors.white70 : Bs.text3)),
-                                    loadingBuilder: (_, w, p) => p == null
-                                        ? w
-                                        : const SizedBox(width: 150, height: 200, child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
-                                  ),
-                                ),
-                              ),
-                            // Chữ thường (SelectableText nuốt cú chạm / bấm giữ): bấm giữ tin có mục Sao chép.
-                            if (bp.text.isNotEmpty) Text(bp.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15)),
-                            // Tin bot có nút / thẻ: hiện như khách thấy trên Messenger (bấm giữ vẫn sao chép chữ gốc).
-                            if (bp.buttons.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: _botChips(bp.buttons, onBlue: true)),
-                            if (bp.cards.isNotEmpty)
-                              SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                child: Row(
-                                  children: [
-                                    for (final (i, card) in bp.cards.indexed)
-                                      Container(
-                                        width: 150,
-                                        margin: EdgeInsets.only(left: i == 0 ? 0 : 6),
-                                        padding: const EdgeInsets.all(8),
-                                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              card.title,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(fontWeight: FontWeight.w600),
-                                            ),
-                                            if (card.buttons.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: _botChips(card.buttons)),
-                                          ],
+            child: !loaded && all.isEmpty
+                ? const SkeletonChat()
+                : RefreshIndicator(
+                    onRefresh: load,
+                    child: ListView.builder(
+                      reverse: true,
+                      padding: const EdgeInsets.all(12),
+                      itemCount: all.length,
+                      itemBuilder: (_, i) {
+                        final m = all[all.length - 1 - i], mine = m.fromId == c.page.id, sending = pending.contains(m), bad = failed.containsKey(m);
+                        // Tin mới nhất khách đã xem: hiện ảnh nhỏ của khách bên dưới như Messenger.
+                        final seenHere = mine && !sending && seenAt != null && m.at == seenAt;
+                        final lastMine = mine && !sending && !seenHere && m == newestMine;
+                        // Tin chỉ có ảnh: hiện ảnh bo góc trơn như Messenger, không bọc bong bóng màu.
+                        final bare = m.images.isNotEmpty && m.text.isEmpty && (m.replyText ?? quotes[m.id]) == null;
+                        final bp = mine ? botParts(m.text) : (text: m.text, buttons: const <String>[], cards: const <({String title, List<String> buttons})>[]);
+                        final bubble = Align(
+                          alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                          child: Opacity(
+                            opacity: sending && !bad ? .75 : 1,
+                            child: Container(
+                              margin: const EdgeInsets.symmetric(vertical: 3),
+                              padding: bare ? EdgeInsets.zero : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              constraints: BoxConstraints(maxWidth: maxW),
+                              decoration: bare ? null : BoxDecoration(color: mine ? primary : Bs.bubbleIn, borderRadius: BorderRadius.circular(18)),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  if (m.replyText ?? quotes[m.id] case final q?)
+                                    Container(
+                                      margin: const EdgeInsets.only(bottom: 6),
+                                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                                      decoration: BoxDecoration(
+                                        color: (mine ? Colors.white : Colors.black).withValues(alpha: .12),
+                                        border: Border(left: BorderSide(color: mine ? Colors.white70 : Bs.blue, width: 3)),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        q,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontSize: 13, color: mine ? Colors.white70 : Bs.text2),
+                                      ),
+                                    ),
+                                  for (final u in m.images)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 4),
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: Image.network(
+                                          u,
+                                          height: 200,
+                                          cacheHeight: imgH, // giải mã ở cỡ hiển thị, không phải ảnh gốc vài nghìn px
+                                          // Link ảnh Facebook hết hạn sau vài ngày (tin lưu trên máy): hiện chỗ trống nhỏ thay vì ảnh vỡ.
+                                          errorBuilder: (_, _, _) => Text('[ảnh]', style: TextStyle(color: mine && !bare ? Colors.white70 : Bs.text3)),
+                                          loadingBuilder: (_, w, p) => p == null
+                                              ? w
+                                              : const SizedBox(width: 150, height: 200, child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
                                         ),
                                       ),
-                                  ],
-                                ),
-                              ),
-                            // Như PC: link khách gửi có nút Tạo đơn ngay cạnh, bấm là mở tạo đơn với link đó.
-                            if (!mine)
-                              for (final l in orderLinksIn(m.text).take(1))
-                                // Link đã chạy Baostar: chip xanh ✓ #mã; đang trong báo giá: vàng; chưa làm: nút Tạo đơn.
-                                for (final (st, ref) in [linkState(l)])
-                                  // Nhãn nhỏ (link đã hiện trong tin): ✓ #mã đã chạy · báo giá chưa chạy · + Tạo đơn.
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 4),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        // Ô tick: chọn nhiều link rồi tạo đơn hàng loạt ở thanh dưới.
-                                        SizedBox(
-                                          width: 24,
-                                          height: 22,
-                                          child: Checkbox(
-                                            value: picked.contains(l),
-                                            visualDensity: VisualDensity.compact,
-                                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                            onChanged: (v) => setState(() => v == true ? picked.add(l) : picked.remove(l)),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        InkWell(
-                                          onTap: () => createOrder(l),
-                                          borderRadius: BorderRadius.circular(10),
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                            decoration: BoxDecoration(
-                                              color: st == 'done'
-                                                  ? Colors.green.shade50
-                                                  : (st == 'quote' ? Colors.amber.shade50 : Colors.black.withValues(alpha: .05)),
-                                              borderRadius: BorderRadius.circular(10),
-                                            ),
-                                            child: Text(
-                                              st == 'done' ? '✓ Đã chạy${ref.isNotEmpty ? ' #$ref' : ''}' : (st == 'quote' ? '⏳ Báo giá $ref' : '+ Tạo đơn'),
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                                color: st == 'done' ? Colors.green.shade800 : (st == 'quote' ? Colors.amber.shade900 : Bs.blue),
+                                    ),
+                                  // Chữ thường (SelectableText nuốt cú chạm / bấm giữ): bấm giữ tin có mục Sao chép.
+                                  if (bp.text.isNotEmpty) Text(bp.text, style: TextStyle(color: mine ? Colors.white : null, fontSize: 15)),
+                                  // Tin bot có nút / thẻ: hiện như khách thấy trên Messenger (bấm giữ vẫn sao chép chữ gốc).
+                                  if (bp.buttons.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: _botChips(bp.buttons, onBlue: true)),
+                                  if (bp.cards.isNotEmpty)
+                                    SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: Row(
+                                        children: [
+                                          for (final (i, card) in bp.cards.indexed)
+                                            Container(
+                                              width: 150,
+                                              margin: EdgeInsets.only(left: i == 0 ? 0 : 6),
+                                              padding: const EdgeInsets.all(8),
+                                              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    card.title,
+                                                    maxLines: 2,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: const TextStyle(fontWeight: FontWeight.w600),
+                                                  ),
+                                                  if (card.buttons.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: _botChips(card.buttons)),
+                                                ],
                                               ),
                                             ),
+                                        ],
+                                      ),
+                                    ),
+                                  // Như PC: link khách gửi có nút Tạo đơn ngay cạnh, bấm là mở tạo đơn với link đó.
+                                  if (!mine)
+                                    for (final l in orderLinksIn(m.text).take(1))
+                                      // Link đã chạy Baostar: chip xanh ✓ #mã; đang trong báo giá: vàng; chưa làm: nút Tạo đơn.
+                                      for (final (st, ref) in [linkState(l)])
+                                        // Nhãn nhỏ (link đã hiện trong tin): ✓ #mã đã chạy · báo giá chưa chạy · + Tạo đơn.
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 4),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              // Ô tick: chọn nhiều link rồi tạo đơn hàng loạt ở thanh dưới.
+                                              SizedBox(
+                                                width: 24,
+                                                height: 22,
+                                                child: Checkbox(
+                                                  value: picked.contains(l),
+                                                  visualDensity: VisualDensity.compact,
+                                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                                  onChanged: (v) => setState(() => v == true ? picked.add(l) : picked.remove(l)),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              InkWell(
+                                                onTap: () => createOrder(l),
+                                                borderRadius: BorderRadius.circular(10),
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: st == 'done' ? Bs.greenSoft : (st == 'quote' ? Bs.amberSoft : Bs.blueSoft),
+                                                    borderRadius: BorderRadius.circular(10),
+                                                  ),
+                                                  child: Text(
+                                                    st == 'done'
+                                                        ? '✓ Đã chạy${ref.isNotEmpty ? ' #$ref' : ''}'
+                                                        : (st == 'quote' ? '⏳ Báo giá $ref' : '+ Tạo đơn'),
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: st == 'done' ? Bs.greenDark : (st == 'quote' ? Bs.amberDark : Bs.blue),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
-                                      ],
+                                  if (sending && m.text.isEmpty) Text('Đang gửi ảnh…', style: TextStyle(color: bare ? Bs.text2 : Colors.white)),
+                                  // Tin bot gửi dạng nút bấm / thẻ: Facebook không trả chữ → ghi nhãn thay vì bong bóng trống.
+                                  if (!sending && m.text.isEmpty && m.images.isEmpty)
+                                    Text(
+                                      '🔘 Tin có nút bấm / thẻ',
+                                      style: TextStyle(color: mine ? Colors.white70 : Colors.black54, fontStyle: FontStyle.italic),
                                     ),
+                                  const SizedBox(height: 2),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        bad ? 'Chưa gửi được · chạm để gửi lại' : (sending ? 'Đang gửi…' : hm(m.at)),
+                                        style: TextStyle(fontSize: 11, color: mine && !bare ? Colors.white70 : Bs.text2),
+                                      ),
+                                      if (mine) ...[const SizedBox(width: 4), _status(m, onBlue: !bare)],
+                                    ],
                                   ),
-                            if (sending && m.text.isEmpty) Text('Đang gửi ảnh…', style: TextStyle(color: bare ? Bs.text2 : Colors.white)),
-                            // Tin bot gửi dạng nút bấm / thẻ: Facebook không trả chữ → ghi nhãn thay vì bong bóng trống.
-                            if (!sending && m.text.isEmpty && m.images.isEmpty)
-                              Text(
-                                '🔘 Tin có nút bấm / thẻ',
-                                style: TextStyle(color: mine ? Colors.white70 : Colors.black54, fontStyle: FontStyle.italic),
+                                ],
                               ),
-                            const SizedBox(height: 2),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  bad ? 'Chưa gửi được · chạm để gửi lại' : (sending ? 'Đang gửi…' : hm(m.at)),
-                                  style: TextStyle(fontSize: 11, color: mine && !bare ? Colors.white70 : Bs.text2),
-                                ),
-                                if (mine) ...[const SizedBox(width: 4), _status(m, onBlue: !bare)],
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                  final item = Column(
-                    crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                    children: [
-                      bad
-                          ? GestureDetector(onTap: () => _send(m, failed[m]!), child: bubble)
-                          : sending
-                          ? bubble
-                          : GestureDetector(onLongPress: () => messageActions(m), child: bubble),
-                      // Cảm xúc Page đã thả: nằm đè mép dưới bong bóng như Messenger; chạm để đổi / gỡ.
-                      if (reactions[m.id] case final r? when m.id.isNotEmpty)
-                        Transform.translate(
-                          offset: const Offset(0, -8),
-                          child: GestureDetector(
-                            onTap: () => messageActions(m),
-                            child: Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 10),
-                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: Bs.divider),
-                              ),
-                              child: Text(r, style: const TextStyle(fontSize: 14)),
                             ),
                           ),
-                        ),
-                      if (lastMine) Padding(padding: const EdgeInsets.only(top: 1, bottom: 4, right: 2), child: _delivery(m)),
-                      if (seenHere)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 1, bottom: 4, right: 2),
-                          child: Tooltip(message: 'Đã xem', child: avatar(c.pic, c.customerName, r: 8)),
-                        ),
-                    ],
-                  );
-                  if (!sending) return item;
-                  // Tin vừa gửi: trượt lên + hiện dần.
-                  return TweenAnimationBuilder<double>(
-                    key: ObjectKey(m),
-                    tween: Tween(begin: 0, end: 1),
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    builder: (_, v, w) => Opacity(
-                      opacity: v,
-                      child: Transform.translate(offset: Offset(0, 16 * (1 - v)), child: w),
+                        );
+                        final item = Column(
+                          crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                          children: [
+                            bad
+                                ? GestureDetector(onTap: () => _send(m, failed[m]!), child: bubble)
+                                : sending
+                                ? bubble
+                                : GestureDetector(onLongPress: () => messageActions(m), child: bubble),
+                            // Cảm xúc Page đã thả: nằm đè mép dưới bong bóng như Messenger; chạm để đổi / gỡ.
+                            if (reactions[m.id] case final r? when m.id.isNotEmpty)
+                              Transform.translate(
+                                offset: const Offset(0, -8),
+                                child: GestureDetector(
+                                  onTap: () => messageActions(m),
+                                  child: Container(
+                                    margin: const EdgeInsets.symmetric(horizontal: 10),
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: Bs.divider),
+                                    ),
+                                    child: Text(r, style: const TextStyle(fontSize: 14)),
+                                  ),
+                                ),
+                              ),
+                            if (lastMine) Padding(padding: const EdgeInsets.only(top: 1, bottom: 4, right: 2), child: _delivery(m)),
+                            if (seenHere)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 1, bottom: 4, right: 2),
+                                child: Tooltip(message: 'Đã xem', child: avatar(c.pic, c.customerName, r: 8)),
+                              ),
+                          ],
+                        );
+                        if (!sending) return FadeSlideIn(id: 'msg${m.id}', index: i < 12 ? i : 0, child: item);
+                        // Tin vừa gửi: trượt lên + hiện dần.
+                        return TweenAnimationBuilder<double>(
+                          key: ObjectKey(m),
+                          tween: Tween(begin: 0, end: 1),
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          builder: (_, v, w) => Opacity(
+                            opacity: v,
+                            child: Transform.translate(offset: Offset(0, 16 * (1 - v)), child: w),
+                          ),
+                          child: item,
+                        );
+                      },
                     ),
-                    child: item,
-                  );
-                },
-              ),
-            ),
+                  ),
           ),
           if (error.isNotEmpty)
             Padding(

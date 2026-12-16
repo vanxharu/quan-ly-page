@@ -167,10 +167,7 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Cài đặt bot'),
-      bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
-    ),
+    appBar: AppBar(title: const Text('Cài đặt bot'), bottom: loadingBar(loading)),
     body: RefreshIndicator(
       onRefresh: run,
       child: ListView(
@@ -1033,7 +1030,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
         ),
       ),
       body: loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const BsLoading()
           : loadError.isNotEmpty
           ? Center(
               child: Padding(
@@ -1206,10 +1203,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
   Widget build(BuildContext context) {
     final l = list;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Tin nhắn nhanh'),
-        bottom: saving || loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
-      ),
+      appBar: AppBar(title: const Text('Tin nhắn nhanh'), bottom: loadingBar(saving || loading)),
       floatingActionButton: FloatingActionButton.extended(onPressed: saving ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('Thêm mẫu')),
       body: RefreshIndicator(
         onRefresh: refresh,

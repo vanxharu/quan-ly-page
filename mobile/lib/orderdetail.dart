@@ -146,10 +146,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final service = '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
     final hasId = o['providerOrderId'] != null, conv = customerConv(o), refills = (o['refills'] as List? ?? []).whereType<Map>();
     return Scaffold(
-      appBar: AppBar(
-        title: Text(hasId ? 'Đơn #${o['providerOrderId']}' : 'Chi tiết đơn'),
-        bottom: busy ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
-      ),
+      appBar: AppBar(title: Text(hasId ? 'Đơn #${o['providerOrderId']}' : 'Chi tiết đơn'), bottom: loadingBar(busy)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -254,10 +251,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
     final q = widget.q, qr = qrUrl(invoice, q), conv = customerConv(q);
     final lines = linesOf(q); // báo giá cũ 1 dịch vụ của PC không có lines
     return Scaffold(
-      appBar: AppBar(
-        title: Text('Báo giá ${q['payCode'] ?? ''}'),
-        bottom: busy ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
-      ),
+      appBar: AppBar(title: Text('Báo giá ${q['payCode'] ?? ''}'), bottom: loadingBar(busy)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
