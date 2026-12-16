@@ -2,7 +2,7 @@
 const assert=require('assert');
 (async()=>{
   process.env.SUPABASE_URL='db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';process.env.FB_APP_SECRET='s';
-  const H=36e5,now=Date.parse('2026-12-15T10:00:00Z'),marks=new Set(),sent=[];
+  let stale=false;const H=36e5,now=Date.parse('2026-12-15T10:00:00Z'),marks=new Set(),sent=[];
   const quotes={value:{items:[
     {id:'q1',state:'quote',at:now-4*H,pageKey:'1',psid:'9',payCode:'AB12',sell:150000,paidAmount:0,customer:{name:'Nguyễn Lan'}},
     {id:'q2',state:'quote',at:now-1*H,pageKey:'1',psid:'9',sell:1},           // chưa đủ giờ
@@ -11,8 +11,8 @@ const assert=require('assert');
   ],gone:{}}};
   global.fetch=async(url,o={})=>{url=String(url);let out=[];
     if(url.includes('/rest/v1/user_vault'))out=[{fb_user_id:'77',fu:{value:{enabled:true,hours:3,text:'Chào {tên}, báo giá {mã} còn {tiền}đ ạ'}},quotes}];
-    else if(url.includes('app_config?key=eq.fu:'))out=marks.has(url.split('fu:')[1].split('&')[0])?[{key:1}]:[];
-    else if(url.endsWith('/rest/v1/app_config')&&o.method==='POST')marks.add(JSON.parse(o.body).key.slice(3));
+    else if(url.includes('app_config?key=eq.fu:'))out=!stale&&marks.has(url.split('fu:')[1].split('&')[0])?[{key:1}]:[];
+    else if(url.endsWith('/rest/v1/app_config')&&o.method==='POST'){const k=JSON.parse(o.body).key.slice(3);out=marks.has(k)?[]:[{key:k}];marks.add(k);}
     else if(url.includes('conversations?page_id=eq.1&psid=eq.9'))out=[{psid:'9',name:'Nguyễn Lan',last_customer_at:new Date(now-5*H).toISOString()}];
     else if(url.includes('conversations?page_id=eq.1&psid=eq.8'))out=[{psid:'8',name:'Hùng',last_customer_at:new Date(now-1*H).toISOString()}];
     else if(url.includes('page_tokens'))out=[{token:'pt'}];
@@ -23,5 +23,7 @@ const assert=require('assert');
   assert.equal(sent.length,1);assert.equal(sent[0].recipient.id,'9');assert.equal(sent[0].message.metadata,'mabot','bot tag: does not pause the bot');
   assert.equal(sent[0].message.text,'Chào Lan, báo giá AB12 còn 150.000đ ạ');
   assert.deepEqual(await followups(now),{followups:0},'only once per quote');
+  // 2 lượt cron chạy chồng (lượt sau đọc khoá trước khi lượt đầu ghi): khoá khi ghi vẫn chặn tin thứ 2.
+  stale=true;assert.deepEqual(await followups(now),{followups:0},'claim blocks a concurrent run');assert.equal(sent.length,1);
   console.log('followup ok');
 })().catch(e=>{console.error(e);process.exit(1);});

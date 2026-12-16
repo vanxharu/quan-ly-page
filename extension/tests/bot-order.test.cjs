@@ -106,11 +106,16 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   // fb-admin: 10 phút sau chưa thấy tiền → nhắn chờ admin 1 lần
   const ad=(()=>{const e=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const m=require('../../server/fb-admin.ts');require.extensions['.ts']=e;return m;})();
   Object.assign(vault.quotes.value.items[0],{state:'quote',pageKey:'123',saidPaidAt:Date.now()-11*60e3});
-  global.fetch=(f=>async(url,opt={})=>{const u=new URL(url);if(u.pathname.endsWith('/user_vault')&&(opt.method||'GET')==='GET'&&u.searchParams.get('select').includes('quotes:'))return {ok:true,status:200,text:async()=>JSON.stringify([{fb_user_id:'42',quotes:vault.quotes}])};return f(url,opt);})(global.fetch);
+  const pw=new Set();global.fetch=(f=>async(url,opt={})=>{const u=new URL(url);
+    if(u.pathname.endsWith('/app_config')&&opt.method==='POST'){const k=JSON.parse(opt.body).key,out=pw.has(k)?[]:[{key:k}];pw.add(k);return {ok:true,status:200,text:async()=>JSON.stringify(out)};}
+    if(u.pathname.endsWith('/user_vault')&&(opt.method||'GET')==='GET'&&u.searchParams.get('select').includes('quotes:'))return {ok:true,status:200,text:async()=>JSON.stringify([{fb_user_id:'42',quotes:vault.quotes}])};return f(url,opt);})(global.fetch);
   sent.length=0;assert.deepEqual(await ad.paidWaits(),{paidWaits:1});
   assert.match(sent[0].text,/Admin đang kiểm tra/);
   assert.ok(vault.quotes.value.items[0].waitSentAt>0);
   assert.deepEqual(await ad.paidWaits(),{paidWaits:0},'only once');
+  // App ghi đè kho bằng bản cũ (mất waitSentAt): khoá máy chủ vẫn không nhắn khách lần 2.
+  delete vault.quotes.value.items[0].waitSentAt;sent.length=0;
+  assert.deepEqual(await ad.paidWaits(),{paidWaits:0},'server claim, not only waitSentAt');assert.equal(sent.length,0);
   // Chữ lưu cho tin có nút / thẻ (app hiện thay vì "Tin có nút bấm"):
   assert.equal(wh.shownText({attachment:{type:'template',payload:{template_type:'generic',elements:[{title:'FB',buttons:[{title:'Xem'}]},{title:'TT'}]}}}),'🃏 FB\n[Xem]\n🃏 TT');
   assert.equal(wh.shownText({text:'Hi',quick_replies:[{title:'A'},{title:'B'}]}),'Hi\n[A] [B]');

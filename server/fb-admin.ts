@@ -25,8 +25,8 @@ async function ensureAppFields() {
   const sub = ((await fb(`/${APP_ID}/subscriptions`, tok)).data || []).find(s => s.object === 'page');
   if (!sub?.callback_url) return;
   const have = (sub.fields || []).map(f => f.name || f), miss = [...FIELDS.split(','), 'standby'].filter(f => !have.includes(f));
+  appFieldsOk = true; // Facebook từ chối thì cũng không gửi lại mỗi lần app đăng ký thông báo
   if (miss.length) await fb(`/${APP_ID}/subscriptions`, tok, { object: 'page', callback_url: sub.callback_url, verify_token: 'ma-c4fff574ff450b501732aa93', fields: [...have, ...miss].join(',') });
-  appFieldsOk = true;
 }
 const env = k => (globalThis.Deno ? Deno.env.get(k) : process.env[k]) || '';
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
@@ -157,7 +157,8 @@ async function followups(now = Date.now()) {
       const lastCust = Date.parse(conv?.last_customer_at || '') || 0;
       // Khách đã nhắn sau khi báo giá (đang trao đổi) hoặc đã quá 24 giờ từ tin cuối của khách: không nhắc.
       if (!conv || lastCust > q.at || now - lastCust > 23 * 36e5) continue;
-      await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { key: `fu:${q.id}`, value: String(now) } });
+      // Giữ khoá trước khi gửi: 2 lượt cron chạy chồng không nhắc khách 2 lần.
+      if (!(await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { key: `fu:${q.id}`, value: String(now) } }))?.length) continue;
       const token = await pageToken(pid); if (!token) continue;
       const msg = fillFollowup(text, q, conv.name || name);
       try {
@@ -632,11 +633,13 @@ async function paidWaits(now = Date.now()) {
   let sent = 0;
   for (const r of rows || []) {
     const uid = String(r.fb_user_id || ''), due = (r.quotes?.value?.items || []).filter(q => q.state === 'quote' && Number(q.saidPaidAt) > 0 && !q.waitSentAt
-      && now - Number(q.saidPaidAt) > 10 * 60e3 && now - Number(q.saidPaidAt) < 23 * 36e5 && /^\d+$/.test(String(q.pageKey || '')) && q.psid);
+      && now - Number(q.saidPaidAt) > 10 * 60e3 && now - Number(q.saidPaidAt) < 23 * 36e5 && /^\d+$/.test(String(q.pageKey || '')) && q.psid && /^[\w-]{1,80}$/.test(String(q.id)));
     if (!/^\d+$/.test(uid) || !due.length) continue;
     const marked = {};
     for (const q of due.slice(0, 20)) {
       const token = await pageToken(String(q.pageKey)); if (!token) continue;
+      // Khoá 1 lần/báo giá: cron chạy chồng, hoặc app ghi đè kho bằng bản cũ (mất waitSentAt) thì cũng không nhắn khách lần 2.
+      if (!(await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { key: `pw:${q.id}`, value: String(now) } }))?.length) { marked[q.id] = now; continue; }
       const msg = `Dạ shop chưa thấy tiền về cho mã ${q.payCode} ạ 🙏 Admin đang kiểm tra lại và sẽ phản hồi mình sớm nhất. Mình kiểm tra giúp shop nội dung chuyển khoản đã ghi đúng mã ${q.payCode} chưa nhé.`;
       try {
         const res = await fb('/me/messages', token, { recipient: { id: q.psid }, messaging_type: 'RESPONSE', message: { text: msg, metadata: 'mabot' } });
