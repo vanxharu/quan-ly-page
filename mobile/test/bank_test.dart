@@ -6,6 +6,7 @@ void main() {
   test('finds pay code and incoming amount', () {
     expect(payCodesIn(acb), ['DV28SGHQ']);
     expect(payCodesIn('noi dung dv28 sghq'), ['DV28SGHQ']);
+    expect(payCodesIn('thanh toan DV DV28SGHQ'), contains('DV28SGHQ'));
     expect(bankAmount(acb), 10000);
     expect(bankAmount('PS:+10.000đ'), 10000);
     expect(bankAmount('+150,000.00 VND'), 150000);

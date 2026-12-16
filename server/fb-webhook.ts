@@ -105,7 +105,8 @@ const setFlow = (ctx, flow) => db(`conversations?page_id=eq.${ctx.pageId}&psid=e
 
 async function runStep(ctx, flowId, stepId, data = {}, hops = 0) {
   const flow = await one(`flows?id=eq.${flowId}&select=*`);
-  const step = flow?.steps?.find(s => s.id === stepId) || (!stepId && flow?.steps?.[0]);
+  // Nút cũ trỏ tới bước Văn đã xoá: chạy lại từ bước đầu thay vì im lặng (chỉ lần bấm đầu, không lặp khi tự chuyển bước).
+  const step = flow?.steps?.find(s => s.id === stepId) || (!hops && flow?.steps?.[0]);
   if (!step || hops > 6) return setFlow(ctx, null);
   if (step.action === 'order') {
     await db('bot_orders', { method: 'POST', body: { page_id: ctx.pageId, psid: ctx.psid, name: data.name || ctx.name || '', phone: data.phone || '', address: data.address || '', note: data.note || '' } });
@@ -224,7 +225,7 @@ const qrOf = (inv, q) => inv?.bin && inv?.acc ? `https://img.vietqr.io/image/${i
 function quoteTextOf(q, inv) {
   const ls = q.lines || [];
   return [ls.length > 1 ? `🧾 Báo giá ${ls.length} dịch vụ:` : '🧾 Báo giá:',
-    ...ls.map(l => `• ${l.displayName} · SL ${Number(l.qty).toLocaleString('vi-VN').replace(/,/g, '.')} · ${vnd(l.sell)}\n   ${l.link}`),
+    ...ls.map(l => `• ${l.displayName} · SL ${Number(l.qty).toLocaleString('vi-VN').replace(/,/g, '.')} · ${vnd(l.sell)}\n   ${cutLink(l.link)}`),
     `💰 Thành tiền: ${vnd(q.sell)}`,
     ...(inv?.acc ? [`🏦 ${BANKS[inv.bin] || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`] : []),
     `⚠️ Nội dung chuyển khoản BẮT BUỘC ghi đúng: ${q.payCode}`,
@@ -232,6 +233,8 @@ function quoteTextOf(q, inv) {
 }
 const PAY = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => PAY[b % PAY.length]).join('');
 const rid36 = p => `${p}_${Date.now().toString(36)}${rnd(6).toLowerCase()}`;
+// Link hiện trong giỏ/báo giá cắt ngắn: Messenger giới hạn 640 ký tự (tin có nút) / 2000 ký tự (tin chữ), link dài làm mất tổng tiền, mã CK.
+const cutLink = s => String(s || '').length > 60 ? String(s).slice(0, 59) + '…' : String(s || '');
 const LINK_RE = /(https?:\/\/\S+|(?:www\.|m\.)?\S+\.(?:com|vn|net|me|be|gg|ly|co)\/\S*)/i;
 
 async function orderData(ctx) {
@@ -241,10 +244,10 @@ async function orderData(ctx) {
 const qr = (title, payload) => ({ content_type: 'text', title: String(title).slice(0, 20), payload });
 const setOrder = (ctx, order, ask = true) => setFlow(ctx, { ask: ask ? 'order' : undefined, order });
 async function showCart(ctx, order) {
-  const lines = order.cart.map((c, i) => `${i + 1}. ${c.name} · SL ${c.qty.toLocaleString('vi-VN').replace(/,/g, '.')} · ${vnd(c.sell)}\n   ${c.link}`);
+  const lines = order.cart.map((c, i) => `${i + 1}. ${c.name} · SL ${c.qty.toLocaleString('vi-VN').replace(/,/g, '.')} · ${vnd(c.sell)}\n   ${cutLink(c.link)}`);
   const total = order.cart.reduce((s, c) => s + c.sell, 0);
   await setOrder(ctx, order, false);
-  return send(ctx, { attachment: { type: 'template', payload: { template_type: 'button', text: `📝 Đơn của mình:\n${lines.join('\n')}\n💰 Tạm tính: ${vnd(total)}`.slice(0, 640),
+  return send(ctx, { attachment: { type: 'template', payload: { template_type: 'button', text: `📝 Đơn của mình · 💰 Tạm tính: ${vnd(total)}\n${lines.join('\n')}`.slice(0, 640),
     buttons: [{ type: 'postback', title: '✅ Yêu cầu báo giá', payload: 'ORDER:quote' }, { type: 'postback', title: '➕ Thêm link khác', payload: 'ORDER:' }, { type: 'postback', title: '🗑 Làm lại', payload: 'ORDER:reset' }] } } });
 }
 async function orderAction(ctx, conv, arg) {
@@ -320,7 +323,7 @@ async function orderInput(ctx, conv, text) {
       ...(picks.length ? { quick_replies: picks.map(n => qr(num(n), `TEXT:${n}`)) } : {}) });
   }
   const qty = parseQty(text);
-  if (qty < min || qty > max) return send(ctx, { text: qty > max ? `Gói này tối đa ${num(max)} một đơn ạ, mình gõ số nhỏ hơn giúp shop nhé.` : `Mình gõ số lượng giúp shop nhé (từ ${num(min)}, vd ${num(Math.max(min, 1000))}).` });
+  if (qty < min || qty > max) return send(ctx, { text: qty > max ? `Gói này tối đa ${num(max)} một đơn ạ, mình gõ số nhỏ hơn giúp shop nhé.` : `Mình gõ số lượng giúp shop nhé (từ ${num(min)}, vd ${num(Math.min(max, Math.max(min, 1000)))}).` });
   return addToCart(ctx, order, p, qty);
 }
 async function addToCart(ctx, order, p, qty) {
@@ -346,7 +349,7 @@ async function makeBotQuote(ctx, order, uid, invoice) {
   const img = qrOf(invoice, q); if (img) await sendImage(ctx, img);
   await pushNewMessage(ctx.pageId, ctx.psid, ctx.name, `🧾 Bot đã báo giá ${q.payCode} · ${vnd(q.sell)} (${q.displayName})`).catch(() => {});
   return send(ctx, { attachment: { type: 'template', payload: { template_type: 'button', text: 'Chuyển khoản xong mình bấm nút dưới giúp shop nhé 👇',
-    buttons: [{ type: 'postback', title: '✅ Tôi đã chuyển khoản', payload: `ORDER:paid:${q.id}` }, { type: 'postback', title: '❌ Huỷ báo giá', payload: `ORDER:cancel:${q.id}` }] } } });
+    buttons: [{ type: 'postback', title: '✅ Đã chuyển khoản', payload: `ORDER:paid:${q.id}` }, { type: 'postback', title: '❌ Huỷ báo giá', payload: `ORDER:cancel:${q.id}` }] } } });
 }
 
 // ── Tin nhắn ───────────────────────────────────────────────
@@ -415,8 +418,9 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
       await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: said, last_at: new Date().toISOString() } }).catch(() => {});
       return;
     }
-    // Nhân viên trả lời tay (Business Suite, trang web…): cho bot im lặng với khách này.
-    await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { bot_paused_until: new Date(Date.now() + (settings.pause_minutes ?? 30) * 60e3).toISOString(), unread: 0, last_text: said, last_at: new Date().toISOString() } });
+    // Nhân viên trả lời tay (Business Suite, trang web…): cho bot im lặng với khách này, bỏ câu hỏi kịch bản / đặt đơn đang chờ
+    // (không thì hết giờ tạm dừng khách nhắn gì bot cũng đòi link).
+    await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { bot_paused_until: new Date(Date.now() + (settings.pause_minutes ?? 30) * 60e3).toISOString(), flow: null, unread: 0, last_text: said, last_at: new Date().toISOString() } });
     return;
   }
   // Chỉ tin nhắn và nút bấm: sự kiện khác (đã gửi, cảm xúc, referral…) không được tạo tin rỗng và tăng số chưa đọc.
@@ -450,7 +454,7 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
   // Khách bấm nút "Gặp nhân viên" (menu, kịch bản, câu hỏi gợi ý): bot tạm im với khách này (số phút "tạm dừng" trong Cài đặt bot,
   // như khi nhân viên trả lời tay) để nhân viên nói chuyện; nút bấm khác vẫn chạy. Báo điện thoại để nhân viên vào trả lời.
   if (payload && /nhân viên/i.test(ev.postback?.title || text)) {
-    await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { bot_paused_until: new Date(Date.now() + (settings.pause_minutes ?? 30) * 60e3).toISOString() } }).catch(() => {});
+    await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { bot_paused_until: new Date(Date.now() + (settings.pause_minutes ?? 30) * 60e3).toISOString(), flow: null } }).catch(() => {});
     await pushNewMessage(pageId, psid, conv.name, '🙋 Khách muốn gặp nhân viên', conv.pic).catch(() => {});
   }
   // 1) Nút bấm / Bắt đầu

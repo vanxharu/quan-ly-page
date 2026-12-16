@@ -1466,6 +1466,14 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   bool busy = false;
 
   @override
+  void dispose() {
+    for (final c in [search, link, qty, comments, price]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
   void initState() {
     super.initState();
     link.text = widget.link;

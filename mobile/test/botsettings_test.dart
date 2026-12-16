@@ -7,6 +7,35 @@ import 'package:quanlypage/botsettings.dart';
 import 'package:quanlypage/main.dart';
 
 void main() {
+  test('matchRule = server matchRule (fb-webhook.ts): case, priority tie, page, exact, disabled', () {
+    Map<String, dynamic> r(String id, List<String> keywords, int priority, [Map<String, dynamic> extra = const {}]) => {
+      'id': id,
+      'name': id,
+      'keywords': keywords,
+      'priority': priority,
+      'enabled': true,
+      'page_id': 'P1',
+      ...extra,
+    };
+    final a = r('a', ['GIÁ'], 5), b = r('b', ['đã chuyển khoản'], 10), c = r('c', ['chuyển khoản'], 10);
+    final d = r('d', ['bảo hành'], 20, {'enabled': false}), e = r('e', ['hi'], 1, {'match': 'exact'});
+    final f = r('f', ['giá'], 99, {'page_id': 'P2'}), g = r('g', [], 0), h = r('h', ['giá'], 5, {'page_id': null});
+    final rules = [h, a, b, c, d, e, f];
+    String? m(List<Map> rs, String t, [String page = 'P1']) => matchRule(rs, t, pageId: page)?['id'];
+    // Kết quả chạy cùng dữ liệu qua matchRule của server: a,null,b,c,c,null,null,e,f,g,null
+    expect(m(rules, 'Cho mình hỏi GIÁ   like'), 'a'); // chữ hoa có dấu; quy tắc riêng Page thắng quy tắc chung cùng ưu tiên
+    expect(m(rules, 'gia like'), isNull); // không bỏ dấu
+    expect(m(rules, 'Mình ĐÃ chuyển khoản rồi'), 'b'); // hoà ưu tiên 10 → giữ thứ tự danh sách
+    expect(m(rules, 'chuyển khoản'), 'c');
+    expect(m([h, a, c, b], 'đã chuyển khoản'), 'c');
+    expect(m(rules, 'bảo hành'), isNull); // đang tắt
+    expect(m(rules, 'hi shop'), isNull); // khớp chính xác
+    expect(m(rules, '  Hi  '), 'e');
+    expect(m(rules, 'giá', 'P2'), 'f');
+    expect(m([...rules, g], 'xyz'), 'g'); // không từ khoá = mọi tin
+    expect(m(rules, ''), isNull);
+  });
+
   test('sampleRules: paid beats "chuyển khoản", missing flow → text reply', () {
     expect(sampleRules([]), isNull);
     final r = sampleRules([

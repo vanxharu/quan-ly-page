@@ -89,6 +89,7 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   assert.match(sent[0].text,new RegExp('BẮT BUỘC ghi đúng: '+q.payCode));
   assert.match(sent[1].attachment.payload.url,/img\.vietqr\.io\/image\/970416-83301-.*amount=105000&addInfo=DV/);
   assert.deepEqual(sent[2].attachment.payload.buttons.map(b=>b.payload),['ORDER:paid:'+q.id,'ORDER:cancel:'+q.id]);
+  assert.ok(sent[2].attachment.payload.buttons.every(b=>b.title.length<=20),'button titles ≤ 20 chars (Messenger limit)');
   assert.equal(state.conv.flow,null);
   // Khách bấm đã chuyển khoản → ghi saidPaidAt (máy chủ nhắn chờ admin sau 10 phút nếu app chưa nhận tiền)
   sent.length=0;await post('ORDER:paid:'+q.id);
@@ -108,5 +109,25 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   // Chữ lưu cho tin có nút / thẻ (app hiện thay vì "Tin có nút bấm"):
   assert.equal(wh.shownText({attachment:{type:'template',payload:{template_type:'generic',elements:[{title:'FB',buttons:[{title:'Xem'}]},{title:'TT'}]}}}),'🃏 FB\n[Xem]\n🃏 TT');
   assert.equal(wh.shownText({text:'Hi',quick_replies:[{title:'A'},{title:'B'}]}),'Hi\n[A] [B]');
+  // Link dài: giỏ vẫn hiện tạm tính (≤ 640 ký tự), báo giá 10 dòng vẫn ≤ 2000 ký tự và còn mã chuyển khoản.
+  const long='https://facebook.com/lan/posts/1?'+'x'.repeat(700);
+  await post('ORDER:reset');await post('ORDER:k:a');await say(long);await say('500');
+  const cartText=sent.at(-1).attachment.payload.text;
+  assert.match(cartText,/Tạm tính: 15\.000đ/);assert.ok(cartText.length<=640);
+  const qt=wh.quoteTextOf({sell:1,payCode:'DVABCDEF',lines:Array.from({length:10},()=>({displayName:'Like bài viết VIP',qty:1000,sell:30000,link:long}))},vault.svc.value.invoice);
+  assert.ok(qt.length<=2000,'quote fits one Messenger text');assert.match(qt,/ghi đúng: DVABCDEF/);
+  // Nhân viên trả lời tay giữa lúc bot chờ link: bỏ trạng thái đặt đơn (hết tạm dừng bot không đòi link mãi).
+  await post('ORDER:k:a');assert.equal(state.conv.flow.ask,'order');
+  await wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'P'},recipient:{id:'U'},message:{is_echo:true,mid:'e1',text:'để mình xem nhé'}}]}]});
+  assert.equal(state.conv.flow,null);
+  // Khách bấm "Gặp nhân viên" lúc đang đặt đơn: cũng bỏ trạng thái chờ link.
+  await post('ORDER:k:a');await ev({postback:{payload:'REPLY:Dạ chờ xíu',title:'Gặp nhân viên'}});
+  assert.equal(state.conv.flow,null);state.conv.bot_paused_until=null;
+  // Nút cũ trỏ tới bước đã xoá: chạy lại bước đầu, không im lặng.
+  sent.length=0;await post('STEP:f1:da-xoa');
+  assert.equal(sent.at(-1).attachment.payload.template_type,'generic');
+  // Gói tối đa < 1.000: ví dụ số lượng không vượt tối đa.
+  vault.svc.value.packages[0].max=500;await post('ORDER:k:a');await say(long);await say('5');
+  assert.match(sent.at(-1).text,/vd 500\)/);
   console.log('bot-order ok');
 })().catch(e=>{console.error(e);process.exit(1);});
