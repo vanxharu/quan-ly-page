@@ -499,6 +499,12 @@ class Baostar {
     return j is Map ? '${j['balance']} ${j['currency'] ?? ''}'.trim() : '$j';
   }
 
+  /// Số dư dạng số + đơn vị tiền (để so với giá gốc trước khi tự tạo đơn).
+  Future<(num, String)> balanceInfo() async {
+    final j = await call('balance', const {}, httpTimeout);
+    return j is Map ? (num.tryParse('${j['balance']}') ?? 0, '${j['currency'] ?? ''}') : (0, '');
+  }
+
   /// Tạo đơn, trả mã đơn. Có bình luận thì luôn gửi (đơn từ báo giá không còn tên nhóm dịch vụ để nhận ra).
   Future<String> add(SmmService s, String link, int qty, {String comments = ''}) async {
     final j = await call('add', {

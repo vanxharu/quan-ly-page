@@ -30,4 +30,10 @@ void main() {
     expect(matchBank(acb.replaceFirst('DV28SGHQ', 'DVZZZZZZ'), qs)!.quote, isNull);
     expect(matchBank('ACB: + 10,000 chuyen tien', qs), isNull);
   });
+  test('enoughBalance converts USD', () {
+    expect(enoughBalance(1, 'USD', 20000, 27000), isTrue);
+    expect(enoughBalance(0.5, 'USD', 20000, 27000), isFalse);
+    expect(enoughBalance(15000, 'VND', 20000, 27000), isFalse);
+    expect(enoughBalance(25000, '', 20000, 27000), isTrue);
+  });
 }
