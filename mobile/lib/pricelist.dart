@@ -189,6 +189,7 @@ class _PriceListState extends State<PriceListScreen> {
             server: TextEditingController(text: '${p?['serviceId'] ?? ''}'),
             name: ValueNotifier('${p?['serverName'] ?? ''}'),
             splitRx: ValueNotifier(p?['splitRx'] != false), // VIP mặc định tách
+            limits: ValueNotifier<(Object?, Object?)>((p?['min'], p?['max'])), // giới hạn số lượng của máy chủ (bot không nhận số ngoài khoảng)
           );
         }(),
     };
@@ -216,7 +217,7 @@ class _PriceListState extends State<PriceListScreen> {
                 readOnly: true,
                 onTap: () async {
                   final s = await Navigator.push<SmmService>(c, MaterialPageRoute(builder: (_) => NewOrderScreen(pickOnly: true, platform: plat.text.trim())));
-                  if (s != null) set(() => (r.server.text = s.id, r.name.value = s.name));
+                  if (s != null) set(() => (r.server.text = s.id, r.name.value = s.name, r.limits.value = (s.min, s.max)));
                 },
                 decoration: InputDecoration(
                   labelText: 'Máy chủ Baostar (chạm để chọn)',
@@ -304,6 +305,8 @@ class _PriceListState extends State<PriceListScreen> {
               'name': pkgName(plat.text, svc.text, t),
               'serviceId': r.server.text.trim(),
               'serverName': r.server.text.isEmpty ? '' : r.name.value,
+              'min': r.server.text.isEmpty ? null : r.limits.value.$1,
+              'max': r.server.text.isEmpty ? null : r.limits.value.$2,
               'splitRx': t == 'VIP' && !fixed && r.splitRx.value,
               'kind': fixed ? 'fixed' : 'unit',
               'auto': false,

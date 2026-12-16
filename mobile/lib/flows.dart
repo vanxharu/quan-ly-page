@@ -113,7 +113,13 @@ List<Map<String, dynamic>> sampleFlows(String priceFlowId) => [
           {'title': 'Gặp nhân viên', 'next': 's2'},
         ],
       },
-      {'id': 's2', 'text': _nv},
+      {
+        'id': 's2',
+        'text': _nv,
+        'buttons': [
+          {'title': '🛒 Tự đặt đơn', 'order': true},
+        ],
+      },
     ],
   },
 ];
