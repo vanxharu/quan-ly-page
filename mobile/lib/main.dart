@@ -156,12 +156,78 @@ class App extends StatelessWidget {
     builder: (_, child) => KeyboardInsetFix(child: child!),
     home: ListenableBuilder(
       listenable: session,
-      builder: (_, __) => session.loading
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : session.token == null
-          ? const LoginScreen()
-          : const Home(),
+      // Mở app / đăng nhập / đăng xuất: đổi màn bằng hiện mờ dần thay vì nhảy cái rụp.
+      builder: (_, __) => FadeSwitch(
+        child: session.loading
+            ? const SplashScreen(key: ValueKey('splash'))
+            : session.token == null
+            ? const LoginScreen(key: ValueKey('login'))
+            : const Home(key: ValueKey('home')),
+      ),
     ),
+  );
+}
+
+/// Màn chờ lúc mở app / đang đăng nhập: logo phập phồng nhẹ + thanh tải mảnh.
+class SplashScreen extends StatefulWidget {
+  const SplashScreen({super.key});
+  @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
+  late final c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    Motion.off(context) ? c.stop() : c.repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Bs.surface,
+    body: Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ScaleTransition(
+            scale: Tween(begin: .94, end: 1.04).animate(CurvedAnimation(parent: c, curve: Curves.easeInOut)),
+            child: const AppLogo(),
+          ),
+          const SizedBox(height: 20),
+          const Text(
+            'Quản lý Page',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Bs.text),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(width: 120, child: LinearProgressIndicator(minHeight: 3, borderRadius: BorderRadius.circular(2))),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Logo app: ô vuông bo góc nền xanh chuyển màu, có bóng.
+class AppLogo extends StatelessWidget {
+  const AppLogo({super.key, this.size = 64});
+  final double size;
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      gradient: const LinearGradient(colors: Bs.gradBlue, begin: Alignment.topLeft, end: Alignment.bottomRight),
+      borderRadius: BorderRadius.circular(size / 4),
+      boxShadow: [BoxShadow(color: Bs.blue.withValues(alpha: .3), blurRadius: 16, offset: const Offset(0, 6))],
+    ),
+    child: Icon(Icons.storefront_rounded, size: size * .56, color: Colors.white),
   );
 }
 
@@ -216,9 +282,21 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final tokenBox = TextEditingController();
   String msg = '';
+  bool busy = false; // đang chờ cửa sổ đăng nhập Facebook
 
   Future<void> fbLogin() async {
-    setState(() => msg = '');
+    setState(() {
+      msg = '';
+      busy = true;
+    });
+    try {
+      await _fbLogin();
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _fbLogin() async {
     // LoginTracking.enabled: bản "limited" chỉ trả token OIDC, không gọi được Graph API.
     final r = await FacebookAuth.instance.login(
       loginTracking: LoginTracking.enabled,
@@ -252,76 +330,95 @@ class _LoginScreenState extends State<LoginScreen> {
               shrinkWrap: true,
               padding: const EdgeInsets.all(16),
               children: [
-                Center(
-                  child: Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(color: Bs.blue, borderRadius: BorderRadius.circular(16)),
-                    child: const Icon(Icons.storefront_rounded, size: 36, color: Colors.white),
+                const FadeSlideIn(child: Center(child: AppLogo())),
+                const SizedBox(height: 16),
+                FadeSlideIn(
+                  index: 1,
+                  child: Text('Quản lý Page', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
+                ),
+                const SizedBox(height: 6),
+                const FadeSlideIn(
+                  index: 2,
+                  child: Text(
+                    'Tin nhắn, bình luận và đơn hàng của mọi Page ở một nơi',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 15, color: Bs.text2),
                   ),
                 ),
-                const SizedBox(height: 16),
-                Text('Quản lý Page', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
-                const SizedBox(height: 6),
-                const Text(
-                  'Tin nhắn, bình luận và đơn hàng của mọi Page ở một nơi',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 15, color: Bs.text2),
-                ),
                 const SizedBox(height: 24),
-                BsGroup(
-                  margin: EdgeInsets.zero,
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    const Text('Đăng nhập', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 4),
-                    const Text('Dùng tài khoản Facebook đang quản lý Page của bạn.', style: TextStyle(color: Bs.text2)),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(onPressed: fbLogin, icon: const Icon(Icons.facebook), label: const Text('Tiếp tục với Facebook')),
-                    if (err.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(color: Bs.redSoft, borderRadius: BorderRadius.circular(6)),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Icon(Icons.error_outline, size: 18, color: Bs.red),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(err, style: const TextStyle(color: Bs.red)),
-                            ),
-                          ],
+                FadeSlideIn(
+                  index: 3,
+                  child: BsGroup(
+                    margin: EdgeInsets.zero,
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      const Text('Đăng nhập', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 4),
+                      const Text('Dùng tài khoản Facebook đang quản lý Page của bạn.', style: TextStyle(color: Bs.text2)),
+                      const SizedBox(height: 16),
+                      Pressable(
+                        child: FilledButton.icon(
+                          onPressed: busy ? null : fbLogin,
+                          icon: busy
+                              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Bs.text3))
+                              : const Icon(Icons.facebook),
+                          label: Text(busy ? 'Đang mở Facebook…' : 'Tiếp tục với Facebook'),
                         ),
                       ),
+                      AnimatedSize(
+                        duration: Motion.fast,
+                        curve: Motion.curve,
+                        child: err.isEmpty
+                            ? const SizedBox(width: double.infinity)
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 12),
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(color: Bs.redSoft, borderRadius: BorderRadius.circular(6)),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Icon(Icons.error_outline, size: 18, color: Bs.red),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(err, style: const TextStyle(color: Bs.red)),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                      ),
                     ],
-                  ],
+                  ),
                 ),
                 const SizedBox(height: 12),
-                BsGroup(
-                  margin: EdgeInsets.zero,
-                  children: [
-                    ExpansionTile(
-                      leading: const Icon(Icons.key_outlined),
-                      title: const Text('Dán token thủ công', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
-                      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                      children: [
-                        TextField(
-                          controller: tokenBox,
-                          decoration: const InputDecoration(labelText: 'Token người dùng Facebook'),
-                          maxLines: 3,
-                        ),
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton(
-                            onPressed: () => tokenBox.text.trim().isEmpty ? null : session.signIn(tokenBox.text.trim()),
-                            child: const Text('Dùng token này'),
+                FadeSlideIn(
+                  index: 4,
+                  child: BsGroup(
+                    margin: EdgeInsets.zero,
+                    children: [
+                      ExpansionTile(
+                        leading: const Icon(Icons.key_outlined),
+                        title: const Text('Dán token thủ công', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+                        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        children: [
+                          TextField(
+                            controller: tokenBox,
+                            decoration: const InputDecoration(labelText: 'Token người dùng Facebook'),
+                            maxLines: 3,
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton(
+                              onPressed: () => tokenBox.text.trim().isEmpty ? null : session.signIn(tokenBox.text.trim()),
+                              child: const Text('Dùng token này'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -338,18 +435,37 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home> {
+class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   int tab = 0;
+  // Đổi tab: tab mới hiện dần + trượt lên rất nhẹ (vẫn giữ trạng thái từng tab nhờ IndexedStack).
+  late final fade = AnimationController(vsync: this, duration: Motion.normal, value: 1);
+
+  @override
+  void dispose() {
+    fade.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: IndexedStack(
-      index: tab,
-      children: [
-        const InboxScreen(),
-        CommentsScreen(key: commentsKey),
-        OrdersScreen(),
-        const MoreScreen(),
-      ],
+    body: AnimatedBuilder(
+      animation: fade,
+      builder: (_, child) {
+        final v = Motion.curve.transform(fade.value);
+        return Opacity(
+          opacity: .4 + .6 * v,
+          child: Transform.translate(offset: Offset(0, 10 * (1 - v)), child: child),
+        );
+      },
+      child: IndexedStack(
+        index: tab,
+        children: [
+          const InboxScreen(),
+          CommentsScreen(key: commentsKey),
+          OrdersScreen(),
+          const MoreScreen(),
+        ],
+      ),
     ), // OrdersScreen không const: đổi tab là vẽ lại từ Cloud.items
     // Thanh dưới mềm: bo góc trên, bóng nhẹ thay cho đường kẻ, biểu tượng bo tròn.
     bottomNavigationBar: Container(
@@ -363,6 +479,7 @@ class _HomeState extends State<Home> {
         selectedIndex: tab,
         onDestinationSelected: (i) {
           if (i == 1 && tab != 1) commentsKey.currentState?.refresh();
+          if (i != tab && !Motion.off(context)) fade.forward(from: 0);
           setState(() => tab = i);
         },
         destinations: const [
@@ -664,7 +781,7 @@ class _DiagScreenState extends State<DiagScreen> {
       body: error.isNotEmpty
           ? Padding(padding: const EdgeInsets.all(16), child: Text('Lỗi: $error'))
           : r == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const BsLoading()
           : ListView(
               padding: const EdgeInsets.only(top: 12, bottom: 24),
               children: [
@@ -768,7 +885,7 @@ class _FollowupScreenState extends State<FollowupScreen> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Nhắc khách chưa chuyển khoản')),
     body: loading
-        ? const Center(child: CircularProgressIndicator())
+        ? const BsLoading()
         : ListView(
             padding: const EdgeInsets.only(top: 12, bottom: 24),
             children: [
@@ -862,7 +979,7 @@ class _DoneNotifyScreenState extends State<DoneNotifyScreen> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Báo khách khi đơn hoàn thành')),
     body: loading
-        ? const Center(child: CircularProgressIndicator())
+        ? const BsLoading()
         : ListView(
             padding: const EdgeInsets.only(top: 12, bottom: 24),
             children: [

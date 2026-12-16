@@ -7,6 +7,7 @@ import 'api.dart' show SmmService;
 import 'baostar.dart';
 import 'cloud.dart';
 import 'main.dart';
+import 'theme.dart';
 
 /// Tên gói: "Nền tảng · Dịch vụ · VIP|thường" (bot tách nền tảng và gói VIP/thường từ tên).
 /// Tách đuôi loại gói: "Facebook · Like · VIP" → ("Facebook · Like", "VIP").
@@ -395,7 +396,7 @@ class _PriceListState extends State<PriceListScreen> {
                         title: Text(e.key),
                         subtitle: Text(
                           e.value.map(_line).join('\n'),
-                          style: TextStyle(color: e.value.any((p) => '${p['serviceId'] ?? ''}'.isEmpty) ? Colors.orange.shade800 : null),
+                          style: TextStyle(color: e.value.any((p) => '${p['serviceId'] ?? ''}'.isEmpty) ? Bs.amberDark : null),
                         ),
                         isThreeLine: e.value.length > 1,
                         onTap: busy ? null : () => _edit(e.value),

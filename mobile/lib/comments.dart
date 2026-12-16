@@ -206,112 +206,108 @@ class CommentsScreenState extends State<CommentsScreen> {
               ],
             ),
         ],
-        bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+        bottom: loadingBar(loading),
       ),
       body: RefreshIndicator(
         onRefresh: refresh,
         child: ListView(
           children: [
             for (final e in errors) errorBanner(e),
-            if (loaded && shown.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(48),
-                child: Column(
-                  children: [
-                    BsIcon(Icons.mode_comment_outlined, size: 56),
-                    SizedBox(height: 12),
-                    Text('Chưa có bình luận mới.', style: TextStyle(color: Bs.text2)),
-                  ],
-                ),
-              ),
+            if (loaded && shown.isEmpty) const EmptyState(icon: Icons.mode_comment_outlined, text: 'Chưa có bình luận mới.'),
             const SizedBox(height: 6),
-            for (final c in shown)
-              Card(
-                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 6, 4),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          avatar(c.page.picture, c.page.name, r: 10),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              '${c.page.name} · ${c.postText.isEmpty ? 'bài viết' : c.postText}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, color: Bs.text2),
+            // Lần đầu tải: khung xương thẻ bình luận.
+            if (!loaded && list.isEmpty && session.pages.isNotEmpty) const SkeletonList(count: 5, card: true),
+            for (final (i, c) in shown.indexed)
+              FadeSlideIn(
+                id: 'cmt${c.id}',
+                index: i,
+                child: Card(
+                  margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 6, 4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            avatar(c.page.picture, c.page.name, r: 10),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '${c.page.name} · ${c.postText.isEmpty ? 'bài viết' : c.postText}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12, color: Bs.text2),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          avatar(c.fromId.isEmpty ? '' : '$graph/${c.fromId}/picture?type=small&access_token=${c.page.token}', c.fromName, r: 18),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(c.fromName, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                                Text(ago(c.at), style: const TextStyle(fontSize: 12, color: Bs.text3)),
-                              ],
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            avatar(c.fromId.isEmpty ? '' : '$graph/${c.fromId}/picture?type=small&access_token=${c.page.token}', c.fromName, r: 18),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(c.fromName, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                                  Text(ago(c.at), style: const TextStyle(fontSize: 12, color: Bs.text3)),
+                                ],
+                              ),
                             ),
-                          ),
-                          if (c.hidden)
-                            const Padding(
-                              padding: EdgeInsets.only(right: 8),
-                              child: BsTag('Đã ẩn', color: Bs.amber),
+                            if (c.hidden)
+                              const Padding(
+                                padding: EdgeInsets.only(right: 8),
+                                child: BsTag('Đã ẩn', color: Bs.amber),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Text(c.message, style: TextStyle(fontSize: 15, color: c.hidden ? Bs.text3 : null)),
+                        ),
+                        const SizedBox(height: 4),
+                        const Divider(endIndent: 8),
+                        Row(
+                          children: [
+                            if (c.replies > 0) Text('${c.replies} trả lời', style: const TextStyle(fontSize: 12, color: Bs.text2)),
+                            const Spacer(),
+                            IconButton(
+                              tooltip: 'Thích',
+                              icon: Icon(c.liked ? Icons.thumb_up : Icons.thumb_up_outlined, size: 20, color: Bs.blue),
+                              onPressed: c.liked
+                                  ? null
+                                  : () => act(c, () async {
+                                      await likeComment(c);
+                                      c.liked = true;
+                                    }, 'Đã thích'),
                             ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Text(c.message, style: TextStyle(fontSize: 15, color: c.hidden ? Bs.text3 : null)),
-                      ),
-                      const SizedBox(height: 4),
-                      const Divider(endIndent: 8),
-                      Row(
-                        children: [
-                          if (c.replies > 0) Text('${c.replies} trả lời', style: const TextStyle(fontSize: 12, color: Bs.text2)),
-                          const Spacer(),
-                          IconButton(
-                            tooltip: 'Thích',
-                            icon: Icon(c.liked ? Icons.thumb_up : Icons.thumb_up_outlined, size: 20, color: Bs.blue),
-                            onPressed: c.liked
-                                ? null
-                                : () => act(c, () async {
-                                    await likeComment(c);
-                                    c.liked = true;
-                                  }, 'Đã thích'),
-                          ),
-                          IconButton(
-                            tooltip: 'Trả lời',
-                            icon: const Icon(Icons.reply, size: 20, color: Bs.green),
-                            onPressed: () => reply(c),
-                          ),
-                          IconButton(
-                            tooltip: 'Nhắn tin',
-                            icon: opening.contains(c.id)
-                                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                                : const Icon(Icons.send_outlined, size: 20, color: Bs.cyan),
-                            onPressed: () => message(c),
-                          ),
-                          IconButton(
-                            tooltip: c.hidden ? 'Hiện lại' : 'Ẩn',
-                            icon: Icon(c.hidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20, color: Bs.amber),
-                            onPressed: () => act(c, () async {
-                              await hideComment(c, !c.hidden);
-                              c.hidden = !c.hidden;
-                            }, c.hidden ? 'Đã hiện lại' : 'Đã ẩn'),
-                          ),
-                        ],
-                      ),
-                    ],
+                            IconButton(
+                              tooltip: 'Trả lời',
+                              icon: const Icon(Icons.reply, size: 20, color: Bs.green),
+                              onPressed: () => reply(c),
+                            ),
+                            IconButton(
+                              tooltip: 'Nhắn tin',
+                              icon: opening.contains(c.id)
+                                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                                  : const Icon(Icons.send_outlined, size: 20, color: Bs.cyan),
+                              onPressed: () => message(c),
+                            ),
+                            IconButton(
+                              tooltip: c.hidden ? 'Hiện lại' : 'Ẩn',
+                              icon: Icon(c.hidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20, color: Bs.amber),
+                              onPressed: () => act(c, () async {
+                                await hideComment(c, !c.hidden);
+                                c.hidden = !c.hidden;
+                              }, c.hidden ? 'Đã hiện lại' : 'Đã ẩn'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

@@ -277,7 +277,7 @@ class _BankLogScreenState extends State<BankLogScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Lịch sử nhận tiền')),
       body: l == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const BsLoading()
           : RefreshIndicator(
               onRefresh: reload,
               child: l.isEmpty

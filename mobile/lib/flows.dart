@@ -219,10 +219,7 @@ class _FlowsScreenState extends State<FlowsScreen> {
   Widget build(BuildContext context) {
     final hasSamples = flows.any((f) => f['name'] == 'Bảng giá theo nền tảng');
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Kịch bản bot'),
-        bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
-      ),
+      appBar: AppBar(title: const Text('Kịch bản bot'), bottom: loadingBar(loading)),
       floatingActionButton: FloatingActionButton.extended(onPressed: () => open(), icon: const Icon(Icons.add), label: const Text('Kịch bản')),
       body: RefreshIndicator(
         onRefresh: run,

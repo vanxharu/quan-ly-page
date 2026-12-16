@@ -30,68 +30,81 @@ class MoreScreen extends StatelessWidget {
         padding: const EdgeInsets.only(top: 12, bottom: 24),
         children: [
           // Thẻ tài khoản: các Page đang quản lý (giống ô chọn tài khoản doanh nghiệp).
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 12),
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(colors: Bs.gradBlue, begin: Alignment.topLeft, end: Alignment.bottomRight),
-              borderRadius: BorderRadius.circular(12),
-              boxShadow: [BoxShadow(color: Bs.blue.withValues(alpha: .25), blurRadius: 10, offset: const Offset(0, 4))],
-            ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: ListTile(
-                textColor: Colors.white,
-                iconColor: Colors.white,
-                contentPadding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
-                leading: SizedBox(
-                  width: 52,
-                  height: 40,
-                  child: Stack(
-                    children: [
-                      for (var i = 0; i < pages.length && i < 3; i++)
-                        Positioned(
-                          left: i * 12.0,
-                          child: CircleAvatar(radius: 20, backgroundColor: Bs.surface, child: avatar(pages[i].picture, pages[i].name, r: 18)),
-                        ),
-                      if (pages.isEmpty) const BsIcon(Icons.storefront_outlined, color: Colors.white, size: 40),
-                    ],
+          FadeSlideIn(
+            child: Pressable(
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 12),
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: Bs.gradBlue, begin: Alignment.topLeft, end: Alignment.bottomRight),
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [BoxShadow(color: Bs.blue.withValues(alpha: .25), blurRadius: 10, offset: const Offset(0, 4))],
+                ),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    textColor: Colors.white,
+                    iconColor: Colors.white,
+                    contentPadding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+                    leading: SizedBox(
+                      width: 52,
+                      height: 40,
+                      child: Stack(
+                        children: [
+                          for (var i = 0; i < pages.length && i < 3; i++)
+                            Positioned(
+                              left: i * 12.0,
+                              child: CircleAvatar(radius: 20, backgroundColor: Bs.surface, child: avatar(pages[i].picture, pages[i].name, r: 18)),
+                            ),
+                          if (pages.isEmpty) const BsIcon(Icons.storefront_outlined, color: Colors.white, size: 40),
+                        ],
+                      ),
+                    ),
+                    title: Text(
+                      pages.length == 1 ? pages.first.name : '${pages.length} Page',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      pages.length > 1 ? pages.map((p) => p.name).join(', ') : 'Trang đang quản lý',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white.withValues(alpha: .9)),
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => open(const SettingsScreen()),
                   ),
                 ),
-                title: Text(
-                  pages.length == 1 ? pages.first.name : '${pages.length} Page',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  pages.length > 1 ? pages.map((p) => p.name).join(', ') : 'Trang đang quản lý',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Colors.white.withValues(alpha: .9)),
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => open(const SettingsScreen()),
               ),
             ),
           ),
           const SectionHeader('Công cụ'),
-          BsGroup(
-            children: [
-              item(Icons.insights_outlined, Bs.blue, 'Số liệu Page', 'Tin khách, khách mới, giờ đông khách (7 ngày)', const StatsScreen()),
-              item(Icons.campaign_outlined, Bs.cyan, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
-              item(Icons.bolt, Bs.cyan, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
-            ],
+          FadeSlideIn(
+            index: 1,
+            child: BsGroup(
+              children: [
+                item(Icons.insights_outlined, Bs.blue, 'Số liệu Page', 'Tin khách, khách mới, giờ đông khách (7 ngày)', const StatsScreen()),
+                item(Icons.campaign_outlined, Bs.cyan, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
+                item(Icons.bolt, Bs.cyan, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
+              ],
+            ),
           ),
           const SectionHeader('Tự động hoá'),
-          BsGroup(
-            children: [
-              item(Icons.smart_toy_outlined, Bs.green, 'Cài đặt bot', 'Bật/tắt, trả lời theo từ khoá, menu Messenger', const BotSettingsScreen()),
-              item(Icons.account_tree_outlined, Bs.blue, 'Kịch bản bot', 'Thẻ bảng giá có ảnh, khách tự đặt đơn', const FlowsScreen()),
-            ],
+          FadeSlideIn(
+            index: 2,
+            child: BsGroup(
+              children: [
+                item(Icons.smart_toy_outlined, Bs.green, 'Cài đặt bot', 'Bật/tắt, trả lời theo từ khoá, menu Messenger', const BotSettingsScreen()),
+                item(Icons.account_tree_outlined, Bs.blue, 'Kịch bản bot', 'Thẻ bảng giá có ảnh, khách tự đặt đơn', const FlowsScreen()),
+              ],
+            ),
           ),
           const SectionHeader('Cài đặt'),
-          BsGroup(children: [item(Icons.settings_outlined, Bs.text2, 'Cài đặt', 'Baostar, thông báo, cập nhật, tài khoản', const SettingsScreen())]),
+          FadeSlideIn(
+            index: 3,
+            child: BsGroup(children: [item(Icons.settings_outlined, Bs.text2, 'Cài đặt', 'Baostar, thông báo, cập nhật, tài khoản', const SettingsScreen())]),
+          ),
         ],
       ),
     );
@@ -142,10 +155,7 @@ class _StatsScreenState extends State<StatsScreen> {
     final busiest = top == 0 ? -1 : hours.indexOf(top);
     int sum(String k) => pages.values.fold<int>(0, (s, p) => s + (((p as Map)[k] ?? 0) as num).toInt());
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Số liệu 7 ngày'),
-        bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
-      ),
+      appBar: AppBar(title: const Text('Số liệu 7 ngày'), bottom: loadingBar(loading)),
       body: RefreshIndicator(
         onRefresh: load,
         child: ListView(
@@ -442,11 +452,7 @@ class _BulkScreenState extends State<BulkScreen> {
     final sample = list.where((c) => picked.contains(c.key)).firstOrNull;
     final preview = fillTemplate(box.text, sample?.customerName ?? 'Khách', session.vault?.vars ?? const {});
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Gửi hàng loạt'),
-        actions: [if (session.pages.length > 1) _pagePill()],
-        bottom: loading ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
-      ),
+      appBar: AppBar(title: const Text('Gửi hàng loạt'), actions: [if (session.pages.length > 1) _pagePill()], bottom: loadingBar(loading)),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
           color: Bs.surface,
