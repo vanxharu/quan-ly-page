@@ -609,6 +609,7 @@ class _ChatScreenState extends State<ChatScreen> {
     Push.incoming.removeListener(_onIncoming);
     _poll?.cancel();
     if (ChatOpen.key == c.key) ChatOpen.key = null;
+    box.dispose();
     boxFocus.dispose();
     super.dispose();
   }
@@ -739,6 +740,7 @@ class _ChatScreenState extends State<ChatScreen> {
     box.clear();
     setState(() {
       tplImage = null;
+      tools = false; // gửi xong: lần gõ sau lại thu các nút về ›
       if (reply != null) replyTo = null;
     });
     final quote = reply == null ? null : quoteOf(reply);
@@ -794,6 +796,7 @@ class _ChatScreenState extends State<ChatScreen> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      useSafeArea: true, // nhiều kịch bản / mở nhiều block: không lấn lên thanh trạng thái
       builder: (c) => SafeArea(
         child: ListView(
           shrinkWrap: true,

@@ -486,81 +486,84 @@ class _PageBotScreenState extends State<PageBotScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => Padding(
           padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Tên (vd: Hỏi giá)'),
-              ),
-              TextField(
-                controller: keys,
-                decoration: const InputDecoration(labelText: 'Từ khoá, cách nhau bằng dấu phẩy', hintText: 'giá, bao nhiêu, bảng giá'),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Khớp nguyên câu'),
-                subtitle: const Text('Tắt = tin có chứa từ khoá là trả lời'),
-                value: exact,
-                onChanged: (v) => set(() => exact = v),
-              ),
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('Trả lời chữ'), icon: Icon(Icons.chat_bubble_outline)),
-                  ButtonSegment(value: true, label: Text('Chạy kịch bản'), icon: Icon(Icons.account_tree_outlined)),
-                ],
-                selected: {useFlow},
-                onSelectionChanged: (v) => set(() => (useFlow = v.first, replyErr = null)),
-              ),
-              const SizedBox(height: 8),
-              if (useFlow)
-                DropdownButtonFormField<String>(
-                  initialValue: flow,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: 'Chạy kịch bản',
-                    errorText: replyErr,
-                    helperText: flows.isEmpty ? 'Chưa có kịch bản. Tạo ở Thêm › Kịch bản bot.' : null,
-                  ),
-                  items: [
-                    for (final f in flows)
-                      DropdownMenuItem(
-                        value: '${f['id']}',
-                        child: Text('${f['name']}', overflow: TextOverflow.ellipsis),
-                      ),
-                  ],
-                  onChanged: (v) => set(() => (flow = v, replyErr = null)),
-                )
-              else
+          // Máy nhỏ mở bàn phím: cuộn được, nút Lưu không bị bàn phím che / tràn khung.
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 TextField(
-                  controller: reply,
-                  minLines: 3,
-                  maxLines: 8,
-                  decoration: InputDecoration(labelText: 'Bot trả lời', errorText: replyErr),
-                  onChanged: (_) {
-                    if (replyErr != null) set(() => replyErr = null);
-                  },
+                  controller: name,
+                  decoration: const InputDecoration(labelText: 'Tên (vd: Hỏi giá)'),
                 ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  if (!useFlow) ...[
-                    TestButton(page: widget.page, send: (me) => sendToPsid(widget.page, me.customerId, reply.text.trim(), test: true)),
-                    const SizedBox(width: 8),
+                TextField(
+                  controller: keys,
+                  decoration: const InputDecoration(labelText: 'Từ khoá, cách nhau bằng dấu phẩy', hintText: 'giá, bao nhiêu, bảng giá'),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Khớp nguyên câu'),
+                  subtitle: const Text('Tắt = tin có chứa từ khoá là trả lời'),
+                  value: exact,
+                  onChanged: (v) => set(() => exact = v),
+                ),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Trả lời chữ'), icon: Icon(Icons.chat_bubble_outline)),
+                    ButtonSegment(value: true, label: Text('Chạy kịch bản'), icon: Icon(Icons.account_tree_outlined)),
                   ],
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () => useFlow && flow == null
-                          ? set(() => replyErr = 'Chọn kịch bản')
-                          : !useFlow && reply.text.trim().isEmpty
-                          ? set(() => replyErr = 'Nhập câu bot trả lời')
-                          : Navigator.pop(ctx, true),
-                      child: const Text('Lưu'),
+                  selected: {useFlow},
+                  onSelectionChanged: (v) => set(() => (useFlow = v.first, replyErr = null)),
+                ),
+                const SizedBox(height: 8),
+                if (useFlow)
+                  DropdownButtonFormField<String>(
+                    initialValue: flow,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: 'Chạy kịch bản',
+                      errorText: replyErr,
+                      helperText: flows.isEmpty ? 'Chưa có kịch bản. Tạo ở Thêm › Kịch bản bot.' : null,
                     ),
+                    items: [
+                      for (final f in flows)
+                        DropdownMenuItem(
+                          value: '${f['id']}',
+                          child: Text('${f['name']}', overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: (v) => set(() => (flow = v, replyErr = null)),
+                  )
+                else
+                  TextField(
+                    controller: reply,
+                    minLines: 3,
+                    maxLines: 8,
+                    decoration: InputDecoration(labelText: 'Bot trả lời', errorText: replyErr),
+                    onChanged: (_) {
+                      if (replyErr != null) set(() => replyErr = null);
+                    },
                   ),
-                ],
-              ),
-            ],
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    if (!useFlow) ...[
+                      TestButton(page: widget.page, send: (me) => sendToPsid(widget.page, me.customerId, reply.text.trim(), test: true)),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () => useFlow && flow == null
+                            ? set(() => replyErr = 'Chọn kịch bản')
+                            : !useFlow && reply.text.trim().isEmpty
+                            ? set(() => replyErr = 'Nhập câu bot trả lời')
+                            : Navigator.pop(ctx, true),
+                        child: const Text('Lưu'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

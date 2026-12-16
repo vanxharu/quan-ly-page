@@ -15,8 +15,9 @@ import 'notify.dart';
 const bankChannel = MethodChannel('quanlypage/bank');
 
 /// Mã thanh toán (newPayCode) trong nội dung. Ngân hàng hay viết hoa, chèn/bỏ dấu cách → bỏ khoảng trắng rồi tìm.
+/// Tìm chồng lấn: "thanh toan DV DV28SGHQ" → "DVDV28SG" không được nuốt mất mã thật DV28SGHQ.
 List<String> payCodesIn(String text) =>
-    RegExp(r'DV[A-Z2-9]{6}').allMatches(text.toUpperCase().replaceAll(RegExp(r'\s'), '')).map((m) => m[0]!).toSet().toList();
+    RegExp(r'(?=(DV[A-Z2-9]{6}))').allMatches(text.toUpperCase().replaceAll(RegExp(r'\s'), '')).map((m) => m[1]!).toSet().toList();
 
 /// Số tiền vào: "+10,000 VND", "+ 10.000đ", "PS:+10,000". Không có dấu + (tiền ra / không rõ) → null.
 num? bankAmount(String text) {
