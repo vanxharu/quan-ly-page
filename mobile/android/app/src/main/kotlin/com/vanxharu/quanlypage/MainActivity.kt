@@ -60,6 +60,28 @@ class MainActivity : FlutterActivity() {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     result.success(true)
                 }
+                // Mở link bằng đúng một app (vd Meta Business Suite), không để app Facebook bắt link rồi chỉ hiện Bảng feed.
+                // "ok": app đó mở link; "nolink": app có cài nhưng không nhận link này; "missing": máy chưa cài.
+                "openIn" -> {
+                    val pkg = call.argument<String>("package") ?: ""
+                    val view = Intent(Intent.ACTION_VIEW, Uri.parse(call.argument<String>("url") ?: "")).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (packageManager.getLaunchIntentForPackage(pkg) == null) result.success("missing")
+                    else if (view.resolveActivity(packageManager) == null) result.success("nolink")
+                    else try {
+                        startActivity(view)
+                        result.success("ok")
+                    } catch (e: Exception) {
+                        result.success("nolink")
+                    }
+                }
+                // Mở màn hình chính của một app.
+                "launchApp" -> {
+                    val main = packageManager.getLaunchIntentForPackage(call.arguments as String)
+                    if (main == null) result.success(false) else {
+                        startActivity(main.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(true)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }

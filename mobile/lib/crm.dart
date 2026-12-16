@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
@@ -211,6 +212,18 @@ Future<bool> syncLabels(Conversation c, {Iterable<String> customerTexts = const 
   return !(labels.toSet().length == cur.labels.toSet().length && labels.toSet().containsAll(cur.labels));
 }
 
+const businessSuitePackage = 'com.facebook.pages.app';
+const _main = MethodChannel('quanlypage/update');
+
+/// Mở link bằng đúng một app Android: "ok" / "nolink" (có cài, không nhận link này) / "missing" (chưa cài) / "error".
+Future<String> openInApp(String url, String package) async {
+  try {
+    return '${await _main.invokeMethod('openIn', {'url': url, 'package': package})}';
+  } catch (_) {
+    return 'error';
+  }
+}
+
 /// Mở link Facebook ngay trong app Facebook (link https thường bị app Facebook bỏ qua và chỉ hiện Bảng feed):
 /// trang cá nhân theo UID → fb://profile/UID; link khác → fb://facewebmodal (app Facebook mở đúng trang web đó);
 /// không có app Facebook → trình duyệt.
@@ -345,11 +358,23 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     // Link hội thoại do Facebook trả (mở đúng khách). Không có thì mở hộp thư của đúng Page (khách vừa nhắn nằm trên cùng):
     // Business Suite không nhận PSID làm selected_item_id (mở ra hội thoại trống).
     final l = await conversationLink(c);
-    final bs = Uri.parse(l.isNotEmpty ? l : 'https://business.facebook.com/latest/inbox/messenger?asset_id=${c.page.id}&mailbox_id=${c.page.id}');
-    try {
-      if (await launchUrl(bs, mode: LaunchMode.externalNonBrowserApplication)) return;
-    } catch (_) {}
-    if (!await launchUrl(bs, mode: LaunchMode.externalApplication)) m.showSnackBar(const SnackBar(content: Text('Không mở được Meta Business Suite')));
+    final inbox = 'https://business.facebook.com/latest/inbox/messenger?asset_id=${c.page.id}&mailbox_id=${c.page.id}';
+    // Ép mở bằng app Business Suite (link facebook.com mà để hệ thống chọn thì app Facebook bắt và chỉ hiện Bảng feed).
+    // Thử link hội thoại, bản đổi sang business.facebook.com, rồi hộp thư của đúng Page.
+    final tries = <String>{if (l.isNotEmpty) l, if (l.isNotEmpty) Uri.parse(l).replace(host: 'business.facebook.com').toString(), inbox};
+    var installed = false;
+    for (final u in tries) {
+      final r = await openInApp(u, businessSuitePackage);
+      if (r == 'ok') return;
+      if (r == 'nolink') installed = true;
+      if (r == 'missing' || r == 'error') break;
+    }
+    // Business Suite có cài nhưng không nhận link nào: mở Business Suite (vào hộp thư chọn khách).
+    if (installed && await _main.invokeMethod('launchApp', businessSuitePackage) == true) return;
+    // Chưa cài Business Suite: mở trong trình duyệt (không qua app Facebook).
+    if (!await launchUrl(Uri.parse(l.isNotEmpty ? l : inbox), mode: LaunchMode.inAppBrowserView)) {
+      m.showSnackBar(const SnackBar(content: Text('Không mở được Meta Business Suite')));
+    }
   }
 
   String? _link; // link trang cá nhân đã tìm (null: chưa tìm xong)
