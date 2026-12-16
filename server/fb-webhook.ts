@@ -504,7 +504,8 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
     const data = { ...(conv.flow.data || {}), [conv.flow.ask]: conv.flow.ask === 'phone' ? text.match(PHONE)[0].replace(/[\s.-]/g, '') : text.trim() };
     const flow = await one(`flows?id=eq.${conv.flow.flow_id}&select=*`);
     const step = flow?.steps?.find(s => s.id === conv.flow.step);
-    return step?.next ? runStep(ctx, flow.id, step.next, data) : setFlow(ctx, null);
+    // hops 1: bước "next" đã bị xoá thì kết thúc, không quay lại bước đầu ngay sau khi khách trả lời.
+    return step?.next ? runStep(ctx, flow.id, step.next, data, 1) : setFlow(ctx, null);
   }
   // 3) Từ khoá
   const rule = matchRule(rules, said, { pageId });
