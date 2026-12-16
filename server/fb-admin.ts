@@ -17,6 +17,17 @@ const FIELDS = 'messages,messaging_postbacks,message_echoes,message_reads,messag
 // standby: tin khách khi app khác (vd AI của Meta) đang giữ hội thoại → vẫn lưu + báo điện thoại. App chưa bật trường này thì đăng ký không có nó.
 const subscribe = (pageId, token) => fb(`/${pageId}/subscribed_apps`, token, { subscribed_fields: FIELDS + ',standby' })
   .catch(() => fb(`/${pageId}/subscribed_apps`, token, { subscribed_fields: FIELDS }));
+// Facebook chỉ gửi trường nào ứng dụng Meta cũng bật (mục Webhooks): tự bật trường còn thiếu (đã xem, đã nhận, standby…), giữ nguyên địa chỉ nhận.
+let appFieldsOk = false;
+async function ensureAppFields() {
+  if (appFieldsOk) return;
+  const tok = `${APP_ID}|${env('FB_APP_SECRET')}`;
+  const sub = ((await fb(`/${APP_ID}/subscriptions`, tok)).data || []).find(s => s.object === 'page');
+  if (!sub?.callback_url) return;
+  const have = (sub.fields || []).map(f => f.name || f), miss = [...FIELDS.split(','), 'standby'].filter(f => !have.includes(f));
+  if (miss.length) await fb(`/${APP_ID}/subscriptions`, tok, { object: 'page', callback_url: sub.callback_url, verify_token: 'ma-c4fff574ff450b501732aa93', fields: [...have, ...miss].join(',') });
+  appFieldsOk = true;
+}
 const env = k => (globalThis.Deno ? Deno.env.get(k) : process.env[k]) || '';
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
@@ -491,6 +502,7 @@ async function push_register({ userToken, fcmToken, mode }) {
   // Page chưa từng "Kết nối" trên PC thì máy chủ không có token và Facebook không gửi tin về → app không nhận được gì
   // cho tới khi tải lại. Tự kết nối các Page đó (bot để tắt, không tự trả lời khách); Page đã kết nối thì đăng ký lại webhook.
   const missing = [];
+  await ensureAppFields().catch(() => {});
   await Promise.all(ids.map(async pid => { const t = await pageToken(pid).catch(() => ''); if (t) await subscribe(pid, t).catch(() => {}); else missing.push(pid); }));
   if (missing.length) await connect({ userToken, pageIds: missing, botOff: true }).catch(() => {});
   await fixAutoConnected(ids.filter(pid => /^\d+$/.test(String(pid)) && !missing.includes(pid))).catch(() => {});
