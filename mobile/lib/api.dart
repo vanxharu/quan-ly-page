@@ -44,6 +44,9 @@ Future<Map<String, dynamic>> fbPost(String path, String token, Map<String, dynam
 Future<Map<String, dynamic>> fbDelete(String path, String token, [Map<String, String> q = const {}]) async =>
     _graphResult(await client.delete(Uri.parse('$graph$path').replace(queryParameters: {...q, 'access_token': token})).timeout(httpTimeout));
 
+/// Cho tệp khác tải lên dạng multipart (đăng bài ảnh).
+Map<String, dynamic> graphResult(http.Response r) => _graphResult(r);
+
 Map<String, dynamic> _graphResult(http.Response r) {
   final j = _json(r.body);
   final e = j['error'];
