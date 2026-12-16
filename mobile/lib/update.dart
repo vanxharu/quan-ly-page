@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'main.dart';
+import 'theme.dart';
 
 class Release {
   final int build;
@@ -48,27 +49,107 @@ String releaseNotes(String body) {
   return parts.length < 2 ? '' : parts.first.trim(); // bản cũ chỉ có hướng dẫn cài tay
 }
 
+/// Số build từ tên bản "1.0.202" → 202 (không đọc được → 0).
+int buildOf(String version) => int.tryParse(version.split('.').last) ?? 0;
+
+class ChangelogEntry {
+  final int build;
+  final String name, notes;
+  final DateTime? date;
+  ChangelogEntry(this.build, this.name, this.notes, this.date);
+}
+
+/// Nhật ký thay đổi của app Android: mỗi bản có ghi chú "có gì mới", bản mới nhất trước. Bỏ bản nháp, bản Windows, bản chỉ có hướng dẫn cài tay.
+List<ChangelogEntry> changelog(List releases) {
+  final out = <ChangelogEntry>[];
+  for (final r in releases.whereType<Map>()) {
+    final m = RegExp(r'^android-(\d+\.\d+\.(\d+))$').firstMatch('${r['tag_name']}');
+    if (m == null || r['draft'] == true) continue;
+    final notes = releaseNotes('${r['body'] ?? ''}');
+    if (notes.isEmpty) continue;
+    out.add(ChangelogEntry(int.parse(m[2]!), m[1]!, notes, DateTime.tryParse('${r['published_at'] ?? ''}')?.toLocal()));
+  }
+  return out..sort((a, b) => b.build - a.build);
+}
+
+/// Hộp nhật ký thay đổi: từng bản một mục, bản sau [newSince] gắn nhãn "Mới", bản [mine] gắn "Đang dùng".
+/// Có [onDismiss] thì thêm nút "Không hiện nữa" (dùng khi tự hiện sau cập nhật).
+void showChangelog(BuildContext context, List<ChangelogEntry> log, {String title = 'Nhật ký thay đổi', int mine = 0, int? newSince, VoidCallback? onDismiss}) {
+  Widget tag(String t, Color c) => Container(
+    margin: const EdgeInsets.only(left: 8),
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+    decoration: BoxDecoration(color: c.withValues(alpha: .12), borderRadius: BorderRadius.circular(6)),
+    child: Text(t, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c)),
+  );
+  String day(DateTime d) => '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+  showDialog(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(title),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: log.isEmpty
+            ? Text(mine > 0 ? 'Chưa có ghi chú thay đổi cho bản 1.0.$mine.' : 'Chưa có ghi chú thay đổi.')
+            : ListView.separated(
+                shrinkWrap: true,
+                itemCount: log.length,
+                separatorBuilder: (_, _) => const Divider(height: 24),
+                itemBuilder: (_, i) {
+                  final e = log[i];
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Wrap: tên bản + nhãn + ngày tự xuống dòng khi màn hẹp, không tràn.
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        runSpacing: 4,
+                        children: [
+                          Text('Bản ${e.name}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                          if (newSince != null && e.build > newSince) tag('Mới', Bs.blue),
+                          if (e.build == mine) tag('Đang dùng', Bs.green),
+                          if (mine > 0 && e.build > mine) tag('Chưa cài', Bs.amber),
+                          if (e.date != null)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 8),
+                              child: Text(day(e.date!), style: const TextStyle(fontSize: 12, color: Bs.text2)),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(e.notes),
+                    ],
+                  );
+                },
+              ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Đóng')),
+        if (onDismiss != null)
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(c);
+              onDismiss();
+            },
+            child: const Text('Không hiện nữa'),
+          ),
+      ],
+    ),
+  );
+}
+
 class Updater {
   static final state = ValueNotifier('');
   static Release? available;
 
   /// Bản mới nhất trên GitHub lúc này (bản Windows cũng nằm chung danh sách → lấy 100 bản).
-  static Future<Release?> fetchLatest() async {
-    final r = await client
-        .get(Uri.parse('https://api.github.com/repos/vanxharu/quan-ly-page/releases?per_page=100'), headers: {'accept': 'application/vnd.github+json'})
-        .timeout(httpTimeout);
-    final body = r.statusCode == 200 ? jsonDecode(r.body) : null; // vd hết lượt gọi GitHub: trả Map lỗi, không phải danh sách
-    if (body is! List) throw Exception('GitHub trả lỗi HTTP ${r.statusCode}');
-    return latestRelease(body, deviceAbi);
-  }
+  static Future<Release?> fetchLatest() async => latestRelease(await fetchReleases(), deviceAbi);
 
   static Future<void> check({bool silent = false}) async {
     state.value = 'Đang kiểm tra…';
     try {
       final info = await PackageInfo.fromPlatform();
       final latest = await fetchLatest();
-      // APK tách theo loại máy có mã phiên bản = 1000 × loại + số build.
-      final mine = (int.tryParse(info.buildNumber) ?? 0) % 1000;
+      final mine = await _myBuild();
       if (latest != null && latest.build > mine) {
         available = latest;
         state.value = 'Có bản mới ${latest.name} (đang dùng ${info.version})';
@@ -83,37 +164,58 @@ class Updater {
     }
   }
 
-  /// Mở app lần đầu sau khi cập nhật: báo bản này có gì mới. "Không hiện nữa" thì chỉ hiện lại ở bản sau.
+  /// Toàn bộ bản phát hành trên GitHub (app Android và Windows chung một danh sách).
+  static Future<List> fetchReleases() async {
+    final r = await client
+        .get(Uri.parse('https://api.github.com/repos/vanxharu/quan-ly-page/releases?per_page=100'), headers: {'accept': 'application/vnd.github+json'})
+        .timeout(httpTimeout);
+    final body = r.statusCode == 200 ? jsonDecode(r.body) : null; // vd hết lượt gọi GitHub: trả Map lỗi, không phải danh sách
+    if (body is! List) throw Exception('GitHub trả lỗi HTTP ${r.statusCode}');
+    return body;
+  }
+
+  /// Số build của bản đang cài (APK tách theo loại máy có mã phiên bản = 1000 × loại + số build).
+  static Future<int> _myBuild() async => (int.tryParse((await PackageInfo.fromPlatform()).buildNumber) ?? 0) % 1000;
+
+  /// Mở app lần đầu sau khi cập nhật: hiện nhật ký thay đổi, các bản chưa xem được đánh dấu "Mới".
+  /// "Không hiện nữa" thì chỉ hiện lại ở bản sau.
   static Future<void> whatsNew() async {
     final prefs = await SharedPreferences.getInstance();
     final v = (await PackageInfo.fromPlatform()).version;
-    if (prefs.getString('seenNotes') == v) return;
-    var notes = '';
+    final seen = prefs.getString('seenNotes');
+    if (seen == v) return;
+    final mine = await _myBuild();
+    List<ChangelogEntry> log = [];
     try {
-      final r = await client
-          .get(Uri.parse('https://api.github.com/repos/vanxharu/quan-ly-page/releases/tags/android-$v'), headers: {'accept': 'application/vnd.github+json'})
-          .timeout(httpTimeout);
-      if (r.statusCode == 200) notes = releaseNotes('${(jsonDecode(r.body) as Map)['body'] ?? ''}');
+      log = changelog(await fetchReleases());
     } catch (_) {} // không hỏi được GitHub: vẫn báo số bản
     final ctx = navKey.currentContext;
     if (ctx == null || !ctx.mounted) return;
-    showDialog(
-      context: ctx,
-      builder: (c) => AlertDialog(
-        title: Text('Đã cập nhật bản $v'),
-        content: SingleChildScrollView(child: Text(notes.isEmpty ? 'App đã lên bản $v.' : 'Có gì mới:\n$notes')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Đóng')),
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(c);
-              prefs.setString('seenNotes', v);
-            },
-            child: const Text('Không hiện nữa'),
-          ),
-        ],
-      ),
+    showChangelog(
+      ctx,
+      log.where((e) => e.build <= mine).toList(),
+      title: 'Đã cập nhật bản $v',
+      mine: mine,
+      // Chưa từng xem (cài mới): chỉ bản đang dùng là "Mới".
+      newSince: seen == null ? mine - 1 : buildOf(seen),
+      onDismiss: () => prefs.setString('seenNotes', v),
     );
+  }
+
+  /// Mở nhật ký thay đổi từ Cài đặt: tải danh sách bản rồi hiện.
+  static Future<void> openChangelog(BuildContext context) async {
+    List<ChangelogEntry> log;
+    int mine;
+    try {
+      mine = await _myBuild();
+      log = changelog(await fetchReleases());
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Không tải được nhật ký thay đổi: ${'$e'.replaceFirst('Exception: ', '')}')));
+      }
+      return;
+    }
+    if (context.mounted) showChangelog(context, log, mine: mine);
   }
 
   static void _prompt(Release r) {
@@ -249,6 +351,17 @@ class Updater {
       _busy = false;
     }
   }
+}
+
+class ChangelogTile extends StatelessWidget {
+  const ChangelogTile({super.key});
+  @override
+  Widget build(BuildContext context) => ListTile(
+    title: const Text('Nhật ký thay đổi'),
+    subtitle: const Text('Các bản đã ra và có gì mới'),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: () => Updater.openChangelog(context),
+  );
 }
 
 class UpdateTile extends StatelessWidget {

@@ -274,6 +274,23 @@ void main() {
     expect(linksIn('không có link nào, gmail.com'), isEmpty);
   });
 
+  test('changelog: bản Android có ghi chú, mới nhất trước', () {
+    final log = changelog([
+      {'tag_name': 'v1.0.160', 'body': 'Bản Windows v1.0.160'},
+      {'tag_name': 'android-1.0.198', 'body': '- Vòng lặp 4\n\n---\nCài tay', 'published_at': '2026-12-16T07:12:36Z'},
+      {'tag_name': 'android-1.0.202', 'body': '- Nhãn Meta\n\n---\nCài tay', 'published_at': '2026-12-16T08:46:42Z'},
+      {'tag_name': 'android-1.0.40', 'body': 'Cài tay thì đa số điện thoại tải tệp arm64-v8a'},
+      {'tag_name': 'android-1.0.203', 'draft': true, 'body': '- Nháp\n---\nx'},
+    ]);
+    expect(log.map((e) => e.name), ['1.0.202', '1.0.198']);
+    expect(log.first.build, 202);
+    expect(log.first.notes, '- Nhãn Meta');
+    expect(log.first.date, isNotNull);
+    expect(changelog([]), isEmpty);
+    expect(buildOf('1.0.202'), 202);
+    expect(buildOf('x'), 0);
+  });
+
   test('releaseNotes: lấy phần có gì mới, bỏ hướng dẫn cài tay', () {
     expect(releaseNotes('- Bot: nút Tự đặt đơn\n- Cài đặt bot: số giây\n\n---\nCài tay thì...'), '- Bot: nút Tự đặt đơn\n- Cài đặt bot: số giây');
     expect(releaseNotes('Cài tay thì đa số điện thoại tải tệp arm64-v8a'), '');
