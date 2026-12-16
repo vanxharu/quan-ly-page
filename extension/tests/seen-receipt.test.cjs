@@ -14,6 +14,7 @@ async function serverTest(){
     let out=[];
     if(table==='page_tokens')out=[{token:'pt'}];
     else if(table==='page_settings')out=[{bot_enabled:false}];
+    else if(table==='app_config'&&method==='POST'){const b=JSON.parse(opt.body);rows['cfg:'+b.key]=b.value;}
     else if(table==='conversations'){
       if(method==='GET')out=rows[key]?[rows[key]]:[];
       if(method==='PATCH'){const b=JSON.parse(opt.body);const r=rows[key];const cond=q.or?.match(/read_watermark\.lt\."(.+)"\)/);
@@ -36,6 +37,11 @@ async function serverTest(){
   await wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'U'},recipient:{id:'P'},message:{mid:'m1',text:'hi'}}]}]});
   assert.equal(rows['P:U'].name,'Lan','name filled in when the customer later writes');
   assert.match(fs.readFileSync(__dirname+'/../../server/fb-admin.ts','utf8'),/message_reads/,'Pages subscribe to message_reads');
+  await wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'U'},recipient:{id:'P'},delivery:{mids:['m2'],watermark:Date.parse('2026-11-06T12:00:00Z')}}]}]});
+  assert.equal(rows['cfg:dlv:P:U'],'2026-11-06T12:00:00.000Z','delivery watermark stored for "Đã nhận"');
+  await wh.handle({object:'page',entry:[{id:'P',standby:[{sender:{id:'U'},recipient:{id:'P'},read:{watermark:Date.parse('2026-11-06T13:00:00Z')}}]}]});
+  assert.equal(rows['P:U'].read_watermark,'2026-11-06T13:00:00.000Z','read receipts also arrive via standby (Meta AI holds the thread)');
+  assert.match(fs.readFileSync(__dirname+'/../../server/fb-admin.ts','utf8'),/message_deliveries/,'Pages subscribe to message_deliveries');
   assert.match(fs.readFileSync(__dirname+'/../../server/schema.sql','utf8'),/add column if not exists read_watermark/);
 }
 

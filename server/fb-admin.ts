@@ -13,7 +13,7 @@
 
 const GRAPH = 'https://graph.facebook.com/v25.0';
 const APP_ID = '1062977306762250';
-const FIELDS = 'messages,messaging_postbacks,message_echoes,message_reads,feed';
+const FIELDS = 'messages,messaging_postbacks,message_echoes,message_reads,message_deliveries,feed';
 // standby: tin khách khi app khác (vd AI của Meta) đang giữ hội thoại → vẫn lưu + báo điện thoại. App chưa bật trường này thì đăng ký không có nó.
 const subscribe = (pageId, token) => fb(`/${pageId}/subscribed_apps`, token, { subscribed_fields: FIELDS + ',standby' })
   .catch(() => fb(`/${pageId}/subscribed_apps`, token, { subscribed_fields: FIELDS }));
@@ -523,14 +523,15 @@ async function inbox({ userToken, pageId, psid }) {
   const ids = await userPages(userToken);
   if (pageId) {
     if (!/^\d+$/.test(String(pageId)) || !/^\d+$/.test(String(psid)) || !ids.includes(String(pageId))) throw new Error('Không có quyền xem hội thoại này.');
-    const [messages, conv] = await Promise.all([
+    const [messages, conv, dlv] = await Promise.all([
       db(`messages?page_id=eq.${pageId}&psid=eq.${psid}&order=created_at.desc&limit=50&select=from_page,text,created_at`),
       db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}&select=read_watermark,last_customer_at&limit=1`).catch(() => []),
+      db(`app_config?key=eq.dlv:${pageId}:${psid}&select=value&limit=1`).catch(() => []),
     ]);
     // Mở hội thoại trên app = đã đọc (không thì số chưa đọc quay lại ở lần tải sau).
     await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}&unread=gt.0`, { method: 'PATCH', body: { unread: 0 } }).catch(() => {});
     // readAt: khách đã xem mọi tin Page gửi trước mốc này (webhook message_reads).
-    return { messages, readAt: conv?.[0]?.read_watermark || null, lastCustomerAt: conv?.[0]?.last_customer_at || null };
+    return { messages, readAt: conv?.[0]?.read_watermark || null, lastCustomerAt: conv?.[0]?.last_customer_at || null, deliveredAt: dlv?.[0]?.value || null };
   }
   if (!ids.length) return { conversations: [] };
   return { conversations: await db(`conversations?page_id=in.(${ids.join(',')})&last_customer_at=not.is.null&order=last_at.desc&limit=300&select=page_id,psid,name,pic,last_text,last_at,unread,last_customer_at,bot_paused_until`) };
