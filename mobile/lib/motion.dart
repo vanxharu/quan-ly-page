@@ -454,3 +454,49 @@ class StatusSwap extends StatelessWidget {
     child: child,
   );
 }
+
+/// Tin nhắn mới hiện lên: bật nhẹ từ góc dưới của bong bóng (phải: tin shop, trái: tin khách) + trượt lên + hiện dần.
+class BubbleIn extends StatefulWidget {
+  const BubbleIn({super.key, required this.child, required this.mine});
+  final Widget child;
+  final bool mine;
+  @override
+  State<BubbleIn> createState() => _BubbleInState();
+}
+
+class _BubbleInState extends State<BubbleIn> with SingleTickerProviderStateMixin {
+  late final c = AnimationController(vsync: this, duration: const Duration(milliseconds: 320))..forward();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.off(context)) c.value = 1;
+  }
+
+  @override
+  void dispose() {
+    c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = CurvedAnimation(parent: c, curve: Curves.easeOutBack);
+    final move = CurvedAnimation(parent: c, curve: Motion.curve);
+    final fade = CurvedAnimation(
+      parent: c,
+      curve: const Interval(0, .6, curve: Curves.easeOut),
+    );
+    return AnimatedBuilder(
+      animation: c,
+      child: widget.child,
+      builder: (_, child) => Opacity(
+        opacity: fade.value,
+        child: Transform.translate(
+          offset: Offset(0, 14 * (1 - move.value)),
+          child: Transform.scale(scale: .85 + .15 * scale.value, alignment: widget.mine ? Alignment.bottomRight : Alignment.bottomLeft, child: child),
+        ),
+      ),
+    );
+  }
+}

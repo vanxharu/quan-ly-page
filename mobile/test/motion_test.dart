@@ -58,4 +58,11 @@ void main() {
     await t.pumpAndSettle();
     expect(t.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, closeTo(.8, 1e-9));
   });
+
+  testWidgets('BubbleIn: tin mới bật lên rồi đứng yên rõ hẳn', (t) async {
+    await t.pumpWidget(_app(const BubbleIn(mine: true, child: Text('hi'))));
+    expect(t.widget<Opacity>(find.byType(Opacity)).opacity, 0);
+    await t.pumpAndSettle();
+    expect(t.widget<Opacity>(find.byType(Opacity)).opacity, 1);
+  });
 }
