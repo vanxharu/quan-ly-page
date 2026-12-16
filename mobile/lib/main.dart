@@ -58,6 +58,7 @@ class Session extends ChangeNotifier {
       }
       await seedShopPrices().catchError((_) {});
       notifyListeners();
+      checkPackageServers().catchError((_) {});
     } catch (_) {}
   }
 

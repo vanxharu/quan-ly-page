@@ -75,7 +75,16 @@ function ruleMessage(rule) {
 }
 
 // ── Gửi tin ────────────────────────────────────────────────
+// "Đang soạn tin…" ở máy khách trước mỗi tin bot, chờ theo độ dài tin (0,7–2,5 giây) cho giống người gõ.
+// shortcut: chỉ chạy trên Deno (máy chủ thật), test Node bỏ qua để không đếm thêm lời gọi /messages.
+async function typing(ctx, message) {
+  if (!globalThis.Deno) return;
+  await fb(`/${ctx.pageId}/messages`, ctx.token, { recipient: { id: ctx.psid }, sender_action: 'typing_on' }).catch(() => {});
+  const len = String(message.text || message.attachment?.payload?.text || '').length;
+  await new Promise(r => setTimeout(r, Math.min(2500, 700 + len * 12)));
+}
 async function send(ctx, message) {
+  await typing(ctx, message);
   const res = await fb(`/${ctx.pageId}/messages`, ctx.token, { recipient: { id: ctx.psid }, messaging_type: 'RESPONSE', message: { ...message, metadata: BOT_TAG } });
   // Upsert theo mid: tin vọng lại (echo) có thể lưu trước, khi đó vẫn đánh dấu by_bot cho đúng tin bot gửi.
   await db('messages?on_conflict=mid', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { page_id: ctx.pageId, psid: ctx.psid, from_page: true, by_bot: true, mid: res.message_id || null,

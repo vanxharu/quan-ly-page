@@ -8,6 +8,7 @@ import 'api.dart';
 import 'cloud.dart';
 import 'main.dart';
 import 'theme.dart';
+import 'notify.dart' show bankAlert;
 import 'orderdetail.dart';
 
 /// API key Baostar lưu mã hoá trên máy (tự lấy từ web nếu đã nhập ở PC).
@@ -17,6 +18,28 @@ class BaostarStore {
     await storage.write(key: 'baostarKey', value: key);
     await storage.write(key: 'baostarUrl', value: url);
   }
+}
+
+/// Gói bán (PC › Dịch vụ › Gói bán) có máy chủ gốc không còn trong danh sách Baostar (đã đóng).
+List<Map> closedPackages(List<Map> pkgs, Set<String> ids) => [
+  for (final p in pkgs)
+    if ('${p['serviceId'] ?? ''}'.isNotEmpty && !ids.contains('${p['serviceId']}')) p,
+];
+
+/// Mở app: tối đa 6 giờ/lần kiểm tra máy chủ gốc của gói bán; đóng thì báo Văn đổi máy chủ (bot vẫn bán gói đó).
+Future<void> checkPackageServers() async {
+  final prefs = await SharedPreferences.getInstance();
+  if (now() - (prefs.getInt('pkgCheckAt') ?? 0) < 6 * 3600 * 1000) return;
+  final b = await BaostarStore.load();
+  if (b.key.isEmpty) return;
+  final ids = {for (final s in await b.services(usdRate: usdRate)) s.id};
+  await prefs.setInt('pkgCheckAt', now());
+  final bad = closedPackages([for (final p in Cloud.part('svc')['packages'] as List? ?? []) p as Map], ids);
+  if (bad.isEmpty) return;
+  await bankAlert(
+    '${bad.length} gói bán có máy chủ đã đóng',
+    '${bad.map((p) => '${p['name']} (MC ${p['serviceId']})').join(', ')}. Đổi máy chủ gốc ở PC › Dịch vụ › Gói bán.',
+  );
 }
 
 /// Giá gốc 1 đơn vị từ giá /1.000 của Baostar: 6620 → "6,62đ", 450 → "0,45đ", 250000 → "250đ".
