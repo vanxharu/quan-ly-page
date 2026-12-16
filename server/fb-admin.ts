@@ -568,6 +568,56 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
   return { settings, rules: list, flows, applied };
 }
 
+// App Android: kịch bản bot (bảng flows, dùng chung với mục Tự động › Kịch bản trên PC). save: [{id?, name, steps}], remove: [id].
+async function flows({ userToken, save, remove }) {
+  if (!(await userPages(userToken)).length) throw new Error('Tài khoản này chưa nối Page nào với máy chủ bot.');
+  const uuid = v => /^[0-9a-f-]{36}$/i.test(String(v || ''));
+  const saved = [];
+  for (const f of save || []) {
+    const row = { name: String(f.name || '').trim().slice(0, 120), steps: Array.isArray(f.steps) ? f.steps : [] };
+    if (!row.name || !row.steps.length) throw new Error('Kịch bản cần tên và ít nhất 1 bước.');
+    if (JSON.stringify(row.steps).length > 200e3) throw new Error('Kịch bản quá dài.');
+    const r = uuid(f.id) ? await db(`flows?id=eq.${f.id}`, { method: 'PATCH', prefer: 'return=representation', body: row })
+      : await db('flows', { method: 'POST', prefer: 'return=representation', body: row });
+    if (r?.[0]) saved.push(r[0].id);
+  }
+  for (const id of remove || []) if (uuid(id)) {
+    // Gỡ kịch bản khỏi quy tắc / lời chào đang trỏ tới (như PC) để bot không im lặng.
+    await db(`rules?flow_id=eq.${id}`, { method: 'PATCH', body: { flow_id: null } }).catch(() => {});
+    await db(`page_settings?welcome_flow_id=eq.${id}`, { method: 'PATCH', body: { welcome_flow_id: null } }).catch(() => {});
+    await db(`flows?id=eq.${id}`, { method: 'DELETE' });
+  }
+  return { flows: await db('flows?select=id,name,steps,created_at&order=created_at'), saved };
+}
+
+// ── Khách bấm "Tôi đã chuyển khoản" trên báo giá của bot mà 10 phút chưa thấy tiền (app chưa tự nhận): nhắn khách chờ admin, 1 lần ──
+async function paidWaits(now = Date.now()) {
+  const rows = await db(`user_vault?select=fb_user_id,quotes:data->quotes&data->quotes->>value=like.*saidPaidAt*`);
+  let sent = 0;
+  for (const r of rows || []) {
+    const uid = String(r.fb_user_id || ''), due = (r.quotes?.value?.items || []).filter(q => q.state === 'quote' && Number(q.saidPaidAt) > 0 && !q.waitSentAt
+      && now - Number(q.saidPaidAt) > 10 * 60e3 && now - Number(q.saidPaidAt) < 23 * 36e5 && /^\d+$/.test(String(q.pageKey || '')) && q.psid);
+    if (!/^\d+$/.test(uid) || !due.length) continue;
+    const marked = {};
+    for (const q of due.slice(0, 20)) {
+      const token = await pageToken(String(q.pageKey)); if (!token) continue;
+      const msg = `Dạ shop chưa thấy tiền về cho mã ${q.payCode} ạ 🙏 Admin đang kiểm tra lại và sẽ phản hồi mình sớm nhất. Mình kiểm tra giúp shop nội dung chuyển khoản đã ghi đúng mã ${q.payCode} chưa nhé.`;
+      try {
+        const res = await fb('/me/messages', token, { recipient: { id: q.psid }, messaging_type: 'RESPONSE', message: { text: msg, metadata: 'mabot' } });
+        await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: String(q.pageKey), psid: q.psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { paidWait: true, mabot: true } } }).catch(() => {});
+        sent++;
+      } catch (e) { await db('logs', { method: 'POST', body: { page_id: String(q.pageKey), kind: 'error', detail: { where: 'paid_wait', message: e.message } } }).catch(() => {}); }
+      marked[q.id] = now; // lỗi gửi (quá 24 giờ…) cũng không thử lại mỗi phút
+    }
+    const row = (await db(`user_vault?fb_user_id=eq.${uid}&select=data`))?.[0];
+    if (!row?.data?.quotes?.value || !Object.keys(marked).length) continue;
+    const v = row.data.quotes.value;
+    row.data.quotes = { at: Math.max(now, Number(row.data.quotes.at || 0) + 1), value: { ...v, items: (v.items || []).map(q => marked[q.id] ? { ...q, waitSentAt: marked[q.id], updatedAt: now } : q) } };
+    await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, data: row.data, updated_at: new Date(now).toISOString() } });
+  }
+  return { paidWaits: sent };
+}
+
 async function bot({ userToken, pageId, enabled, psid, minutes }) {
   const ids = await userPages(userToken);
   if (pageId !== undefined && !ids.includes(String(pageId))) throw new Error('Không có quyền với Page này.');
@@ -611,6 +661,7 @@ async function serve(req) {
     try {
       const out = await publish_due();
       Object.assign(out, await scheduledOrders().catch(e => ({ scheduleError: e.message })));
+      Object.assign(out, await paidWaits().catch(e => ({ paidWaitError: e.message })));
       if (new Date().getUTCMinutes() % 5 === 0) Object.assign(out, await followups().catch(e => ({ followupError: e.message })));
       if (new Date().getUTCMinutes() % 3 === 0) Object.assign(out, await orderWatch().catch(e => ({ orderWatchError: e.message })));
       return json(out);
@@ -622,7 +673,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    const appFn = { push_register, inbox, bot, stats, bot_settings, diag }[peek.action];
+    const appFn = { push_register, inbox, bot, stats, bot_settings, diag, flows }[peek.action];
     if (appFn) { try { return json(await appFn(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
@@ -637,4 +688,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };
+if (typeof module !== 'undefined') module.exports = { flows, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };

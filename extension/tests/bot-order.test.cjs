@@ -1,0 +1,94 @@
+// Khách tự đặt đơn trong Messenger (nút "Đặt đơn" của kịch bản): chọn dịch vụ → gói VIP/thường → link → số lượng → báo giá + QR,
+// báo giá lưu vào kho chung (app điện thoại tự nhận chuyển khoản). Kịch bản có thẻ trượt ngang + gửi tin mẫu.
+const assert=require('assert/strict');
+const sent=[],state={conv:{page_id:'P',psid:'U',name:'Lan Anh',pic:'x',unread:0,flow:null}},vault={
+  svc:{at:1,value:{invoice:{bin:'970416',acc:'83301',holder:'NGUYEN HUU VAN'},packages:[
+    {id:'a',name:'Facebook · Like bài viết VIP',kind:'unit',unitPrice:30,serviceId:11},
+    {id:'b',name:'Facebook · Like bài viết thường',kind:'unit',unitPrice:15,serviceId:12},
+    {id:'c',name:'TikTok · Follow',kind:'fixed',qty:1000,price:90000,serviceId:13}]}},
+  tpl:{at:1,value:{templates:[{shortcut:'/bgfb',content:'Chào {tên_khách}! Bảng giá FB:',imageData:'data:image/png;base64,iVBORw0KGgo='}]}},
+  quotes:{at:1,value:{items:[],gone:{}}}};
+const flowRow={id:'f1',name:'Bảng giá',steps:[{id:'s1',text:'Chọn nhé',cards:[{title:'Facebook',image:'https://x/fb.jpg',buttons:[{title:'Xem bảng giá',next:'s2'},{title:'Đặt đơn',order:true,platform:'Facebook'}]}]},{id:'s2',tpl:'bgfb',buttons:[{title:'Đặt đơn',order:true}]}]};
+process.env.SUPABASE_URL='https://db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';
+global.fetch=async(url,opt={})=>{
+  const u=new URL(url),method=opt.method||'GET',table=u.pathname.split('/').pop();
+  const ok=out=>({ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out});
+  if(u.hostname==='graph.facebook.com'){
+    if(table==='message_attachments')return ok({attachment_id:'ATT1'});
+    if(table==='messages'){sent.push(JSON.parse(opt.body).message);return ok({message_id:'m'+sent.length});}
+    return ok({});
+  }
+  if(table==='page_tokens')return ok([{token:'pt'}]);
+  if(table==='page_settings')return ok([{bot_enabled:true}]);
+  if(table==='push_devices')return ok([{fb_user_id:'42'}]);
+  if(table==='flows')return ok([flowRow]);
+  if(table==='rules')return ok([]);
+  if(table==='pages')return ok([{name:'Shop',picture:''}]);
+  if(table==='conversations'){if(method==='GET')return ok([state.conv]);if(method==='PATCH')Object.assign(state.conv,JSON.parse(opt.body));return ok([]);}
+  if(table==='user_vault'){
+    if(method==='GET'){const sel=u.searchParams.get('select');if(sel==='data')return ok([{data:JSON.parse(JSON.stringify(vault))}]);
+      const row={};for(const p of sel.split(','))row[p.split(':')[0]]=vault[p.split(':')[0]];return ok([row]);}
+    Object.assign(vault,JSON.parse(opt.body).data);return ok([]);
+  }
+  return ok([]);
+};
+const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];
+const wh=require('../../server/fb-webhook.ts');require.extensions['.ts']=ext;
+const ev=m=>wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'U'},recipient:{id:'P'},...m}]}]});
+const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+Math.random(),text:t}});
+(async()=>{
+  // Kịch bản: thẻ trượt ngang có ảnh, nút Đặt đơn theo nền tảng; bước gửi tin mẫu (chữ + ảnh tải lên Facebook).
+  await post('FLOW:f1');
+  const cards=sent.at(-1).attachment.payload;
+  assert.equal(cards.template_type,'generic');
+  assert.equal(cards.elements[0].image_url,'https://x/fb.jpg');
+  assert.deepEqual(cards.elements[0].buttons.map(b=>b.payload),['STEP:f1:s2','ORDER:p:Facebook']);
+  sent.length=0;await post('STEP:f1:s2');
+  assert.equal(sent[0].text,'Chào Lan Anh! Bảng giá FB:','template text with customer name');
+  assert.equal(sent[1].attachment.payload.attachment_id,'ATT1','template image uploaded once and sent by id');
+  assert.equal(sent[2].attachment.payload.buttons[0].payload,'ORDER:');
+  // Đặt đơn: nền tảng → dịch vụ → VIP/thường
+  sent.length=0;await post('ORDER:');
+  assert.deepEqual(sent[0].quick_replies.map(q=>q.title),['Facebook','TikTok']);
+  await post('ORDER:p:Facebook');
+  assert.deepEqual(sent[1].quick_replies.map(q=>q.title),['Like bài viết']);
+  await post('ORDER:g:a');
+  assert.deepEqual(sent[2].attachment.payload.buttons.map(b=>b.title),['⭐ Gói VIP','Gói thường']);
+  await post('ORDER:k:a');
+  assert.equal(state.conv.flow.ask,'order');
+  await say('ok bạn');
+  assert.match(sent.at(-1).text,/chưa thấy link/);
+  await say('làm giúp mình https://facebook.com/lan/posts/1 nha');
+  assert.match(sent.at(-1).text,/bao nhiêu/);
+  await say('500');
+  assert.match(sent.at(-1).attachment.payload.text,/Like bài viết VIP · SL 500 · 15\.000đ/);
+  // Thêm link TikTok (gói cố định: không hỏi số lượng) rồi yêu cầu báo giá
+  await post('ORDER:p:TikTok');await post('ORDER:g:c');
+  await say('https://tiktok.com/@lan');
+  assert.match(sent.at(-1).attachment.payload.text,/2\. Follow · SL 1\.000 · 90\.000đ/);
+  sent.length=0;await post('ORDER:quote');
+  const q=vault.quotes.value.items[0];
+  assert.equal(q.state,'quote');assert.equal(q.sell,105000);assert.equal(q.source,'bot');assert.equal(q.psid,'U');assert.equal(q.pageKey,'P');
+  assert.match(q.payCode,/^DV[A-Z2-9]{6}$/);
+  assert.deepEqual(q.lines.map(l=>[l.serviceId,l.qty,l.sell,l.link]),[['11',500,15000,'https://facebook.com/lan/posts/1'],['13',1000,90000,'https://tiktok.com/@lan']]);
+  assert.match(sent[0].text,new RegExp('BẮT BUỘC ghi đúng: '+q.payCode));
+  assert.match(sent[1].attachment.payload.url,/img\.vietqr\.io\/image\/970416-83301-.*amount=105000&addInfo=DV/);
+  assert.deepEqual(sent[2].attachment.payload.buttons.map(b=>b.payload),['ORDER:paid:'+q.id,'ORDER:cancel:'+q.id]);
+  assert.equal(state.conv.flow,null);
+  // Khách bấm đã chuyển khoản → ghi saidPaidAt (máy chủ nhắn chờ admin sau 10 phút nếu app chưa nhận tiền)
+  sent.length=0;await post('ORDER:paid:'+q.id);
+  assert.ok(vault.quotes.value.items[0].saidPaidAt>0);
+  assert.match(sent[0].text,/tự chạy/);
+  // Đã thu tiền rồi mà khách bấm lại / huỷ: không huỷ báo giá đã thu
+  vault.quotes.value.items[0].state='paid';sent.length=0;await post('ORDER:cancel:'+q.id);
+  assert.match(sent[0].text,/đã nhận tiền/);assert.equal(vault.quotes.value.items.length,1);
+  // fb-admin: 10 phút sau chưa thấy tiền → nhắn chờ admin 1 lần
+  const ad=(()=>{const e=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const m=require('../../server/fb-admin.ts');require.extensions['.ts']=e;return m;})();
+  Object.assign(vault.quotes.value.items[0],{state:'quote',pageKey:'123',saidPaidAt:Date.now()-11*60e3});
+  global.fetch=(f=>async(url,opt={})=>{const u=new URL(url);if(u.pathname.endsWith('/user_vault')&&(opt.method||'GET')==='GET'&&u.searchParams.get('select').includes('quotes:'))return {ok:true,status:200,text:async()=>JSON.stringify([{fb_user_id:'42',quotes:vault.quotes}])};return f(url,opt);})(global.fetch);
+  sent.length=0;assert.deepEqual(await ad.paidWaits(),{paidWaits:1});
+  assert.match(sent[0].text,/Admin đang kiểm tra/);
+  assert.ok(vault.quotes.value.items[0].waitSentAt>0);
+  assert.deepEqual(await ad.paidWaits(),{paidWaits:0},'only once');
+  console.log('bot-order ok');
+})().catch(e=>{console.error(e);process.exit(1);});

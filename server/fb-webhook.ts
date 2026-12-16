@@ -52,10 +52,20 @@ function stepMessage(flow, step, data) {
   const text = fill(step.text, data).slice(0, 2000) || '…';
   const buttons = (step.buttons || []).filter(b => b.title);
   if (!buttons.length) return { text };
-  const payload = b => b.next ? `STEP:${flow.id}:${b.next}` : b.flow ? `FLOW:${b.flow}` : `TEXT:${b.payload || b.title}`;
+  const payload = b => btnPayload(flow, b);
   if (buttons.length <= 3) return { attachment: { type: 'template', payload: { template_type: 'button', text: text.slice(0, 640),
     buttons: buttons.map(b => b.url ? { type: 'web_url', url: b.url, title: b.title.slice(0, 20) } : { type: 'postback', title: b.title.slice(0, 20), payload: payload(b) }) } } };
   return { text, quick_replies: buttons.filter(b => !b.url).slice(0, 13).map(b => ({ content_type: 'text', title: b.title.slice(0, 20), payload: payload(b) })) };
+}
+const btnPayload = (flow, b) => b.order ? `ORDER:${b.platform ? 'p:' + b.platform : ''}` : b.next ? `STEP:${flow.id}:${b.next}` : b.flow ? `FLOW:${b.flow}` : `TEXT:${b.payload || b.title}`;
+// Thẻ trượt ngang (mẫu generic): mỗi thẻ ảnh + tiêu đề + dòng phụ + tối đa 3 nút. Messenger cho tối đa 10 thẻ.
+function cardsMessage(flow, step) {
+  const elements = (step.cards || []).filter(c => c.title).slice(0, 10).map(c => {
+    const buttons = (c.buttons || []).filter(b => b.title).slice(0, 3)
+      .map(b => b.url ? { type: 'web_url', url: b.url, title: b.title.slice(0, 20) } : { type: 'postback', title: b.title.slice(0, 20), payload: btnPayload(flow, b) });
+    return { title: String(c.title).slice(0, 80), ...(c.subtitle ? { subtitle: String(c.subtitle).slice(0, 80) } : {}), ...(c.image ? { image_url: c.image } : {}), ...(buttons.length ? { buttons } : {}) };
+  });
+  return { attachment: { type: 'template', payload: { template_type: 'generic', image_aspect_ratio: 'horizontal', elements } } };
 }
 // App Android cũ lưu câu trả lời vào mục menu 'text' (như khách gõ): chữ dài/nhiều từ là câu trả lời chứ không phải từ khoá.
 const looksLikeAnswer = v => { const t = String(v || '').trim(); return (/\s/.test(t) && t.length > 20) || t.split(/\s+/).length > 3; };
@@ -83,11 +93,225 @@ async function runStep(ctx, flowId, stepId, data = {}, hops = 0) {
     await db('bot_orders', { method: 'POST', body: { page_id: ctx.pageId, psid: ctx.psid, name: data.name || ctx.name || '', phone: data.phone || '', address: data.address || '', note: data.note || '' } });
     await log(ctx.pageId, 'order', { psid: ctx.psid, ...data });
   }
-  if (step.text || step.buttons?.length) await send(ctx, stepMessage(flow, step, { ...data, name: data.name || ctx.name, first: (data.name || ctx.name || '').split(' ').at(-1) }));
+  const d = { ...data, name: data.name || ctx.name, first: (data.name || ctx.name || '').split(' ').at(-1) };
+  // Gửi nguyên tin mẫu của chủ shop (chữ + ảnh, vd /bgfb): sửa mẫu trên app là bot dùng bản mới.
+  if (step.tpl && !(await sendTemplate(ctx, step.tpl, d))) await log(ctx.pageId, 'error', { where: 'flow', message: `Không thấy tin mẫu /${step.tpl}` });
+  const choices = step.buttons?.length || step.cards?.length;
+  if (step.cards?.length) {
+    if (step.text) await send(ctx, { text: fill(step.text, d).slice(0, 2000) });
+    await send(ctx, cardsMessage(flow, step));
+  } else if (step.text || step.buttons?.length) await send(ctx, stepMessage(flow, { ...step, text: step.text || '👇 Mình chọn tiếp giúp shop nhé' }, d));
   if (step.image) await sendImage(ctx, step.image);
   if (step.ask) return setFlow(ctx, { flow_id: flow.id, step: step.id, ask: step.ask, data });
-  if (step.next && !step.buttons?.length) return runStep(ctx, flow.id, step.next, data, hops + 1);
-  return setFlow(ctx, step.buttons?.length ? { flow_id: flow.id, step: step.id, data } : null);
+  if (step.next && !choices) return runStep(ctx, flow.id, step.next, data, hops + 1);
+  return setFlow(ctx, choices ? { flow_id: flow.id, step: step.id, data } : null);
+}
+
+// ── Kho của chủ Page (tin mẫu, gói bán, tài khoản ngân hàng, báo giá): user_vault theo tài khoản Facebook đã nối Page trên app ──
+const ownerCache = new Map();
+async function ownerOf(pageId) {
+  const hit = ownerCache.get(pageId);
+  if (hit && Date.now() - hit.at < TOKEN_TTL) return hit.uid;
+  const uid = (await one(`push_devices?page_ids=cs.%7B${pageId}%7D&select=fb_user_id&order=updated_at.desc&limit=1`))?.fb_user_id || '';
+  ownerCache.set(pageId, { uid, at: Date.now() });
+  return uid;
+}
+async function vaultOf(uid, keys) {
+  const row = /^\d+$/.test(uid) ? await one(`user_vault?fb_user_id=eq.${uid}&select=${keys.map(k => `${k}:data->${k}`).join(',')}`) : null;
+  return Object.fromEntries(keys.map(k => [k, row?.[k]?.value || {}]));
+}
+// Sửa 1 báo giá trong phần 'quotes' (đọc lại bản mới nhất ngay trước khi ghi, như saveScheduled của fb-admin).
+async function saveQuote(uid, id, change) {
+  const row = await one(`user_vault?fb_user_id=eq.${uid}&select=data`);
+  if (!row?.data) return null;
+  const d = row.data, now = Date.now(), qv = d.quotes?.value || { items: [], gone: {} };
+  const items = qv.items || [], cur = items.find(x => x.id === id), next = typeof change === 'function' ? change(cur) : change;
+  if (!next) return cur;
+  const gone = next.gone ? { ...(qv.gone || {}), [id]: now } : qv.gone || {};
+  const list = next.gone ? items.filter(x => x.id !== id) : cur ? items.map(x => x.id === id ? { ...x, ...next, updatedAt: now } : x) : [...items, { ...next, updatedAt: now }];
+  d.quotes = { at: Math.max(now, Number(d.quotes?.at || 0) + 1), value: { ...qv, items: list, gone } };
+  await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, data: d, updated_at: new Date(now).toISOString() } });
+  return list.find(x => x.id === id) || null;
+}
+
+// ── Tin mẫu: chữ + ảnh (ảnh là data URL trên app/PC → tải lên Facebook 1 lần, nhớ attachment_id theo Page) ──
+const short = s => String(s || '').trim().replace(/^\//, '').toLowerCase();
+async function sendTemplate(ctx, shortcut, data) {
+  const uid = await ownerOf(ctx.pageId);
+  const t = (((await vaultOf(uid, ['tpl'])).tpl.templates) || []).find(x => short(x.shortcut) === short(shortcut));
+  if (!t) return false;
+  if (String(t.content || '').trim()) await send(ctx, { text: fill(t.content, data).slice(0, 2000) });
+  if (t.imageData) await sendDataImage(ctx, t.imageData).catch(e => log(ctx.pageId, 'error', { where: 'template_image', message: e.message }));
+  return true;
+}
+async function sendDataImage(ctx, dataUrl) {
+  const m = /^data:(image\/[\w+.-]+);base64,(.+)$/s.exec(String(dataUrl));
+  if (!m) return /^https?:\/\//.test(dataUrl) ? sendImage(ctx, dataUrl) : null;
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dataUrl)))].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('');
+  const key = `att:${ctx.pageId}:${hash}`;
+  let id = (await one(`app_config?key=eq.${key}&select=value`))?.value;
+  if (!id) {
+    const bytes = Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)), form = new FormData();
+    form.append('message', JSON.stringify({ attachment: { type: 'image', payload: { is_reusable: true } } }));
+    form.append('filedata', new Blob([bytes], { type: m[1] }), 'image.' + (m[1].split('/')[1] || 'png').replace('jpeg', 'jpg'));
+    const j = await (await fetch(`${GRAPH}/${ctx.pageId}/message_attachments?access_token=${ctx.token}`, { method: 'POST', body: form })).json();
+    if (!j.attachment_id) throw new Error(j.error?.message || 'Facebook không nhận ảnh tin mẫu.');
+    id = String(j.attachment_id);
+    await db('app_config', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key, value: id } }).catch(() => {});
+  }
+  return send(ctx, { attachment: { type: 'image', payload: { attachment_id: id } } });
+}
+
+// ── Khách tự đặt đơn trong Messenger: nền tảng → dịch vụ → gói VIP/thường → link → số lượng → giỏ → báo giá + QR ──
+// Gói bán = svc.packages của PC/app ({id, name "Nền tảng · Dịch vụ", kind unit|fixed, unitPrice | qty+price, serviceId}).
+// Báo giá lưu vào kho chung như báo giá tạo tay (state 'quote', mã DV…), app điện thoại tự nhận chuyển khoản rồi chạy đơn.
+const PLATS = [['Facebook', /facebook|\bfb\b|fanpage/i], ['TikTok', /tik ?tok/i], ['Instagram', /instagram|\big\b/i], ['YouTube', /youtube|\byt\b/i],
+  ['Shopee', /shopee/i], ['Threads', /threads/i], ['Telegram', /telegram/i], ['X', /twitter|\bx\b/i], ['Google', /google|map/i]];
+const platOf = p => (PLATS.find(([, re]) => re.test(`${p.platform || ''} ${p.name || ''}`)) || ['Khác'])[0];
+// "Facebook · Like bài viết VIP" → ["Facebook · Like bài viết", "vip"]
+function splitTier(name) {
+  const n = String(name || '').trim(), m = /\s*[-(·|]?\s*\b(vip|thường|thuong|tiết kiệm|tiet kiem|giá rẻ)\b\s*\)?\s*/i.exec(n);
+  return m ? [(n.slice(0, m.index) + ' ' + n.slice(m.index + m[0].length)).replace(/\s+/g, ' ').replace(/[\s·-]+$/, '').trim(), /vip/i.test(m[1]) ? 'vip' : 'thuong'] : [n, ''];
+}
+const pkgOk = p => p?.id && p.serviceId && (p.kind === 'fixed' ? Number(p.qty) > 0 && Number(p.price) > 0 : Number(p.unitPrice) > 0);
+function orderMenu(packages, platform) {
+  const pk = (packages || []).filter(pkgOk);
+  if (!platform) return { platforms: [...new Set(pk.map(platOf))] };
+  const groups = new Map();
+  for (const p of pk.filter(p => platOf(p) === platform)) {
+    const [base, tier] = splitTier(p.name), label = base.split(' · ').slice(1).join(' · ') || base;
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push({ ...p, tier });
+  }
+  return { services: [...groups].map(([label, list]) => ({ label, list })) };
+}
+const linePrice = (p, qty) => p.kind === 'fixed' ? Number(p.price) || 0 : Math.ceil((Number(p.unitPrice) || 0) * qty / 1000) * 1000;
+const vnd = n => Math.round(Number(n) || 0).toLocaleString('vi-VN').replace(/,/g, '.') + 'đ';
+function parseQty(t) {
+  const m = /(\d[\d.,]*)\s*(k|nghìn|ngàn)?/i.exec(String(t || ''));
+  if (!m) return 0;
+  const n = Number(m[1].replace(/[.,](?=\d{3}\b)/g, '').replace(',', '.'));
+  return Math.round(m[2] ? n * 1000 : n);
+}
+const BANKS = { 970416: 'ACB', 970436: 'Vietcombank', 970422: 'MB', 970407: 'Techcombank', 970418: 'BIDV', 970415: 'VietinBank', 970423: 'TPBank',
+  970432: 'VPBank', 970403: 'Sacombank', 970405: 'Agribank', 970441: 'VIB', 970437: 'HDBank', 970448: 'OCB', 970426: 'MSB' };
+const qrOf = (inv, q) => inv?.bin && inv?.acc ? `https://img.vietqr.io/image/${inv.bin}-${encodeURIComponent(inv.acc)}-compact2.png?amount=${Math.round(q.sell)}&addInfo=${encodeURIComponent(q.payCode)}&accountName=${encodeURIComponent(inv.holder || '')}` : '';
+function quoteTextOf(q, inv) {
+  const ls = q.lines || [];
+  return [ls.length > 1 ? `🧾 Báo giá ${ls.length} dịch vụ:` : '🧾 Báo giá:',
+    ...ls.map(l => `• ${l.displayName} · SL ${Number(l.qty).toLocaleString('vi-VN').replace(/,/g, '.')} · ${vnd(l.sell)}\n   ${l.link}`),
+    `💰 Thành tiền: ${vnd(q.sell)}`,
+    ...(inv?.acc ? [`🏦 ${BANKS[inv.bin] || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`] : []),
+    `⚠️ Nội dung chuyển khoản BẮT BUỘC ghi đúng: ${q.payCode}`,
+    'Chuyển đúng số tiền + đúng mã là đơn TỰ CHẠY ngay, không cần chờ shop ạ ❤️'].join('\n');
+}
+const PAY = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => PAY[b % PAY.length]).join('');
+const rid36 = p => `${p}_${Date.now().toString(36)}${rnd(6).toLowerCase()}`;
+const LINK_RE = /(https?:\/\/\S+|(?:www\.|m\.)?\S+\.(?:com|vn|net|me|be|gg|ly|co)\/\S*)/i;
+
+async function orderData(ctx) {
+  const uid = await ownerOf(ctx.pageId), v = await vaultOf(uid, ['svc']);
+  return { uid, packages: v.svc.packages || [], invoice: v.svc.invoice || {} };
+}
+const qr = (title, payload) => ({ content_type: 'text', title: String(title).slice(0, 20), payload });
+const setOrder = (ctx, order, ask = true) => setFlow(ctx, { ask: ask ? 'order' : undefined, order });
+async function showCart(ctx, order) {
+  const lines = order.cart.map((c, i) => `${i + 1}. ${c.name} · SL ${c.qty.toLocaleString('vi-VN').replace(/,/g, '.')} · ${vnd(c.sell)}\n   ${c.link}`);
+  const total = order.cart.reduce((s, c) => s + c.sell, 0);
+  await setOrder(ctx, order, false);
+  return send(ctx, { attachment: { type: 'template', payload: { template_type: 'button', text: `📝 Đơn của mình:\n${lines.join('\n')}\n💰 Tạm tính: ${vnd(total)}`.slice(0, 640),
+    buttons: [{ type: 'postback', title: '✅ Yêu cầu báo giá', payload: 'ORDER:quote' }, { type: 'postback', title: '➕ Thêm link khác', payload: 'ORDER:' }, { type: 'postback', title: '🗑 Làm lại', payload: 'ORDER:reset' }] } } });
+}
+async function orderAction(ctx, conv, arg) {
+  const { uid, packages, invoice } = await orderData(ctx);
+  const order = { cart: [], ...(conv.flow?.order || {}) };
+  if (!uid || !packages.some(pkgOk)) {
+    await pushNewMessage(ctx.pageId, ctx.psid, ctx.name, '🛒 Khách muốn đặt đơn (shop chưa có gói bán để bot báo giá)').catch(() => {});
+    return send(ctx, { text: 'Dạ mình gửi shop link + dịch vụ + số lượng cần tăng nhé, nhân viên báo giá ngay ạ ⏳' });
+  }
+  if (arg === 'reset') return orderAction(ctx, { flow: { order: { cart: [] } } }, '');
+  if (arg === '' || arg.startsWith('p:')) {
+    const plat = arg.slice(2), menu = orderMenu(packages, plat || null);
+    if (!plat) {
+      if (menu.platforms.length === 1) return orderAction(ctx, { flow: { order } }, 'p:' + menu.platforms[0]);
+      await setOrder(ctx, order, false);
+      return send(ctx, { text: 'Mình muốn tăng tương tác cho nền tảng nào ạ? 👇', quick_replies: menu.platforms.slice(0, 13).map(p => qr(p, 'ORDER:p:' + p)) });
+    }
+    if (!menu.services.length) return send(ctx, { text: `Dạ shop chưa mở bán dịch vụ ${plat} trên bot, mình nhắn shop dịch vụ cần nhé, nhân viên báo giá ngay ạ ⏳` });
+    await setOrder(ctx, order, false);
+    return send(ctx, { text: `Dịch vụ ${plat} mình cần là gì ạ? 👇`, quick_replies: menu.services.slice(0, 13).map(g => qr(g.label, 'ORDER:g:' + g.list[0].id)) });
+  }
+  if (arg.startsWith('g:')) {
+    const p0 = packages.find(p => p.id === arg.slice(2)); if (!pkgOk(p0)) return orderAction(ctx, conv, '');
+    const same = packages.filter(p => pkgOk(p) && platOf(p) === platOf(p0) && splitTier(p.name)[0] === splitTier(p0.name)[0]);
+    if (same.length < 2) return orderAction(ctx, conv, 'k:' + p0.id);
+    const price = p => p.kind === 'fixed' ? `${vnd(p.price)}/${Number(p.qty).toLocaleString('vi-VN').replace(/,/g, '.')}` : `${vnd(Number(p.unitPrice) * 1000)}/1000`;
+    const tierName = p => ({ vip: '⭐ Gói VIP', thuong: 'Gói thường' })[splitTier(p.name)[1]] || p.name.split(' · ').pop();
+    const sorted = same.sort((a, b) => (splitTier(b.name)[1] === 'vip') - (splitTier(a.name)[1] === 'vip')).slice(0, 3);
+    await setOrder(ctx, order, false);
+    return send(ctx, { attachment: { type: 'template', payload: { template_type: 'button',
+      text: `${splitTier(p0.name)[0]}\n${sorted.map(p => `• ${tierName(p)}: ${price(p)}`).join('\n')}\n⭐ VIP: chất lượng cao, ít tụt, có bảo hành. Mình chọn gói nhé 👇`.slice(0, 640),
+      buttons: sorted.map(p => ({ type: 'postback', title: tierName(p).slice(0, 20), payload: 'ORDER:k:' + p.id })) } } });
+  }
+  if (arg.startsWith('k:')) {
+    const p = packages.find(x => x.id === arg.slice(2)); if (!pkgOk(p)) return orderAction(ctx, conv, '');
+    await setOrder(ctx, { ...order, pkg: p.id, link: '' });
+    return send(ctx, { text: `Mình gửi shop LINK cần tăng (${platOf(p)}: bài viết / trang / video…) nhé 🔗` });
+  }
+  if (arg === 'quote') return makeBotQuote(ctx, order, uid, invoice);
+  if (arg.startsWith('paid:') || arg.startsWith('cancel:')) {
+    const id = arg.split(':')[1], paid = arg.startsWith('paid:');
+    if (!/^[\w-]{1,80}$/.test(id)) return;
+    let q = null;
+    await saveQuote(uid, id, cur => { q = cur; return !cur || cur.state !== 'quote' ? null : paid ? { saidPaidAt: Date.now() } : { gone: true }; });
+    if (!q) return send(ctx, { text: 'Dạ báo giá này shop đã xử lý rồi ạ. Cần gì thêm mình cứ nhắn shop nhé ❤️' });
+    if (q.state !== 'quote') return send(ctx, { text: `Dạ shop đã nhận tiền báo giá ${q.payCode} rồi ạ ✅ Đơn đang chạy, xong shop báo mình liền.` });
+    if (!paid) return send(ctx, { text: `Dạ shop đã huỷ báo giá ${q.payCode}. Mình cần đặt lại cứ bấm Đặt đơn nhé ❤️` });
+    await pushNewMessage(ctx.pageId, ctx.psid, ctx.name, `💸 Khách báo đã chuyển khoản ${q.payCode} · ${vnd(q.sell)}`).catch(() => {});
+    return send(ctx, { text: `Dạ shop đã nhận thông tin ✅ Tiền về đúng mã ${q.payCode} là đơn tự chạy ngay, mình đợi xíu nhé. Quá 10 phút chưa thấy tiền, admin sẽ kiểm tra và báo mình ạ 🙏` });
+  }
+}
+// Khách gõ link / số lượng trong lúc đặt đơn.
+async function orderInput(ctx, conv, text) {
+  const order = { cart: [], ...(conv.flow?.order || {}) }, { packages } = await orderData(ctx);
+  const p = packages.find(x => x.id === order.pkg);
+  if (!pkgOk(p)) { await setFlow(ctx, null); return send(ctx, { text: 'Mình bấm Đặt đơn để chọn lại dịch vụ giúp shop nhé ❤️' }); }
+  if (!order.link) {
+    const link = LINK_RE.exec(text)?.[0];
+    if (!link) return send(ctx, { text: 'Shop chưa thấy link 🙏 Mình dán đúng link (vd https://facebook.com/…) giúp shop nhé.' });
+    order.link = link.startsWith('http') ? link : 'https://' + link;
+    if (p.kind === 'fixed') return addToCart(ctx, order, p, Number(p.qty));
+    await setOrder(ctx, order);
+    return send(ctx, { text: `Mình cần tăng bao nhiêu ạ? (gõ số, vd 500)\n💲 ${vnd(Number(p.unitPrice) * 1000)} / 1.000`, quick_replies: [100, 500, 1000, 5000].map(n => qr(n.toLocaleString('vi-VN').replace(/,/g, '.'), `TEXT:${n}`)) });
+  }
+  const qty = parseQty(text);
+  if (qty < 10 || qty > 10e6) return send(ctx, { text: 'Mình gõ số lượng giúp shop nhé (vd 500, 1000, 2k).' });
+  return addToCart(ctx, order, p, qty);
+}
+async function addToCart(ctx, order, p, qty) {
+  const [base, tier] = splitTier(p.name), name = (base.split(' · ').slice(1).join(' · ') || base) + (tier === 'vip' ? ' VIP' : '');
+  const cart = [...(order.cart || []), { pkg: p.id, name, link: order.link, qty, sell: linePrice(p, qty) }].slice(-10);
+  return showCart(ctx, { cart });
+}
+async function makeBotQuote(ctx, order, uid, invoice) {
+  if (!order.cart?.length) return orderAction(ctx, { flow: { order } }, '');
+  const { packages } = await orderData(ctx), now = Date.now();
+  const lines = order.cart.map(c => { const p = packages.find(x => x.id === c.pkg) || {};
+    return { id: rid36('ln'), serviceId: String(p.serviceId || ''), serviceName: p.name || c.name, displayName: c.name, packageId: c.pkg, qty: c.qty, sell: c.sell, cost: 0, link: c.link, comments: '' }; });
+  if (lines.some(l => !l.serviceId)) { await setFlow(ctx, null); return send(ctx, { text: 'Dạ gói này vừa đổi, mình bấm Đặt đơn để chọn lại giúp shop nhé 🙏' }); }
+  const page = await one(`pages?id=eq.${ctx.pageId}&select=name,picture`).catch(() => null), sum = k => lines.reduce((s, l) => s + Number(l[k] || 0), 0);
+  const q = { id: rid36('quo'), payCode: 'DV' + rnd(6), at: now, expiresAt: now + 24 * 3600e3, state: 'quote', paidAmount: 0, source: 'bot', lines,
+    link: lines[0].link, qty: sum('qty'), sell: sum('sell'), cost: 0, comments: '', displayName: lines.length === 1 ? lines[0].displayName : `${lines.length} dịch vụ: ${[...new Set(lines.map(l => l.displayName))].join(', ')}`.slice(0, 120),
+    packageId: lines[0].packageId, serviceId: lines[0].serviceId, serviceName: lines[0].serviceName,
+    customerKey: `${ctx.pageId}|${String(ctx.name || '').toLowerCase().replace(/\s+/g, ' ').trim()}`, pageKey: ctx.pageId, pageName: page?.name || '', pageAvatar: page?.picture || '',
+    customer: { name: ctx.name || '' }, psid: ctx.psid };
+  await saveQuote(uid, q.id, q);
+  await setFlow(ctx, null);
+  await send(ctx, { text: quoteTextOf(q, invoice) });
+  const img = qrOf(invoice, q); if (img) await sendImage(ctx, img);
+  await pushNewMessage(ctx.pageId, ctx.psid, ctx.name, `🧾 Bot đã báo giá ${q.payCode} · ${vnd(q.sell)} (${q.displayName})`).catch(() => {});
+  return send(ctx, { attachment: { type: 'template', payload: { template_type: 'button', text: 'Chuyển khoản xong mình bấm nút dưới giúp shop nhé 👇',
+    buttons: [{ type: 'postback', title: '✅ Tôi đã chuyển khoản', payload: `ORDER:paid:${q.id}` }, { type: 'postback', title: '❌ Huỷ báo giá', payload: `ORDER:cancel:${q.id}` }] } } });
 }
 
 // ── Tin nhắn ───────────────────────────────────────────────
@@ -189,9 +413,11 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
     return hi ? send(ctx, { text: hi.slice(0, 2000) }) : null;
   }
   if (payload.startsWith('FLOW:')) return runStep(ctx, payload.slice(5), null);
+  if (payload.startsWith('ORDER:')) return orderAction(ctx, conv, payload.slice(6));
   if (payload.startsWith('REPLY:')) return send(ctx, { text: fill(payload.slice(6), { name: conv.name, first: (conv.name || '').split(' ').at(-1) }).slice(0, 2000) || '…' });
   if (payload.startsWith('STEP:')) { const [, fid, sid] = payload.split(':'); return runStep(ctx, fid, sid, conv.flow?.data || {}); }
-  // 2) Đang chờ khách trả lời câu hỏi của kịch bản
+  // 2) Đang chờ khách trả lời câu hỏi của kịch bản / đặt đơn (link, số lượng)
+  if (conv.flow?.ask === 'order' && text) return orderInput(ctx, conv, payload.startsWith('TEXT:') ? payload.slice(5) : text);
   if (conv.flow?.ask && text) {
     if (conv.flow.ask === 'phone' && !PHONE.test(text)) return send(ctx, { text: 'Số điện thoại chưa đúng, bạn nhập lại giúp shop nhé (VD: 0912345678).' });
     const data = { ...(conv.flow.data || {}), [conv.flow.ask]: conv.flow.ask === 'phone' ? text.match(PHONE)[0].replace(/[\s.-]/g, '') : text.trim() };
@@ -309,4 +535,4 @@ async function serve(req) {
   return new Response('ok');
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve, handle, pushNewMessage, matchRule, stepMessage, fill, looksLikeAnswer, validSignature, VERIFY_TOKEN };
+if (typeof module !== 'undefined') module.exports = { serve, handle, pushNewMessage, matchRule, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, looksLikeAnswer, validSignature, VERIFY_TOKEN };
