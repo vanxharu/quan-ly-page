@@ -53,7 +53,9 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   await post('ORDER:p:Facebook');
   assert.deepEqual(sent[1].quick_replies.map(q=>q.title),['Like bài viết']);
   await post('ORDER:g:a');
-  assert.deepEqual(sent[2].attachment.payload.buttons.map(b=>b.title),['⭐ Gói VIP','Gói thường']);
+  assert.deepEqual(sent[2].attachment.payload.buttons.map(b=>b.title),['⭐ Gói VIP','Gói thường','❓ VIP khác gì?']);
+  await post('ORDER:i:a');
+  assert.match(sent[3].text,/Gói VIP:.*\n.*Gói thường:/);assert.equal(sent[4].attachment.payload.buttons.length,3);
   await post('ORDER:k:a');
   assert.equal(state.conv.flow.ask,'order');
   await say('ok bạn');
