@@ -773,7 +773,19 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   /// Gửi kịch bản bot cho khách này: máy chủ bot chạy kịch bản như khách vừa bấm nút (khách bấm tiếp các nút trong đó).
+  bool _sendingFlow = false; // chạm 2 lần lúc đang tải kịch bản: chỉ mở 1 bảng, không gửi 2 lần
+
   Future<void> sendFlow() async {
+    if (_sendingFlow) return;
+    _sendingFlow = true;
+    try {
+      await _sendFlow();
+    } finally {
+      _sendingFlow = false;
+    }
+  }
+
+  Future<void> _sendFlow() async {
     final messenger = ScaffoldMessenger.of(context);
     List<Map> list;
     try {
