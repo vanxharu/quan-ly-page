@@ -47,6 +47,10 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   assert.equal(sent[0].text,'Chào Lan Anh! Bảng giá FB:','template text with customer name');
   assert.equal(sent[1].attachment.payload.attachment_id,'ATT1','template image uploaded once and sent by id');
   assert.equal(sent[2].attachment.payload.buttons[0].payload,'ORDER:');
+  // Khách bấm "Gặp nhân viên": bot tạm im với khách này (mặc định 30 phút).
+  await ev({postback:{payload:'STEP:f1:s2',title:'Gặp nhân viên'}});
+  assert.ok(new Date(state.conv.bot_paused_until)-Date.now()>29*60e3);
+  state.conv.bot_paused_until=null;
   // Đặt đơn: nền tảng → dịch vụ → VIP/thường
   sent.length=0;await post('ORDER:');
   assert.deepEqual(sent[0].quick_replies.map(q=>q.title),['Facebook','TikTok']);

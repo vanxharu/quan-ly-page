@@ -433,6 +433,12 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
   // Nhân viên vừa trả lời tay → bot im lặng; riêng nút bấm (menu, câu hỏi gợi ý, Bắt đầu, nút trả lời nhanh) là khách tự yêu cầu nên vẫn trả lời.
   if (!ev.postback && !ev.message?.quick_reply && conv.bot_paused_until && new Date(conv.bot_paused_until) > new Date()) return;
   const ctx = { pageId, psid, token, name: conv.name };
+  // Khách bấm nút "Gặp nhân viên" (menu, kịch bản, câu hỏi gợi ý): bot tạm im với khách này (số phút "tạm dừng" trong Cài đặt bot,
+  // như khi nhân viên trả lời tay) để nhân viên nói chuyện; nút bấm khác vẫn chạy. Báo điện thoại để nhân viên vào trả lời.
+  if (payload && /nhân viên/i.test(ev.postback?.title || text)) {
+    await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { bot_paused_until: new Date(Date.now() + (settings.pause_minutes ?? 30) * 60e3).toISOString() } }).catch(() => {});
+    await pushNewMessage(pageId, psid, conv.name, '🙋 Khách muốn gặp nhân viên', conv.pic).catch(() => {});
+  }
   // 1) Nút bấm / Bắt đầu
   if (payload === 'GET_STARTED') {
     if (settings.welcome_flow_id) return runStep(ctx, settings.welcome_flow_id, null);
