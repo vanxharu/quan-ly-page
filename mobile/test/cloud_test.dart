@@ -213,6 +213,28 @@ void main() {
     final nat = splitReactions([all[1], all[2]], 700, true, t); // Love 25 : Care 10
     expect(nat.map((p) => p.$2), [500, 200]);
   });
+  test('splitRxLines: gói VIP tách theo cảm xúc, tiền chia theo số lượng', () {
+    SmmService sv(String id, String n) => SmmService(id, n, 'Like', 1, 10, 100000);
+    final all = [sv('1', 'Like VN | Chọn cảm xúc'), sv('2', 'Like VN | Chọn cảm xúc (Love)'), sv('3', 'Like VN | Chọn cảm xúc - Care'), sv('4', 'Like tây')];
+    final t = svcTreeOf(all, {});
+    final l = {'id': 'a', 'serviceId': '1', 'displayName': 'Cảm xúc VIP', 'qty': 1000, 'sell': 80000};
+    final out = splitRxLines(
+      [
+        l,
+        {...l, 'id': 'b', 'serviceId': '4'},
+        {...l, 'id': 'c'},
+      ],
+      all,
+      t,
+      want: (x) => x['id'] != 'c',
+    );
+    final rx = out.where((x) => '${x['id']}'.startsWith('a-')).toList();
+    expect(rx.length, 3);
+    expect(rx.fold<int>(0, (s, x) => s + (x['qty'] as int)), 1000);
+    expect(rx.fold<int>(0, (s, x) => s + (x['sell'] as int)), 80000);
+    expect(out.firstWhere((x) => x['id'] == 'b')['reaction'], ''); // không có cảm xúc: giữ nguyên
+    expect(out.firstWhere((x) => x['id'] == 'c').containsKey('reaction'), false); // không muốn tách
+  });
   test('reaction family from API names when PC catalog is missing', () {
     SmmService sv(String id, String n) => SmmService(id, n, 'Like', 1, 10, 1000);
     final all = [sv('1', 'Like VN | Chọn cảm xúc'), sv('2', 'Like VN | Chọn cảm xúc (Love)'), sv('3', 'Like VN | Chọn cảm xúc - Care'), sv('4', 'Like tây')];
