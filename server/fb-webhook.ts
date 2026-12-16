@@ -534,6 +534,8 @@ async function runFlowFor({ pageId, psid, flowId }) {
   const { token } = await pageContext(String(pageId));
   if (!token) return;
   const conv = await one(`conversations?page_id=eq.${pageId}&psid=eq.${psid}&select=name`);
+  // Hội thoại đang do app khác giữ (vd AI của Meta): xin quyền trước, không được thì lỗi gửi tin báo về app.
+  await fb(`/${pageId}/take_thread_control`, token, { recipient: { id: String(psid) }, metadata: BOT_TAG }).catch(() => {});
   return runStep({ pageId: String(pageId), psid: String(psid), token, name: conv?.name }, String(flowId), null);
 }
 async function handle(body) {
@@ -574,6 +576,11 @@ async function serve(req) {
   }
   const raw = await req.text();
   if (!await validSignature(raw, req.headers.get('x-hub-signature-256'))) return new Response('bad signature', { status: 401 });
+  // App gửi kịch bản: chạy xong mới trả lời để app biết gửi được hay không (Facebook từ chối thì báo lỗi, không báo "đã gửi").
+  if (raw.includes('"object":"run_flow"')) {
+    try { await handle(JSON.parse(raw)); return new Response(JSON.stringify({ ok: true }), { headers: { 'content-type': 'application/json' } }); }
+    catch (e) { return new Response(JSON.stringify({ ok: false, error: e.message }), { headers: { 'content-type': 'application/json' } }); }
+  }
   // Trả lời Facebook ngay (giới hạn vài giây), xử lý tiếp ở nền.
   const work = handle(JSON.parse(raw)).catch(e => log(null, 'error', { message: e.message }));
   if (globalThis.EdgeRuntime?.waitUntil) globalThis.EdgeRuntime.waitUntil(work); else await work;
