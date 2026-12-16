@@ -7,6 +7,11 @@ import 'package:quanlypage/botsettings.dart';
 import 'package:quanlypage/main.dart';
 
 void main() {
+  test('previewFill: tên mẫu Lan như fill() máy chủ, sđt/địa chỉ trống', () {
+    expect(previewFill('Chào {tên} ({{user_first_name}}, {tên_khách}) sđt {sdt}.'), 'Chào Lan (Lan, Lan) sđt .');
+    expect(previewFill(null), '');
+  });
+
   test('matchRule = server matchRule (fb-webhook.ts): case, priority tie, page, exact, disabled', () {
     Map<String, dynamic> r(String id, List<String> keywords, int priority, [Map<String, dynamic> extra = const {}]) => {
       'id': id,

@@ -121,6 +121,12 @@ Map? matchRule(List<Map> rules, String text, {String? pageId, String? postId}) {
   }).firstOrNull;
 }
 
+/// Chữ khách thấy trong xem trước "Thử từ khoá": như fill() trên máy chủ với khách mẫu tên Lan (sđt, địa chỉ bước đầu chưa có → trống).
+String previewFill(Object? text) => '${text ?? ''}'.replaceAllMapped(
+  RegExp(r'\{(tên|tên_khách|name|sdt|phone|địa_chỉ|address)\}|\{\{user_(first|full)_name\}\}'),
+  (m) => m[1] == null || m[1]!.startsWith('tên') || m[1] == 'name' ? 'Lan' : '',
+);
+
 void snack(BuildContext context, String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
 /// Danh sách Page: bật/tắt nhanh, chạm để vào cài đặt chi tiết.
@@ -589,6 +595,81 @@ class _PageBotScreenState extends State<PageBotScreen> {
 
   String _answer(Map r) => flows.where((f) => '${f['id']}' == '${r['flow_id']}').map((f) => '▶ Kịch bản: ${f['name']}').firstOrNull ?? '${r['reply'] ?? ''}';
 
+  /// Khách nhận gì (như Messenger): tin chữ của quy tắc, hoặc bước đầu của kịch bản (tin mẫu, chữ, nút, thẻ trượt) như runStep trên máy chủ.
+  List<Widget> _preview(Map r) {
+    final cs = Theme.of(context).colorScheme;
+    Widget bubble(String t, {bool note = false}) => Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(18)),
+      child: Text(
+        t,
+        maxLines: 6,
+        overflow: TextOverflow.ellipsis,
+        style: note ? const TextStyle(fontStyle: FontStyle.italic) : null,
+      ),
+    );
+    Widget chips(Iterable<String> titles) => Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final t in titles)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                border: Border.all(color: cs.primary),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Text(t, style: TextStyle(color: cs.primary, fontSize: 13)),
+            ),
+        ],
+      ),
+    );
+    List<String> titles(Object? list) => [for (final b in (list as List? ?? []).whereType<Map>()) '${b['title'] ?? ''}'].where((t) => t.isNotEmpty).toList();
+    if (r['flow_id'] == null) {
+      return [
+        if ('${r['reply'] ?? ''}'.isNotEmpty) bubble('${r['reply']}'),
+        if (titles(r['quick_replies']).isNotEmpty) chips(titles(r['quick_replies'])),
+        if ('${r['image_url'] ?? ''}'.isNotEmpty) bubble('🖼 Ảnh', note: true),
+      ];
+    }
+    final f = flows.where((f) => '${f['id']}' == '${r['flow_id']}').firstOrNull;
+    if (f != null && f['steps'] is! List) return []; // máy chủ cũ chưa gửi steps
+    final s = (f?['steps'] as List? ?? []).whereType<Map>().firstOrNull;
+    if (s == null) return [bubble('Kịch bản đã xoá hoặc chưa có bước nào: khách không nhận gì', note: true)];
+    final btns = titles(s['buttons']), cards = titles(s['cards']);
+    var text = previewFill(s['text']).trim();
+    if (text.isEmpty && cards.isEmpty && btns.isNotEmpty) text = '👇 Mình chọn tiếp giúp shop nhé';
+    return [
+      if ('${s['tpl'] ?? ''}'.isNotEmpty) bubble('Tin mẫu /${s['tpl']}', note: true),
+      if (text.isNotEmpty) bubble(text),
+      if (btns.isNotEmpty) chips(btns),
+      if (cards.isNotEmpty)
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(
+            children: [
+              for (final c in cards)
+                Container(
+                  width: 130,
+                  margin: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: cs.outlineVariant),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text('🃏 $c', maxLines: 2, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+          ),
+        ),
+      if ('${s['image'] ?? ''}'.isNotEmpty) bubble('🖼 Ảnh', note: true),
+    ];
+  }
+
   Widget _rules() => Stack(
     children: [
       ListView(
@@ -637,11 +718,17 @@ class _PageBotScreenState extends State<PageBotScreen> {
                 final r = matchRule(rules, v.text, pageId: pid);
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                  child: Text(
-                    r == null ? 'Không khớp từ khoá nào → câu mặc định' : '✅ ${r['name']} → ${_answer(r)}',
-                    style: TextStyle(color: r == null ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.primary),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        r == null ? 'Không khớp từ khoá nào → câu mặc định' : '✅ ${r['name']} → ${_answer(r)}',
+                        style: TextStyle(color: r == null ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.primary),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (r != null) ..._preview(r),
+                    ],
                   ),
                 );
               },

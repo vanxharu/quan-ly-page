@@ -577,7 +577,7 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
   const [settings, list, flows] = await Promise.all([
     db(`page_settings?page_id=in.(${ids.join(',')})&select=*`),
     db(`rules?kind=eq.message&page_id=in.(${ids.join(',')})&select=id,page_id,${RULE_KEYS.join(',')},hits&order=priority.desc,created_at`),
-    db('flows?select=id,name&order=created_at').catch(() => []),
+    db('flows?select=id,name,steps&order=created_at').catch(() => []), // steps: xem trước bước đầu ở "Thử từ khoá"
   ]);
   // Số giây "đang soạn tin" lưu ở app_config (không thêm cột CSDL).
   const typing = await db(`app_config?key=in.(${ids.map(i => 'typing:' + i).join(',')})&select=key,value`).catch(() => []);

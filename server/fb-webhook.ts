@@ -45,7 +45,8 @@ function matchRule(rules, text, { pageId, postId } = {}) {
     .sort((a, b) => ((Number(b.priority) || 0) - (Number(a.priority) || 0)) || ((b.page_id ? 1 : 0) + (b.post_id ? 1 : 0) - (a.page_id ? 1 : 0) - (a.post_id ? 1 : 0)))
     .find(r => !r.keywords?.length || r.keywords.some(k => k && (r.match === 'exact' ? t === fold(k) : t.includes(fold(k))))) || null;
 }
-const fill = (text, data = {}) => String(text || '').replace(/\{(tên|tên_khách|name|sdt|phone|địa_chỉ|address)\}/g, (_, k) =>
+// {{user_first_name}} như ô Lời chào: chủ shop hay gõ lẫn vào kịch bản.
+const fill = (text, data = {}) => String(text || '').replace(/\{\{user_first_name\}\}/g, '{tên}').replace(/\{\{user_full_name\}\}/g, '{tên_khách}').replace(/\{(tên|tên_khách|name|sdt|phone|địa_chỉ|address)\}/g, (_, k) =>
   ({ 'tên': data.first, 'tên_khách': data.name, name: data.name, sdt: data.phone, phone: data.phone, 'địa_chỉ': data.address, address: data.address })[k] || (k.startsWith('tên') || k === 'name' ? 'bạn' : ''));
 // Tin Messenger cho một bước kịch bản: ≤3 nút → mẫu nút (có link được); nhiều hơn → nút trả lời nhanh.
 function stepMessage(flow, step, data) {
@@ -471,7 +472,7 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
     quick_replies: [qr('🛒 Tự đặt đơn', 'ORDER:')] });
   if (payload.startsWith('STEP:')) { const [, fid, sid] = payload.split(':'); return runStep(ctx, fid, sid, conv.flow?.data || {}); }
   // 2) Đang chờ khách trả lời câu hỏi của kịch bản / đặt đơn (link, số lượng)
-  const rules = await db(`rules?kind=eq.message&enabled=eq.true&select=*`);
+  const rules = await db(`rules?kind=eq.message&enabled=eq.true&select=*&order=created_at.asc`);
   const said = payload.startsWith('TEXT:') ? payload.slice(5) : text;
   if (conv.flow?.ask === 'order' && text) {
     // Đang chờ link / số lượng mà khách hỏi chuyện khác khớp từ khoá (vd "bảo hành", "stk"): thoát đặt đơn, trả lời theo từ khoá.
@@ -515,7 +516,7 @@ async function onComment(pageId, token, settings, v) {
   }
   if (settings.like_comments) await fb(`/${cid}/likes`, token, {}).then(() => done.push('thích')).catch(() => {});
   if (settings.bot_enabled) {
-    const rules = await db(`rules?kind=eq.comment&enabled=eq.true&select=*`);
+    const rules = await db(`rules?kind=eq.comment&enabled=eq.true&select=*&order=created_at.asc`);
     const rule = matchRule(rules, text, { pageId, postId: v.post_id });
     // Mỗi người chỉ được bot trả lời 1 lần trên mỗi bài (khách bình luận nhiều lần không bị spam).
     const already = rule && await one(`logs?kind=eq.comment_reply&page_id=eq.${pageId}&detail->>post=eq.${v.post_id}&detail->>user=eq.${v.from?.id}&select=id&limit=1`);
