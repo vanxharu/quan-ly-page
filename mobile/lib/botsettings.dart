@@ -444,6 +444,9 @@ class _PageBotScreenState extends State<PageBotScreen> {
     final keys = TextEditingController(text: (r?['keywords'] as List? ?? []).join(', '));
     final reply = TextEditingController(text: '${r?['reply'] ?? ''}');
     var exact = r?['match'] == 'exact';
+    // Khớp từ khoá: trả lời bằng chữ hoặc chạy kịch bản (flow_id, như câu hỏi gợi ý).
+    String? flow = flows.any((f) => '${f['id']}' == '${r?['flow_id']}') ? '${r!['flow_id']}' : null;
+    var useFlow = flow != null;
     String? replyErr;
     final ok = await showModalBottomSheet<bool>(
       context: context,
@@ -470,23 +473,57 @@ class _PageBotScreenState extends State<PageBotScreen> {
                 value: exact,
                 onChanged: (v) => set(() => exact = v),
               ),
-              TextField(
-                controller: reply,
-                minLines: 3,
-                maxLines: 8,
-                decoration: InputDecoration(labelText: 'Bot trả lời', errorText: replyErr),
-                onChanged: (_) {
-                  if (replyErr != null) set(() => replyErr = null);
-                },
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: false, label: Text('Trả lời chữ'), icon: Icon(Icons.chat_bubble_outline)),
+                  ButtonSegment(value: true, label: Text('Chạy kịch bản'), icon: Icon(Icons.account_tree_outlined)),
+                ],
+                selected: {useFlow},
+                onSelectionChanged: (v) => set(() => (useFlow = v.first, replyErr = null)),
               ),
+              const SizedBox(height: 8),
+              if (useFlow)
+                DropdownButtonFormField<String>(
+                  initialValue: flow,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: 'Chạy kịch bản',
+                    errorText: replyErr,
+                    helperText: flows.isEmpty ? 'Chưa có kịch bản. Tạo ở Thêm › Kịch bản bot.' : null,
+                  ),
+                  items: [
+                    for (final f in flows)
+                      DropdownMenuItem(
+                        value: '${f['id']}',
+                        child: Text('${f['name']}', overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (v) => set(() => (flow = v, replyErr = null)),
+                )
+              else
+                TextField(
+                  controller: reply,
+                  minLines: 3,
+                  maxLines: 8,
+                  decoration: InputDecoration(labelText: 'Bot trả lời', errorText: replyErr),
+                  onChanged: (_) {
+                    if (replyErr != null) set(() => replyErr = null);
+                  },
+                ),
               const SizedBox(height: 12),
               Row(
                 children: [
-                  TestButton(page: widget.page, send: (me) => sendToPsid(widget.page, me.customerId, reply.text.trim(), test: true)),
-                  const SizedBox(width: 8),
+                  if (!useFlow) ...[
+                    TestButton(page: widget.page, send: (me) => sendToPsid(widget.page, me.customerId, reply.text.trim(), test: true)),
+                    const SizedBox(width: 8),
+                  ],
                   Expanded(
                     child: FilledButton(
-                      onPressed: () => reply.text.trim().isEmpty ? set(() => replyErr = 'Nhập câu bot trả lời') : Navigator.pop(ctx, true),
+                      onPressed: () => useFlow && flow == null
+                          ? set(() => replyErr = 'Chọn kịch bản')
+                          : !useFlow && reply.text.trim().isEmpty
+                          ? set(() => replyErr = 'Nhập câu bot trả lời')
+                          : Navigator.pop(ctx, true),
                       child: const Text('Lưu'),
                     ),
                   ),
@@ -508,6 +545,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
             'keywords': words,
             'match': exact ? 'exact' : 'contains',
             'reply': reply.text.trim(),
+            'flow_id': useFlow ? flow : null,
             'enabled': r?['enabled'] ?? true,
           },
         ],
@@ -551,7 +589,8 @@ class _PageBotScreenState extends State<PageBotScreen> {
             ListTile(
               title: Text('${r['name']}'),
               subtitle: Text(
-                '${(r['keywords'] as List? ?? []).isEmpty ? 'Mọi tin' : (r['keywords'] as List).join(', ')} → ${r['reply']}',
+                '${(r['keywords'] as List? ?? []).isEmpty ? 'Mọi tin' : (r['keywords'] as List).join(', ')} → '
+                '${flows.where((f) => '${f['id']}' == '${r['flow_id']}').map((f) => '▶ Kịch bản: ${f['name']}').firstOrNull ?? r['reply']}',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
