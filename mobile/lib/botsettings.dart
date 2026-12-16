@@ -86,11 +86,11 @@ List<Map<String, dynamic>>? sampleRules(List<Map> flows) {
     menu: [
       flow('🛒 Đặt đơn', start),
       flow('💰 Bảng giá', price),
-      flow('🏦 Hướng dẫn chuyển khoản', pay),
+      flow('🏦 Chuyển khoản', pay),
       flow('🛡️ Bảo hành đơn', warranty),
       {'title': '💬 Gặp nhân viên', 'type': 'reply', 'value': staff},
     ],
-    ice: [ask('Bảng giá dịch vụ thế nào?', price), ask('Tôi muốn đặt đơn', start), ask('Chuyển khoản thế nào?', pay), ask('Bao lâu thì đơn chạy?', time)],
+    ice: [ask('Bảng giá thế nào?', price), ask('Tôi muốn đặt đơn', start), ask('Cách chuyển khoản?', pay), ask('Bao lâu đơn chạy?', time)],
   );
 }
 
@@ -740,8 +740,8 @@ class _PageBotScreenState extends State<PageBotScreen> {
                 Expanded(
                   child: TextFormField(
                     initialValue: '${m[isMenu ? 'title' : 'question'] ?? ''}',
-                    maxLength: isMenu ? 30 : 80,
-                    decoration: InputDecoration(labelText: isMenu ? 'Tên nút' : 'Câu hỏi', counterText: ''),
+                    maxLength: 20, // Messenger cắt tên nút / câu hỏi gợi ý dài hơn ~20 ký tự (emoji tính 2)
+                    decoration: InputDecoration(labelText: isMenu ? 'Tên nút' : 'Câu hỏi'),
                     onChanged: (v) => m[isMenu ? 'title' : 'question'] = v,
                   ),
                 ),
