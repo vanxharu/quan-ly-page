@@ -681,19 +681,15 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  /// Trạng thái tin của Page: đang gửi → đã gửi (✓) → đã nhận (✓✓) → đã xem (✓✓ xanh).
+  /// Trong bong bóng tin của Page: chỉ đang gửi / lỗi.
   /// [onBlue]: dấu nằm trên bong bóng xanh (chữ trắng); ảnh không bong bóng thì dùng màu xám / xanh.
   Widget _status(Message m, {bool onBlue = true}) {
     // Như Messenger: trong bong bóng chỉ báo đang gửi / lỗi; đã gửi / đã nhận / đã xem hiện dưới tin mới nhất (_delivery).
     if (!failed.containsKey(m) && !pending.contains(m)) return const SizedBox.shrink();
-    var (IconData icon, Color color, String tip) = failed.containsKey(m)
-        ? (Icons.error_outline, const Color(0xFFFFCDD5), 'Chưa gửi được, chạm để gửi lại')
-        : pending.contains(m)
-        ? (Icons.schedule, Colors.white70, 'Đang gửi')
-        : _seenMark != null && !m.at.isAfter(_seenMark!)
-        ? (Icons.done_all, const Color(0xFF9BE7FF), 'Đã xem')
-        : (Icons.done, Colors.white70, 'Đã gửi');
-    if (!onBlue) color = color == Colors.white70 ? Bs.text3 : (tip == 'Đã xem' ? Bs.blue : Bs.red);
+    final bad = failed.containsKey(m);
+    final (IconData icon, Color color, String tip) = bad
+        ? (Icons.error_outline, onBlue ? const Color(0xFFFFCDD5) : Bs.red, 'Chưa gửi được, chạm để gửi lại')
+        : (Icons.schedule, onBlue ? Colors.white70 : Bs.text3, 'Đang gửi');
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 250),
       transitionBuilder: (w, a) => ScaleTransition(scale: a, child: w),

@@ -1,5 +1,6 @@
 // Cài đặt bot máy chủ (giống tab Tự động trên PC): bật/tắt, câu trả lời theo từ khoá, menu Messenger, tin nhắn nhanh.
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -460,9 +461,9 @@ class _PageBotScreenState extends State<PageBotScreen> {
                         ? null
                         : () => save({
                             'set': {
-                              'pause_minutes': int.tryParse(pause.text.trim()) ?? 30,
+                              'pause_minutes': max(0, int.tryParse(pause.text.trim()) ?? 30),
                               'fallback_text': fallback.text.trim(),
-                              'typing_seconds': num.tryParse(typing.text.trim().replaceAll(',', '.')) ?? 2,
+                              'typing_seconds': max(0, num.tryParse(typing.text.trim().replaceAll(',', '.')) ?? 2),
                             },
                           }),
                     child: const Text('Lưu'),
