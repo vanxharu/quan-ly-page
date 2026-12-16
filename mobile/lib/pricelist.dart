@@ -1,6 +1,7 @@
 // Bảng giá bán (= "Gói bán của tôi" trên PC, kho chung svc.packages): bot bán theo bảng này, khách chọn VIP / thường theo tên gói.
 import 'package:flutter/material.dart';
 
+import 'api.dart' show SmmService;
 import 'baostar.dart';
 import 'cloud.dart';
 import 'main.dart';
@@ -174,6 +175,7 @@ class _PriceListState extends State<PriceListScreen> {
     );
     final qty = TextEditingController(text: fixed ? '${p?['qty'] ?? ''}' : '');
     final server = TextEditingController(text: '${p?['serviceId'] ?? ''}');
+    var srvName = '${p?['serverName'] ?? ''}'; // tên máy chủ đã chọn, hiện dưới ô
     final ok = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -217,10 +219,18 @@ class _PriceListState extends State<PriceListScreen> {
               ),
               TextField(
                 controller: server,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Mã máy chủ Baostar (MC)',
-                  helperText: 'Để trống được, chọn sau. Chưa có máy chủ thì đơn không tự chạy.',
+                readOnly: true,
+                onTap: () async {
+                  final s = await Navigator.push<SmmService>(c, MaterialPageRoute(builder: (_) => NewOrderScreen(pickOnly: true, platform: plat.text.trim())));
+                  if (s != null) set(() => (server.text = s.id, srvName = s.name));
+                },
+                decoration: InputDecoration(
+                  labelText: 'Máy chủ Baostar (chạm để chọn)',
+                  helperText: srvName.isNotEmpty ? srvName : 'Để trống được, chọn sau. Chưa có máy chủ thì đơn không tự chạy.',
+                  helperMaxLines: 2,
+                  suffixIcon: server.text.isEmpty
+                      ? const Icon(Icons.chevron_right)
+                      : IconButton(icon: const Icon(Icons.close), onPressed: () => set(() => (server.text = '', srvName = ''))),
                 ),
               ),
               const SizedBox(height: 12),
@@ -238,6 +248,7 @@ class _PriceListState extends State<PriceListScreen> {
       'id': p?['id'] ?? uid('pkg'),
       'name': pkgName(plat.text, svc.text, tier),
       'serviceId': server.text.trim(),
+      'serverName': server.text.isEmpty ? '' : srvName,
       'kind': fixed ? 'fixed' : 'unit',
       'auto': false,
     }..removeWhere((k, _) => ['qty', 'price', 'unitPrice'].contains(k));
@@ -282,7 +293,7 @@ class _PriceListState extends State<PriceListScreen> {
                       ListTile(
                         title: Text('${p['name']}'),
                         subtitle: Text(
-                          '${pkgPrice(p)} · ${'${p['serviceId'] ?? ''}'.isEmpty ? '⚠️ chưa chọn máy chủ' : 'MC ${p['serviceId']}'}',
+                          '${pkgPrice(p)} · ${'${p['serviceId'] ?? ''}'.isEmpty ? '⚠️ chưa chọn máy chủ' : 'MC ${p['serviceId']}${'${p['serverName'] ?? ''}'.isEmpty ? '' : ' · ${p['serverName']}'}'}',
                           style: TextStyle(color: '${p['serviceId'] ?? ''}'.isEmpty ? Colors.orange.shade800 : null),
                         ),
                         onTap: busy ? null : () => _edit(p),

@@ -1373,7 +1373,18 @@ class NewOrderScreen extends StatefulWidget {
   final List<String> links; // link khách đã gửi trong hội thoại, mới nhất trước
   final List<String> batch; // link khách gửi trong lượt nhắn gần nhất (cũ trước): điền sẵn mỗi link 1 dòng
   final List<String> asks; // tin khách gần đây (mới nhất trước): đoán dịch vụ + số lượng để điền sẵn
-  const NewOrderScreen({super.key, this.conv, this.link = '', this.links = const [], this.batch = const [], this.asks = const []});
+  final bool pickOnly; // chỉ chọn máy chủ (vd Bảng giá bán): chạm máy chủ là trả về SmmService, không tạo đơn
+  final String? platform; // lọc sẵn theo nền tảng này
+  const NewOrderScreen({
+    super.key,
+    this.conv,
+    this.link = '',
+    this.links = const [],
+    this.batch = const [],
+    this.asks = const [],
+    this.pickOnly = false,
+    this.platform,
+  });
   @override
   State<NewOrderScreen> createState() => _NewOrderScreenState();
 }
@@ -1413,7 +1424,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   void initState() {
     super.initState();
     link.text = widget.link;
-    platform = platformOf(widget.link)?.$1; // nền tảng Baostar không có: vẫn hiện chip để bấm bỏ lọc (xem _picker)
+    platform = platformOf(widget.platform ?? widget.link)?.$1; // nền tảng Baostar không có: vẫn hiện chip để bấm bỏ lọc (xem _picker)
     _setCustomer(widget.conv);
     // Mỗi lần mở: tải lại kho chung (giá, nhóm cảm xúc từ PC) và danh sách dịch vụ Baostar; lỗi mạng kho thì dùng bản trên máy.
     Future.wait([Cloud.load(session.token!).catchError((_) {}), BaostarStore.load()])
@@ -1513,16 +1524,18 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     if (!priceTouched && svc != null) price.text = q > 0 && autoSell > 0 ? money(autoSell) : '';
   }
 
-  void _pick(SmmService s) => setState(() {
-    svc = s;
-    more = true; // vừa chọn dịch vụ: mở ô nhập để thêm dòng
-    fam = reactionFamily(all, s, tree);
-    rx = {if (fam.isNotEmpty) s.id};
-    priceTouched = false;
-    msg = '';
-    if (q == 0) qty.text = '${s.min > 1000 || s.max < 1000 ? s.min : 1000}';
-    _autoPrice();
-  });
+  void _pick(SmmService s) => widget.pickOnly
+      ? Navigator.pop(context, s)
+      : setState(() {
+          svc = s;
+          more = true; // vừa chọn dịch vụ: mở ô nhập để thêm dòng
+          fam = reactionFamily(all, s, tree);
+          rx = {if (fam.isNotEmpty) s.id};
+          priceTouched = false;
+          msg = '';
+          if (q == 0) qty.text = '${s.min > 1000 || s.max < 1000 ? s.min : 1000}';
+          _autoPrice();
+        });
 
   String? check() {
     final s = svc!;
