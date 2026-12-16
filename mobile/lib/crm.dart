@@ -335,10 +335,20 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     final link = await _profile;
     if (!mounted) return;
     setState(() => _link = link);
-    // Không đọc được UID khách: tìm theo tên trên Facebook.
-    final web = link.isEmpty ? 'https://www.facebook.com/search/people/?q=${Uri.encodeQueryComponent(c.customerName)}' : link;
-    if (link.isEmpty) m.showSnackBar(const SnackBar(content: Text('Chưa tìm được UID khách, mở tìm theo tên trên Facebook')));
-    if (!await openInFacebook(web)) m.showSnackBar(const SnackBar(content: Text('Không mở được Facebook')));
+    // Có link trang cá nhân (ít khách): mở thẳng. Không có (Facebook không cho app biết UID khách): mở hội thoại
+    // trong Meta Business Suite, chạm tên khách ở đó để vào trang cá nhân.
+    if (link.isNotEmpty) {
+      if (!await openInFacebook(link)) m.showSnackBar(const SnackBar(content: Text('Không mở được Facebook')));
+      return;
+    }
+    m.showSnackBar(const SnackBar(content: Text('Mở hội thoại trong Meta Business Suite: chạm tên khách để vào trang cá nhân')));
+    final bs = Uri.parse(
+      'https://business.facebook.com/latest/inbox/messenger?asset_id=${c.page.id}&mailbox_id=${c.page.id}&selected_item_id=${c.customerId}&thread_type=FB_MESSAGE',
+    );
+    try {
+      if (await launchUrl(bs, mode: LaunchMode.externalNonBrowserApplication)) return;
+    } catch (_) {}
+    if (!await launchUrl(bs, mode: LaunchMode.externalApplication)) m.showSnackBar(const SnackBar(content: Text('Không mở được Meta Business Suite')));
   }
 
   String? _link; // link trang cá nhân đã tìm (null: chưa tìm xong)
@@ -507,7 +517,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                 Text(
                   _link == null
                       ? 'Đang tìm trang Facebook của khách…'
-                      : (_link!.isEmpty ? 'Chưa tìm được trang Facebook của khách' : _link!.replaceFirst('https://www.facebook.com/', 'facebook.com/')),
+                      : (_link!.isEmpty ? 'Mở hội thoại trong Business Suite' : _link!.replaceFirst('https://www.facebook.com/', 'facebook.com/')),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
