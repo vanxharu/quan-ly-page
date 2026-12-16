@@ -14,6 +14,62 @@ import 'testsend.dart';
 
 Future<Map<String, dynamic>> botSettings([Map<String, dynamic> body = const {}]) => server('bot_settings', {'userToken': session.token, ...body});
 
+/// Từ khoá mẫu cho shop dịch vụ, chạy 5 kịch bản mẫu (tìm theo tên). Kịch bản nào thiếu thì gửi câu trả lời chữ.
+/// Ưu tiên cao xét trước: "đã chuyển khoản" phải thắng "chuyển khoản", "bảo hành" thắng "giá".
+List<Map<String, dynamic>>? sampleRules(List<Map> flows) {
+  String? id(String name) => flows.where((f) => f['name'] == name).map((f) => '${f['id']}').firstOrNull;
+  final start = id('Chào & chọn dịch vụ'), price = id('Bảng giá theo nền tảng');
+  if (start == null || price == null) return null;
+  Map<String, dynamic> rule(String name, int priority, List<String> keys, String reply, [String? flow]) => {
+    'name': name,
+    'keywords': keys,
+    'match': 'contains',
+    'reply': reply,
+    'priority': priority,
+    'enabled': true,
+    if (flow != null) 'flow_id': flow,
+  };
+  return [
+    rule('Khách báo đã chuyển khoản', 6, [
+      'đã chuyển',
+      'đã ck',
+      'ck rồi',
+      'chuyển rồi',
+      'chuyển khoản rồi',
+      'đã gửi tiền',
+    ], 'Shop cảm ơn mình ạ ❤️ Tiền về đúng mã DV… là đơn tự chạy, xong shop báo mình liền. Nếu quên ghi mã thì mình gửi shop ảnh chụp giao dịch nhé.'),
+    rule(
+      'Hỏi cách chuyển khoản',
+      5,
+      ['chuyển khoản', 'stk', 'số tài khoản', 'thanh toán', 'mã qr'],
+      'Dạ mình chuyển khoản theo QR trong tin báo giá, nội dung BẮT BUỘC ghi đúng mã DV… để đơn tự chạy ạ.',
+      id('Hướng dẫn chuyển khoản'),
+    ),
+    rule(
+      'Bảo hành / đơn bị tụt',
+      4,
+      ['bảo hành', 'bị tụt', 'tụt', 'rớt', 'giảm like', 'mất follow'],
+      'Dạ mình gửi shop link đơn bị tụt nhé, shop kiểm tra và bù miễn phí trong thời gian bảo hành ạ 🙏',
+      id('Bảo hành - đơn bị tụt'),
+    ),
+    rule(
+      'Hỏi thời gian chạy',
+      3,
+      ['bao lâu', 'khi nào chạy', 'bao giờ', 'chạy chưa', 'lên chưa'],
+      'Dạ đơn thường bắt đầu sau 5–30 phút khi tiền về, xong shop tự nhắn mình ạ ✅',
+      id('Hỏi thời gian chạy'),
+    ),
+    rule(
+      'Muốn đặt đơn',
+      2,
+      ['đặt đơn', 'lên đơn', 'tăng like', 'tăng follow', 'tăng view', 'tăng sub', 'mắt live', 'cần tăng'],
+      'Dạ mình chọn dịch vụ để đặt đơn nhé 👇',
+      start,
+    ),
+    rule('Hỏi giá', 1, ['bảng giá', 'giá', 'bao nhiêu', 'nhiêu tiền', 'báo giá'], 'Dạ mình chọn dịch vụ để xem bảng giá nhé 👇', price),
+  ];
+}
+
 /// Menu + câu hỏi gợi ý mẫu cho shop dịch vụ, nối với 5 kịch bản mẫu (tìm theo tên). Thiếu kịch bản mẫu → null.
 ({String greeting, String? welcome, List<Map> menu, List<Map> ice})? sampleMenu(List<Map> flows) {
   String? id(String name) => flows.where((f) => f['name'] == name).map((f) => '${f['id']}').firstOrNull;
@@ -450,6 +506,28 @@ class _PageBotScreenState extends State<PageBotScreen> {
       ListView(
         padding: const EdgeInsets.only(bottom: 88),
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.auto_awesome_outlined),
+                label: const Text('Điền từ khoá mẫu'),
+                onPressed: saving
+                    ? null
+                    : () {
+                        final all = sampleRules(flows);
+                        if (all == null) return snack(context, 'Vào Thêm › Kịch bản bot › "Tạo 5 kịch bản mẫu" trước');
+                        final have = {for (final r in rules) '${r['name']}'};
+                        final add = all.where((r) => !have.contains(r['name'])).toList();
+                        if (add.isEmpty) return snack(context, 'Đã có đủ từ khoá mẫu');
+                        save({
+                          'rules': {'upsert': add},
+                        }, 'Đã thêm ${add.length} từ khoá mẫu');
+                      },
+              ),
+            ),
+          ),
           if (!loading && rules.isEmpty)
             const Padding(
               padding: EdgeInsets.all(32),

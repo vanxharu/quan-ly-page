@@ -7,6 +7,19 @@ import 'package:quanlypage/botsettings.dart';
 import 'package:quanlypage/main.dart';
 
 void main() {
+  test('sampleRules: paid beats "chuyển khoản", missing flow → text reply', () {
+    expect(sampleRules([]), isNull);
+    final r = sampleRules([
+      {'id': 'a', 'name': 'Chào & chọn dịch vụ'},
+      {'id': 'b', 'name': 'Bảng giá theo nền tảng'},
+    ])!;
+    expect(r.first['priority'], greaterThan(r[1]['priority']));
+    expect(r.first.containsKey('flow_id'), isFalse);
+    expect(r[1].containsKey('flow_id'), isFalse); // "Hướng dẫn chuyển khoản" chưa có
+    expect(r.last['flow_id'], 'b');
+    expect(r.every((x) => '${x['reply']}'.isNotEmpty && (x['keywords'] as List).isNotEmpty), isTrue);
+  });
+
   test('sampleMenu links sample flows, fits Messenger limits', () {
     expect(
       sampleMenu([
