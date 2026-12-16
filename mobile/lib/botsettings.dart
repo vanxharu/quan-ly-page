@@ -14,6 +14,30 @@ import 'testsend.dart';
 
 Future<Map<String, dynamic>> botSettings([Map<String, dynamic> body = const {}]) => server('bot_settings', {'userToken': session.token, ...body});
 
+/// Menu + câu hỏi gợi ý mẫu cho shop dịch vụ, nối với 5 kịch bản mẫu (tìm theo tên). Thiếu kịch bản mẫu → null.
+({String greeting, String? welcome, List<Map> menu, List<Map> ice})? sampleMenu(List<Map> flows) {
+  String? id(String name) => flows.where((f) => f['name'] == name).map((f) => '${f['id']}').firstOrNull;
+  final start = id('Chào & chọn dịch vụ'), price = id('Bảng giá theo nền tảng');
+  if (start == null || price == null) return null;
+  final pay = id('Hướng dẫn chuyển khoản'), warranty = id('Bảo hành - đơn bị tụt'), time = id('Hỏi thời gian chạy');
+  const staff = 'Dạ mình nhắn câu hỏi giúp shop, nhân viên trả lời ngay ạ 🙏';
+  Map flow(String title, String? f) => f == null ? {'title': title, 'type': 'reply', 'value': staff} : {'title': title, 'type': 'flow', 'value': f};
+  Map ask(String q, String? f) => f == null ? {'question': q, 'text': staff} : {'question': q, 'flow_id': f};
+  return (
+    greeting:
+        'Chào {{user_first_name}} 👋 Shop nhận tăng like, follow, view, mắt live Facebook, TikTok, Instagram, YouTube. Bấm Bắt đầu để xem giá & đặt đơn nhé!',
+    welcome: start,
+    menu: [
+      flow('🛒 Đặt đơn', start),
+      flow('💰 Bảng giá', price),
+      flow('🏦 Hướng dẫn chuyển khoản', pay),
+      flow('🛡️ Bảo hành đơn', warranty),
+      {'title': '💬 Gặp nhân viên', 'type': 'reply', 'value': staff},
+    ],
+    ice: [ask('Bảng giá dịch vụ thế nào?', price), ask('Tôi muốn đặt đơn', start), ask('Chuyển khoản thế nào?', pay), ask('Bao lâu thì đơn chạy?', time)],
+  );
+}
+
 void snack(BuildContext context, String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
 /// Danh sách Page: bật/tắt nhanh, chạm để vào cài đặt chi tiết.
@@ -486,6 +510,33 @@ class _PageBotScreenState extends State<PageBotScreen> {
   Widget _menu() => ListView(
     padding: const EdgeInsets.all(16),
     children: [
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton.icon(
+          icon: const Icon(Icons.auto_awesome_outlined),
+          label: const Text('Điền menu mẫu'),
+          onPressed: () async {
+            final m = sampleMenu(flows);
+            if (m == null) return snack(context, 'Vào Thêm › Kịch bản bot › "Tạo 5 kịch bản mẫu" trước');
+            if ((menu.isNotEmpty || ice.isNotEmpty) &&
+                !await confirm(context, 'Thay menu và câu hỏi gợi ý hiện tại?', 'Chưa lưu thì vẫn giữ bản cũ trên Messenger.')) {
+              return;
+            }
+            setState(() {
+              greeting.text = m.greeting;
+              welcome = m.welcome;
+              menu
+                ..clear()
+                ..addAll(m.menu);
+              ice
+                ..clear()
+                ..addAll(m.ice);
+            });
+            if (mounted) snack(context, 'Đã điền. Xem lại rồi bấm "Lưu và áp lên Messenger"');
+          },
+        ),
+      ),
+      const SizedBox(height: 8),
       TextField(
         controller: greeting,
         maxLength: 160,
