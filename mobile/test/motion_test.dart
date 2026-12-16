@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quanlypage/theme.dart';
 
-Widget _app(Widget child) => MaterialApp(theme: Bs.theme(), home: Scaffold(body: child));
+Widget _app(Widget child) => MaterialApp(
+  theme: Bs.theme(),
+  home: Scaffold(body: child),
+);
 
 void main() {
   testWidgets('FadeSlideIn hiện dần tới rõ hẳn, lần sau cùng id thì không chạy lại', (t) async {
@@ -16,7 +19,16 @@ void main() {
   });
 
   testWidgets('Khung xương và trạng thái trống vẽ được, không lỗi', (t) async {
-    await t.pumpWidget(_app(const Column(children: [SkeletonList(count: 3), SizedBox(height: 300, child: SkeletonChat())])));
+    await t.pumpWidget(
+      _app(
+        const Column(
+          children: [
+            SkeletonList(count: 3),
+            SizedBox(height: 300, child: SkeletonChat()),
+          ],
+        ),
+      ),
+    );
     await t.pump(const Duration(milliseconds: 500));
     expect(find.byType(SkeletonBox), findsWidgets);
     await t.pumpWidget(_app(const EmptyState(icon: Icons.inbox, text: 'Trống')));

@@ -309,6 +309,7 @@ class _LoginScreenState extends State<LoginScreen> {
         'business_management',
         'pages_manage_engagement',
         'pages_read_user_content',
+        'pages_manage_posts', // Đăng bài lên Page (Thêm › Đăng bài)
       ],
     );
     if (r.status == LoginStatus.success && r.accessToken != null) {

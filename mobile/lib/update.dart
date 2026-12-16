@@ -79,7 +79,10 @@ void showChangelog(BuildContext context, List<ChangelogEntry> log, {String title
     margin: const EdgeInsets.only(left: 8),
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
     decoration: BoxDecoration(color: c.withValues(alpha: .12), borderRadius: BorderRadius.circular(6)),
-    child: Text(t, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c)),
+    child: Text(
+      t,
+      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c),
+    ),
   );
   String day(DateTime d) => '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
   showDialog(
