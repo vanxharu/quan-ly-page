@@ -252,7 +252,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final q = widget.q, qr = qrUrl(invoice, q), conv = customerConv(q);
-    final lines = (q['lines'] as List? ?? []).whereType<Map>();
+    final lines = linesOf(q); // báo giá cũ 1 dịch vụ của PC không có lines
     return Scaffold(
       appBar: AppBar(
         title: Text('Báo giá ${q['payCode'] ?? ''}'),
