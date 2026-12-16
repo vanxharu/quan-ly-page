@@ -3,14 +3,15 @@
 // Chạy ở luồng nền riêng (bankMain), cả khi app đã tắt.
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'baostar.dart';
 import 'cloud.dart';
 import 'notify.dart';
+import 'theme.dart';
 
 const bankChannel = MethodChannel('quanlypage/bank');
 
@@ -55,6 +56,50 @@ BankMatch? matchBank(String text, List<Map> quotes) {
 /// Số dư Baostar (VND hoặc USD theo tỉ giá) đủ trả giá gốc báo giá.
 bool enoughBalance(num bal, String cur, num cost, num rate) => (cur.toUpperCase() == 'USD' ? bal * rate : bal) >= cost;
 
+/// Kết quả xử lý 1 thông báo (ghi vào Lịch sử nhận tiền). kind: ok | short | dup | nomatch | nocode | out.
+typedef BankResult = ({String kind, String label, Map? quote, String code, num? amount, List<String> codes});
+
+BankResult classifyBank(String text, List<Map> quotes) {
+  final codes = payCodesIn(text), amount = bankAmount(text);
+  BankResult r(String kind, String label, [Map? q, String? code]) =>
+      (kind: kind, label: label, quote: q, code: code ?? codes.firstOrNull ?? '', amount: amount, codes: codes);
+  if (amount == null) return r('out', 'Tiền ra / không rõ số tiền');
+  if (codes.isEmpty) return r('nocode', 'Không thấy mã DV…');
+  final m = matchBank(text, quotes)!, q = m.quote;
+  if (q == null) return r('nomatch', 'Mã không khớp báo giá nào');
+  final who = '${q['customer']?['name'] ?? 'khách'} · ${m.code}', due = quoteDue(q);
+  if (q['state'] == 'paid') return r('dup', 'Báo giá $who đã thu từ trước', q, m.code);
+  if (amount < due) return r('short', 'Thiếu tiền (cần ${money(due)}, nhận ${money(amount)})', q, m.code);
+  return r('ok', 'Đã khớp báo giá $who', q, m.code);
+}
+
+/// Ghi báo giá đã nhận tiền qua ngân hàng (luồng nền và gán tay trong Lịch sử nhận tiền dùng chung).
+Future<void> markBankPaid(Map q) async {
+  q
+    ..['state'] = 'paid'
+    ..['paidAmount'] = q['sell']
+    ..['paidAt'] = now()
+    ..['paidVia'] = 'bank';
+  await Cloud.saveList('quotes', upsert: [q]);
+}
+
+/// Lịch sử nhận tiền: 50 thông báo ngân hàng gần nhất trên máy, mới nhất trước.
+const bankLogKey = 'bankLog';
+List<Map> pushBankLog(List<Map> log, Map e) => [e, ...log].take(50).toList();
+
+Future<List<Map>> readBankLog() async {
+  final p = await SharedPreferences.getInstance();
+  await p.reload(); // luồng nền ghi ở isolate khác: bỏ bản nhớ đệm cũ
+  try {
+    return (jsonDecode(p.getString(bankLogKey) ?? '[]') as List).whereType<Map>().toList();
+  } catch (_) {
+    return [];
+  }
+}
+
+Future<void> saveBankLog(List<Map> log) async => (await SharedPreferences.getInstance()).setString(bankLogKey, jsonEncode(log));
+Future<void> addBankLog(Map e) async => saveBankLog(pushBankLog(await readBankLog(), e));
+
 /// Bật tự tạo đơn Baostar sau khi khớp đủ tiền.
 const bankAutoRunKey = 'bankAutoRun';
 
@@ -83,29 +128,26 @@ Future<void> _process() async {
   await Cloud.load(user);
   final auto = (await SharedPreferences.getInstance()).getBool(bankAutoRunKey) ?? true;
   for (final i in items) {
-    final m = matchBank('${i['text']}', Cloud.items('quotes'));
-    if (m == null) continue;
-    final q = m.quote, from = '${i['app']}'.isEmpty ? '${i['pkg']}' : '${i['app']}';
-    if (q == null) {
-      await bankAlert('Nhận ${money(m.amount)} · ${m.code}', 'Không thấy báo giá chờ trả có mã này (đã tạo đơn hoặc huỷ?). Theo thông báo $from.');
+    final r = classifyBank('${i['text']}', Cloud.items('quotes'));
+    final from = '${i['app']}'.isEmpty ? '${i['pkg']}' : '${i['app']}';
+    await addBankLog({'at': now(), 'app': from, 'pkg': '${i['pkg']}', 'amount': r.amount, 'codes': r.codes, 'kind': r.kind, 'label': r.label})
+        .catchError((_) {}); // lỗi ghi lịch sử không được chặn nhận tiền
+    final q = r.quote, amount = r.amount ?? 0, code = r.code;
+    if (r.kind == 'nomatch') {
+      await bankAlert('Nhận ${money(amount)} · $code', 'Không thấy báo giá chờ trả có mã này (đã tạo đơn hoặc huỷ?). Theo thông báo $from.');
       continue;
     }
-    if (q['state'] == 'paid') continue; // thông báo lặp lại / đã xác nhận tay
-    final name = '${q['customer']?['name'] ?? 'khách'}', due = quoteDue(q);
-    if (m.amount < due) {
-      await bankAlert('Khách chuyển thiếu: $name', 'Nhận ${money(m.amount)}, báo giá ${m.code} cần ${money(due)}. Kiểm tra rồi xác nhận tay.');
+    if (q == null || r.kind == 'dup') continue; // tiền ra / không mã / thông báo lặp lại, đã xác nhận tay
+    final name = '${q['customer']?['name'] ?? 'khách'}';
+    if (r.kind == 'short') {
+      await bankAlert('Khách chuyển thiếu: $name', 'Nhận ${money(amount)}, báo giá $code cần ${money(quoteDue(q))}. Kiểm tra rồi xác nhận tay.');
       continue;
     }
-    q
-      ..['state'] = 'paid'
-      ..['paidAmount'] = q['sell']
-      ..['paidAt'] = now()
-      ..['paidVia'] = 'bank';
-    await Cloud.saveList('quotes', upsert: [q]);
+    await markBankPaid(q);
     if (!auto || scheduledLater(q)) {
       await bankAlert(
-        'Đã nhận ${money(m.amount)} · $name',
-        scheduledLater(q) ? 'Báo giá ${m.code} sẽ lên đơn lúc ${whenText(scheduleOf(q))}.' : 'Báo giá ${m.code} đã thu. Mở app bấm Tạo đơn.',
+        'Đã nhận ${money(amount)} · $name',
+        scheduledLater(q) ? 'Báo giá $code sẽ lên đơn lúc ${whenText(scheduleOf(q))}.' : 'Báo giá $code đã thu. Mở app bấm Tạo đơn.',
       );
       continue;
     }
@@ -113,17 +155,17 @@ Future<void> _process() async {
       final cost = linesOf(q).fold<num>(0, (s, l) => s + ((l['cost'] ?? 0) as num));
       final (bal, cur) = await (await BaostarStore.load()).balanceInfo();
       if (!enoughBalance(bal, cur, cost, usdRate)) {
-        await bankAlert('Đã nhận ${money(m.amount)} · $name', 'Số dư Baostar không đủ (còn $bal $cur, cần ~${money(cost)}). Nạp tiền rồi mở app bấm Tạo đơn.');
+        await bankAlert('Đã nhận ${money(amount)} · $name', 'Số dư Baostar không đủ (còn $bal $cur, cần ~${money(cost)}). Nạp tiền rồi mở app bấm Tạo đơn.');
         continue;
       }
       final ids = await placeQuote(q);
       final told = await sendAsPage('${q['pageKey'] ?? ''}', '${q['psid'] ?? ''}', orderDoneText(q, ids));
       await bankAlert(
-        'Đã nhận ${money(m.amount)} · $name',
+        'Đã nhận ${money(amount)} · $name',
         'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}${told ? ' và nhắn khách' : ' (chưa nhắn được khách)'}.',
       );
     } catch (e) {
-      await bankAlert('Đã nhận ${money(m.amount)} · $name', 'Tạo đơn lỗi: $e. Mở app tạo lại.');
+      await bankAlert('Đã nhận ${money(amount)} · $name', 'Tạo đơn lỗi: $e. Mở app tạo lại.');
     }
   }
 }
@@ -133,3 +175,145 @@ final bankOk = ValueNotifier<bool?>(null);
 const _main = MethodChannel('quanlypage/update');
 Future<void> checkBank() async => bankOk.value = await _main.invokeMethod<bool>('bankOk').catchError((_) => false) ?? false;
 Future<void> askBank() => _main.invokeMethod('bankAsk').catchError((_) => null);
+
+/// Lịch sử nhận tiền: xem luồng nền đã đọc được gì từ thông báo ngân hàng, gán tay tiền không mã cho báo giá.
+class BankLogScreen extends StatefulWidget {
+  const BankLogScreen({super.key});
+  @override
+  State<BankLogScreen> createState() => _BankLogScreenState();
+}
+
+class _BankLogScreenState extends State<BankLogScreen> {
+  List<Map>? log;
+
+  @override
+  void initState() {
+    super.initState();
+    reload();
+  }
+
+  Future<void> reload() async {
+    final l = await readBankLog();
+    if (mounted) setState(() => log = l);
+  }
+
+  void snack(String m) => mounted ? ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m))) : null;
+
+  static Color color(String kind) => switch (kind) {
+    'ok' || 'dup' => Bs.green,
+    'short' => Bs.amber,
+    'nocode' || 'nomatch' => Bs.red,
+    _ => Bs.text2,
+  };
+
+  Future<void> assign(Map e) async {
+    final amount = e['amount'] as num;
+    try {
+      await Cloud.load(Cloud.token!);
+    } catch (err) {
+      return snack('Không đọc được báo giá: $err');
+    }
+    if (!mounted) return;
+    final waiting = Cloud.items('quotes').where((q) => (q['state'] ?? 'quote') == 'quote').toList()
+      ..sort((a, b) => (quoteDue(a) - amount).abs().compareTo((quoteDue(b) - amount).abs())); // gần số tiền nhất lên đầu
+    if (waiting.isEmpty) return snack('Không có báo giá nào đang chờ trả');
+    final q = await showModalBottomSheet<Map>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => ListView(
+        shrinkWrap: true,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('Gán ${money(amount)} cho báo giá', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          ),
+          for (final q in waiting)
+            ListTile(
+              title: Text('${q['customer']?['name'] ?? 'khách'} · ${q['payCode']}'),
+              subtitle: Text('Cần trả ${money(quoteDue(q))}'),
+              trailing: quoteDue(q) == amount ? const BsTag('Đúng số tiền', color: Bs.green) : null,
+              onTap: () => Navigator.pop(c, q),
+            ),
+        ],
+      ),
+    );
+    if (q == null || !mounted) return;
+    final due = quoteDue(q), name = '${q['customer']?['name'] ?? 'khách'}';
+    final ok = await confirm(
+      context,
+      'Gán ${money(amount)} cho $name?',
+      amount < due
+          ? 'Số nhận ít hơn số cần trả (${money(due)}). Báo giá ${q['payCode']} vẫn được ghi là đã thu đủ.'
+          : 'Báo giá ${q['payCode']} được ghi là đã nhận tiền qua ngân hàng.',
+    );
+    if (!ok) return;
+    try {
+      await markBankPaid(q);
+    } catch (err) {
+      return snack('Lỗi ghi đã nhận tiền: $err');
+    }
+    final l = await readBankLog(), i = l.indexWhere((x) => x['at'] == e['at'] && x['pkg'] == e['pkg']);
+    if (i >= 0) l[i] = {...l[i], 'kind': 'ok', 'label': 'Đã gán tay cho báo giá $name · ${q['payCode']}'};
+    await saveBankLog(l);
+    snack(scheduledLater(q) ? 'Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}' : 'Đã ghi nhận. Vào tab Đơn hàng bấm Tạo đơn.');
+    reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = log;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Lịch sử nhận tiền')),
+      body: l == null
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: reload,
+              child: l.isEmpty
+                  ? ListView(
+                      children: const [
+                        Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text(
+                            'Chưa có thông báo ngân hàng nào. Khi app ngân hàng báo biến động số dư, app sẽ ghi lại ở đây (50 lần gần nhất).',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Bs.text2),
+                          ),
+                        ),
+                      ],
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      children: [
+                        BsGroup(
+                          children: [
+                            for (final e in l)
+                              ListTile(
+                                title: Text(e['amount'] == null ? '${e['app']}' : '+${money(e['amount'] as num)} · ${e['app']}'),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${whenText((e['at'] as num).toInt())}'
+                                      '${(e['codes'] as List? ?? []).isEmpty ? '' : ' · ${(e['codes'] as List).join(', ')}'}',
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Wrap(
+                                      spacing: 8,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      children: [
+                                        BsTag('${e['label']}', color: color('${e['kind']}')),
+                                        if (['nocode', 'nomatch'].contains(e['kind']) && e['amount'] != null)
+                                          TextButton(onPressed: () => assign(e), child: const Text('Gán cho báo giá…')),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+            ),
+    );
+  }
+}
