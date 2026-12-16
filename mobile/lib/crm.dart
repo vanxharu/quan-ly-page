@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'baostar.dart';
 import 'cloud.dart';
 import 'inbox.dart';
 import 'main.dart';
+import 'theme.dart';
 
 /// Nhãn + ghi chú khách, dùng chung với PC (phần 'crm' trong kho = metaCrmV1 trên PC, mỗi khách một mục id = crmKey).
 class Crm {
@@ -46,12 +49,29 @@ class Crm {
       for (final l in v['labels'] as List? ?? const []) '$l',
   }.toList()..sort();
 
-  static Future<void> save(Conversation c, Crm x) {
+  /// Lưu nhãn + ghi chú vào kho chung rồi gắn / gỡ nhãn tương ứng trên Meta (Hộp thư Business Suite).
+  /// [auto]: nhãn app tự gắn (không tính là gắn tay, PC được tự gỡ khi lời khách không còn khớp).
+  static Future<void> save(Conversation c, Crm x, {Set<String> auto = const {}}) async {
     final old = Crm.of(c).labels;
-    final manual = {...(x.raw['manualLabels'] as List? ?? const []).map((l) => '$l'), ...x.labels.where((l) => !old.contains(l))};
+    final added = x.labels.where((l) => !old.contains(l) && !auto.contains(l));
+    final manual = {...(x.raw['manualLabels'] as List? ?? const []).map((l) => '$l'), ...added};
     // Như PC: nhãn bỏ đi thì ghi vào noAuto để PC không tự gắn lại; gắn lại tay thì bỏ khỏi noAuto.
-    final noAuto = {...(x.raw['noAuto'] as List? ?? const []).map((l) => '$l'), ...old.where((l) => !x.labels.contains(l))}..removeAll(x.labels);
-    return Cloud.saveList(
+    final noAuto = {...(x.raw['noAuto'] as List? ?? const []).map((l) => '$l'), ...old.where((l) => !x.labels.contains(l))}..removeAll(added);
+    final autoLabels = {...(x.raw['autoLabels'] as List? ?? const []).map((l) => '$l'), ...auto}..retainAll(x.labels);
+    // Nhãn Meta lần đồng bộ trước: so lại để biết nhãn nào bạn gắn / gỡ ngay trên Business Suite.
+    final meta = (x.raw['metaLabels'] as List?)?.map((l) => '$l').toList();
+    List<String>? synced = meta;
+    if (c.page.token.isNotEmpty) {
+      try {
+        // Lần đầu (chưa từng đồng bộ): chỉ gắn thêm, không gỡ nhãn khách đang có sẵn trên Meta.
+        await MetaLabels.apply(c, add: x.labels.where((l) => meta == null || !meta.contains(l)), remove: meta?.where((l) => !x.labels.contains(l)) ?? const []);
+        synced = x.labels;
+        MetaLabels.error = null;
+      } catch (e) {
+        MetaLabels.error = '$e';
+      }
+    }
+    await Cloud.saveList(
       'crm',
       upsert: [
         {
@@ -64,6 +84,8 @@ class Crm {
           'labels': x.labels,
           'manualLabels': manual.where(x.labels.contains).toList(),
           'noAuto': noAuto.toList(),
+          'autoLabels': autoLabels.toList(),
+          'metaLabels': ?synced,
           'notes': x.notes,
           'readAt': now(),
         },
@@ -72,101 +94,451 @@ class Crm {
   }
 }
 
-/// Bảng sửa nhãn + ghi chú. Trả về true khi đã lưu.
-Future<bool> editCrm(BuildContext context, Conversation c) async {
-  // Tải kho mới nhất trước: kho chưa tải được thì lưu sẽ ghi đè nhãn/ghi chú cũ của khách.
-  final m = ScaffoldMessenger.of(context);
-  final wait = m.showSnackBar(const SnackBar(content: Text('Đang tải nhãn & ghi chú…'), duration: Duration(minutes: 3)));
-  try {
-    await Cloud.load(session.token!);
-  } finally {
-    wait.close();
+/// Nhãn của Page trên Meta (Custom Labels): cùng tên với nhãn trong app, hiện ở Hộp thư Meta Business Suite.
+/// Cần Page đã chấp nhận Điều khoản liên hệ của Trang (lần đầu Meta báo lỗi thì vào Business Suite gắn thử 1 nhãn).
+class MetaLabels {
+  static String? error; // lỗi lần đồng bộ gần nhất (hiện ở trang Chi tiết)
+  static final _ids = <String, Future<Map<String, String>>>{}; // pageId → tên (chữ thường) → id nhãn
+
+  static String _k(String name) => name.trim().toLowerCase();
+
+  static Future<Map<String, String>> _page(FbPage p) => _ids[p.id] ??= () async {
+    final out = <String, String>{};
+    var r = await fbGet('/${p.id}/custom_labels', p.token, {'fields': 'page_label_name', 'limit': '100'});
+    for (var i = 0; i < 20; i++) {
+      for (final x in (r['data'] as List? ?? const []).whereType<Map>()) {
+        out[_k('${x['page_label_name'] ?? ''}')] = '${x['id']}';
+      }
+      final next = r['paging']?['next'];
+      if (next is! String) break;
+      r = await fbGet(next, p.token);
+    }
+    return out;
+  }().catchError((Object e) {
+    _ids.remove(p.id);
+    throw e;
+  });
+
+  static Future<String> _id(FbPage p, String name) async {
+    final m = await _page(p);
+    return m[_k(name)] ??= '${(await fbPost('/${p.id}/custom_labels', p.token, {'page_label_name': name.trim()}))['id']}';
   }
-  if (!context.mounted) return false;
+
+  /// Nhãn khách đang có trên Meta.
+  static Future<List<String>> of(Conversation c) async {
+    final r = await fbGet('/${c.customerId}/custom_labels', c.page.token, {'fields': 'page_label_name', 'limit': '100'});
+    return [
+      for (final x in (r['data'] as List? ?? const []).whereType<Map>())
+        if ('${x['page_label_name'] ?? ''}'.trim().isNotEmpty) '${x['page_label_name']}'.trim(),
+    ];
+  }
+
+  static Future<void> apply(Conversation c, {Iterable<String> add = const [], Iterable<String> remove = const []}) async {
+    for (final l in add) {
+      await fbPost('/${await _id(c.page, l)}/label', c.page.token, {'user': c.customerId});
+    }
+    for (final l in remove) {
+      final id = (await _page(c.page))[_k(l)];
+      if (id != null) await fbDelete('/$id/label', c.page.token, {'user': c.customerId});
+    }
+  }
+}
+
+/// Quy tắc tự gắn nhãn theo lời khách: dùng chung cài đặt Hộp thư của PC (phần 'inbox' trong kho), mặc định như PC.
+const _defaultRules = [
+  {
+    'label': 'Hỏi giá',
+    'words': ['giá', 'bao nhiêu', 'bảng giá', 'báo giá', 'nhiêu tiền', 'bn tiền', 'price'],
+  },
+  {'label': 'Có SĐT', 'phone': true},
+];
+final _phone = RegExp(r'(?:\+?84|0)(?:[\s.-]?\d){9}\b');
+
+/// Nhãn nên gắn theo lời khách (không xét tin của shop), như InboxRules.detectAutoLabels trên PC.
+List<String> detectAutoLabels(Iterable<String> customerTexts, [List? rules]) {
+  final said = customerTexts.where((t) => t.isNotEmpty).map((t) => t.toLowerCase()).join('\n');
+  if (said.isEmpty) return [];
+  final list = (rules == null || rules.isEmpty ? _defaultRules : rules).whereType<Map>();
+  return [
+    for (final r in list)
+      if ('${r['label'] ?? ''}'.isNotEmpty &&
+          ((r['phone'] == true && _phone.hasMatch(said)) ||
+              (r['words'] as List? ?? const []).any((w) => '$w'.isNotEmpty && said.contains('$w'.toLowerCase()))))
+        '${r['label']}',
+  ];
+}
+
+/// Tự gắn nhãn cho khách khi mở hội thoại, và khớp nhãn với Meta Business Suite:
+/// - nhãn theo lời khách (Hỏi giá, Có SĐT… theo cài đặt PC) và "Khách hàng" khi khách đã có đơn;
+/// - nhãn bạn gắn / gỡ ngay trên Business Suite được kéo về app; nhãn trong app chưa có trên Meta được gắn lên.
+/// Nhãn bạn đã tự tay bỏ thì không tự gắn lại. Trả về true khi nhãn trong app đổi.
+Future<bool> syncLabels(Conversation c, {Iterable<String> customerTexts = const []}) async {
+  if (session.token == null) return false;
+  await Cloud.load(session.token!);
   final cur = Crm.of(c);
-  final labels = [...cur.labels];
-  final note = TextEditingController();
-  final notes = [...cur.notes];
+  final noAuto = {...(cur.raw['noAuto'] as List? ?? const []).map((l) => '$l')};
+  final settings = Cloud.part('inbox');
+  final auto = <String>{
+    if (settings['autoTag'] != false) ...detectAutoLabels(customerTexts, settings['rules'] as List?),
+    if (customerHistory(c.customerId, crmKey(c.page.id, c.customerName), quotes: const [], orders: Cloud.items('orders')).isNotEmpty) customerLabel,
+  }..removeAll({...noAuto, ...cur.labels});
+  var labels = [...cur.labels, ...auto];
+  final before = (cur.raw['metaLabels'] as List?)?.map((l) => '$l').toSet();
+  List<String>? meta;
+  if (c.page.token.isNotEmpty) {
+    try {
+      meta = await MetaLabels.of(c);
+      MetaLabels.error = null;
+    } catch (e) {
+      MetaLabels.error = '$e';
+    }
+  }
+  var fromMeta = <String>{};
+  if (meta != null) {
+    final m = meta;
+    fromMeta = {...m.where((l) => !labels.contains(l) && (before == null || !before.contains(l)))};
+    final goneInMeta = before?.where((l) => !m.contains(l)).toSet() ?? const <String>{};
+    labels = [...labels.where((l) => !goneInMeta.contains(l)), ...fromMeta];
+    bool eq(Iterable<String> x, Iterable<String> y) => x.toSet().length == y.toSet().length && x.toSet().containsAll(y);
+    // Đã khớp sẵn (không đổi gì) thì khỏi ghi.
+    if (eq(labels, cur.labels) && eq(labels, m) && before != null && eq(before, m)) return false;
+    // Nhãn Meta coi như đã gắn sẵn trên Meta: lần lưu chỉ gắn phần còn thiếu.
+    await Crm.save(c, Crm(labels, cur.notes, {...cur.raw, 'metaLabels': m}), auto: auto);
+  } else {
+    if (auto.isEmpty) return false;
+    await Crm.save(c, Crm(labels, cur.notes, cur.raw), auto: auto);
+  }
+  return !(labels.toSet().length == cur.labels.toSet().length && labels.toSet().containsAll(cur.labels));
+}
+
+/// Nhãn đánh dấu khách đã là khách hàng (nút "Đánh dấu là khách hàng" trên khung chat, như Meta Business Suite).
+const customerLabel = 'Khách hàng';
+
+/// Bật / tắt một nhãn của khách. Tải kho mới nhất trước để không ghi đè nhãn / ghi chú máy khác vừa lưu.
+Future<void> toggleLabel(Conversation c, String label, bool on) async {
+  await Cloud.load(session.token!);
+  final cur = Crm.of(c);
+  final labels = [...cur.labels.where((l) => l != label), if (on) label];
+  await Crm.save(c, Crm(labels, cur.notes, cur.raw));
+}
+
+/// Bảng chọn nhãn (nút "Áp dụng nhãn"). Trả về danh sách nhãn mới, null khi bỏ.
+Future<List<String>?> pickLabels(BuildContext context, List<String> current) {
+  final labels = [...current];
   final add = TextEditingController();
-  final suggestions = {...Crm.all(), 'Đã mua', 'Khách quen', 'Chờ chuyển khoản', 'Bom hàng'}.toList();
-  // Lưu lỗi: mở lại bảng với chữ đang gõ (không mất ghi chú).
-  while (true) {
-    if (!context.mounted) return false;
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) => Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Nhãn & ghi chú · ${c.customerName}', style: Theme.of(ctx).textTheme.titleMedium),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final l in suggestions)
-                      FilterChip(label: Text(l), selected: labels.contains(l), onSelected: (v) => set(() => v ? labels.add(l) : labels.remove(l))),
-                  ],
-                ),
-                TextField(
-                  controller: add,
-                  decoration: const InputDecoration(hintText: 'Thêm nhãn mới…'),
-                  onSubmitted: (v) => set(() {
-                    final t = v.trim();
-                    if (t.isNotEmpty && !labels.contains(t)) {
-                      labels.add(t);
-                      suggestions.add(t);
-                    }
-                    add.clear();
-                  }),
-                ),
-                // Ghi chú đã có (PC hoặc app): chỉ xem, xoá được từng cái.
-                for (final n in notes)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('${n['text'] ?? ''}'),
-                    subtitle: n['at'] is num ? Text(ago(DateTime.fromMillisecondsSinceEpoch((n['at'] as num).toInt()))) : null,
-                    trailing: IconButton(tooltip: 'Xoá ghi chú', icon: const Icon(Icons.delete_outline), onPressed: () => set(() => notes.remove(n))),
-                  ),
-                TextField(
-                  controller: note,
-                  minLines: 2,
-                  maxLines: 5,
-                  decoration: const InputDecoration(labelText: 'Ghi chú'),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    if (ok != true) return false;
-    // Nhãn gõ dở chưa bấm Enter vẫn được lưu.
+  final suggestions = {...Crm.all(), customerLabel, 'Đã mua', 'Khách quen', 'Chờ chuyển khoản', 'Bom hàng', ...current}.toList();
+  void addTyped(void Function(void Function()) set) => set(() {
     final t = add.text.trim();
     if (t.isNotEmpty && !labels.contains(t)) labels.add(t);
     if (t.isNotEmpty && !suggestions.contains(t)) suggestions.add(t);
     add.clear();
-    final all = [
-      ...notes,
-      if (note.text.trim().isNotEmpty) {'text': note.text.trim(), 'at': now()},
-    ];
+  });
+  return showModalBottomSheet<List<String>>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) => Padding(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Áp dụng nhãn', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final l in suggestions)
+                    FilterChip(label: Text(l), selected: labels.contains(l), onSelected: (v) => set(() => v ? labels.add(l) : labels.remove(l))),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: add,
+                decoration: InputDecoration(
+                  hintText: 'Tạo nhãn mới…',
+                  suffixIcon: IconButton(tooltip: 'Thêm nhãn', icon: const Icon(Icons.add), onPressed: () => addTyped(set)),
+                ),
+                onSubmitted: (_) => addTyped(set),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () {
+                    // Nhãn gõ dở chưa bấm Enter vẫn được áp dụng.
+                    final t = add.text.trim();
+                    if (t.isNotEmpty && !labels.contains(t)) labels.add(t);
+                    Navigator.pop(ctx, labels);
+                  },
+                  child: const Text('Áp dụng'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Trang "Chi tiết" khách, như Meta Business Suite: ảnh + tên, giới thiệu, nhãn, ghi chú, đơn đã mua.
+class CustomerDetailScreen extends StatefulWidget {
+  final Conversation conv;
+  const CustomerDetailScreen(this.conv, {super.key});
+  @override
+  State<CustomerDetailScreen> createState() => _CustomerDetailScreenState();
+}
+
+class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
+  Conversation get c => widget.conv;
+  late Crm crm = Crm.of(c);
+  bool ready = false, saving = false; // ready: đã tải kho mới nhất (chưa tải thì chưa cho sửa, kẻo ghi đè)
+  String error = '';
+  final note = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => error = '');
     try {
-      await Crm.save(c, Crm(labels, all, cur.raw));
-      return true;
+      await Cloud.load(session.token!);
+      if (mounted) setState(() => (crm = Crm.of(c), ready = true));
+      // Kéo nhãn bạn gắn trên Meta Business Suite về (lỗi Meta không chặn sửa nhãn trong app).
+      await syncLabels(c).catchError((_) => false);
+      if (mounted) setState(() => crm = Crm.of(c));
     } catch (e) {
-      if (!context.mounted) return false;
-      m.showSnackBar(SnackBar(content: Text('Chưa lưu được: $e')));
+      if (mounted) setState(() => error = 'Chưa tải được nhãn & ghi chú: $e');
     }
+  }
+
+  Future<void> _save(List<String> labels, List<Map> notes) async {
+    setState(() => saving = true);
+    try {
+      await Cloud.load(session.token!);
+      final cur = Crm.of(c);
+      await Crm.save(c, Crm(labels, notes, cur.raw));
+      if (mounted) setState(() => crm = Crm.of(c));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa lưu được: $e')));
+      rethrow;
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<void> _labels() async {
+    final v = await pickLabels(context, crm.labels);
+    if (v != null) await _save(v, crm.notes).catchError((_) {});
+  }
+
+  Future<void> _addNote() async {
+    final t = note.text.trim();
+    if (t.isEmpty) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    try {
+      await _save(crm.labels, [...crm.notes, {'text': t, 'at': now()}]);
+      note.clear();
+    } catch (_) {}
+  }
+
+  Future<void> _removeNote(Map n) => _save(crm.labels, [...crm.notes.where((x) => !identical(x, n))]).catchError((_) {});
+
+  Widget _section(String title, {Widget? action, required List<Widget> children}) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+    decoration: const BoxDecoration(
+      color: Bs.surface,
+      border: Border(top: BorderSide(color: Bs.divider)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Bs.text))),
+            ?action,
+          ],
+        ),
+        const SizedBox(height: 8),
+        ...children,
+      ],
+    ),
+  );
+
+  Widget _row(IconData icon, Widget text, {VoidCallback? onTap}) => InkWell(
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Icon(icon, color: Bs.text2, size: 24),
+          const SizedBox(width: 14),
+          Expanded(child: DefaultTextStyle.merge(style: const TextStyle(fontSize: 16, color: Bs.text), child: text)),
+          if (onTap != null) const Icon(Icons.chevron_right, color: Bs.text3),
+        ],
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final all = customerHistory(c.customerId, crmKey(c.page.id, c.customerName), quotes: Cloud.items('quotes'), orders: Cloud.items('orders'));
+    final orders = all.where((x) => !x.containsKey('state')).toList();
+    final spent = orders
+        .where((o) => o['status'] != 'cancelled' && !RegExp('cancel|refund', caseSensitive: false).hasMatch('${o['svcStatus']}'))
+        .fold<num>(0, (s, o) => s + orderSell(o));
+    final paused = c.botPaused?.isAfter(DateTime.now()) ?? false;
+    final edit = ready && !saving;
+    return Scaffold(
+      backgroundColor: Bs.surface,
+      appBar: AppBar(
+        title: const Text('Chi tiết'),
+        actions: [
+          IconButton(
+            tooltip: 'Mở trên Meta Business Suite',
+            icon: const Icon(Icons.facebook, size: 28),
+            onPressed: () => launchUrl(
+              Uri.parse('https://business.facebook.com/latest/inbox/all?asset_id=${c.page.id}&selected_item_id=${c.customerId}'),
+              mode: LaunchMode.externalApplication,
+            ),
+          ),
+        ],
+        bottom: saving || (!ready && error.isEmpty) ? const PreferredSize(preferredSize: Size.fromHeight(2), child: LinearProgressIndicator(minHeight: 2)) : null,
+      ),
+      body: ListView(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+            child: Row(
+              children: [
+                avatar(c.pic, c.customerName, r: 36),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(c.customerName, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: Bs.text)),
+                ),
+              ],
+            ),
+          ),
+          if (error.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Row(
+                children: [
+                  Expanded(child: Text(error, style: const TextStyle(color: Bs.red))),
+                  TextButton(onPressed: _load, child: const Text('Thử lại')),
+                ],
+              ),
+            ),
+          _section(
+            'Giới thiệu',
+            children: [
+              _row(Icons.flag_rounded, Text.rich(TextSpan(children: [const TextSpan(text: 'Nhắn tới Page '), TextSpan(text: c.page.name, style: const TextStyle(fontWeight: FontWeight.w700, color: Bs.blue))]))),
+              if (c.lastCustomer case final t?) _row(Icons.schedule_rounded, Text('Tin cuối của khách: ${ago(t) == 'vừa xong' ? 'vừa xong' : '${ago(t)} trước'}')),
+              _row(Icons.smart_toy_rounded, Text(paused ? 'Bot tạm dừng tới ${hm(c.botPaused!)}' : 'Bot đang bật với khách này')),
+              _row(
+                Icons.shopping_bag_rounded,
+                Text(orders.isEmpty ? 'Chưa có đơn nào' : '${orders.length} đơn · đã mua ${money(spent)}'),
+                onTap: () => showCustomerHistory(context, c),
+              ),
+            ],
+          ),
+          _section(
+            'Nhãn',
+            children: [
+              if (crm.labels.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final l in crm.labels)
+                        Chip(
+                          label: Text(l),
+                          backgroundColor: Bs.blueSoft,
+                          side: BorderSide.none,
+                          labelStyle: const TextStyle(color: Bs.blue, fontWeight: FontWeight.w600),
+                          onDeleted: edit ? () => _save([...crm.labels.where((x) => x != l)], crm.notes).catchError((_) {}) : null,
+                          deleteIconColor: Bs.blue,
+                        ),
+                    ],
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(MetaLabels.error == null ? Icons.sync_rounded : Icons.sync_problem_rounded, size: 18, color: MetaLabels.error == null ? Bs.text3 : Bs.amber),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        MetaLabels.error == null
+                            ? 'Nhãn tự gắn theo lời khách và đồng bộ với Hộp thư Meta Business Suite.'
+                            : 'Chưa đồng bộ được nhãn với Meta: ${MetaLabels.error}',
+                        style: const TextStyle(fontSize: 13, color: Bs.text2),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: edit ? _labels : null,
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Bs.field,
+                    foregroundColor: Bs.text,
+                    side: const BorderSide(color: Bs.border),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: Bs.shape,
+                  ),
+                  child: const Text('Áp dụng nhãn', style: TextStyle(fontSize: 16)),
+                ),
+              ),
+            ],
+          ),
+          _section(
+            'Ghi chú',
+            children: [
+              const Text(
+                'Với ghi chú, bạn có thể ghi nhớ những chi tiết quan trọng về người liên hệ. Chỉ những người quản lý Trang của bạn mới nhìn thấy ghi chú.',
+                style: TextStyle(color: Bs.text2, fontSize: 14),
+              ),
+              const SizedBox(height: 8),
+              for (final n in crm.notes.reversed)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${n['text'] ?? ''}'),
+                  subtitle: n['at'] is num ? Text(ago(DateTime.fromMillisecondsSinceEpoch((n['at'] as num).toInt()))) : null,
+                  trailing: IconButton(tooltip: 'Xoá ghi chú', icon: const Icon(Icons.delete_outline), onPressed: edit ? () => _removeNote(n) : null),
+                ),
+              TextField(
+                controller: note,
+                minLines: 1,
+                maxLines: 5,
+                enabled: ready,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(hintText: 'Thêm ghi chú…'),
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton(onPressed: edit ? _addNote : null, child: const Text('Lưu ghi chú')),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
   }
 }
