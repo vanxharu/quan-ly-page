@@ -126,20 +126,17 @@
   });
 
   // ── Kịch bản ──────────────────────────────────────────────
-  const SAMPLE = () => ({ name: 'Chào & chốt đơn', steps: [
-    { id: 's1', text: 'Chào {tên} 👋 Shop có thể giúp gì cho bạn?', buttons: [{ title: 'Xem bảng giá', next: 's2' }, { title: 'Đặt hàng', next: 's3' }, { title: 'Gặp nhân viên', next: 's7' }] },
-    { id: 's2', text: 'Bảng giá của shop: …(sửa nội dung ở đây)…', buttons: [{ title: 'Đặt hàng', next: 's3' }] },
-    { id: 's3', text: 'Bạn cho shop xin tên người nhận nhé?', ask: 'name', next: 's4' },
-    { id: 's4', text: 'Số điện thoại của {tên} là?', ask: 'phone', next: 's5' },
-    { id: 's5', text: 'Địa chỉ nhận hàng ạ?', ask: 'address', next: 's6' },
-    { id: 's6', text: 'Cảm ơn {tên}! Shop đã nhận đơn, nhân viên sẽ gọi {sdt} để xác nhận ạ.', action: 'order' },
-    { id: 's7', text: 'Nhân viên sẽ trả lời bạn ngay khi có thể ạ 🙏' }] });
+  // Shop bán dịch vụ tăng tương tác: không hỏi tên/SĐT/địa chỉ; nút Đặt đơn để bot tự hỏi dịch vụ, gói, link, số lượng rồi báo giá + QR.
+  const SAMPLE = () => ({ name: 'Chào & đặt dịch vụ', steps: [
+    { id: 's1', text: 'Chào {tên} 👋 Shop nhận tăng like, follow, view, mắt live… Mình cần dịch vụ nào ạ?', buttons: [{ title: 'Xem bảng giá', next: 's2' }, { title: 'Đặt đơn', order: true }, { title: 'Gặp nhân viên', next: 's3' }] },
+    { id: 's2', text: 'Bảng giá của shop: …(sửa nội dung ở đây)…', buttons: [{ title: 'Đặt đơn', order: true }] },
+    { id: 's3', text: 'Dạ mình gửi shop link + dịch vụ cần tăng nhé, nhân viên báo giá ngay ạ 🙏' }] });
   let editingFlow = null;
   panel('botflows', async function draw(el) {
     const body = h('div', {});
     el.replaceChildren(body);
     body.append(h('div', { className: 'toolbar' }, h('h3', { className: 'card-title grow', textContent: `Kịch bản (${flowsCache.length})` }),
-      h('button', { className: 'btn btn-soft', textContent: '+ Tạo từ mẫu "Chào & chốt đơn"', onclick: () => { editingFlow = SAMPLE(); draw(el); } }),
+      h('button', { className: 'btn btn-soft', textContent: '+ Tạo từ mẫu "Chào & đặt dịch vụ"', onclick: () => { editingFlow = SAMPLE(); draw(el); } }),
       h('button', { className: 'btn btn-primary', textContent: '+ Kịch bản trống', onclick: () => { editingFlow = { name: '', steps: [{ id: 's1', text: '' }] }; draw(el); } })));
     if (editingFlow) body.append(flowEditor(editingFlow, async () => { editingFlow = null; await loadShared(); draw(el); }));
     body.append(flowsCache.length ? h('div', { className: 'tpl-cards' }, ...flowsCache.map(f => h('div', { className: 'tpl-card' },
@@ -153,7 +150,7 @@
           if (using.length) await q(sb().from('rules').update({ flow_id: null }).eq('flow_id', f.id));
           await q(sb().from('flows').delete().eq('id', f.id)); await loadShared(); draw(el);
         } })))))
-      : empty('Chưa có kịch bản. Bấm "Tạo từ mẫu" để có sẵn luồng chào khách → hỏi tên, SĐT, địa chỉ → tạo đơn.'));
+      : empty('Chưa có kịch bản. Bấm "Tạo từ mẫu" để có sẵn luồng chào khách → bảng giá → Đặt đơn (bot báo giá + QR).'));
   });
   function flowEditor(f, done) {
     const wrap = h('div', { className: 'card' });
@@ -167,7 +164,7 @@
         ...f.steps.map((s, i) => h('div', { className: 'qitem', style: 'grid-template-columns:auto minmax(0,1fr) auto;margin-top:10px' },
           h('span', { className: 'badge', textContent: s.id }),
           h('div', { style: 'display:grid;gap:6px' },
-            h('textarea', { value: s.text || '', placeholder: 'Bot nói gì ở bước này? Dùng {tên}, {sdt}, {địa_chỉ}.', style: 'min-height:56px', oninput: e => { s.text = e.target.value; } }),
+            h('textarea', { value: s.text || '', placeholder: 'Bot nói gì ở bước này? Dùng {tên} để gọi tên khách.', style: 'min-height:56px', oninput: e => { s.text = e.target.value; } }),
             h('div', { className: 'meta' },
               h('label', { className: 'row', style: 'gap:4px' }, 'Hỏi khách:', h('select', { style: 'width:auto', onchange: e => { s.ask = e.target.value || undefined; draw(); } },
                 ...[['', 'không hỏi'], ['name', 'tên'], ['phone', 'SĐT'], ['address', 'địa chỉ'], ['note', 'ghi chú']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (s.ask || '') === v })))),
@@ -176,9 +173,10 @@
               h('input', { type: 'url', placeholder: 'Link ảnh (tuỳ chọn)', value: s.image || '', style: 'width:180px', oninput: e => { s.image = e.target.value.trim() || undefined; } })),
             ...(s.buttons || []).map((b, j) => h('div', { className: 'meta' }, '🔘',
               h('input', { type: 'text', value: b.title, placeholder: 'Chữ trên nút (≤ 20 ký tự)', maxLength: 20, style: 'width:170px', oninput: e => { b.title = e.target.value; } }),
-              h('select', { style: 'width:auto', onchange: e => { const k = e.target.value; delete b.next; delete b.url; delete b.flow; if (k === 'url') b.url = 'https://'; draw(); } },
-                h('option', { value: 'step', textContent: 'sang bước', selected: !b.url && !b.flow }), h('option', { value: 'url', textContent: 'mở link', selected: !!b.url })),
-              b.url != null ? h('input', { type: 'url', value: b.url, style: 'width:200px', oninput: e => { b.url = e.target.value; } }) : stepSel(b.next, v => { b.next = v || undefined; }, '— chọn bước —'),
+              h('select', { style: 'width:auto', onchange: e => { const k = e.target.value; delete b.next; delete b.url; delete b.flow; delete b.order; delete b.platform; if (k === 'url') b.url = 'https://'; if (k === 'order') b.order = true; draw(); } },
+                h('option', { value: 'step', textContent: 'sang bước', selected: !b.url && !b.flow && !b.order }), h('option', { value: 'url', textContent: 'mở link', selected: !!b.url }),
+                h('option', { value: 'order', textContent: 'Đặt đơn (bot báo giá)', selected: !!b.order })),
+              b.order ? null : b.url != null ? h('input', { type: 'url', value: b.url, style: 'width:200px', oninput: e => { b.url = e.target.value; } }) : stepSel(b.next, v => { b.next = v || undefined; }, '— chọn bước —'),
               h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '×', onclick: () => { s.buttons.splice(j, 1); draw(); } }))),
             (s.buttons || []).length < 13 && !s.ask ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'justify-self:start', textContent: '+ Nút bấm', onclick: () => { (s.buttons ||= []).push({ title: '' }); draw(); } }) : null),
           h('button', { type: 'button', className: 'btn btn-danger btn-sm', textContent: 'Xoá bước', disabled: f.steps.length < 2, onclick: () => { f.steps.splice(i, 1); draw(); } }))),
@@ -191,7 +189,7 @@
           h('button', { type: 'button', className: 'btn btn-primary', textContent: 'Lưu kịch bản', onclick: async () => {
             if (!f.name.trim()) return toast('Đặt tên kịch bản.');
             const steps = f.steps.map(s => ({ ...s, buttons: (s.buttons || []).filter(b => b.title) }));
-            if (steps.some(s => s.buttons.some(b => !b.url && !b.next))) return toast('Có nút chưa chọn bước đích.');
+            if (steps.some(s => s.buttons.some(b => !b.url && !b.next && !b.order && !b.flow))) return toast('Có nút chưa chọn bước đích.');
             // Bước vừa xoá có thể vẫn được bước/nút khác trỏ tới: bot sẽ dừng giữa chừng.
             const known = new Set(steps.map(s => s.id));
             const broken = steps.filter(s => (s.next && !known.has(s.next)) || s.buttons.some(b => b.next && !known.has(b.next))).map(s => s.id);
