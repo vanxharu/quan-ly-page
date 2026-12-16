@@ -602,7 +602,13 @@ async function run_flow({ userToken, pageId, psid, flowId }) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env('FB_APP_SECRET')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sig = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(raw)))].map(b => b.toString(16).padStart(2, '0')).join('');
   const r = await fetch(`${env('SUPABASE_URL')}/functions/v1/fb-webhook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': 'sha256=' + sig }, body: raw });
-  if (!r.ok) throw new Error(`Máy chủ bot trả lỗi ${r.status}`);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) {
+    const why = String(j.error || `Máy chủ bot trả lỗi ${r.status}`);
+    // Facebook không cho gửi: hội thoại do AI của Meta / app khác giữ, hoặc quá 24 giờ từ tin cuối của khách.
+    throw new Error(/thread|owner|#10\b|outside of allowed window|24/i.test(why)
+      ? `Facebook không cho gửi: hội thoại đang do AI của Meta giữ hoặc khách nhắn đã quá 24 giờ. (${why.slice(0, 160)})` : why);
+  }
   return { ok: true };
 }
 

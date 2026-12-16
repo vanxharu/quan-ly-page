@@ -2,7 +2,7 @@
 // fb-webhook nhận đúng chữ ký thì chạy kịch bản cho khách đó, chữ ký sai thì từ chối.
 const assert=require('assert/strict');
 process.env.SUPABASE_URL='https://db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';process.env.FB_APP_SECRET='s3';
-const sent=[];let hook=null;
+const sent=[];let hook=null,fbErr=null;
 const flowRow={id:'11111111-1111-1111-1111-111111111111',name:'Chào',steps:[{id:'s1',text:'Xin chào {{user_first_name}}'}]};
 global.fetch=async(url,opt={})=>{
   const u=new URL(url),table=u.pathname.split('/').pop();
@@ -10,7 +10,7 @@ global.fetch=async(url,opt={})=>{
   if(u.pathname==='/functions/v1/fb-webhook'){hook={raw:opt.body,sig:opt.headers['x-hub-signature-256']};return ok({});}
   if(u.hostname==='graph.facebook.com'){
     if(u.pathname.endsWith('/debug_token'))return ok({data:{is_valid:true,app_id:'1062977306762250',user_id:'42'}});
-    if(table==='messages'){sent.push(JSON.parse(opt.body));return ok({message_id:'m'});}
+    if(table==='messages'){if(fbErr)return ok({error:{message:fbErr,code:10}});sent.push(JSON.parse(opt.body));return ok({message_id:'m'});}
     return ok({});
   }
   if(table==='push_devices')return ok([{page_ids:['P1']}]);
@@ -38,5 +38,12 @@ const ad=load('../../server/fb-admin.ts'),wh=load('../../server/fb-webhook.ts');
   assert.equal(sent.length,1);
   assert.equal(sent[0].recipient.id,'9');
   assert.match(JSON.stringify(sent[0].message),/Xin chào/);
+  // Facebook từ chối (AI của Meta giữ hội thoại): webhook trả lỗi đồng bộ để app không báo "đã gửi".
+  fbErr='(#10) This message is sent outside of allowed window.';
+  const sign=async raw=>{const c=require('crypto');return 'sha256='+c.createHmac('sha256','s3').update(raw).digest('hex');};
+  const res=await wh.serve(new Request('https://x/',{method:'POST',body:raw,headers:{'x-hub-signature-256':await sign(raw)}}));
+  assert.deepEqual(await res.json(),{ok:false,error:fbErr});
+  global.fetch=(f=>async(url,opt)=>new URL(url).pathname==='/functions/v1/fb-webhook'?{ok:true,status:200,json:async()=>({ok:false,error:fbErr})}:f(url,opt))(global.fetch);
+  await assert.rejects(ad.run_flow({userToken:'t',pageId:'P1',psid:'9',flowId:flowRow.id}),/AI của Meta/);
   console.log('run-flow ok');
 })().catch(e=>{console.error(e);process.exit(1);});
