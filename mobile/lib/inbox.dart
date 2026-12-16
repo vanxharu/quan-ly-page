@@ -608,6 +608,8 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> load() async {
+    // Báo giá bot vừa tạo cho khách nằm ở kho chung: tải lại để hiện thanh "Đã nhận tiền".
+    if (session.token != null) Cloud.load(session.token!).then((_) => mounted ? setState(() {}) : null).catchError((_) {});
     // Máy chủ bot trả nhanh (chỉ chữ) → hiện trước; Facebook có đủ ảnh/tệp → thay vào khi về.
     if (session.token != null) {
       serverMessages(session.token!, c)
@@ -1093,6 +1095,12 @@ class _ChatScreenState extends State<ChatScreen> {
                                     ),
                                   ),
                             if (sending && m.text.isEmpty) const Text('Đang gửi ảnh…', style: TextStyle(color: Colors.white)),
+                            // Tin bot gửi dạng nút bấm / thẻ: Facebook không trả chữ → ghi nhãn thay vì bong bóng trống.
+                            if (!sending && m.text.isEmpty && m.images.isEmpty)
+                              Text(
+                                '🔘 Tin có nút bấm / thẻ',
+                                style: TextStyle(color: mine ? Colors.white70 : Colors.black54, fontStyle: FontStyle.italic),
+                              ),
                             const SizedBox(height: 2),
                             Row(
                               mainAxisSize: MainAxisSize.min,
