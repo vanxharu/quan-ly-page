@@ -101,10 +101,12 @@ List<Map<String, dynamic>>? sampleRules(List<Map> flows) {
 Map? matchRule(List<Map> rules, String text, {String? pageId, String? postId}) {
   String fold(Object? s) => '${s ?? ''}'.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
   num prio(Map r) => num.tryParse('${r['priority']}') ?? 0;
-  int own(Map r) => (r['page_id'] != null ? 1 : 0) + (r['post_id'] != null ? 1 : 0);
+  // Như máy chủ (JS): null hoặc chuỗi rỗng đều là "mọi Page / mọi bài".
+  bool set(Object? v) => v != null && '$v'.isNotEmpty;
+  int own(Map r) => (set(r['page_id']) ? 1 : 0) + (set(r['post_id']) ? 1 : 0);
   final t = fold(text);
   final list = rules
-      .where((r) => r['enabled'] == true && (r['page_id'] == null || r['page_id'] == pageId) && (r['post_id'] == null || r['post_id'] == postId))
+      .where((r) => r['enabled'] == true && (!set(r['page_id']) || r['page_id'] == pageId) && (!set(r['post_id']) || r['post_id'] == postId))
       .toList();
   // List.sort của Dart không ổn định như Array.sort của JS: hoà điểm thì giữ thứ tự cũ bằng chỉ số.
   final idx = {for (var i = 0; i < list.length; i++) list[i]: i};
