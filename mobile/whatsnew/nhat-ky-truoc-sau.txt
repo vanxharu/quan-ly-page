@@ -1,0 +1,4 @@
+CẢI TIẾN
+• Hộp "Đã cập nhật bản…": mỗi lỗi đã sửa tách thành 2 dòng riêng.
+Trước: chữ "trước đây" và "Nay" chỉ tô màu vài chữ giữa đoạn văn dài, khó đọc.
+Sau: dòng **Trước** (lỗi cũ) tô đỏ cả câu, dòng **Sau** (đã sửa) tô xanh cả câu; chữ quan trọng được tô đậm nền vàng, số phiên bản cũng có màu.
