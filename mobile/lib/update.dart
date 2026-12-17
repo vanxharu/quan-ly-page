@@ -116,7 +116,7 @@ void showChangelog(BuildContext context, List<ChangelogEntry> log, {String title
                         crossAxisAlignment: WrapCrossAlignment.center,
                         runSpacing: 4,
                         children: [
-                          Text('Bản ${e.name}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                          Text('Bản ${e.name}', style: TextStyle(fontWeight: FontWeight.w800, color: e.build == mine || (newSince != null && e.build > newSince) ? Bs.blue : Bs.text2)),
                           if (newSince != null && e.build > newSince) tag('Mới', Bs.blue),
                           if (e.build == mine) tag('Đang dùng', Bs.green),
                           if (mine > 0 && e.build > mine) tag('Chưa cài', Bs.amber),
@@ -421,18 +421,74 @@ const notesSections = {
   return (section: null, text: t.replaceFirst(RegExp(r'^[•\-]\s*'), ''));
 }
 
-/// Tô màu cụm "trước đây" (lỗi cũ, đỏ) và "Nay" đầu câu (đã sửa, xanh lá) trong một ý.
-List<TextSpan> notesSpans(String text) {
-  final re = RegExp(r'([Tt]rước đây)|((?:^|(?<=[.;:]\s))[Nn]ay\b)');
+/// Một ý ghi chú tách thành: phần giới thiệu, "Trước" (lỗi cũ), "Sau" (đã sửa). Không có thì before/after rỗng.
+/// Nhận cả cách viết "Trước: …" / "Sau: …" và câu văn "… Trước đây … Nay …".
+({String intro, String before, String after}) splitBeforeAfter(String text) {
+  String cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+  final b = RegExp(r'(?:^|(?<=[.:;]\s)|(?<=\n))(?:[Tt]rước đây|Trước:)\s*,?\s*').firstMatch(text);
+  if (b == null) return (intro: text.trim(), before: '', after: '');
+  final rest = text.substring(b.end);
+  final a = RegExp(r'(?<=[.;]\s|\n)(?:[Nn]ay|Sau:)\s*,?\s*').firstMatch(rest);
+  return (
+    intro: text.substring(0, b.start).trim(),
+    before: cap((a == null ? rest : rest.substring(0, a.start)).trim()),
+    after: a == null ? '' : cap(rest.substring(a.end).trim()),
+  );
+}
+
+/// Chữ có **nhấn mạnh** (đậm, nền vàng nhạt); [lead]: tô đậm phần trước dấu ":" đầu tiên (chủ đề của ý) nếu ngắn.
+List<TextSpan> notesSpans(String text, {Color? color, bool lead = false}) {
   final out = <TextSpan>[];
+  var t = text;
+  final c = lead ? t.indexOf(': ') : -1;
+  if (c > 0 && c <= 60) {
+    out.add(TextSpan(text: t.substring(0, c + 1), style: TextStyle(fontWeight: FontWeight.w700, color: color)));
+    t = t.substring(c + 1);
+  }
   var i = 0;
-  for (final m in re.allMatches(text)) {
-    if (m.start > i) out.add(TextSpan(text: text.substring(i, m.start)));
-    final old = m.group(1) != null;
-    out.add(TextSpan(text: m[0], style: TextStyle(fontWeight: FontWeight.w700, color: old ? Bs.red : Bs.green)));
+  for (final m in RegExp(r'\*\*(.+?)\*\*').allMatches(t)) {
+    if (m.start > i) out.add(TextSpan(text: t.substring(i, m.start), style: TextStyle(color: color)));
+    out.add(TextSpan(
+      text: m[1],
+      style: TextStyle(fontWeight: FontWeight.w800, color: color ?? Bs.text, backgroundColor: const Color(0x33FFC400)),
+    ));
     i = m.end;
   }
-  if (i < text.length) out.add(TextSpan(text: text.substring(i)));
+  if (i < t.length) out.add(TextSpan(text: t.substring(i), style: TextStyle(color: color)));
+  return out;
+}
+
+/// Dòng "Trước" / "Sau": nhãn màu + cả câu cùng màu.
+Widget _beforeAfterLine(String label, String text, Color c, IconData icon) => Container(
+  margin: const EdgeInsets.only(top: 6),
+  padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+  decoration: BoxDecoration(
+    color: c.withValues(alpha: .07),
+    border: Border(left: BorderSide(color: c, width: 3)),
+    borderRadius: BorderRadius.circular(4),
+  ),
+  child: Text.rich(
+    TextSpan(children: [
+      WidgetSpan(alignment: PlaceholderAlignment.middle, child: Icon(icon, size: 15, color: c)),
+      TextSpan(text: ' $label: ', style: TextStyle(fontWeight: FontWeight.w800, color: c)),
+      ...notesSpans(text, color: c),
+    ]),
+    style: const TextStyle(height: 1.35),
+  ),
+);
+/// Gom dòng ghi chú thành từng mục: dòng "Trước: …" / "Sau: …" (hay dòng tiếp không có dấu "•") nối vào ý ngay trên.
+List<String> notesItems(String notes) {
+  final out = <String>[];
+  for (final raw in notes.split('\n')) {
+    final t = raw.trim();
+    if (t.isEmpty) continue;
+    final cont = out.isNotEmpty && parseNotesLine(t).section == null && !RegExp(r'^[•\-]').hasMatch(t) && parseNotesLine(out.last).section == null;
+    if (cont) {
+      out[out.length - 1] = '${out.last}\n$t';
+    } else {
+      out.add(t);
+    }
+  }
   return out;
 }
 
@@ -444,8 +500,7 @@ class ReleaseNotesView extends StatelessWidget {
   Widget build(BuildContext context) {
     var color = Bs.blue;
     final kids = <Widget>[];
-    for (final raw in notes.split('\n')) {
-      if (raw.trim().isEmpty) continue;
+    for (final raw in notesItems(notes)) {
       final l = parseNotesLine(raw);
       if (l.section != null) {
         final (c, icon) = notesSections[l.section]!;
@@ -471,7 +526,16 @@ class ReleaseNotesView extends StatelessWidget {
             padding: const EdgeInsets.only(top: 7, right: 8),
             child: Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
           ),
-          Expanded(child: Text.rich(TextSpan(children: notesSpans(l.text)), style: const TextStyle(height: 1.35))),
+          Expanded(
+            child: Builder(builder: (_) {
+              final p = splitBeforeAfter(l.text);
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (p.intro.isNotEmpty) Text.rich(TextSpan(children: notesSpans(p.intro, lead: true)), style: const TextStyle(height: 1.35)),
+                if (p.before.isNotEmpty) _beforeAfterLine('Trước', p.before, Bs.red, Icons.close_rounded),
+                if (p.after.isNotEmpty) _beforeAfterLine('Sau', p.after, Bs.green, Icons.check_rounded),
+              ]);
+            }),
+          ),
         ]),
       ));
     }
