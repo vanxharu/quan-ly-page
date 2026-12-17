@@ -128,7 +128,7 @@ void showChangelog(BuildContext context, List<ChangelogEntry> log, {String title
                         ],
                       ),
                       const SizedBox(height: 4),
-                      Text(e.notes),
+                      ReleaseNotesView(e.notes),
                     ],
                   );
                 },
@@ -403,4 +403,78 @@ class UpdateTile extends StatelessWidget {
             ),
     ),
   );
+}
+
+
+/// Nhóm trong ghi chú bản: tiêu đề → màu, biểu tượng.
+const notesSections = {
+  'TÍNH NĂNG MỚI': (Bs.green, Icons.auto_awesome),
+  'CẢI TIẾN': (Bs.blue, Icons.trending_up),
+  'SỬA LỖI': (Bs.red, Icons.build_circle_outlined),
+  'THAY ĐỔI KHÁC': (Bs.text2, Icons.more_horiz),
+};
+
+/// Một dòng ghi chú: tiêu đề nhóm (null nếu không phải) hoặc ý gạch đầu dòng.
+({String? section, String text}) parseNotesLine(String line) {
+  final t = line.trim();
+  if (notesSections.containsKey(t.toUpperCase())) return (section: t.toUpperCase(), text: t);
+  return (section: null, text: t.replaceFirst(RegExp(r'^[•\-]\s*'), ''));
+}
+
+/// Tô màu cụm "trước đây" (lỗi cũ, đỏ) và "Nay" đầu câu (đã sửa, xanh lá) trong một ý.
+List<TextSpan> notesSpans(String text) {
+  final re = RegExp(r'([Tt]rước đây)|((?:^|(?<=[.;:]\s))[Nn]ay\b)');
+  final out = <TextSpan>[];
+  var i = 0;
+  for (final m in re.allMatches(text)) {
+    if (m.start > i) out.add(TextSpan(text: text.substring(i, m.start)));
+    final old = m.group(1) != null;
+    out.add(TextSpan(text: m[0], style: TextStyle(fontWeight: FontWeight.w700, color: old ? Bs.red : Bs.green)));
+    i = m.end;
+  }
+  if (i < text.length) out.add(TextSpan(text: text.substring(i)));
+  return out;
+}
+
+/// Ghi chú bản có màu: tiêu đề nhóm thành nhãn màu kèm biểu tượng, mỗi ý có chấm màu của nhóm.
+class ReleaseNotesView extends StatelessWidget {
+  final String notes;
+  const ReleaseNotesView(this.notes, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    var color = Bs.blue;
+    final kids = <Widget>[];
+    for (final raw in notes.split('\n')) {
+      if (raw.trim().isEmpty) continue;
+      final l = parseNotesLine(raw);
+      if (l.section != null) {
+        final (c, icon) = notesSections[l.section]!;
+        color = c;
+        kids.add(Padding(
+          padding: EdgeInsets.only(top: kids.isEmpty ? 4 : 12, bottom: 4),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(color: c.withValues(alpha: .12), borderRadius: BorderRadius.circular(6)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 15, color: c),
+              const SizedBox(width: 5),
+              Text(l.section!, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: c, letterSpacing: .3)),
+            ]),
+          ),
+        ));
+        continue;
+      }
+      kids.add(Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 7, right: 8),
+            child: Container(width: 6, height: 6, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+          ),
+          Expanded(child: Text.rich(TextSpan(children: notesSpans(l.text)), style: const TextStyle(height: 1.35))),
+        ]),
+      ));
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: kids);
+  }
 }
