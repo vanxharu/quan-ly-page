@@ -14,12 +14,16 @@ Future<dynamic> _decodeOff(String s) => Isolate.run(() => jsonDecode(s));
 Future<String> _encodeOff(Object d) => Isolate.run(() => jsonEncode(d));
 
 int now() => DateTime.now().millisecondsSinceEpoch;
-num _stamp(Map x) => (x['updatedAt'] ?? x['at'] ?? 0) as num;
+/// Số trong dữ liệu đồng bộ (bản PC / bản cũ có thể ghi dạng chuỗi "1700…" hoặc rác): không ép kiểu `as num`.
+num _num(Object? v) => v is num ? v : num.tryParse('${v ?? ''}') ?? 0;
+num _stamp(Map x) => _num(x['updatedAt'] ?? x['at']);
 
 /// Gộp hai bản danh sách như web (js/vault.js mergeList): theo id, bản sửa sau thắng; id trong "gone" (đã xoá) bị bỏ.
 Map<String, dynamic> mergeList(Map? a, Map? b) {
-  final gone = <String, num>{...?(a?['gone'] as Map?)?.cast<String, num>()};
-  (b?['gone'] as Map? ?? {}).forEach((k, v) => gone['$k'] = max(gone['$k'] ?? 0, v as num));
+  final gone = <String, num>{};
+  for (final g in [a?['gone'], b?['gone']]) {
+    if (g is Map) g.forEach((k, v) => gone['$k'] = max(gone['$k'] ?? 0, _num(v)));
+  }
   final by = <String, Map>{};
   for (final x in [...(a?['items'] as List? ?? []), ...(b?['items'] as List? ?? [])].whereType<Map>()) {
     final id = '${x['id'] ?? ''}';

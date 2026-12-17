@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/bank.dart';
 import 'package:quanlypage/bulkpost.dart';
+import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/inbox.dart';
 import 'package:quanlypage/post.dart';
 
@@ -208,6 +209,31 @@ void main() {
       final l = convsFromCache(raw, pages)!;
       expect(l.map((c) => c.customerName), ['Bình']);
       expect(l.single.unread, 2);
+    });
+  });
+
+  group('QA-021 mergeList không ép kiểu as num', () {
+    test('mốc giờ / gone dạng chuỗi hoặc rác không làm vỡ đồng bộ', () {
+      final r = mergeList(
+        {
+          'items': [
+            {'id': 'a', 'updatedAt': '100', 'v': 1},
+            {'id': 'b', 'updatedAt': 'rác'},
+          ],
+          'gone': {'x': '5'},
+        },
+        {
+          'items': [
+            {'id': 'a', 'updatedAt': 200, 'v': 2},
+            {'id': 'x', 'updatedAt': 1},
+          ],
+          'gone': {'x': 7, 'y': null},
+        },
+      );
+      final items = {for (final i in r['items'] as List) i['id']: i};
+      expect(items.keys.toSet(), {'a', 'b'});
+      expect(items['a']['v'], 2);
+      expect(r['gone'], {'x': 7, 'y': 0});
     });
   });
 }
