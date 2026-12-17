@@ -23,6 +23,17 @@ class ActivityEntry {
   }
 }
 
+/// Câu ghi nhật ký cho một bài: đầu nội dung (tối đa [max] ký tự), số ảnh, giờ hẹn.
+String activityPostText(String text, int images, DateTime? at, {int max = 80}) {
+  final t = text.trim().replaceAll(RegExp(r'\s+'), ' ');
+  String two(int n) => n.toString().padLeft(2, '0');
+  return [
+    if (t.isNotEmpty) t.length > max ? '${t.substring(0, max)}…' : t,
+    if (images > 0) '$images ảnh',
+    if (at != null) 'hẹn ${two(at.hour)}:${two(at.minute)} ${two(at.day)}/${two(at.month)}/${at.year}',
+  ].join(' · ');
+}
+
 /// Nhật ký hoạt động lưu trên máy (SharedPreferences), mới nhất trước, tối đa [max] dòng.
 abstract final class ActivityLog {
   static const prefsKey = 'activity_log_v1';
@@ -35,6 +46,12 @@ abstract final class ActivityLog {
     'hide': 'Ẩn / hiện bình luận',
     'private': 'Nhắn riêng',
     'delete': 'Xoá bình luận',
+    'post': 'Đăng bài',
+    'schedule': 'Hẹn giờ đăng',
+    'post_edit': 'Sửa bài',
+    'post_delete': 'Xoá / huỷ bài',
+    'post_time': 'Đổi giờ đăng',
+    'post_now': 'Đăng ngay bài hẹn',
   };
   static String kindLabel(String k) => kinds[k] ?? k;
 
@@ -139,7 +156,10 @@ class _ActivityScreenState extends State<ActivityScreen> {
     'like' => Icons.thumb_up_outlined,
     'hide' => Icons.visibility_off_outlined,
     'private' => Icons.send_outlined,
-    'delete' => Icons.delete_outline,
+    'delete' || 'post_delete' => Icons.delete_outline,
+    'post' || 'post_now' => Icons.send_rounded,
+    'schedule' || 'post_time' => Icons.schedule,
+    'post_edit' => Icons.edit_outlined,
     _ => Icons.history,
   };
 
@@ -190,7 +210,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                 children: [
                   for (final e in shown)
                     ListTile(
-                      leading: BsIcon(_icon(e.kind), color: e.kind == 'delete' ? Bs.red : Bs.blue),
+                      leading: BsIcon(_icon(e.kind), color: e.kind == 'delete' || e.kind == 'post_delete' ? Bs.red : Bs.blue),
                       title: Text(e.text, maxLines: 3, overflow: TextOverflow.ellipsis),
                       subtitle: Text('${ActivityLog.kindLabel(e.kind)} · ${e.page} · ${agoLabel(e.at, now)}'),
                     ),
