@@ -241,6 +241,7 @@ class GptWeb {
   Future<String> ask(String prompt, void Function(String) step, {Duration timeout = const Duration(minutes: 6)}) async {
     await ready(step);
     final n = 1000 + Random.secure().nextInt(9000), a = '⟦GH$n⟧', b = '⟦/GH$n⟧';
+    manual = null;
     final full = '$prompt\n\nQUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là $a và $markerPhrase $b.';
     final before = await _try('$_assist.length', 0);
     try {
@@ -250,12 +251,16 @@ class GptWeb {
       final end = DateTime.now().add(timeout);
       while (DateTime.now().isBefore(end)) {
         await _sleep(900);
-        if (manual != null) return manual!;
+        final m = manual;
+        if (m != null) {
+          manual = null;
+          return m;
+        }
         final r = await _try('''(() => { const a = $_assist; const el = a.length > ${before is num ? before : 0} ? a[a.length - 1] : null;
           const body = el && (el.querySelector('[data-assistant-markdown-root],.markdown,[data-message-content]') || el);
           const done = el && el.hasAttribute('data-message-role') ? el.hasAttribute('data-message-complete') : true;
           return { t: body ? (body.innerText || body.textContent || '').trim() : '', busy: !done || !!$_stop, err: $_err,
-            page: (document.querySelector('main') || document.body).innerText.slice(-80000), ans: (() => {
+            page: (document.querySelector('main') || document.body).innerText.slice(-20000), ans: (() => {
               // Tin trả lời chứa mã cuối: lấy khối lớn nhất quanh mã cuối mà không chứa lời nhắc (không phụ thuộc bộ chọn giao diện).
               const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let node = null, x;
               while ((x = w.nextNode())) if (/\\/\\s*GH$n(?!\\d)/.test(x.nodeValue)) node = x;
@@ -263,7 +268,7 @@ class GptWeb {
               const bad = t => !t || t.includes(${jsonEncode(markerPhrase)}) || t.includes('QUAN TRỌNG: dòng đầu tiên');
               let el = node.parentElement; if (!el || bad(el.innerText)) return '';
               while (el.parentElement && el.parentElement !== document.body && !bad(el.parentElement.innerText)) el = el.parentElement;
-              return el.innerText.slice(-30000); })() }; })()''');
+              return el.innerText.slice(-12000); })() }; })()''');
         if (r is! Map) {
           _log('đọc trang: không có kết quả');
           continue;
@@ -378,6 +383,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
   bool login = false, running = false;
   String? text, account; // account: tài khoản đã đăng nhập (null = chưa kiểm tra xong)
   Timer? _watch;
+  bool sameChat = true; // còn ở đoạn chat vừa viết bài (Thử lại mở chat mới thì không)
   String version = ''; // phiên bản app, hiện trên thanh tiêu đề để dễ kiểm tra đã cập nhật chưa
 
   @override
@@ -424,7 +430,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
       Uint8List? img;
       if (widget.makeImage) {
         // Cùng đoạn chat với bài vừa viết (không mở chat mới).
-        img = await web.image(imageMessage(widget.settings, text ?? widget.imageFor ?? '', followUp: widget.postPrompt != null), say);
+        img = await web.image(imageMessage(widget.settings, text ?? widget.imageFor ?? '', followUp: widget.postPrompt != null && sameChat), say);
       }
       await checkAccount().catchError((_) {});
       if (mounted) Navigator.pop(context, GptWebResult(text: text, image: img));
@@ -447,8 +453,14 @@ class _GptWebScreenState extends State<GptWebScreen> {
       m.showSnackBar(const SnackBar(content: Text('Chưa có bài trong bộ nhớ tạm: bấm nút Sao chép (2 ô vuông) ngay dưới bài của ChatGPT trước.')));
       return;
     }
-    web.manual = t;
     m.showSnackBar(const SnackBar(content: Text('Đã nhận bài vừa chép.')));
+    if (running) {
+      web.manual = t;
+    } else {
+      // Đã báo lỗi ở bước viết bài: dùng bài vừa chép rồi làm tiếp (tạo ảnh ngay trong đoạn chat đang mở).
+      setState(() => text = t);
+      run();
+    }
   }
 
   /// Chép thông tin chẩn đoán (các lần app đọc trang ChatGPT) để gửi cho người sửa app.
@@ -471,6 +483,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
   }
 
   Future<void> retry() async {
+    sameChat = false;
     await web.load(image: widget.makeImage);
     await Future.delayed(const Duration(seconds: 2));
     run();
@@ -494,48 +507,55 @@ class _GptWebScreenState extends State<GptWebScreen> {
         : (widget.loginOnly || login)
         ? (signed ? Bs.greenSoft : Bs.amberSoft)
         : Bs.blueSoft;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('${widget.loginOnly ? 'Đăng nhập ChatGPT' : 'ChatGPT'}${version.isEmpty ? '' : ' · bản $version'}'),
-        actions: [
-          if (widget.loginOnly)
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Xong'))
-          else if (login || error.isNotEmpty)
-            TextButton(onPressed: running ? null : (login ? run : retry), child: Text(login ? 'Tiếp tục' : 'Thử lại')),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (banner.isNotEmpty)
-            Container(
-              width: double.infinity,
-              color: color,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: [
-                  if (running) ...[
-                    const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                    const SizedBox(width: 10),
+    // Quay lại giữa chừng (vd. ảnh lỗi): vẫn mang bài đã viết về màn Đăng bài, không mất bài.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.pop(context, text == null ? null : GptWebResult(text: text));
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text('${widget.loginOnly ? 'Đăng nhập ChatGPT' : 'ChatGPT'}${version.isEmpty ? '' : ' · bản $version'}'),
+          actions: [
+            if (widget.loginOnly)
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Xong'))
+            else if (login || error.isNotEmpty)
+              TextButton(onPressed: running ? null : (login ? run : retry), child: Text(login ? 'Tiếp tục' : 'Thử lại')),
+          ],
+        ),
+        body: Column(
+          children: [
+            if (banner.isNotEmpty)
+              Container(
+                width: double.infinity,
+                color: color,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(
+                  children: [
+                    if (running) ...[
+                      const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(child: Text(banner, style: const TextStyle(fontSize: 13))),
                   ],
-                  Expanded(child: Text(banner, style: const TextStyle(fontSize: 13))),
-                ],
+                ),
               ),
-            ),
-          if (!widget.loginOnly && (running || error.isNotEmpty))
-            Container(
-              color: Bs.surface,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Wrap(
-                spacing: 4,
-                children: [
-                  if (running && widget.postPrompt != null && text == null)
-                    TextButton.icon(onPressed: useCopied, icon: const Icon(Icons.content_paste, size: 18), label: const Text('Dùng bài vừa chép')),
-                  TextButton.icon(onPressed: copyDiag, icon: const Icon(Icons.bug_report_outlined, size: 18), label: const Text('Chép chẩn đoán')),
-                ],
+            if (!widget.loginOnly && (running || error.isNotEmpty))
+              Container(
+                color: Bs.surface,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Wrap(
+                  spacing: 4,
+                  children: [
+                    if (widget.postPrompt != null && text == null)
+                      TextButton.icon(onPressed: useCopied, icon: const Icon(Icons.content_paste, size: 18), label: const Text('Dùng bài vừa chép')),
+                    TextButton.icon(onPressed: copyDiag, icon: const Icon(Icons.bug_report_outlined, size: 18), label: const Text('Chép chẩn đoán')),
+                  ],
+                ),
               ),
-            ),
-          Expanded(child: WebViewWidget(controller: web.c)),
-        ],
+            Expanded(child: WebViewWidget(controller: web.c)),
+          ],
+        ),
       ),
     );
   }

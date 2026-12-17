@@ -139,14 +139,27 @@ Future<String> gptWritePost(GptSettings s, {String topic = '', String pageName =
 /// Tạo ảnh cho bài viết bằng ChatGPT. Trả về bytes PNG.
 Future<Uint8List> gptMakeImage(GptSettings s, String post) async {
   _needKey(s);
+  var jpeg = s.imageModel.startsWith('gpt-image');
   Future<http.Response> call(String size) => gptClient
       .post(
         Uri.parse('$openaiBase/images/generations'),
         headers: _headers(s),
-        body: jsonEncode({'model': s.imageModel, 'prompt': imageMessage(s, post), 'size': size, 'n': 1}),
+        body: jsonEncode({
+          'model': s.imageModel,
+          'prompt': imageMessage(s, post),
+          'size': size,
+          'n': 1,
+          // Ảnh JPEG nhẹ hơn PNG nhiều lần: tải lên Facebook / Business Suite nhanh hơn (mô hình gpt-image-*).
+          if (jpeg) ...{'output_format': 'jpeg', 'output_compression': 88},
+        }),
       )
       .timeout(const Duration(seconds: 300));
   var r = await call(imageSize(s.imageModel));
+  // Mô hình không nhận định dạng JPEG: thử lại để mặc định (PNG).
+  if (jpeg && r.statusCode == 400 && RegExp(r'output_(format|compression)').hasMatch(r.body)) {
+    jpeg = false;
+    r = await call(imageSize(s.imageModel));
+  }
   // Mô hình không nhận kích thước 5:4: thử lại bằng khổ ngang chuẩn.
   if (r.statusCode == 400 && RegExp(r'size', caseSensitive: false).hasMatch(r.body)) r = await call('1536x1024');
   if (r.statusCode >= 400) throw GptError(gptErrorText(r.statusCode, r.body));
