@@ -3,3 +3,7 @@ TÍNH NĂNG MỚI
 
 CẢI TIẾN
 • Đăng bài › Đã lên lịch: bảng tổng ở đầu nay liệt kê đủ mọi Page. Trước đây Page chưa có bài hẹn không hiện nên không biết Page nào thiếu bài; nay Page đó nằm trên cùng, ghi "CHƯA CÓ BÀI HẸN", và dòng tiêu đề đếm số Page chưa có bài.
+
+SỬA LỖI
+• Thẻ Đăng bài: trước đây mỗi lần chuyển sang thẻ khác rồi quay lại, hoặc chuyển giữa Đã đăng và Đã lên lịch, app tải lại toàn bộ danh sách nên bị giật, lag. Nay danh sách và chỗ đang cuộn được giữ nguyên, chỉ tự tải lại ngầm khi đã quá 5 phút (muốn xem mới ngay thì bấm nút tải lại).
+• Thẻ Bình luận: tương tự, trước đây lần nào chọn thẻ cũng tải lại; nay giữ danh sách, chỉ tải lại khi đã quá 2 phút.

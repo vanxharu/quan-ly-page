@@ -551,7 +551,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       child: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (i) {
-          if (i == 1 && tab != 1) commentsKey.currentState?.refresh();
+          if (i == 1 && tab != 1) commentsKey.currentState?.opened();
           if (i == 2 && tab != 2) postsKey.currentState?.opened();
           if (i != tab && !Motion.off(context)) fade.forward(from: 0);
           setState(() => tab = i);

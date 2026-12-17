@@ -209,13 +209,17 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   @override
   void initState() {
     super.initState();
-    tabs.addListener(() => setState(() {}));
     SharedPreferences.getInstance().then((p) => mounted ? setState(() => compact = p.getBool('postsCompact') ?? false) : null);
     if (!widget.asTab) refresh();
   }
 
-  /// Mở thẻ Đăng bài: lần đầu thì tải, các lần sau tải lại cho thấy bài mới.
-  void opened() => refresh();
+  DateTime? loadedAt;
+
+  /// Mở thẻ Đăng bài: lần đầu thì tải; quay lại thì giữ nguyên danh sách, chỉ tải lại ngầm khi đã quá 5 phút
+  /// (trước đây lần nào chuyển thẻ cũng tải lại toàn bộ, gây giật).
+  void opened() {
+    if (!loaded || loadedAt == null || DateTime.now().difference(loadedAt!) > const Duration(minutes: 5)) refresh();
+  }
 
   /// Mở một màn đăng bài, quay về thì tải lại danh sách (bài vừa đăng / hẹn hiện ngay).
   Future<void> openThen(Widget screen, {bool toScheduled = false}) async {
@@ -296,6 +300,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
         ..addAll(errs);
       loading = false;
       loaded = true;
+      loadedAt = DateTime.now();
     });
   }
 
@@ -848,8 +853,32 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
           : null,
       body: session.pages.isEmpty
           ? const EmptyState(icon: Icons.flag_outlined, text: 'Chưa có Page nào. Đăng nhập Facebook để xem bài.')
-          : TabBarView(controller: tabs, children: [list(published, sched: false), list(scheduled, sched: true)]),
+          : TabBarView(
+              controller: tabs,
+              children: [
+                KeepAlive(child: list(published, sched: false)),
+                KeepAlive(child: list(scheduled, sched: true)),
+              ],
+            ),
     );
+  }
+}
+
+/// Giữ trang con của TabBarView khi vuốt sang trang kia (không dựng lại, giữ chỗ đang cuộn).
+class KeepAlive extends StatefulWidget {
+  const KeepAlive({super.key, required this.child});
+  final Widget child;
+  @override
+  State<KeepAlive> createState() => _KeepAliveState();
+}
+
+class _KeepAliveState extends State<KeepAlive> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }
 

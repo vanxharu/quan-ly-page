@@ -22,6 +22,12 @@ class CommentsScreenState extends State<CommentsScreen> {
   final errors = <String>[];
   bool loading = false, loaded = false;
   String? pageFilter;
+  DateTime? loadedAt;
+
+  /// Chọn thẻ Bình luận: giữ danh sách cũ, chỉ tải lại khi đã quá 2 phút (trước đây lần nào chuyển thẻ cũng tải lại).
+  void opened() {
+    if (!loaded || loadedAt == null || DateTime.now().difference(loadedAt!) > const Duration(minutes: 2)) refresh();
+  }
 
   Future<void> refresh() async {
     if (loading || session.pages.isEmpty) return;
@@ -35,6 +41,7 @@ class CommentsScreenState extends State<CommentsScreen> {
         list = all;
         loading = false;
         loaded = true;
+        loadedAt = DateTime.now();
       });
     }
   }
@@ -265,7 +272,8 @@ class CommentsScreenState extends State<CommentsScreen> {
             for (final e in errors) errorBanner(e),
             if (loaded && shown.isEmpty && session.pages.isNotEmpty && errors.length >= session.pages.length)
               const EmptyState(icon: Icons.cloud_off_outlined, text: 'Không tải được bình luận. Kéo xuống để thử lại.')
-            else if (loaded && shown.isEmpty) const EmptyState(icon: Icons.mode_comment_outlined, text: 'Chưa có bình luận mới.'),
+            else if (loaded && shown.isEmpty)
+              const EmptyState(icon: Icons.mode_comment_outlined, text: 'Chưa có bình luận mới.'),
             const SizedBox(height: 6),
             // Lần đầu tải: khung xương thẻ bình luận.
             if (!loaded && list.isEmpty && session.pages.isNotEmpty) const SkeletonList(count: 5, card: true),
