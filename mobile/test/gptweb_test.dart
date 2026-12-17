@@ -28,10 +28,11 @@ void main() {
           return true;
         }
         if (e.contains("return 'sent'")) return sent ? 'sent' : (marker.isEmpty ? 'empty' : 'typed');
-        if (e.contains('page:')) {
+        if (e.contains('data-message-complete')) {
           polls++;
           final end = marker.replaceFirst('⟦', '⟦/');
-          return {'t': 'Bài', 'busy': polls < 2, 'err': '', 'page': '$marker\nBài viết hay #shop\n$end'};
+          // Lần đầu ChatGPT chưa trả lời (chưa có tin mới), sau đó trả lời có mã đánh dấu.
+          return polls < 2 ? {'t': '', 'busy': false, 'err': ''} : {'t': '$marker\nBài viết hay #shop\n$end', 'busy': polls < 3, 'err': ''};
         }
         if (e.endsWith('.length')) return 0;
         return null;

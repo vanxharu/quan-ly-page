@@ -13,7 +13,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'gpt.dart';
 import 'theme.dart';
 
-const chatgptUrl = 'https://chatgpt.com/?temporary-chat=true';
+const chatgptUrl = 'https://chatgpt.com/?temporary-chat=true'; // viết bài: chat tạm thời (không lưu lịch sử)
+const chatgptImageUrl = 'https://chatgpt.com/'; // tạo ảnh: chat tạm thời không có công cụ tạo ảnh, phải dùng chat thường
 
 /// Trình duyệt Chrome Android thường (bỏ dấu "; wv" của WebView) để trang đăng nhập không chặn.
 const _ua = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
@@ -71,7 +72,7 @@ class GptWeb {
       },
     );
 
-  Future<void> load() => c.loadRequest(Uri.parse(chatgptUrl));
+  Future<void> load({bool image = false}) => c.loadRequest(Uri.parse(image ? chatgptImageUrl : chatgptUrl));
 
   /// Chạy một biểu thức JS (có thể async) trong trang, trả kết quả qua kênh QLP.
   Future<dynamic> js(String expr, {Duration timeout = const Duration(seconds: 8)}) async {
@@ -183,12 +184,13 @@ class GptWeb {
         final r = await _try('''(() => { const a = $_assist; const el = a.length > ${before is num ? before : 0} ? a[a.length - 1] : null;
           const body = el && (el.querySelector('[data-assistant-markdown-root],.markdown,[data-message-content]') || el);
           const done = el && el.hasAttribute('data-message-role') ? el.hasAttribute('data-message-complete') : true;
-          return { t: body ? (body.innerText || body.textContent || '').trim() : '', busy: !done || !!$_stop, err: $_err,
-            page: (document.querySelector('main') || document.body).innerText.slice(-60000) }; })()''');
+          return { t: body ? (body.innerText || body.textContent || '').trim() : '', busy: !done || !!$_stop, err: $_err
+          }; })()''');
         if (r is! Map) continue;
-        final seg = between('${r['page'] ?? ''}', a, b);
-        if (seg.isNotEmpty && r['busy'] != true) return seg;
+        // Chỉ đọc trong tin trả lời MỚI của ChatGPT: lời nhắc của mình cũng chứa hai mã đánh dấu, đọc cả trang sẽ lấy nhầm lời nhắc.
         final t = '${r['t'] ?? ''}';
+        final seg = between(t, a, b);
+        if (seg.isNotEmpty && r['busy'] != true) return seg;
         if ('${r['err'] ?? ''}'.isNotEmpty && t.isEmpty) throw Exception('ChatGPT báo lỗi: ${r['err']}');
         if (t.isNotEmpty && r['busy'] != true && t == last) {
           if (++stable >= 2) return t;
@@ -292,7 +294,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
   @override
   void initState() {
     super.initState();
-    web.load().then((_) => widget.loginOnly ? null : run());
+    web.load(image: imageStage).then((_) => widget.loginOnly ? null : run());
     // Màn đăng nhập: cứ 2 giây đọc tài khoản đang đăng nhập để báo "Đã đăng nhập".
     if (widget.loginOnly) _watch = Timer.periodic(const Duration(seconds: 2), (_) => checkAccount());
   }
@@ -310,6 +312,9 @@ class _GptWebScreenState extends State<GptWebScreen> {
     web.cancelled = true;
     super.dispose();
   }
+
+  /// Đang ở bước tạo ảnh (chỉ tạo ảnh, hoặc đã viết xong bài).
+  bool get imageStage => widget.makeImage && (widget.postPrompt == null || text != null);
 
   void say(String s) => mounted ? setState(() => step = s) : null;
 
@@ -330,7 +335,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
       if (widget.makeImage) {
         // Ảnh ở cuộc trò chuyện tạm thời mới cho sạch (không lẫn bài vừa viết).
         if (widget.postPrompt != null) {
-          await web.load();
+          await web.load(image: true);
           await Future.delayed(const Duration(seconds: 2));
         }
         img = await web.image(imageMessage(widget.settings, text ?? widget.imageFor ?? ''), say);
@@ -349,7 +354,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
   }
 
   Future<void> retry() async {
-    await web.load();
+    await web.load(image: imageStage);
     await Future.delayed(const Duration(seconds: 2));
     run();
   }
