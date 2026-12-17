@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:quanlypage/api.dart';
+import 'package:quanlypage/bank.dart';
 import 'package:quanlypage/bulkpost.dart';
 import 'package:quanlypage/post.dart';
 
@@ -80,6 +81,43 @@ void main() {
       expect(ok, 0);
       expect(called, isFalse);
       expect(a.error, 'Chưa chọn giờ đăng.');
+    });
+  });
+
+  group('QA-003 isBankApp theo từ nguyên', () {
+    test('chuỗi con không còn khớp nhầm', () {
+      expect(isBankApp('com.vibe.chat', 'Vibe'), isFalse);
+      expect(isBankApp('com.acbuilder.app', 'AC Builder'), isFalse);
+      expect(isBankApp('com.scbx.game', 'Game'), isFalse);
+      expect(isBankApp('com.timer.app', 'Timer'), isFalse);
+      expect(isBankApp('com.cakes.recipes', 'Cakes'), isFalse);
+      expect(isBankApp('com.agriculture.news', 'Agriculture'), isFalse);
+      expect(isBankApp('com.zing.zalo', 'Zalo'), isFalse);
+    });
+    test('ngân hàng / ví thật vẫn khớp', () {
+      const real = {
+        'mobile.acb.com.vn': 'ACB ONE',
+        'com.VCB': 'Vietcombank',
+        'com.mservice.momotransfer': 'MoMo',
+        'com.vib.myvib2': 'MyVIB',
+        'com.mbmobile': 'MB Bank',
+        'com.vietinbank.ipay': 'VietinBank iPay',
+        'vn.com.techcombank.bb.app': 'Techcombank',
+        'com.vnpay.bidv': 'BIDV SmartBanking',
+        'com.vnpay.Agribank3g': 'Agribank E-Mobile Banking',
+        'com.tpb.mb.gprsandroid': 'TPBank Mobile',
+        'com.vnpay.vpbankonline': 'VPBank NEO',
+        'com.sacombank.ewallet': 'Sacombank Pay',
+        'vn.shb.mbanking': 'SHB Mobile',
+        'com.vnpay.hdbank': 'HDBank',
+        'vn.com.vng.zalopay': 'ZaloPay',
+        'vn.cake.app': 'Cake',
+        'com.ocb.omniextra': 'OCB OMNI',
+        'vn.com.msb.smartBanking': 'MSB mBank',
+        'com.lienviet.mobilebanking': 'LPBank',
+        'com.example.x': 'Ngân hàng số',
+      };
+      real.forEach((pkg, app) => expect(isBankApp(pkg, app), isTrue, reason: pkg));
     });
   });
 }

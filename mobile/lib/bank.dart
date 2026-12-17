@@ -28,14 +28,30 @@ num? bankAmount(String text) {
   return num.tryParse(raw);
 }
 
+/// Mã ngân hàng ngắn: chỉ khớp khi đứng thành nguyên một từ ("com.vib.myvib2" có, "com.vibe.chat" không).
+const _bankExact = {
+  'acb', 'vcb', 'tcb', 'bidv', 'mb', 'tpb', 'vpb', 'vib', 'hdb', 'shb', 'ocb', 'msb', 'lpb', 'bvb', 'scb', 'ncb', 'uob', 'cake', 'timo', //
+  'ipay', 'seab', 'exim', 'agri', 'hsbc', 'cimb',
+};
+
+/// Tên dài, đặc trưng: từ bắt đầu bằng tên này là đủ ("vietcombank", "momotransfer", "agribank3g").
+const _bankPrefix = [
+  'vietcom', 'techcom', 'vietin', 'mbmobile', 'sacom', 'lienviet', 'kienlong', 'pvcom', 'baoviet', 'ubank', 'momo', 'zalopay', 'vnpay', //
+  'viettelmoney', 'shinhan', 'woori',
+];
+
 /// Chỉ tin thông báo của app ngân hàng / ví: khách nhắn Messenger "DV… +10.000" không được tính là đã trả.
+/// So theo từ nguyên (tách tên gói / nhãn theo . _ - khoảng trắng), không theo chuỗi con: "com.vibe.chat" không phải VIB.
 bool isBankApp(String pkg, String app) {
   final s = '$pkg $app'.toLowerCase();
   if (RegExp(r'facebook|orca|messenger|zalo(?!pay)|telegram|whatsapp|viber|messaging|\bsms\b|mms|gmail|mail|quanlypage').hasMatch(s)) return false;
-  return RegExp(
-    r'bank|ngân hàng|acb|vcb|vietcom|techcom|tcb|bidv|vietin|ipay|agri|mbmobile|\bmb\b|tpb|vpb|sacom|vib|hdb|shb|ocb|msb|seab|lpb|lienviet|exim|namabank|'
-    r'abbank|bvb|kienlong|pvcom|scb|baoviet|ncb|cake|timo|ubank|momo|zalopay|vnpay|viettelmoney|shinhan|woori|hsbc|uob|cimb',
-  ).hasMatch(s);
+  if (s.contains('ngân hàng')) return true;
+  for (final t in s.split(RegExp(r'[.\s_\-]+'))) {
+    if (t.isEmpty) continue;
+    // "bank" trong từ: vietinbank, mbanking, smartbanking, vpbankonline…
+    if (t.contains('bank') || _bankExact.contains(t) || _bankPrefix.any(t.startsWith)) return true;
+  }
+  return false;
 }
 
 /// Kết quả khớp 1 thông báo: báo giá (null = không thấy), mã, số tiền.
