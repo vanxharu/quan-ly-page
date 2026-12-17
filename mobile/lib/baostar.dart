@@ -781,7 +781,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     VoidCallback? onTap,
   }) {
     final name = '${o['customer']?['name'] ?? 'Khách'}';
-    final page = session.pages.where((p) => p.id == '${o['pageKey'] ?? ''}').firstOrNull;
+    final page = session.pageById('${o['pageKey'] ?? ''}');
     final pagePic = '${o['pageAvatar'] ?? ''}'.isNotEmpty ? '${o['pageAvatar']}' : page?.picture ?? '';
     final pageName = '${o['pageName'] ?? ''}'.isNotEmpty ? '${o['pageName']}' : page?.name ?? '';
     final pic = _pic(o);
@@ -1422,7 +1422,7 @@ String orderDoneText(Map q, List<String> ids) {
 
 /// Gửi tin cho khách của báo giá (theo Page + PSID lưu trong báo giá). Không có khách/Page → bỏ qua, trả false.
 Future<bool> tellQuoteCustomer(Map q, String text) async {
-  final page = session.pages.where((p) => p.id == '${q['pageKey'] ?? ''}').firstOrNull, psid = '${q['psid'] ?? ''}';
+  final page = session.pageById('${q['pageKey'] ?? ''}'), psid = '${q['psid'] ?? ''}';
   if (page == null || psid.isEmpty) return false;
   await sendToPsid(page, psid, text);
   return true;

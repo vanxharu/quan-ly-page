@@ -10,7 +10,7 @@ import 'theme.dart';
 
 /// Hội thoại để nhắn khách của đơn/báo giá (Page + PSID đã lưu); null khi đơn tạo ở PC không có khách Messenger.
 Conversation? customerConv(Map o) {
-  final page = session.pages.where((p) => p.id == '${o['pageKey'] ?? ''}').firstOrNull, psid = '${o['psid'] ?? ''}';
+  final page = session.pageById('${o['pageKey'] ?? ''}'), psid = '${o['psid'] ?? ''}';
   return page == null || psid.isEmpty ? null : Conversation(page, '', '', psid, '${o['customer']?['name'] ?? ''}', DateTime.now(), 0);
 }
 

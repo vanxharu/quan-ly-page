@@ -43,6 +43,9 @@ class Session extends ChangeNotifier {
     return l.isEmpty ? allPages : l;
   }();
   List<FbPage>? _pages;
+
+  /// Page theo mã, tìm cả Page đã bỏ chọn ở Cài đặt: đơn / báo giá của khách trên Page đó vẫn phải nhắn được khách.
+  FbPage? pageById(String id) => allPages.where((p) => p.id == id).firstOrNull;
   set pages(List<FbPage> v) {
     allPages = v;
     _pages = null;

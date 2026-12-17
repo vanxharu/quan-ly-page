@@ -66,36 +66,31 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
       ..fields['message'] = button ? withMessengerLine(p.id, text) : text
       ..fields.addAll({for (final e in sched.entries) e.key: '${e.value}'})
       ..files.add(http.MultipartFile.fromBytes('source', image, filename: filename));
-    try {
+    return guardDuplicate(p, text, at, () async {
       final r = await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 90)));
       final j = graphResult(r);
       return '${j['post_id'] ?? j['id'] ?? ''}';
-    } catch (e) {
-      // Lỗi từ Facebook (đã trả lời) thì báo luôn; chỉ dò bài trùng khi mất kết nối / hết giờ chờ (không rõ ảnh đã lên chưa).
-      if (e is ApiError || !(e is TimeoutException || e is SocketException || e is http.ClientException)) rethrow;
-      // Hết giờ chờ / rớt mạng giữa chừng nhưng Facebook có thể đã nhận ảnh: bài đăng ngay mà đã lên thì dùng bài đó, tránh người dùng bấm lại ra 2 bài (QA-016).
-      // Bài hẹn giờ không hiện trong /feed nên không dò được: báo lỗi như cũ.
-      if (at == null) {
-        final dup = await recentSamePost(p, text);
-        if (dup != null) return dup;
-      }
-      rethrow;
-    }
+    });
   }
-  if (!button) return '${(await fbPost('/${p.id}/feed', p.token, {'message': text, ...sched}))['id'] ?? ''}';
+  if (!button) return guardDuplicate(p, text, at, () async => '${(await fbPost('/${p.id}/feed', p.token, {'message': text, ...sched}))['id'] ?? ''}');
   final link = messengerLink(p.id);
   try {
-    final r = await fbPost('/${p.id}/feed', p.token, {
-      ...sched,
-      // Có nút Gửi tin nhắn thật vẫn ghi thêm dòng link nhắn tin cho chắc.
-      'message': withMessengerLine(p.id, text),
-      'link': link,
-      'call_to_action': {
-        'type': 'MESSAGE_PAGE',
-        'value': {'app_destination': 'MESSENGER', 'link': link},
-      },
-    });
-    return '${r['id'] ?? ''}';
+    final r = await guardDuplicate(
+      p,
+      text,
+      at,
+      () => fbPost('/${p.id}/feed', p.token, {
+        ...sched,
+        // Có nút Gửi tin nhắn thật vẫn ghi thêm dòng link nhắn tin cho chắc.
+        'message': withMessengerLine(p.id, text),
+        'link': link,
+        'call_to_action': {
+          'type': 'MESSAGE_PAGE',
+          'value': {'app_destination': 'MESSENGER', 'link': link},
+        },
+      }).then((r) => '${r['id'] ?? ''}'),
+    );
+    return r;
   } on ApiError catch (e) {
     if (e.tokenExpired || RegExp(r'pages_manage_posts|#200', caseSensitive: false).hasMatch(e.message)) rethrow;
     // Facebook có thể báo lỗi dù bài đã lên (lỗi tạm thời): có bài cùng nội dung vừa đăng thì dùng bài đó, không đăng thêm bài thứ hai.
@@ -103,6 +98,29 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
     if (dup != null) return dup;
     // Facebook không nhận nút cho bài này: đăng kèm link m.me thay vì báo lỗi.
     return '${(await fbPost('/${p.id}/feed', p.token, {'message': withMessengerLine(p.id, text), ...sched}))['id'] ?? ''}';
+  }
+}
+
+/// Lỗi mạng (rớt kết nối / hết giờ chờ): không biết Facebook đã nhận bài hay chưa.
+bool isNetworkError(Object e) => e is TimeoutException || e is SocketException || e is http.ClientException;
+
+/// Rớt mạng lúc đăng ngay mà chưa thấy bài trên Page: bài có thể đã lên. Không phải [ApiError] để không bị đăng lại cách khác.
+class PostUncertain implements Exception {
+  @override
+  String toString() => 'Mất kết nối mạng giữa chừng, bài có thể vẫn đã lên. Mở Bài đã đăng kiểm tra trước khi đăng lại.';
+}
+
+/// Đăng ngay ([at] null) mà rớt mạng / hết giờ chờ: Facebook có thể đã nhận bài. Có bài cùng nội dung vừa lên thì dùng bài đó
+/// (bấm Đăng lại không ra 2 bài, QA-016); chưa thấy thì báo "có thể đã lên" thay vì "thử lại". Lỗi Facebook đã trả lời thì báo nguyên.
+/// Bài hẹn giờ không hiện trong /feed nên không dò được: báo lỗi như cũ.
+Future<String> guardDuplicate(FbPage p, String text, DateTime? at, Future<String> Function() send) async {
+  try {
+    return await send();
+  } catch (e) {
+    if (at != null || e is ApiError || !isNetworkError(e)) rethrow;
+    final dup = await recentSamePost(p, text);
+    if (dup != null) return dup;
+    throw PostUncertain();
   }
 }
 
@@ -597,7 +615,7 @@ class _PostScreenState extends State<PostScreen> {
       try {
         final body = text.text.trim();
         done[p.id] = images.length > 1
-            ? await publishMultiPhotoPost(p, button ? withMessengerLine(p.id, body) : body, images, at: when)
+            ? await guardDuplicate(p, body, when, () => publishMultiPhotoPost(p, button ? withMessengerLine(p.id, body) : body, images, at: when))
             : await publishPost(p, body, image: image, filename: imageName, button: button, at: when);
         results.add('✅ ${p.name}${images.length <= 1 && buttonNote.isNotEmpty ? '\n   ⚠️ $buttonNote' : ''}');
         unawaited(ActivityLog.add(when == null ? 'post' : 'schedule', p.name, activityPostText(body, images.length, when)));
