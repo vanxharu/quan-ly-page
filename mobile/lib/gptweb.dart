@@ -169,9 +169,16 @@ class GptWeb {
     final inChat = await _try(r"/\/(c|uc)\//.test(location.pathname)", false) == true;
     step('Đang gửi lời nhắc cho ChatGPT…');
     final want = jsonEncode(prompt);
+    // Đếm số lần đầu lời nhắc (40 ký tự đầu, bỏ khoảng trắng) hiện trên trang, không tính ô soạn: tăng lên = tin của mình đã hiện (đã gửi).
+    // Không phụ thuộc giao diện ChatGPT (bản điện thoại không khớp bộ chọn tin người dùng / nút Dừng).
+    final count = '''(() => { const n = s => s.replace(/\\s+/g, ''), fp = n($want).slice(0, 40), e = $_editor;
+        const cnt = s => { let c = 0, i = 0; while ((i = s.indexOf(fp, i)) >= 0) { c++; i += fp.length; } return c; };
+        return cnt(n((document.querySelector('main') || document.body).innerText)) - (e ? cnt(n(e.value ?? e.innerText ?? '')) : 0); })()''';
+    final shown0 = await _try('/*base*/ $count', 0);
     // "typed" chỉ khi ô soạn chứa ĐÚNG lời nhắc của lần này. Ô soạn có chữ khác (bản nháp ChatGPT còn giữ từ lần trước) → "other": dán đè, không gửi nhầm.
     Future<String> state() async =>
-        '${await _try('''(() => { if ($_users > ${users0 is num ? users0 : 0} || (${!inChat} && /\\/(c|uc)\\//.test(location.pathname)) || $_stop) return 'sent';
+        '${await _try('''(() => { if ($_users > ${users0 is num ? users0 : 0} || (${!inChat} && /\\/(c|uc)\\//.test(location.pathname)) || $_stop
+          || $count > ${shown0 is num ? shown0 : 0}) return 'sent';
         const e = $_editor, has = e ? (e.value ?? e.innerText ?? '') : '', n = s => s.replace(/\\s+/g, '');
         return !has.trim() ? 'empty' : n(has) === n($want) ? 'typed' : 'other'; })()''', 'empty')}';
     Future<void> paste() =>
@@ -186,11 +193,14 @@ class GptWeb {
       if (st == 'sent') return;
       if (st != 'typed') await paste();
       await _sleep(600 + i * 400);
-      await _try('(() => { const b = $_send; if (b && !b.disabled) { b.click(); return true; } return false; })()');
+      final clicked = await _try('(() => { const b = $_send; if (b && !b.disabled) { b.click(); return true; } return false; })()', false) == true;
+      var emptied = 0;
       for (var t = 0; t < 20; t++) {
         await _sleep(400);
         final s2 = await state();
         if (s2 == 'sent') return;
+        // Đã bấm Gửi và ô soạn chứa lời nhắc bị xoá trắng (ChatGPT xoá ô soạn khi gửi): coi là đã gửi, không dán + gửi lại (tránh gửi 2 lần).
+        if (clicked && s2 == 'empty' && ++emptied >= 2) return;
         if (t >= 6 && s2 == 'typed') break;
       }
     }
