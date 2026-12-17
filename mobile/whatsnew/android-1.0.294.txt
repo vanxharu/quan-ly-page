@@ -1,0 +1,25 @@
+TÍNH NĂNG MỚI
+• Tổng quan các Page (Menu › Tổng quan các Page): mỗi Page một thẻ gồm số người theo dõi, số bài đã lên lịch và giờ bài kế tiếp, bài đăng gần nhất cách đây bao lâu, số bình luận trong 24 giờ. Thẻ báo đỏ khi Page lỗi đăng nhập, báo vàng khi 24 giờ tới chưa có bài hẹn hoặc đã 3 ngày chưa đăng bài.
+• Nhật ký hoạt động (Menu › Nhật ký hoạt động): ghi lại các việc đã làm như trả lời, ẩn, xoá bình luận, đăng, hẹn, sửa, xoá bài. Lọc được theo loại việc và theo Page.
+• Xoá bình luận: màn Bình luận có thêm nút Xoá. App hỏi lại trước khi xoá vì xoá rồi không khôi phục được.
+• Đăng nhiều ảnh trong một bài: chọn tối đa 10 ảnh, xem trước dạng lưới, bỏ từng ảnh. Dùng được cả khi đăng ngay và khi hẹn giờ.
+
+SỬA LỖI
+• Mất mạng mà bấm gửi tin, đăng bài hay trả lời từ thông báo thì câu báo lỗi hiện cả mã đăng nhập Facebook của Page. Nay chỉ hiện "Mất kết nối mạng, thử lại." Mọi câu lỗi khác cũng tự che mã này.
+• Ảnh đại diện người bình luận được tải bằng đường link có chứa mã đăng nhập. Nay app lấy link ảnh không kèm mã.
+• Tự nhận chuyển khoản: nếu mạng chập chờn đúng lúc ngân hàng báo tiền vào, thông báo bị mất hẳn, không có lịch sử, báo giá cũng không được đánh dấu đã trả. Nay mỗi khoản được xử lý riêng. Khoản nào lỗi thì vẫn ghi vào Lịch sử nhận tiền và hiện thông báo "Có tiền vào, chưa xử lý được – mở app".
+• Tự nhận chuyển khoản nhận nhầm app: app nào có tên chứa "vib", "acb", "scb"… (ví dụ một app chat tên "vibe") cũng bị coi là app ngân hàng, nên có thể tự đánh dấu đã trả và tự tạo đơn Baostar. Nay app so theo đúng tên ngân hàng. Ví Viettel Money cũng được nhận đúng.
+• Tạo nhiều bài › Hẹn tất cả: bấm Quay lại khi đang hẹn thì các bài còn lại không được hẹn, còn bài đã hẹn vẫn nằm trong danh sách, bấm lại sẽ hẹn trùng trên Facebook. Nay rời màn hình thì app vẫn hẹn tiếp, và bài nào hẹn xong rời danh sách ngay.
+• Hẹn giờ cho nhiều Page hoặc nhiều bài: app chỉ kiểm giờ hẹn một lần lúc bấm, nên đến các Page sau giờ hẹn có thể đã quá sát và Facebook từ chối với câu lỗi khó hiểu. Nay app kiểm lại trước từng Page, từng bài.
+• Đăng bài có ảnh khi mạng chậm: quá 90 giây thì app báo lỗi dù Facebook có thể đã đăng, nên bấm lại sẽ ra 2 bài. Nay trước khi báo lỗi app tìm bài vừa lên; có rồi thì coi là đã đăng.
+• Hộp thư: dữ liệu lưu tạm trên máy bị hỏng thì hộp thư không bao giờ tự tải. Nay app bỏ dữ liệu hỏng và tải lại từ Facebook.
+• Facebook giới hạn số lần gọi thì app hiện câu tiếng Anh khó hiểu. Nay hiện "Facebook đang giới hạn tần suất, thử lại sau ít phút". Ảnh khách trong hộp thư cũng không còn tải dồn cả trăm lượt mỗi lần làm mới.
+• Bình luận: chỉ hiện 25 bình luận đầu của 10 bài gần nhất. Nay app đọc thêm các trang bình luận sau, có giới hạn để không bị Facebook chặn.
+• Baostar: mạng treo thì màn danh sách dịch vụ và nút nạp lại quay mãi. Nay sau 30 giây sẽ báo lỗi. Lệnh tạo đơn vẫn chờ tới khi xong để tránh tạo đơn trùng.
+• Nhắc lên bài theo giờ vàng bị lệch giờ khi điện thoại đổi múi giờ. Nay nhắc theo giờ của máy, và tự hẹn lại mỗi lần mở app.
+• Bản không có máy chủ thông báo (Firebase) không bao giờ xin quyền hiện thông báo, nên thông báo chuyển khoản và "Đã tạo xong bài" bị Android 13 trở lên chặn. Nay app xin quyền lúc mở.
+• Đăng xuất: dữ liệu của tài khoản cũ (tin nhắn lưu tạm, nháp bài, lịch sử nhận tiền, nhật ký) vẫn nằm lại cho người đăng nhập sau thấy. Nay bấm Đăng xuất là xoá hết. Còn khi phiên Facebook tự hết hạn thì app giữ nguyên nháp và lịch sử để không mất dữ liệu.
+• Dữ liệu khách và lịch sử nhận tiền không còn được Android sao lưu ra ngoài máy.
+• Màn ChatGPT: thoát ra lúc ChatGPT đòi đăng nhập thì app vẫn chạy ngầm kiểm tra mãi. Nay app dừng hẳn.
+• Android 15: dịch vụ chạy nền khi tạo bài hết hạn thì app có thể bị đóng. Nay app tự dừng dịch vụ đúng cách.
+• Sửa thêm nhiều chỗ có thể làm app văng khi đóng màn hình giữa lúc đang tải, hoặc khi dữ liệu đồng bộ từ PC có số ghi dạng chữ.

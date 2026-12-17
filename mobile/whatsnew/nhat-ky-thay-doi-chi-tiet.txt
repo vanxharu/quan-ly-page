@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Mục "Đã cập nhật bản…" (nhật ký thay đổi) giờ ghi chi tiết từng thay đổi: tính năng mới làm được gì, còn sửa lỗi thì ghi rõ trước đây lỗi thế nào và nay đã sửa ra sao. Ghi chú của bản 1.0.294 cũng được viết lại theo cách này.
