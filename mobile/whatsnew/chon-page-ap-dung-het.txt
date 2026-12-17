@@ -1,2 +1,3 @@
 SỬA LỖI
 • Chọn Page đang quản lý: trước đây bấm Áp dụng xong thì thẻ đầu Menu vẫn ghi đủ số Page cũ, Thông báo vẫn "Đang bật cho" mọi Page và vẫn báo tin nhắn của Page đã bỏ chọn, Hộp thư vẫn còn hội thoại của Page đó. Nay Áp dụng là đổi ngay: Menu và Cài đặt đếm đúng số Page đã chọn, chỉ báo tin nhắn của Page đã chọn, Hộp thư bỏ hội thoại của Page đã bỏ chọn và tải thêm Page mới chọn.
+• Tạo đơn từ báo giá: thỉnh thoảng sau khi tạo đơn lỗi một dòng, bấm thử lại thì app báo "PC đang tạo đơn cho báo giá này" dù không ai đang tạo, phải đợi 3 phút. Nay thử lại được ngay.
