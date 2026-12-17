@@ -6,9 +6,9 @@ name: Android app
 on:
   push:
     branches: [main]
-    paths: ['mobile/**', '.github/workflows/android.yml']
+    paths: ['mobile/**', '.github/workflows/android.yml', '.github/scripts/android-*.sh']
   pull_request:
-    paths: ['mobile/**', '.github/workflows/android.yml']
+    paths: ['mobile/**', '.github/workflows/android.yml', '.github/scripts/android-*.sh']
   workflow_dispatch:
 permissions:
   contents: write
@@ -62,17 +62,13 @@ jobs:
         # Ghi chú (app hiện khi mở lần đầu sau cập nhật) = các tệp mobile/whatsnew/*.txt mới, sau dòng --- là hướng dẫn cài tay.
         run: |
           prev=$(git tag -l 'android-*' --sort=-v:refname | head -1)
-          # Ghi chú chi tiết: các tệp mobile/whatsnew/*.txt mới thêm từ bản trước (mỗi PR một tệp: lỗi gì, sửa thành thế nào).
-          # Không có tệp nào thì dùng tên các commit như trước.
+          # Ghi chú: tệp mobile/whatsnew/*.txt mới (lỗi gì, sửa thế nào) + tên các commit không kèm tệp ghi chú.
           tail='Cài tay thì đa số điện thoại tải tệp arm64-v8a, máy rất cũ tải armeabi-v7a. Trong app bấm Cập nhật thì app tự chọn đúng tệp.'
-          added=$(git diff --diff-filter=A --name-only ${prev:+$prev..}HEAD -- 'whatsnew/*.txt' | grep -v '/android-' || true)
-          { if [ -n "$prev" ] && [ -n "$added" ]; then for f in $added; do cat "../$f"; echo; done
-            else git log --no-merges --format='- %s' ${prev:+$prev..}HEAD | sed -E 's/ \(#[0-9]+\)$//' | head -30; echo; fi
-            echo '---'; echo "$tail"; } > "$RUNNER_TEMP/notes.md"
+          { (cd .. && .github/scripts/android-notes.sh "$prev"); echo '---'; echo "$tail"; } > "$RUNNER_TEMP/notes.md"
           gh release create android-1.0.${{ github.run_number }} "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-arm64-v8a.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-armeabi-v7a.apk" "$RUNNER_TEMP/QuanLyPage-1.0.${{ github.run_number }}-x86_64.apk" --target ${{ github.sha }} --title "App Android 1.0.${{ github.run_number }}" --notes-file "$RUNNER_TEMP/notes.md" --latest=false
-          # Viết lại ghi chú bản cũ: tệp mobile/whatsnew/android-1.0.N.txt vừa thêm/sửa trong lần push này thay phần "có gì mới" của bản đó.
-          for f in $(git diff --name-only --diff-filter=AM ${{ github.event.before }} HEAD -- 'whatsnew/android-*.txt' 2>/dev/null); do
-            tag=$(basename "$f" .txt); { cat "../$f"; echo; echo '---'; echo "$tail"; } > "$RUNNER_TEMP/old.md"
+          # Viết lại ghi chú bản cũ: tệp mobile/whatsnew/android-1.0.N.txt thêm/sửa từ bản trước thay phần "có gì mới" của bản đó.
+          (cd .. && .github/scripts/android-renotes.sh "$prev") | while IFS=$'\t' read -r tag f; do
+            { cat "../$f"; echo; echo '---'; echo "$tail"; } > "$RUNNER_TEMP/old.md"
             gh release edit "$tag" --notes-file "$RUNNER_TEMP/old.md" || echo "::warning::Không sửa được ghi chú $tag"
           done
         env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }

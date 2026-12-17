@@ -1,0 +1,3 @@
+CẢI TIẾN
+• Mục "Đã cập nhật bản…" (nhật ký thay đổi) giờ ghi chi tiết từng thay đổi: tính năng mới làm được gì, còn sửa lỗi thì ghi rõ trước đây lỗi thế nào và nay đã sửa ra sao. Ghi chú của bản 1.0.294 cũng được viết lại theo cách này.
+• Bài viết › Đã lên lịch: thêm bảng đối chiếu cho từng Page, cho biết bao nhiêu bài đang nằm trên lịch Facebook và bao nhiêu bài do máy chủ bot giữ để đăng đúng giờ, để so khớp với danh sách trong Business Suite.

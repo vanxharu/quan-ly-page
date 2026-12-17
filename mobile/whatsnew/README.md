@@ -2,11 +2,11 @@
 
 App hiện phần này trong hộp "Đã cập nhật bản…" (lấy từ ghi chú bản phát hành trên GitHub).
 
-**Mỗi PR đổi app Android thêm một tệp `.txt` mới ở đây** (tên tuỳ ý, ví dụ `dang-nhieu-anh.txt`). Khi gộp vào main, workflow Android ghép mọi tệp `.txt` mới thêm từ bản trước thành ghi chú của bản mới. Không có tệp nào thì ghi chú quay về tên các commit (chung chung).
+**Mỗi PR đổi app Android thêm một tệp `.txt` mới ở đây** (tên tuỳ ý, ví dụ `dang-nhieu-anh.txt`). Khi gộp vào main, workflow Android ghép mọi tệp `.txt` mới thêm từ bản trước thành ghi chú của bản mới. Commit nào không kèm tệp ghi chú thì tên commit được liệt kê thêm ở mục "THAY ĐỔI KHÁC" (để không sót thay đổi nào). Logic: `.github/scripts/android-notes.sh`.
 
 Cách viết (chữ thường, không Markdown vì app hiện dạng chữ thuần):
 - Chia nhóm `TÍNH NĂNG MỚI`, `CẢI TIẾN`, `SỬA LỖI`; mỗi ý một dòng bắt đầu bằng `• `.
 - Tính năng: ở đâu trong app, làm được gì.
 - Sửa lỗi: **trước đây lỗi thế nào** (người dùng thấy gì, khi nào) và **nay sửa thành thế nào**. Lời của người dùng, không tên hàm, mã lỗi hay tên tệp.
 
-**Viết lại ghi chú một bản đã phát hành:** thêm hoặc sửa tệp `android-1.0.N.txt` (đúng tên tag). Lần gộp vào main đó, workflow thay phần "có gì mới" của bản `android-1.0.N` bằng nội dung tệp (giữ dòng hướng dẫn cài tay).
+**Viết lại ghi chú một bản đã phát hành:** thêm hoặc sửa tệp `android-1.0.N.txt` (đúng tên tag). Ở lần build Android kế tiếp trên main, workflow thay phần "có gì mới" của bản `android-1.0.N` bằng nội dung tệp (giữ dòng hướng dẫn cài tay).
