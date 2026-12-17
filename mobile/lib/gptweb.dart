@@ -7,6 +7,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'gpt.dart';
@@ -26,6 +27,10 @@ const _users = '''document.querySelectorAll('[data-message-author-role="user"],l
 const _stop =
     '''document.querySelector('[data-testid="stop-button"],button[aria-label="Stop streaming"],button[aria-label="Stop generating"],button[aria-label="Dừng phát trực tuyến"],button[aria-label="Dừng tạo"]')''';
 const _err = '''(document.querySelector('[class*="text-token-text-error"],[data-testid="error-message"]')?.innerText || '').slice(0, 200)''';
+
+/// Tài khoản ChatGPT đã đăng nhập trong app (email/tên), lưu để hiện trong Cài đặt; '' = chưa đăng nhập.
+Future<String> savedGptAccount() async => (await SharedPreferences.getInstance()).getString('gptAccount') ?? '';
+Future<void> saveGptAccount(String a) async => (await SharedPreferences.getInstance()).setString('gptAccount', a);
 
 class LoginNeeded implements Exception {
   @override
@@ -98,6 +103,14 @@ class GptWeb {
   Future<void> _sleep(int ms) async {
     await Future.delayed(Duration(milliseconds: (ms * pace).round()));
     if (cancelled) throw Exception('Đã huỷ');
+  }
+
+  /// Tài khoản đang đăng nhập trên trang ChatGPT: email/tên, '' = chưa đăng nhập, null = chưa đọc được (đang tải / trang đăng nhập).
+  Future<String?> account() async {
+    final r = await _try('''(async () => { if (location.hostname !== 'chatgpt.com') return null;
+      const res = await fetch('/api/auth/session', { credentials: 'include' }); if (!res.ok) return null;
+      const j = await res.json().catch(() => ({})); const u = j && j.user; return u ? (u.email || u.name || 'tài khoản ChatGPT') : ''; })()''');
+    return r is String ? r : null;
   }
 
   /// Chờ ô soạn ChatGPT sẵn sàng; chưa đăng nhập → [LoginNeeded].
@@ -273,16 +286,27 @@ class _GptWebScreenState extends State<GptWebScreen> {
   final web = GptWeb();
   String step = '', error = '';
   bool login = false, running = false;
-  String? text;
+  String? text, account; // account: tài khoản đã đăng nhập (null = chưa kiểm tra xong)
+  Timer? _watch;
 
   @override
   void initState() {
     super.initState();
     web.load().then((_) => widget.loginOnly ? null : run());
+    // Màn đăng nhập: cứ 2 giây đọc tài khoản đang đăng nhập để báo "Đã đăng nhập".
+    if (widget.loginOnly) _watch = Timer.periodic(const Duration(seconds: 2), (_) => checkAccount());
+  }
+
+  Future<void> checkAccount() async {
+    final a = await web.account();
+    if (a == null || !mounted) return;
+    if (a != account) setState(() => account = a);
+    await saveGptAccount(a);
   }
 
   @override
   void dispose() {
+    _watch?.cancel();
     web.cancelled = true;
     super.dispose();
   }
@@ -311,8 +335,11 @@ class _GptWebScreenState extends State<GptWebScreen> {
         }
         img = await web.image(imageMessage(widget.settings, text ?? widget.imageFor ?? ''), say);
       }
+      await checkAccount().catchError((_) {});
       if (mounted) Navigator.pop(context, GptWebResult(text: text, image: img));
     } on LoginNeeded {
+      await saveGptAccount('');
+      _watch ??= Timer.periodic(const Duration(seconds: 2), (_) => checkAccount());
       if (mounted) setState(() => login = true);
     } catch (e) {
       if (mounted && !web.cancelled) setState(() => error = '$e'.replaceFirst('Exception: ', ''));
@@ -329,14 +356,22 @@ class _GptWebScreenState extends State<GptWebScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final banner = widget.loginOnly
-        ? 'Đăng nhập tài khoản ChatGPT bên dưới. Phiên đăng nhập được giữ trên máy, lần sau không cần đăng nhập lại.'
+    final signed = account != null && account!.isNotEmpty;
+    final banner = (widget.loginOnly || login) && signed
+        ? '✓ Đã đăng nhập ChatGPT: $account. ${widget.loginOnly ? 'Bấm Xong để quay lại.' : 'Bấm Tiếp tục.'}'
+        : widget.loginOnly
+        ? 'Đăng nhập tài khoản ChatGPT bên dưới (email/mật khẩu, Microsoft hoặc Apple; Google có thể chặn đăng nhập trong app). '
+              'Phiên đăng nhập được giữ trên máy, lần sau không cần đăng nhập lại.'
         : login
         ? 'Đăng nhập ChatGPT bên dưới (email/mật khẩu, Microsoft hoặc Apple; Google có thể chặn đăng nhập trong app). Xong bấm Tiếp tục.'
         : error.isNotEmpty
         ? error
         : step;
-    final color = error.isNotEmpty ? Bs.redSoft : (login || widget.loginOnly ? Bs.amberSoft : Bs.blueSoft);
+    final color = error.isNotEmpty
+        ? Bs.redSoft
+        : (widget.loginOnly || login)
+        ? (signed ? Bs.greenSoft : Bs.amberSoft)
+        : Bs.blueSoft;
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.loginOnly ? 'Đăng nhập ChatGPT' : 'ChatGPT'),

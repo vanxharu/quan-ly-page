@@ -83,4 +83,14 @@ void main() {
       expect(r.exitCode, 0, reason: '${r.stderr}\n$s');
     }
   }, timeout: const Timeout(Duration(seconds: 40)));
+
+  test('account: reads the signed-in email; script is valid JS', () async {
+    String? script;
+    final web = GptWeb(runner: (e) async => (script = e).contains('/api/auth/session') ? 'a@b.com' : null);
+    expect(await web.account(), 'a@b.com');
+    final node = Process.runSync('which', ['node']).stdout.toString().trim();
+    if (node.isEmpty) return;
+    final f = File('${Directory.systemTemp.path}/qlp_check.js')..writeAsStringSync('(async () => { return ($script); });');
+    expect(Process.runSync(node, ['--check', f.path]).exitCode, 0);
+  });
 }

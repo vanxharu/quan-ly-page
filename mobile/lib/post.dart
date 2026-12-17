@@ -112,12 +112,14 @@ class _PostScreenState extends State<PostScreen> {
   String bsPage = ''; // Page đã chuyển Business Suite sang (bước 1), '' = chưa
   String gptBusy = ''; // "" | "text" | "image" | "both"
   GptSettings gpt = GptSettings();
+  String gptAccount = ''; // tài khoản ChatGPT đã đăng nhập trong app ('' = chưa)
 
   @override
   void initState() {
     super.initState();
     if (session.pages.isNotEmpty) chosen.add(session.pages.first.id);
     GptSettings.load().then((g) => mounted ? setState(() => gpt = g) : null);
+    refreshAccount();
     SharedPreferences.getInstance().then((p) => mounted ? setState(() => viaBs = p.getBool('postViaBs') ?? false) : null);
   }
 
@@ -126,6 +128,11 @@ class _PostScreenState extends State<PostScreen> {
     text.dispose();
     topic.dispose();
     super.dispose();
+  }
+
+  Future<void> refreshAccount() async {
+    final a = await savedGptAccount();
+    if (mounted) setState(() => gptAccount = a);
   }
 
   void toast(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
@@ -179,6 +186,7 @@ class _PostScreenState extends State<PostScreen> {
           ),
         ),
       );
+      await refreshAccount();
       if (!mounted || r == null) return;
       setState(() {
         if (r.text != null) text.text = r.text!;
@@ -246,10 +254,23 @@ class _PostScreenState extends State<PostScreen> {
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),
                   const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(color: gptAccount.isEmpty ? Bs.amberSoft : Bs.greenSoft, borderRadius: BorderRadius.circular(8)),
+                    child: Text(
+                      gptAccount.isEmpty ? 'Chưa đăng nhập ChatGPT' : '✓ Đã đăng nhập: $gptAccount',
+                      style: TextStyle(color: gptAccount.isEmpty ? Bs.amberDark : Bs.greenDark, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
                   OutlinedButton.icon(
-                    onPressed: () => Navigator.push(c, MaterialPageRoute(builder: (_) => GptWebScreen(settings: gpt))),
-                    icon: const Icon(Icons.login),
-                    label: const Text('Đăng nhập / xem ChatGPT'),
+                    onPressed: () async {
+                      await Navigator.push(c, MaterialPageRoute(builder: (_) => GptWebScreen(settings: gpt)));
+                      await refreshAccount();
+                      set(() {});
+                    },
+                    icon: Icon(gptAccount.isEmpty ? Icons.login : Icons.manage_accounts_outlined),
+                    label: Text(gptAccount.isEmpty ? 'Đăng nhập ChatGPT' : 'Xem / đổi tài khoản ChatGPT'),
                   ),
                 ] else ...[
                   const Text(
@@ -451,8 +472,22 @@ class _PostScreenState extends State<PostScreen> {
               children: [
                 const Icon(Icons.auto_awesome, color: Bs.blue, size: 20),
                 const SizedBox(width: 8),
-                const Expanded(
-                  child: Text('Tạo bằng ChatGPT', style: TextStyle(fontWeight: FontWeight.w600)),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Tạo bằng ChatGPT', style: TextStyle(fontWeight: FontWeight.w600)),
+                      Text(
+                        gpt.useApi
+                            ? 'Dùng khoá API'
+                            : gptAccount.isEmpty
+                            ? 'Chưa đăng nhập ChatGPT'
+                            : '✓ $gptAccount',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: !gpt.useApi && gptAccount.isNotEmpty ? Bs.greenDark : Bs.text2),
+                      ),
+                    ],
+                  ),
                 ),
                 IconButton(tooltip: 'Cài đặt ChatGPT', onPressed: lock ? null : openGptSettings, icon: const Icon(Icons.settings_outlined)),
               ],
