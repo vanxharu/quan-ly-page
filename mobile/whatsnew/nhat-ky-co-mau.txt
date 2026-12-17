@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Hộp "Đã cập nhật bản…" có màu cho dễ đọc. Trước đây mọi dòng cùng một màu xám, khó thấy đâu là tính năng mới, đâu là sửa lỗi. Nay mỗi nhóm có nhãn màu riêng kèm biểu tượng (Tính năng mới xanh lá, Cải tiến xanh dương, Sửa lỗi đỏ), mỗi ý có chấm màu theo nhóm, và chữ "trước đây" tô đỏ, "Nay" tô xanh để thấy ngay lỗi cũ và cách đã sửa.
