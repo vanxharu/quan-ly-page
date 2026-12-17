@@ -680,144 +680,12 @@ class _PostScreenState extends State<PostScreen> {
     );
   }
 
-  Widget pageField(bool lock) {
-    final sel = session.pages.where((p) => chosen.contains(p.id)).toList();
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: lock ? null : pickPages,
-      child: InputDecorator(
-        decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
-        child: Row(
-          children: [
-            if (sel.isEmpty)
-              const CircleAvatar(radius: 14, child: Icon(Icons.flag_outlined, size: 16))
-            else
-              SizedBox(
-                width: 28.0 + 14 * (sel.length.clamp(1, 3) - 1),
-                height: 28,
-                child: Stack(
-                  children: [
-                    for (var i = 0; i < sel.length && i < 3; i++)
-                      Positioned(
-                        left: 14.0 * i,
-                        child: CircleAvatar(radius: 14, backgroundColor: Colors.white, child: avatar(sel[i].picture, sel[i].name, r: 13)),
-                      ),
-                  ],
-                ),
-              ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    sel.isEmpty ? 'Chọn Page' : sel.length == 1 ? sel.first.name : '${sel.length} Page: ${sel.map((p) => p.name).join(', ')}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontWeight: FontWeight.w600, color: sel.isEmpty ? Bs.text2 : null),
-                  ),
-                  if (sel.length == 1) Text('ID ${sel.first.id}', style: const TextStyle(color: Bs.text2, fontSize: 12)),
-                ],
-              ),
-            ),
-            const Icon(Icons.arrow_drop_down),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget pageField(bool lock) => PageSelectField(selected: session.pages.where((p) => chosen.contains(p.id)).toList(), onTap: lock ? null : pickPages);
 
-  /// Bảng chọn Page (như "Chọn Fanpage" bản PC): ô tìm theo tên / ID, mỗi dòng có ảnh, tên, ID.
-  /// Business Suite: chọn một Page (bấm là xong); Đăng từ app: chọn nhiều Page.
+  /// Bảng chọn Page (như "Chọn Fanpage" bản PC). Business Suite: chọn một Page; Đăng từ app: chọn nhiều Page.
   Future<void> pickPages() async {
-    final q = TextEditingController();
-    final picked = {...chosen};
-    String fold(String s) => s
-        .toLowerCase()
-        .replaceAll(RegExp('[àáạảãâầấậẩẫăằắặẳẵ]'), 'a')
-        .replaceAll(RegExp('[èéẹẻẽêềếệểễ]'), 'e')
-        .replaceAll(RegExp('[ìíịỉĩ]'), 'i')
-        .replaceAll(RegExp('[òóọỏõôồốộổỗơờớợởỡ]'), 'o')
-        .replaceAll(RegExp('[ùúụủũưừứựửữ]'), 'u')
-        .replaceAll(RegExp('[ỳýỵỷỹ]'), 'y')
-        .replaceAll('đ', 'd');
-    final done = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) {
-          final list = session.pages.where((p) => fold('${p.name} ${p.id}').contains(fold(q.text.trim()))).toList();
-          return Padding(
-            padding: EdgeInsets.only(bottom: MediaQuery.of(c).viewInsets.bottom),
-            child: SizedBox(
-              height: MediaQuery.of(c).size.height * 0.75,
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(viaBs ? 'Chọn Page đăng bài' : 'Đăng lên Page', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                        ),
-                        if (!viaBs) FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(picked.isEmpty ? 'Xong' : 'Chọn ${picked.length} Page')),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: TextField(
-                      controller: q,
-                      onChanged: (_) => set(() {}),
-                      decoration: const InputDecoration(
-                        hintText: 'Tìm tên hoặc ID Page…',
-                        prefixIcon: Icon(Icons.search),
-                        isDense: true,
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Expanded(
-                    child: list.isEmpty
-                        ? const Center(child: Text('Không tìm thấy Page phù hợp.', style: TextStyle(color: Bs.text2)))
-                        : ListView.builder(
-                            itemCount: list.length,
-                            itemBuilder: (_, i) {
-                              final p = list[i], on = picked.contains(p.id);
-                              return ListTile(
-                                dense: true,
-                                leading: avatar(p.picture, p.name, r: 18),
-                                title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                subtitle: Text('ID ${p.id}', style: const TextStyle(fontSize: 12)),
-                                trailing: viaBs
-                                    ? (on ? Icon(Icons.check_circle, color: Theme.of(c).colorScheme.primary) : null)
-                                    : Checkbox(value: on, onChanged: (_) => set(() => on ? picked.remove(p.id) : picked.add(p.id))),
-                                selected: on,
-                                onTap: () {
-                                  if (viaBs) {
-                                    picked
-                                      ..clear()
-                                      ..add(p.id);
-                                    Navigator.pop(c, true);
-                                  } else {
-                                    set(() => on ? picked.remove(p.id) : picked.add(p.id));
-                                  }
-                                },
-                              );
-                            },
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-    // Chọn nhiều Page: vuốt đóng bảng cũng giữ các Page đã tích.
-    if (!mounted || (viaBs && done != true)) return;
+    final picked = await showPagePicker(context, pages: session.pages, initial: chosen, single: viaBs, title: viaBs ? 'Chọn Page đăng bài' : 'Đăng lên Page');
+    if (!mounted || picked == null) return;
     setState(() {
       if (!(chosen.length == picked.length && chosen.containsAll(picked))) bsPage = '';
       chosen
@@ -1002,4 +870,165 @@ class _PostScreenState extends State<PostScreen> {
       ),
     );
   }
+}
+
+/// Ô chọn Page (ảnh chồng + tên / số Page), bấm mở [showPagePicker]. Dùng ở Đăng bài và Tạo nhiều bài.
+class PageSelectField extends StatelessWidget {
+  const PageSelectField({super.key, required this.selected, this.onTap});
+  final List<FbPage> selected;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    final sel = selected;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: InputDecorator(
+        decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
+        child: Row(
+          children: [
+            if (sel.isEmpty)
+              const CircleAvatar(radius: 14, child: Icon(Icons.flag_outlined, size: 16))
+            else
+              SizedBox(
+                width: 28.0 + 14 * (sel.length.clamp(1, 3) - 1),
+                height: 28,
+                child: Stack(
+                  children: [
+                    for (var i = 0; i < sel.length && i < 3; i++)
+                      Positioned(
+                        left: 14.0 * i,
+                        child: CircleAvatar(radius: 14, backgroundColor: Colors.white, child: avatar(sel[i].picture, sel[i].name, r: 13)),
+                      ),
+                  ],
+                ),
+              ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    sel.isEmpty
+                        ? 'Chọn Page'
+                        : sel.length == 1
+                        ? sel.first.name
+                        : '${sel.length} Page: ${sel.map((p) => p.name).join(', ')}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w600, color: sel.isEmpty ? Bs.text2 : null),
+                  ),
+                  if (sel.length == 1) Text('ID ${sel.first.id}', style: const TextStyle(color: Bs.text2, fontSize: 12)),
+                ],
+              ),
+            ),
+            const Icon(Icons.arrow_drop_down),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Bảng chọn Page: ô tìm theo tên / ID, mỗi dòng có ảnh, tên, ID. [single]: bấm một Page là xong.
+/// Trả các Page đã chọn, null nếu huỷ (chọn một Page mà đóng bảng).
+Future<Set<String>?> showPagePicker(
+  BuildContext context, {
+  required List<FbPage> pages,
+  required Set<String> initial,
+  bool single = false,
+  String title = 'Chọn Page',
+}) async {
+  final q = TextEditingController();
+  final picked = {...initial};
+  String fold(String s) => s
+      .toLowerCase()
+      .replaceAll(RegExp('[àáạảãâầấậẩẫăằắặẳẵ]'), 'a')
+      .replaceAll(RegExp('[èéẹẻẽêềếệểễ]'), 'e')
+      .replaceAll(RegExp('[ìíịỉĩ]'), 'i')
+      .replaceAll(RegExp('[òóọỏõôồốộổỗơờớợởỡ]'), 'o')
+      .replaceAll(RegExp('[ùúụủũưừứựửữ]'), 'u')
+      .replaceAll(RegExp('[ỳýỵỷỹ]'), 'y')
+      .replaceAll('đ', 'd');
+  final done = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) {
+        final list = pages.where((p) => fold('${p.name} ${p.id}').contains(fold(q.text.trim()))).toList();
+        return Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(c).viewInsets.bottom),
+          child: SizedBox(
+            height: MediaQuery.of(c).size.height * 0.75,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                      ),
+                      if (!single) FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(picked.isEmpty ? 'Xong' : 'Chọn ${picked.length} Page')),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: TextField(
+                    controller: q,
+                    onChanged: (_) => set(() {}),
+                    decoration: const InputDecoration(
+                      hintText: 'Tìm tên hoặc ID Page…',
+                      prefixIcon: Icon(Icons.search),
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Expanded(
+                  child: list.isEmpty
+                      ? const Center(
+                          child: Text('Không tìm thấy Page phù hợp.', style: TextStyle(color: Bs.text2)),
+                        )
+                      : ListView.builder(
+                          itemCount: list.length,
+                          itemBuilder: (_, i) {
+                            final p = list[i], on = picked.contains(p.id);
+                            return ListTile(
+                              dense: true,
+                              leading: avatar(p.picture, p.name, r: 18),
+                              title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              subtitle: Text('ID ${p.id}', style: const TextStyle(fontSize: 12)),
+                              trailing: single
+                                  ? (on ? Icon(Icons.check_circle, color: Theme.of(c).colorScheme.primary) : null)
+                                  : Checkbox(value: on, onChanged: (_) => set(() => on ? picked.remove(p.id) : picked.add(p.id))),
+                              selected: on,
+                              onTap: () {
+                                if (single) {
+                                  picked
+                                    ..clear()
+                                    ..add(p.id);
+                                  Navigator.pop(c, true);
+                                } else {
+                                  set(() => on ? picked.remove(p.id) : picked.add(p.id));
+                                }
+                              },
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+  // Chọn nhiều Page: vuốt đóng bảng cũng giữ các Page đã tích.
+  q.dispose();
+  if (single && done != true) return null;
+  return picked;
 }
