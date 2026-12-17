@@ -25,6 +25,45 @@ String untilLabel(DateTime t, [DateTime? now]) {
   return 'còn ${d.inDays} ngày';
 }
 
+/// Bỏ bài trùng mã (cùng một bài đọc về 2 lần), giữ thứ tự.
+List<PagePost> uniquePosts(Iterable<PagePost> l) {
+  final seen = <String>{};
+  return [
+    for (final p in l)
+      if (seen.add('${p.page.id}|${p.id}')) p,
+  ];
+}
+
+/// Mã các bài có vẻ bị đăng 2 lần: khác mã bài nhưng cùng Page, cùng nội dung, cách nhau không quá 10 phút.
+Set<String> likelyDuplicates(List<PagePost> l) {
+  final out = <String>{};
+  for (var i = 0; i < l.length; i++) {
+    for (var j = i + 1; j < l.length; j++) {
+      final a = l[i], b = l[j];
+      if (a.id != b.id &&
+          a.page.id == b.page.id &&
+          a.message.trim().isNotEmpty &&
+          a.message.trim() == b.message.trim() &&
+          a.at.difference(b.at).inMinutes.abs() <= 10) {
+        out.addAll([a.id, b.id]);
+      }
+    }
+  }
+  return out;
+}
+
+/// Tên Page để hiện: Page trùng tên thêm đuôi mã Page để phân biệt.
+String pageLabel(FbPage p, List<FbPage> all) {
+  final same = all.where((x) => x.name == p.name).map((x) => x.id).toSet();
+  return same.length > 1 ? '${p.name} · …${p.id.substring(p.id.length > 5 ? p.id.length - 5 : 0)}' : p.name;
+}
+
+/// Đuôi mã bài (6 số cuối) để phân biệt 2 bài giống nhau.
+String shortPostId(String id) {
+  final tail = id.split('_').last;
+  return tail.length > 6 ? tail.substring(tail.length - 6) : tail;
+}
+
 /// Chọn ngày rồi giờ đăng. Mặc định 1 giờ tới (làm tròn 5 phút). Huỷ giữa chừng → null.
 Future<DateTime?> pickPostTime(BuildContext context, DateTime? initial) async {
   final now = DateTime.now();
@@ -71,6 +110,16 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
   bool loading = false, loaded = false;
   int limit = 25; // số bài đã đăng mỗi Page, Tải thêm thì tăng
   String? pageFilter;
+  Set<String> dupes = {};
+
+  /// Mỗi Page một lần (danh sách Page có thể lặp khi Facebook trả trùng giữa các trang kết quả).
+  List<FbPage> get pages {
+    final seen = <String>{};
+    return [
+      for (final p in session.pages)
+        if (seen.add(p.id)) p,
+    ];
+  }
 
   @override
   void initState() {
@@ -90,7 +139,7 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
     setState(() => loading = true);
     final errs = <String>[], pub = <PagePost>[], sch = <PagePost>[];
     await Future.wait([
-      for (final p in session.pages) ...[
+      for (final p in pages) ...[
         loadPagePosts(p, limit: limit).then(pub.addAll).catchError((e) => errs.add('${p.name}: $e')),
         loadPagePosts(p, scheduled: true, limit: 100).then(sch.addAll).catchError((e) => errs.add('${p.name} (lên lịch): $e')),
       ],
@@ -99,8 +148,9 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
     sch.sort((a, b) => a.at.compareTo(b.at));
     if (!mounted) return;
     setState(() {
-      published = pub;
-      scheduled = sch;
+      published = uniquePosts(pub);
+      scheduled = uniquePosts(sch);
+      dupes = likelyDuplicates([...published, ...scheduled]);
       errors
         ..clear()
         ..addAll(errs);
@@ -238,7 +288,7 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        p.page.name,
+                        pageLabel(p.page, pages),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontWeight: FontWeight.w600),
@@ -248,12 +298,18 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
                           Icon(p.scheduled ? Icons.schedule : Icons.public, size: 13, color: Bs.text3),
                           const SizedBox(width: 4),
                           Flexible(
-                            child: Text(fmtWhen(p.at), style: const TextStyle(color: Bs.text3, fontSize: 12)),
+                            child: Text(
+                              '${fmtWhen(p.at)} · ID ${shortPostId(p.id)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Bs.text3, fontSize: 12),
+                            ),
                           ),
                           if (p.scheduled) ...[
                             const SizedBox(width: 6),
                             late ? const BsTag('Quá giờ, Facebook chưa đăng', color: Bs.amberDark, bg: Bs.amberSoft) : BsTag(untilLabel(p.at)),
                           ],
+                          if (dupes.contains(p.id)) ...[const SizedBox(width: 6), const BsTag('Đăng trùng?', color: Bs.amberDark, bg: Bs.amberSoft)],
                         ],
                       ),
                     ],
@@ -351,7 +407,7 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
 
   Widget list(List<PagePost> all, {required bool sched}) {
     final shown = visible(all);
-    final more = !sched && limit < 100 && session.pages.any((pg) => all.where((p) => p.page.id == pg.id).length >= limit);
+    final more = !sched && limit < 100 && pages.any((pg) => all.where((p) => p.page.id == pg.id).length >= limit);
     return RefreshIndicator(
       onRefresh: refresh,
       child: ListView(
@@ -359,18 +415,18 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
         padding: const EdgeInsets.only(top: 8, bottom: 24),
         children: [
           for (final e in errors) errorBanner(postsError(e), margin: const EdgeInsets.fromLTRB(12, 0, 12, 8)),
-          if (session.pages.length > 1)
+          if (pages.length > 1)
             SizedBox(
               height: 44,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 children: [
-                  for (final pg in [null, ...session.pages])
+                  for (final pg in [null, ...pages])
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
-                        label: Text(pg?.name ?? 'Tất cả Page', overflow: TextOverflow.ellipsis),
+                        label: Text(pg == null ? 'Tất cả Page' : pageLabel(pg, pages), overflow: TextOverflow.ellipsis),
                         selected: pageFilter == pg?.id,
                         onSelected: (_) => setState(() => pageFilter = pg?.id),
                       ),
