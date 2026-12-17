@@ -133,4 +133,34 @@ void main() {
     )..pace = 0;
     expect(cleanWebAnswer(await web.ask('Viết bài', (_) {})), 'Bài xong');
   });
+
+  test('looksLikePost rejects empty or prompt-like text', () {
+    expect(looksLikePost('và dòng cuối cùng phải đúng là'), isFalse);
+    expect(looksLikePost(''), isFalse);
+    expect(looksLikePost('Tăng tương tác là một mục tiêu. Xây dựng cộng đồng thực sự quan tâm #shop'), isTrue);
+  });
+
+  test('submit: an old draft left in the composer is replaced, never sent', () async {
+    final log = <String>[];
+    var pasted = false, sent = false;
+    final web = GptWeb(
+      runner: (e) async {
+        if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+        if (e.contains('insertText')) {
+          log.add('paste');
+          return pasted = true;
+        }
+        if (e.contains('b.click()')) {
+          log.add(pasted ? 'send-ours' : 'send-draft');
+          return sent = true;
+        }
+        if (e.contains("return 'sent'")) return sent ? 'sent' : (pasted ? 'typed' : 'other');
+        if (e.contains('data-message-complete')) return {'t': '', 'busy': true, 'err': '', 'page': ''};
+        if (e.endsWith('.length')) return 0;
+        return null;
+      },
+    )..pace = 0;
+    await web.ask('Viết bài', (_) {}, timeout: Duration.zero).catchError((_) => '');
+    expect(log.take(2), ['paste', 'send-ours']);
+  });
 }

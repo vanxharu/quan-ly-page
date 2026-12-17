@@ -7,6 +7,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -46,6 +47,9 @@ String between(String page, String a, String b) {
 
 /// Bỏ mã đánh dấu còn sót và khối ``` khỏi bài ChatGPT trả về.
 String cleanWebAnswer(String s) => cleanPostText(s.replaceAll(RegExp(r'[⟦\[【]{1,2}\s*/?\s*GH\d+\s*[⟧\]】]{1,2}'), ''));
+
+/// Bài đọc được có phải bài thật không: đủ dài và không lẫn chữ của lời nhắc (chặn gửi bài rỗng đi tạo ảnh).
+bool looksLikePost(String t) => t.trim().length >= 40 && !t.contains(markerPhrase) && !t.contains('QUAN TRỌNG: dòng đầu tiên');
 
 /// Câu trong lời nhắc của app đứng ngay trước mã cuối: dùng để biết đâu là mã trong lời nhắc, đâu là mã trong câu trả lời.
 const markerPhrase = 'dòng cuối cùng phải đúng là';
@@ -161,11 +165,15 @@ class GptWeb {
   /// Dán lời nhắc và bấm Gửi, kiểm tra đã gửi thật (trang ChatGPT có thể chưa nhận nút Gửi khi vừa tải).
   Future<void> _submit(String prompt, void Function(String) step) async {
     final users0 = await _try(_users, 0);
+    // Đã ở trong một đoạn chat (/c/…: gửi tiếp lệnh tạo ảnh) thì địa chỉ không đổi khi gửi: không dùng địa chỉ để đoán đã gửi.
+    final inChat = await _try(r"/\/(c|uc)\//.test(location.pathname)", false) == true;
     step('Đang gửi lời nhắc cho ChatGPT…');
     final want = jsonEncode(prompt);
+    // "typed" chỉ khi ô soạn chứa ĐÚNG lời nhắc của lần này. Ô soạn có chữ khác (bản nháp ChatGPT còn giữ từ lần trước) → "other": dán đè, không gửi nhầm.
     Future<String> state() async =>
-        '${await _try('''(() => { if ($_users > ${users0 is num ? users0 : 0} || /\\/(c|uc)\\//.test(location.pathname) || $_stop) return 'sent';
-        const e = $_editor; return e && (e.value ?? e.innerText ?? '').trim() ? 'typed' : 'empty'; })()''', 'empty')}';
+        '${await _try('''(() => { if ($_users > ${users0 is num ? users0 : 0} || (${!inChat} && /\\/(c|uc)\\//.test(location.pathname)) || $_stop) return 'sent';
+        const e = $_editor, has = e ? (e.value ?? e.innerText ?? '') : '', n = s => s.replace(/\\s+/g, '');
+        return !has.trim() ? 'empty' : n(has) === n($want) ? 'typed' : 'other'; })()''', 'empty')}';
     Future<void> paste() =>
         _try('''(() => { const e = $_editor; if (!e) return false; e.focus(); const want = $want, has = (e.value ?? e.innerText ?? '').trim();
         if (has === want.trim()) return true;
@@ -312,10 +320,12 @@ class _GptWebScreenState extends State<GptWebScreen> {
   bool login = false, running = false;
   String? text, account; // account: tài khoản đã đăng nhập (null = chưa kiểm tra xong)
   Timer? _watch;
+  String version = ''; // phiên bản app, hiện trên thanh tiêu đề để dễ kiểm tra đã cập nhật chưa
 
   @override
   void initState() {
     super.initState();
+    PackageInfo.fromPlatform().then((i) => mounted ? setState(() => version = i.version) : null).catchError((_) => null);
     // Bài + ảnh làm trong CÙNG một đoạn chat thường: viết bài xong mới gửi lệnh tạo ảnh ngay trong đoạn chat đó.
     web.load(image: widget.makeImage).then((_) => widget.loginOnly ? null : run());
     // Màn đăng nhập: cứ 2 giây đọc tài khoản đang đăng nhập để báo "Đã đăng nhập".
@@ -348,7 +358,8 @@ class _GptWebScreenState extends State<GptWebScreen> {
     try {
       if (widget.postPrompt != null && text == null) {
         final t = cleanWebAnswer(await web.ask(widget.postPrompt!, say));
-        if (t.isEmpty) throw Exception('ChatGPT không trả về bài viết, thử lại.');
+        if (!looksLikePost(t))
+          throw Exception('Chưa đọc được bài ChatGPT viết (bài trống hoặc lẫn lời nhắc). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
         text = t;
       }
       Uint8List? img;
@@ -395,7 +406,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
         : Bs.blueSoft;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.loginOnly ? 'Đăng nhập ChatGPT' : 'ChatGPT'),
+        title: Text('${widget.loginOnly ? 'Đăng nhập ChatGPT' : 'ChatGPT'}${version.isEmpty ? '' : ' · bản $version'}'),
         actions: [
           if (widget.loginOnly)
             TextButton(onPressed: () => Navigator.pop(context), child: const Text('Xong'))
