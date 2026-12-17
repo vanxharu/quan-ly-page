@@ -11,6 +11,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 http.Response j(Object o) => http.Response(jsonEncode(o), 200, headers: {'content-type': 'application/json'});
 
 /// Graph giả: tài khoản quảng cáo act_9 → bài ẩn 1_55. [admin] trả lời fb-admin.
+/// server() gửi lại yêu cầu bằng http.Client() mới: chạy trong runWithClient để lần gửi lại cũng vào client giả,
+/// không ra mạng thật (trên CI mạng thật trả "Token Facebook không hợp lệ").
+Future<String> pwb(FbPage page, DateTime at) =>
+    http.runWithClient(() => publishWithButton(page, 'ut', 'Bài', image: [1], at: at, poll: Duration.zero), () => client);
+
 var deleteOk = true; // QA-402: xoá bài ẩn trên Facebook được hay không
 
 MockClient fake(Future<http.Response> Function(Map body) admin, {List<String>? calls}) => MockClient((r) async {
@@ -51,7 +56,7 @@ void main() {
       if (b['op'] == 'add') throw http.ClientException('Connection closed');
       return j({'posts': [{'post_id': '1_55', 'page_id': '1', 'publish_at': at.toIso8601String(), 'status': 'pending'}]});
     });
-    expect(await publishWithButton(page, 'ut', 'Bài', image: [1], at: at, poll: Duration.zero), '1_55');
+    expect(await pwb(page, at), '1_55');
   });
 
   test('QA-301: add rớt mạng, list không có → ButtonUnavailable', () async {
@@ -66,7 +71,7 @@ void main() {
       return j({'posts': []});
     }, calls: calls);
     deleteOk = true;
-    await expectLater(publishWithButton(page, 'ut', 'Bài', image: [1], at: at, poll: Duration.zero), throwsA(isA<ButtonUnavailable>()));
+    await expectLater(pwb(page, at), throwsA(isA<ButtonUnavailable>()));
     expect(calls.where((c) => c.startsWith('DELETE') && c.endsWith('/1_55')), isNotEmpty, reason: 'QA-402: xoá bài ẩn trước khi hẹn cách thường');
   });
 
@@ -79,7 +84,7 @@ void main() {
     deleteOk = false;
     try {
       await expectLater(
-        publishWithButton(page, 'ut', 'Bài', image: [1], at: at, poll: Duration.zero),
+        pwb(page, at),
         throwsA(predicate((e) => e is! ButtonUnavailable)),
       );
     } finally {
@@ -91,7 +96,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     client = fake((b) async => throw http.ClientException('down'));
     await expectLater(
-      publishWithButton(page, 'ut', 'Bài', image: [1], at: at, poll: Duration.zero),
+      pwb(page, at),
       throwsA(predicate((e) => e is! ButtonUnavailable)),
     );
   });
@@ -103,7 +108,7 @@ void main() {
       ops.add('${b['op']}');
       return j({'error': 'Máy chủ chưa có quyền Page này'});
     });
-    await expectLater(publishWithButton(page, 'ut', 'Bài', image: [1], at: at, poll: Duration.zero), throwsA(isA<ButtonUnavailable>()));
+    await expectLater(pwb(page, at), throwsA(isA<ButtonUnavailable>()));
     expect(ops, ['add']);
   });
 
@@ -114,7 +119,7 @@ void main() {
       if (u.contains('/me/permissions')) return j({'data': [{'permission': 'ads_management', 'status': 'granted'}]});
       return http.Response(jsonEncode({'error': {'message': 'x', 'code': u.contains('adimages') ? 100 : 100}}), 400);
     });
-    await expectLater(publishWithButton(page, 'ut', 'Bài', image: [1], at: at, poll: Duration.zero), throwsA(isA<ButtonUnavailable>()));
+    await expectLater(pwb(page, at), throwsA(isA<ButtonUnavailable>()));
     expect((await SharedPreferences.getInstance()).getString('adAccountId'), isNull);
 
     SharedPreferences.setMockInitialValues({'adAccountId': 'act_9'});
@@ -122,7 +127,7 @@ void main() {
       if (r.url.toString().contains('/me/permissions')) return j({'data': [{'permission': 'ads_management', 'status': 'granted'}]});
       return http.Response(jsonEncode({'error': {'message': 'slow', 'code': 17}}), 400);
     });
-    await expectLater(publishWithButton(page, 'ut', 'Bài', image: [1], at: at, poll: Duration.zero), throwsA(isA<ButtonUnavailable>()));
+    await expectLater(pwb(page, at), throwsA(isA<ButtonUnavailable>()));
     expect((await SharedPreferences.getInstance()).getString('adAccountId'), 'act_9');
   });
 
