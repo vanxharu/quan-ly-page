@@ -33,8 +33,29 @@ final navKey = GlobalKey<NavigatorState>();
 /// Trạng thái chung: token Facebook + danh sách Page.
 class Session extends ChangeNotifier {
   String? token;
-  List<FbPage> pages = [];
+  List<FbPage> allPages = []; // mọi Page tài khoản quản lý trên Facebook
+  Set<String> hiddenPages = {}; // Page người dùng bỏ chọn ở Cài đặt (app không hiện, không xoá dữ liệu)
   Vault? vault;
+
+  /// Page app làm việc: mọi Page trừ Page đã bỏ chọn (bỏ chọn hết thì vẫn dùng tất cả).
+  List<FbPage> get pages => _pages ??= () {
+    final l = allPages.where((p) => !hiddenPages.contains(p.id)).toList();
+    return l.isEmpty ? allPages : l;
+  }();
+  List<FbPage>? _pages;
+  set pages(List<FbPage> v) {
+    allPages = v;
+    _pages = null;
+  }
+
+  /// Lưu lựa chọn Page ở Cài đặt › Page đang quản lý.
+  Future<void> setHiddenPages(Set<String> ids) async {
+    hiddenPages = ids;
+    _pages = null;
+    (await SharedPreferences.getInstance()).setStringList('hiddenPages', ids.toList());
+    notifyListeners();
+  }
+
   bool loading = true;
   String error = '';
 
@@ -43,6 +64,7 @@ class Session extends ChangeNotifier {
     // Đọc song song: mỗi lần đọc kho bảo mật Android mất vài chục ms, màn đầu chờ cả hai.
     final saved = storage.read(key: 'pages');
     token = await storage.read(key: 'fbToken');
+    hiddenPages = ((await SharedPreferences.getInstance()).getStringList('hiddenPages') ?? []).toSet();
     try {
       pages = [for (final p in jsonDecode(await saved ?? '[]') as List) FbPage(p['id'], p['name'], p['token'], p['picture'])];
     } catch (_) {}
@@ -97,10 +119,10 @@ class Session extends ChangeNotifier {
       await storage.write(
         key: 'pages',
         value: jsonEncode([
-          for (final p in pages) {'id': p.id, 'name': p.name, 'token': p.token, 'picture': p.picture},
+          for (final p in allPages) {'id': p.id, 'name': p.name, 'token': p.token, 'picture': p.picture},
         ]),
       );
-      if (pages.isEmpty) error = 'Tài khoản này chưa quản lý Page nào (hoặc chưa cấp quyền Page khi đăng nhập).';
+      if (allPages.isEmpty) error = 'Tài khoản này chưa quản lý Page nào (hoặc chưa cấp quyền Page khi đăng nhập).';
     } on ApiError catch (e) {
       error = e.tokenExpired ? 'Phiên đăng nhập hết hạn, đăng nhập lại.' : e.message;
       if (e.tokenExpired) await signOut(notify: false, keepBaostar: true);
@@ -758,10 +780,10 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         ),
         const SectionHeader('Phiên bản'),
         const BsGroup(children: [UpdateTile(), ChangelogTile()]),
-        SectionHeader('Page đang quản lý (${session.pages.length})'),
+        SectionHeader('Page đang quản lý (${session.pages.length}/${session.allPages.length})'),
+        const PagePickerGroup(),
         BsGroup(
           children: [
-            for (final p in session.pages) ListTile(leading: avatar(p.picture, p.name), title: Text(p.name)),
             ListTile(
               leading: const BsIcon(Icons.logout, color: Bs.red),
               title: const Text(
@@ -777,6 +799,70 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       ],
     ),
   );
+}
+
+/// Cài đặt › Page đang quản lý: tick chọn Page muốn làm việc rồi bấm Áp dụng.
+/// Page bỏ chọn chỉ bị ẩn khỏi app (hộp thư, bình luận, đăng bài…), không xoá dữ liệu; chọn lại là hiện lại.
+class PagePickerGroup extends StatefulWidget {
+  const PagePickerGroup({super.key});
+  @override
+  State<PagePickerGroup> createState() => _PagePickerGroupState();
+}
+
+class _PagePickerGroupState extends State<PagePickerGroup> {
+  late Set<String> picked = {for (final p in session.pages) p.id};
+
+  Set<String> get saved => {for (final p in session.pages) p.id};
+  bool get changed => picked.length != saved.length || !picked.containsAll(saved);
+
+  Future<void> apply() async {
+    await session.setHiddenPages({
+      for (final p in session.allPages)
+        if (!picked.contains(p.id)) p.id,
+    });
+    postsKey.currentState?.refresh();
+    commentsKey.currentState?.refresh();
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Đã áp dụng: quản lý ${session.pages.length} Page.')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final all = session.allPages;
+    return BsGroup(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text('Đã chọn ${picked.length}/${all.length}', style: const TextStyle(color: Bs.text2)),
+              ),
+              TextButton(
+                onPressed: () => setState(() => picked = picked.length == all.length ? {} : {for (final p in all) p.id}),
+                child: Text(picked.length == all.length ? 'Bỏ chọn hết' : 'Chọn hết'),
+              ),
+              FilledButton(onPressed: changed && picked.isNotEmpty ? apply : null, child: const Text('Áp dụng')),
+            ],
+          ),
+        ),
+        if (picked.isEmpty)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Text('Chọn ít nhất 1 Page.', style: TextStyle(color: Bs.red, fontSize: 12)),
+          ),
+        for (final p in all)
+          CheckboxListTile(
+            value: picked.contains(p.id),
+            onChanged: (v) => setState(() => v == true ? picked.add(p.id) : picked.remove(p.id)),
+            secondary: avatar(p.picture, p.name),
+            title: Text(p.name),
+            controlAffinity: ListTileControlAffinity.trailing,
+          ),
+      ],
+    );
+  }
 }
 
 Widget avatar(String url, String name, {double r = 18, VoidCallback? onBroken}) => CircleAvatar(
