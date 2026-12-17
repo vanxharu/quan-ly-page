@@ -66,6 +66,13 @@ String pageLabel(FbPage p, List<FbPage> all) {
   return same.length > 1 ? '${p.name} · …${p.id.substring(p.id.length > 5 ? p.id.length - 5 : 0)}' : p.name;
 }
 
+/// Đếm bài hẹn theo Page và theo nơi giữ lịch: trên lịch Facebook (Business Suite thấy) / máy chủ bot giữ (bài có nút nhắn tin).
+List<({FbPage page, int facebook, int server})> scheduleBreakdown(List<PagePost> l, List<FbPage> pages) => [
+  for (final pg in pages)
+    if (l.any((p) => p.page.id == pg.id))
+      (page: pg, facebook: l.where((p) => p.page.id == pg.id && !p.viaServer).length, server: l.where((p) => p.page.id == pg.id && p.viaServer).length),
+];
+
 /// Đuôi mã bài (6 số cuối) để phân biệt 2 bài giống nhau.
 String shortPostId(String id) {
   final tail = id.split('_').last;
@@ -656,6 +663,56 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     );
   }
 
+  /// Bảng đối chiếu với Business Suite: mỗi Page bao nhiêu bài trên lịch Facebook, bao nhiêu bài máy chủ bot giữ.
+  Widget scheduleSummary(List<PagePost> shown) {
+    final rows = scheduleBreakdown(shown, pages);
+    const small = TextStyle(color: Bs.text2, fontSize: 13);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(color: Bs.surface, borderRadius: BorderRadius.circular(12)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('${shown.length} bài hẹn', style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          for (final r in rows)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  avatar(r.page.picture, r.page.name, r: 9),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: '${pageLabel(r.page, pages)}: ',
+                            style: const TextStyle(fontWeight: FontWeight.w600, color: Bs.text),
+                          ),
+                          TextSpan(text: '${r.facebook} trên lịch Facebook'),
+                          if (r.server > 0) TextSpan(text: ' · ${r.server} có nút nhắn tin (máy chủ bot đăng)'),
+                        ],
+                      ),
+                      style: small,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 6),
+          const Text(
+            'Business Suite chỉ hiện bài "trên lịch Facebook" của Page đang chọn. Bài có nút nhắn tin do máy chủ bot giữ, '
+            'tới giờ mới đăng lên Facebook, nên Business Suite chưa thấy.',
+            style: TextStyle(color: Bs.text3, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget list(List<PagePost> all, {required bool sched}) {
     final shown = visible(all);
     final more = !sched && limit < 100 && pages.any((pg) => all.where((p) => p.page.id == pg.id).length >= limit);
@@ -663,7 +720,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       onRefresh: refresh,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.only(top: 8, bottom: 24),
+        padding: EdgeInsets.only(top: 8, bottom: widget.asTab ? 96 : 24), // chừa chỗ nút Tạo bài
         children: [
           for (final e in errors) errorBanner(postsError(e), margin: const EdgeInsets.fromLTRB(12, 0, 12, 8)),
           if (pages.length > 1)
@@ -685,6 +742,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                 ],
               ),
             ),
+          if (sched && loaded && shown.isNotEmpty) scheduleSummary(shown),
           if (!loaded) const SkeletonList(count: 4, card: true),
           if (loaded && shown.isEmpty)
             EmptyState(
