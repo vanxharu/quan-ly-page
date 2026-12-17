@@ -5,3 +5,6 @@
 extension/windows-updater/test-results/
 **/inbox-avatar-diagnostic.json
 extension/tests/node_modules/
+
+# APK build cục bộ (đội 3 agent): không đưa tệp nhị phân vào Git
+release/*.apk
