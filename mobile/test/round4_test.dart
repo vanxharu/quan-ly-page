@@ -244,6 +244,33 @@ void main() {
       final ids = ((store['orders']?['value']?['items'] as List?) ?? []).map((o) => (o as Map)['id']).toSet();
       expect(ids, {'o1', 'o2'}, reason: 'trước đây lần lưu sau gộp từ bản cũ, xoá mất đơn o1');
     });
+    test('kết quả tải cũ về muộn không đè bản vừa lưu', () async {
+      client = MockClient((req) async => http.Response(
+        jsonEncode({
+          'data': {
+            'orders': {
+              'at': 100,
+              'value': {'items': [], 'gone': {}},
+            },
+          },
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      ));
+      Cloud.token = 'tok-r4c';
+      Cloud.data = {
+        'orders': {
+          'at': 200,
+          'value': {
+            'items': [
+              {'id': 'o9'},
+            ],
+          },
+        },
+      };
+      await Cloud.load('tok-r4c');
+      expect(Cloud.items('orders').map((o) => o['id']), ['o9']);
+    });
     test('một lần lưu lỗi không chặn các lần sau', () async {
       var n = 0;
       Map<String, dynamic> store = {};

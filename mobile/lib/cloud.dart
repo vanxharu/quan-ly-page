@@ -76,7 +76,13 @@ class Cloud {
 
   static void _merge(Map changed, String userToken, int gen) {
     if (changed.isEmpty || gen != _gen) return;
-    data = {...data, ...changed};
+    // Lần tải bắt đầu trước một lần lưu mà về sau: không đè bản mới vừa lưu bằng bản cũ hơn (so mốc "at" của từng phần).
+    num at(Object? v) => v is Map ? _num(v['at']) : 0;
+    data = {
+      ...data,
+      for (final e in changed.entries)
+        if (at(e.value) >= at(data[e.key])) e.key: e.value,
+    };
     _writeCache(userToken, gen);
   }
 
