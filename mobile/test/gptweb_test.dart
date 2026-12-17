@@ -188,4 +188,19 @@ void main() {
     expect(err, isNot(contains('Không gửi được')));
     expect([pastes, clicks], [1, 1]);
   });
+
+  test('markers in any bracket style; answerFromBlock reads the reply block', () {
+    expect(
+      answerFromPage(
+        'Viết bài\nQUAN TRỌNG: … ⟦GH9030⟧ và dòng cuối cùng phải đúng là ⟦/GH9030⟧.\n〚GH9030〛\nBài thật dài #shop\n〚/GH9030〛\nCó hữu ích không?',
+        9030,
+      ),
+      'Bài thật dài #shop',
+    );
+    expect(answerFromBlock('ChatGPT đã nói:\n[[GH9030]]\nBài A #x\n[[/GH9030]]\nCho đến nay, cuộc hội thoại này có hữu ích', 9030), 'Bài A #x');
+    expect(answerFromBlock('Bài không mã đầu\n⟦/GH9030⟧', 9030), 'Bài không mã đầu');
+    expect(answerFromBlock('chưa xong', 9030), '');
+    expect(answerFromBlock('[[GH90301]] x [[/GH90301]]', 9030), '');
+    expect(cleanWebAnswer('ChatGPT đã nói:\n〚GH12〛\nXin chào\n〚/GH12〛'), 'Xin chào');
+  });
 }
