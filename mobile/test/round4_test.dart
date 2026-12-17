@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -169,6 +170,35 @@ void main() {
       });
       await expectLater(replyComment(cm(), 'x'), throwsA(isA<ApiError>()));
       expect(gets, 0);
+    });
+  });
+
+  group('R4-05 Cài đặt › Page đang quản lý mở lúc danh sách Page chưa tải xong', () {
+    tearDown(() {
+      session.hiddenPages = {};
+      session.pages = [];
+    });
+    testWidgets('Page tải xong sau thì được tick sẵn (không hiện ô trống)', (t) async {
+      session.hiddenPages = {};
+      session.pages = [];
+      await t.pumpWidget(const MaterialApp(home: Scaffold(body: SingleChildScrollView(child: PagePickerGroup()))));
+      session.pages = [FbPage('1', 'Shop A', 't', ''), FbPage('2', 'Shop B', 't', '')];
+      session.notifyListeners();
+      await t.pump();
+      final boxes = t.widgetList<CheckboxListTile>(find.byType(CheckboxListTile)).toList();
+      expect(boxes.length, 2);
+      expect(boxes.every((b) => b.value == true), isTrue, reason: 'trước đây 2 ô trống, bấm Áp dụng sau khi tick 1 Page sẽ ẩn Page kia');
+      expect(find.text('Đã chọn 2/2'), findsOneWidget);
+    });
+    testWidgets('đang tick dở thì danh sách tải lại không xoá lựa chọn', (t) async {
+      session.pages = [FbPage('1', 'Shop A', 't', ''), FbPage('2', 'Shop B', 't', '')];
+      await t.pumpWidget(const MaterialApp(home: Scaffold(body: SingleChildScrollView(child: PagePickerGroup()))));
+      await t.tap(find.text('Shop B'));
+      await t.pump();
+      session.pages = [FbPage('1', 'Shop A', 't', ''), FbPage('2', 'Shop B', 't', ''), FbPage('3', 'Shop C', 't', '')];
+      session.notifyListeners();
+      await t.pump();
+      expect(find.text('Đã chọn 1/3'), findsOneWidget);
     });
   });
 }
