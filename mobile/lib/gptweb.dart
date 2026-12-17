@@ -28,10 +28,14 @@ const _send =
 /// So ô soạn với lời nhắc, nới lỏng: bỏ khoảng trắng / ký tự ẩn, chuẩn hoá Unicode (NFC); ô soạn điện thoại có thể thêm bớt xuống dòng,
 /// khoảng trắng. Không khớp nếu ô soạn có mã GHn KHÁC (bản nháp cũ của lần trước).
 const _same =
-    r'''((has, want) => { const n = s => String(s || '').normalize('NFC').replace(/[\s\u00a0\u200b-\u200d\u2060\ufeff]+/g, ''), h = n(has), w = n(want);
+    r'''((has, want, why, tok) => { const n = s => String(s || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), h = n(has), w = n(want);
+  const wc = w.match(/gh\d{3,}/g) || [], codes = (h.match(/gh\d{3,}/g) || []).every(c => wc.includes(c)), ratio = w.length ? h.length / w.length : 0;
+  const head = h.includes(w.slice(0, 20)), tail = h.includes(w.slice(-20));
+  if (why) return 'dài ' + h.length + '/' + w.length + ' mã ' + codes + ' đầu ' + head + ' cuối ' + tail;
   if (h === w) return true; if (!h) return false;
-  const wc = w.match(/GH\d{3,}/g) || []; if ((h.match(/GH\d{3,}/g) || []).some(c => !wc.includes(c))) return false;
-  return h.length >= w.length * 0.9 && h.length <= w.length * 1.1 && h.includes(w.slice(0, 30)) && h.includes(w.slice(-30)); })''';
+  // Có mã riêng của lần này (tok): ô soạn có mã đó, không có mã khác, đủ dài là đúng lời nhắc.
+  if (tok && codes && h.includes(String(tok).toLowerCase()) && ratio >= 0.8 && ratio <= 1.25) return true;
+  return codes && ratio >= 0.8 && ratio <= 1.25 && head && tail; })''';
 
 const _assist = '''[...document.querySelectorAll('[data-message-author-role="assistant"],li[data-message-role="assistant"]')]''';
 const _users = '''document.querySelectorAll('[data-message-author-role="user"],li[data-message-role="user"]').length''';
@@ -238,7 +242,7 @@ class GptWeb {
     if (!inChat) await _settle();
     final users0 = await _try(_users, 0);
     step('Đang gửi lời nhắc cho ChatGPT…');
-    final want = jsonEncode(prompt);
+    final want = jsonEncode(prompt), tok = jsonEncode(token ?? '');
     // Đếm số lần đầu lời nhắc (40 ký tự đầu, bỏ khoảng trắng) hiện trên trang, không tính ô soạn: tăng lên = tin của mình đã hiện (đã gửi).
     // Không phụ thuộc giao diện ChatGPT (bản điện thoại không khớp bộ chọn tin người dùng / nút Dừng).
     final count = '''(() => { const n = s => s.replace(/\\s+/g, ''), fp = ${token != null ? jsonEncode(token) : 'n($want).slice(0, 40)'}, e = $_editor;
@@ -250,13 +254,13 @@ class GptWeb {
         '${await _try('''(() => { if (${token != null ? 'false' : "$_users > ${users0 is num ? users0 : 0} || (${!inChat} && /\\/(c|uc)\\//.test(location.pathname)) || $_stop"}
           || $count > ${shown0 is num ? shown0 : 0}) return 'sent';
         const e = $_editor, has = e ? (e.value ?? e.innerText ?? '') : '';
-        return !has.trim() ? 'empty' : $_same(has, $want) ? 'typed' : 'other'; })()''', 'empty')}';
+        return !has.trim() ? 'empty' : $_same(has, $want, false, $tok) ? 'typed' : 'other'; })()''', 'empty')}';
     Future<void> paste() =>
         _try('''(() => { const e = $_editor; if (!e) return false; e.focus(); const want = $want, has = (e.value ?? e.innerText ?? '').trim();
-        if ($_same(has, want)) return true;
+        if ($_same(has, want, false, $tok)) return true;
         if (e.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, want); e.dispatchEvent(new Event('input', { bubbles: true })); }
         else {
-          const ok = () => $_same(e.innerText, want);
+          const ok = () => $_same(e.innerText, want, false, $tok);
           const all = () => { const r = document.createRange(); r.selectNodeContents(e); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
           all(); document.execCommand('insertText', false, want);
           // WebView điện thoại có thể bỏ qua insertText (ô soạn vẫn giữ bản nháp cũ): ghi thẳng vào ô soạn.
@@ -276,7 +280,7 @@ class GptWeb {
       if (st2 != 'typed') {
         final d = await _try('''(() => { const e = $_editor; if (!e) return 'không thấy ô soạn'; const has = e.value ?? e.innerText ?? '';
           return e.tagName + '#' + e.id + '.' + String(e.className).slice(0, 40) + ' dài=' + has.length + '/' + $want.length
-            + ' đầu=' + JSON.stringify(has.slice(0, 80)) + ' cuối=' + JSON.stringify(has.slice(-80)); })()''');
+            + ' so=' + $_same(has, $want, true) + ' đầu=' + JSON.stringify(has.slice(0, 80)) + ' cuối=' + JSON.stringify(has.slice(-80)); })()''');
         _log('ô soạn chưa nhận lời nhắc ($st2): $d');
         diagPage = '${await _try("(document.querySelector('main') || document.body).innerText.slice(-3000)", '')}';
         continue;
