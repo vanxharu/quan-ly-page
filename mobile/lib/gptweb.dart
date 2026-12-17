@@ -46,10 +46,26 @@ String between(String page, String a, String b) {
 }
 
 /// Bỏ mã đánh dấu còn sót và khối ``` khỏi bài ChatGPT trả về.
-String cleanWebAnswer(String s) => cleanPostText(s.replaceAll(RegExp(r'[⟦\[【]{1,2}\s*/?\s*GH\d+\s*[⟧\]】]{1,2}'), ''));
+String cleanWebAnswer(String s) => cleanPostText(
+  s
+      .replaceAll(RegExp(r'[^\s\w]{0,3}[ \t]*/?[ \t]*GH\d+(?!\d)[ \t]*[^\s\w]{0,3}'), '')
+      .replaceFirst(RegExp(r'^\s*(ChatGPT( đã)? nói|ChatGPT said)\s*:?\s*', caseSensitive: false), ''),
+);
+
+/// Mã đánh dấu số [n], viết bằng ngoặc bất kỳ (⟦⟧, [[ ]], 【】, 〚〛…): mã đầu "GHn", mã cuối "/GHn".
+RegExp markOpen(int n) => RegExp('[^\\s\\w/]{0,3}[ \\t]*(?<!/[ \\t]{0,2})GH$n(?!\\d)[ \\t]*[^\\s\\w]{0,3}');
+RegExp markClose(int n) => RegExp('[^\\s\\w]{0,3}[ \\t]*/[ \\t]*GH$n(?!\\d)[ \\t]*[^\\s\\w]{0,3}');
 
 /// Bài đọc được có phải bài thật không: đủ dài và không lẫn chữ của lời nhắc (chặn gửi bài rỗng đi tạo ảnh).
 bool looksLikePost(String t) => t.trim().length >= 40 && !t.contains(markerPhrase) && !t.contains('QUAN TRỌNG: dòng đầu tiên');
+
+/// Đọc câu trả lời trong khối tin trả lời (đã chắc không chứa lời nhắc): từ mã đầu (nếu có) tới mã cuối cuối cùng.
+String answerFromBlock(String block, int n) {
+  final end = markClose(n).allMatches(block).lastOrNull;
+  if (end == null) return '';
+  final start = markOpen(n).allMatches(block).where((m) => m.end <= end.start).lastOrNull;
+  return block.substring(start?.end ?? 0, end.start).trim();
+}
 
 /// Câu trong lời nhắc của app đứng ngay trước mã cuối: dùng để biết đâu là mã trong lời nhắc, đâu là mã trong câu trả lời.
 const markerPhrase = 'dòng cuối cùng phải đúng là';
@@ -58,7 +74,7 @@ const markerPhrase = 'dòng cuối cùng phải đúng là';
 /// Lời nhắc của app (có thể hiện nhiều lần trên trang) chứa mã đầu và mã cuối; chỉ tính mã cuối nằm SAU lần cuối lời nhắc xuất hiện.
 /// ChatGPT có thể viết mã bằng ngoặc khác (⟦⟧, [[ ]], 【】). Chưa có mã cuối của câu trả lời (đang viết) → ''.
 String answerFromPage(String page, int n) {
-  final open = RegExp('[⟦\\[【]{1,2}\\s*GH$n\\s*[⟧\\]】]{1,2}'), close = RegExp('[⟦\\[【]{1,2}\\s*/\\s*GH$n\\s*[⟧\\]】]{1,2}');
+  final open = markOpen(n), close = markClose(n);
   // Hết phần lời nhắc: mã cuối đi ngay sau câu markerPhrase lần cuối (lời nhắc bị thu gọn trên trang thì không có).
   final phrase = page.lastIndexOf(markerPhrase);
   final promptClose = phrase < 0 ? null : close.allMatches(page, phrase).firstOrNull;
@@ -225,7 +241,15 @@ class GptWeb {
           const body = el && (el.querySelector('[data-assistant-markdown-root],.markdown,[data-message-content]') || el);
           const done = el && el.hasAttribute('data-message-role') ? el.hasAttribute('data-message-complete') : true;
           return { t: body ? (body.innerText || body.textContent || '').trim() : '', busy: !done || !!$_stop, err: $_err,
-            page: (document.querySelector('main') || document.body).innerText.slice(-80000) }; })()''');
+            page: (document.querySelector('main') || document.body).innerText.slice(-80000), ans: (() => {
+              // Tin trả lời chứa mã cuối: lấy khối lớn nhất quanh mã cuối mà không chứa lời nhắc (không phụ thuộc bộ chọn giao diện).
+              const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let node = null, x;
+              while ((x = w.nextNode())) if (/\\/\\s*GH$n(?!\\d)/.test(x.nodeValue)) node = x;
+              if (!node) return '';
+              const bad = t => !t || t.includes(${jsonEncode(markerPhrase)}) || t.includes('QUAN TRỌNG: dòng đầu tiên');
+              let el = node.parentElement; if (!el || bad(el.innerText)) return '';
+              while (el.parentElement && el.parentElement !== document.body && !bad(el.parentElement.innerText)) el = el.parentElement;
+              return el.innerText.slice(-30000); })() }; })()''');
         if (r is! Map) continue;
         // Chỉ đọc trong tin trả lời MỚI của ChatGPT: lời nhắc của mình cũng chứa hai mã đánh dấu, đọc cả trang sẽ lấy nhầm lời nhắc.
         final t = '${r['t'] ?? ''}';
@@ -233,7 +257,8 @@ class GptWeb {
         if (seg.isNotEmpty && r['busy'] != true) return seg;
         // Giao diện ChatGPT đổi (không tìm thấy tin trả lời / nút Dừng còn hiện): đọc theo mã cuối trên cả trang.
         // Mã cuối là dòng cuối câu trả lời: thấy nó 2 lần đọc liền (chữ không đổi) là xong.
-        final fromPage = answerFromPage('${r['page'] ?? ''}', n);
+        final ans = answerFromBlock('${r['ans'] ?? ''}', n);
+        final fromPage = ans.isNotEmpty ? ans : answerFromPage('${r['page'] ?? ''}', n);
         if (fromPage.isNotEmpty) {
           if (fromPage == pageAnswer) return fromPage;
           pageAnswer = fromPage;
