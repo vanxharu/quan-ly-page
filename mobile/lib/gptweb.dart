@@ -177,11 +177,9 @@ class GptWeb {
     step('Đang mở ChatGPT…');
     final end = DateTime.now().add(const Duration(seconds: 60));
     while (DateTime.now().isBefore(end)) {
-      final r = await _try(
-        '''(() => ({ ed: !!($_editor), out: !!document.querySelector('[data-testid="login-button"],[data-testid="mobile-login-button"]') ||
+      final r = await _try('''(() => ({ ed: !!($_editor), out: !!document.querySelector('[data-testid="login-button"],[data-testid="mobile-login-button"]') ||
         [...document.querySelectorAll('header a,header button,nav a,nav button')].some(b => /^(log in|đăng nhập)\$/i.test((b.innerText || '').trim()) && b.getBoundingClientRect().width > 0),
-        auth: /\\/(auth|log-in|login)|auth\\.openai\\.com/.test(location.href) }))()''',
-      );
+        auth: /\\/(auth|log-in|login)|auth\\.openai\\.com/.test(location.href) }))()''');
       if (r is Map) {
         if (r['out'] == true || r['auth'] == true) throw LoginNeeded();
         if (r['ed'] == true) return;
@@ -191,26 +189,41 @@ class GptWeb {
     throw Exception('ChatGPT chưa mở được (mạng chậm hoặc ChatGPT đang bắt xác minh). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
   }
 
+  /// Chờ trang ChatGPT tải xong (chữ trên trang thôi thay đổi), tối đa ~8 giây: trang có thể đang mở lại đoạn chat cũ.
+  Future<void> _settle() async {
+    var last = -1, same = 0;
+    for (var i = 0; i < 16 && same < 3; i++) {
+      final len = await _try("(document.querySelector('main') || document.body).innerText.length", 0);
+      same = len == last ? same + 1 : 0;
+      last = len is int ? len : -1;
+      await _sleep(500);
+    }
+  }
+
   Future<void> _clear() => _try('''(() => { const e = $_editor; if (!e || !(e.value ?? e.innerText ?? '').trim()) return;
       if (e.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, ''); e.dispatchEvent(new Event('input', { bubbles: true })); }
       else { e.focus(); document.execCommand('selectAll', false); document.execCommand('delete', false); } })()''');
 
   /// Dán lời nhắc và bấm Gửi, kiểm tra đã gửi thật (trang ChatGPT có thể chưa nhận nút Gửi khi vừa tải).
-  Future<void> _submit(String prompt, void Function(String) step) async {
-    final users0 = await _try(_users, 0);
+  /// [token]: chuỗi chỉ có trong lời nhắc lần này (mã GHn): chỉ coi là đã gửi khi chuỗi đó hiện trên trang (ngoài ô soạn).
+  /// Không dùng số tin / địa chỉ /c/ / nút Dừng: ChatGPT có thể tự mở lại đoạn chat cũ sau khi tải, làm các dấu hiệu đó đổi dù chưa gửi gì.
+  Future<void> _submit(String prompt, void Function(String) step, {String? token}) async {
     // Đã ở trong một đoạn chat (/c/…: gửi tiếp lệnh tạo ảnh) thì địa chỉ không đổi khi gửi: không dùng địa chỉ để đoán đã gửi.
     final inChat = await _try(r"/\/(c|uc)\//.test(location.pathname)", false) == true;
+    // Vừa mở trang (chưa ở đoạn chat nào): chờ trang tải xong mới lấy mốc. Đang ở đoạn chat (bài vừa viết xong): gửi lệnh tạo ảnh ngay.
+    if (!inChat) await _settle();
+    final users0 = await _try(_users, 0);
     step('Đang gửi lời nhắc cho ChatGPT…');
     final want = jsonEncode(prompt);
     // Đếm số lần đầu lời nhắc (40 ký tự đầu, bỏ khoảng trắng) hiện trên trang, không tính ô soạn: tăng lên = tin của mình đã hiện (đã gửi).
     // Không phụ thuộc giao diện ChatGPT (bản điện thoại không khớp bộ chọn tin người dùng / nút Dừng).
-    final count = '''(() => { const n = s => s.replace(/\\s+/g, ''), fp = n($want).slice(0, 40), e = $_editor;
+    final count = '''(() => { const n = s => s.replace(/\\s+/g, ''), fp = ${token != null ? jsonEncode(token) : 'n($want).slice(0, 40)'}, e = $_editor;
         const cnt = s => { let c = 0, i = 0; while ((i = s.indexOf(fp, i)) >= 0) { c++; i += fp.length; } return c; };
         return cnt(n((document.querySelector('main') || document.body).innerText)) - (e ? cnt(n(e.value ?? e.innerText ?? '')) : 0); })()''';
     final shown0 = await _try('/*base*/ $count', 0);
     // "typed" chỉ khi ô soạn chứa ĐÚNG lời nhắc của lần này. Ô soạn có chữ khác (bản nháp ChatGPT còn giữ từ lần trước) → "other": dán đè, không gửi nhầm.
     Future<String> state() async =>
-        '${await _try('''(() => { if ($_users > ${users0 is num ? users0 : 0} || (${!inChat} && /\\/(c|uc)\\//.test(location.pathname)) || $_stop
+        '${await _try('''(() => { if (${token != null ? 'false' : "$_users > ${users0 is num ? users0 : 0} || (${!inChat} && /\\/(c|uc)\\//.test(location.pathname)) || $_stop"}
           || $count > ${shown0 is num ? shown0 : 0}) return 'sent';
         const e = $_editor, has = e ? (e.value ?? e.innerText ?? '') : '', n = s => s.replace(/\\s+/g, '');
         return !has.trim() ? 'empty' : n(has) === n($want) ? 'typed' : 'other'; })()''', 'empty')}';
@@ -220,12 +233,12 @@ class GptWeb {
         if (e.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, want); e.dispatchEvent(new Event('input', { bubbles: true })); }
         else { document.execCommand('selectAll', false); document.execCommand('insertText', false, want); }
         return true; })()''');
-    await _sleep(1500);
+    if (!inChat) await _sleep(1000);
     for (var i = 0; i < 6; i++) {
       final st = await state();
       if (st == 'sent') return;
       if (st != 'typed') await paste();
-      await _sleep(600 + i * 400);
+      await _sleep((inChat && i == 0 ? 300 : 600) + i * 400);
       final clicked = await _try('(() => { const b = $_send; if (b && !b.disabled) { b.click(); return true; } return false; })()', false) == true;
       var emptied = 0;
       for (var t = 0; t < 20; t++) {
@@ -249,7 +262,7 @@ class GptWeb {
     final full = '$prompt\n\nQUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là $a và $markerPhrase $b.';
     final before = await _try('$_assist.length', 0);
     try {
-      await _submit(full, step);
+      await _submit(full, step, token: 'GH$n');
       step('ChatGPT đang viết bài…');
       var pageAnswer = '';
       final end = DateTime.now().add(timeout);
@@ -540,10 +553,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 child: Row(
                   children: [
-                    if (running) ...[
-                      const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                      const SizedBox(width: 10),
-                    ],
+                    if (running) ...[const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)), const SizedBox(width: 10)],
                     Expanded(child: Text(banner, style: const TextStyle(fontSize: 13))),
                   ],
                 ),

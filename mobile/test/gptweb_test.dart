@@ -189,6 +189,27 @@ void main() {
     expect([pastes, clicks], [1, 1]);
   });
 
+  test('submit (ask): only the new prompt code counts as sent, not an old chat that ChatGPT reopened', () async {
+    final states = <String>[];
+    final web = GptWeb(
+      runner: (e) async {
+        if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+        if (e.contains("return 'sent'")) {
+          states.add(e);
+          return 'sent';
+        }
+        if (e.contains('data-message-complete')) return {'t': '', 'busy': true, 'err': '', 'page': '', 'ans': ''};
+        return null;
+      },
+    )..pace = 0;
+    await web.ask('Viết bài', (_) {}, timeout: Duration.zero).catchError((_) => '');
+    expect(states, isNotEmpty);
+    // Dấu hiệu duy nhất: mã GHn của lần này; không dùng số tin / địa chỉ /c/ / nút Dừng (đoạn chat cũ mở lại làm chúng đổi).
+    expect(states.first, matches(RegExp(r'fp = "GH\d{4}"')));
+    expect(states.first, contains('if (false'));
+    expect(states.first, isNot(contains('location.pathname')));
+  });
+
   test('markers in any bracket style; answerFromBlock reads the reply block', () {
     expect(
       answerFromPage(
