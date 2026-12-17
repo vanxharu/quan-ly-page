@@ -870,9 +870,23 @@ class PagePost {
   DateTime at; // giờ đăng (bài đã đăng) hoặc giờ hẹn (bài lên lịch)
   final bool scheduled;
   final int reactions, comments, shares;
+  final int views, reach; // lượt xem / tiếp cận (-1 = Facebook không trả số, vd thiếu quyền read_insights)
   bool viaServer = false; // bài có nút Gửi tin nhắn, máy chủ bot đăng đúng giờ
   String serverError = ''; // máy chủ đăng lỗi (lý do)
-  PagePost(this.page, this.id, this.message, this.picture, this.link, this.at, this.scheduled, {this.reactions = 0, this.comments = 0, this.shares = 0});
+  PagePost(
+    this.page,
+    this.id,
+    this.message,
+    this.picture,
+    this.link,
+    this.at,
+    this.scheduled, {
+    this.reactions = 0,
+    this.comments = 0,
+    this.shares = 0,
+    this.views = -1,
+    this.reach = -1,
+  });
 
   /// Đọc một bài từ Graph (published_posts / scheduled_posts).
   static PagePost fromJson(FbPage page, Map j, {required bool scheduled}) {
@@ -882,6 +896,15 @@ class PagePost {
         : DateTime.tryParse('${j['created_time'] ?? ''}')?.toLocal() ?? DateTime(2000);
     int total(dynamic v) => ((v is Map ? (v['summary'] is Map ? v['summary']['total_count'] : v['count']) : null) as num?)?.toInt() ?? 0;
     final id = '${j['id'] ?? ''}';
+    int insight(String name) {
+      final d = j['insights'] is Map ? j['insights']['data'] : null;
+      for (final m in (d is List ? d : const []).whereType<Map>()) {
+        final v = m['values'] is List && (m['values'] as List).isNotEmpty ? (m['values'] as List).first : null;
+        if (m['name'] == name && v is Map && v['value'] is num) return (v['value'] as num).toInt();
+      }
+      return -1;
+    }
+
     return PagePost(
       page,
       id,
@@ -893,12 +916,14 @@ class PagePost {
       reactions: total(j['reactions']),
       comments: total(j['comments']),
       shares: total(j['shares']),
+      views: insight('post_media_view'),
+      reach: insight('post_total_media_view_unique'),
     );
   }
 }
 
 /// Bài đã đăng ([scheduled] = false) hoặc đã lên lịch của một Page, mới/gần nhất trước.
-/// Page không cho đọc số tương tác (thiếu quyền) thì đọc lại không kèm số.
+/// Kèm số tương tác, lượt xem, tiếp cận; Page không cho đọc (thiếu quyền) thì đọc lại không kèm số.
 Future<List<PagePost>> loadPagePosts(FbPage page, {bool scheduled = false, int limit = 25}) async {
   const base = 'id,message,full_picture,permalink_url,created_time';
   Future<Map<String, dynamic>> get(String fields) =>
@@ -907,11 +932,16 @@ Future<List<PagePost>> loadPagePosts(FbPage page, {bool scheduled = false, int l
   if (scheduled) {
     r = await get('$base,scheduled_publish_time');
   } else {
-    try {
-      r = await get('$base,shares,reactions.summary(true).limit(0),comments.summary(true).limit(0)');
-    } on ApiError catch (e) {
-      if (e.tokenExpired) rethrow;
-      r = await get(base);
+    const stats = '$base,shares,reactions.summary(true).limit(0),comments.summary(true).limit(0)';
+    // Lượt xem / tiếp cận cần quyền read_insights; thiếu quyền thì đọc lại không kèm, rồi không kèm cả số tương tác.
+    r = {};
+    for (final f in ['$stats,insights.metric(post_media_view,post_total_media_view_unique)', stats, base]) {
+      try {
+        r = await get(f);
+        break;
+      } on ApiError catch (e) {
+        if (e.tokenExpired || f == base) rethrow;
+      }
     }
   }
   return [for (final j in (r['data'] as List? ?? []).whereType<Map>()) PagePost.fromJson(page, j, scheduled: scheduled)];

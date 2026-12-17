@@ -1,0 +1,5 @@
+TÍNH NĂNG MỚI
+• Đăng bài › Đã đăng: mỗi bài hiện thêm lượt xem và tiếp cận (số người đã thấy bài), cạnh lượt thích, bình luận, chia sẻ. Cần đăng nhập Facebook lại một lần để app được đọc số này.
+
+CẢI TIẾN
+• Đăng bài › Đã lên lịch: bảng tổng ở đầu nay liệt kê đủ mọi Page. Trước đây Page chưa có bài hẹn không hiện nên không biết Page nào thiếu bài; nay Page đó nằm trên cùng, ghi "CHƯA CÓ BÀI HẸN", và dòng tiêu đề đếm số Page chưa có bài.
