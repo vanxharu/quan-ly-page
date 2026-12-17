@@ -1245,22 +1245,27 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   bool _marking = false;
-  Future<void> markCustomer(bool on) async {
+
+  /// [messenger]: bấm Hoàn tác sau khi đã rời khung chat (thanh báo vẫn hiện ở màn trước) thì màn này đã đóng,
+  /// không còn context / setState: dùng lại thanh báo cũ và vẫn gỡ / gắn lại nhãn.
+  Future<void> markCustomer(bool on, [ScaffoldMessengerState? messenger]) async {
     if (_marking) return;
-    setState(() => _marking = true);
-    final m = ScaffoldMessenger.of(context);
+    final m = messenger ?? ScaffoldMessenger.of(context);
+    _marking = true;
+    if (mounted) setState(() {});
     try {
       await toggleLabel(c, customerLabel, on);
       m.showSnackBar(
         SnackBar(
           content: Text(on ? 'Đã đánh dấu ${c.customerName} là khách hàng' : 'Đã bỏ đánh dấu khách hàng'),
-          action: SnackBarAction(label: 'Hoàn tác', onPressed: () => markCustomer(!on)),
+          action: SnackBarAction(label: 'Hoàn tác', onPressed: () => markCustomer(!on, m)),
         ),
       );
     } catch (e) {
       m.showSnackBar(SnackBar(content: Text('Chưa lưu được: ${friendlyError(e)}')));
     } finally {
-      if (mounted) setState(() => _marking = false);
+      _marking = false;
+      if (mounted) setState(() {});
     }
   }
 
