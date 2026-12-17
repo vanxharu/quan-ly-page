@@ -144,7 +144,7 @@ class CommentsScreenState extends State<CommentsScreen> {
     if (done && mounted) setState(() => list.remove(c));
   }
 
-  static String short(String s) => s.length > 80 ? '${s.substring(0, 80)}…' : s;
+  static String short(String s) => cutText(s, 80);
 
   void openChat(Conversation conv) => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(conv)));
 

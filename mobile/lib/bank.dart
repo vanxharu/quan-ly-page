@@ -47,8 +47,9 @@ bool isBankApp(String pkg, String app) {
   final s = '$pkg $app'.toLowerCase();
   if (RegExp(r'facebook|orca|messenger|zalo(?!pay)|telegram|whatsapp|viber|messaging|\bsms\b|mms|gmail|mail|quanlypage').hasMatch(s)) return false;
   if (s.contains('ngân hàng')) return true;
-  for (final t in s.split(RegExp(r'[.\s_\-]+'))) {
-    if (t.isEmpty) continue;
+  final ws = s.split(RegExp(r'[.\s_\-]+')).where((t) => t.isNotEmpty).toList();
+  // Nhãn nhiều từ ("Viettel Money"): xét thêm cặp từ liền nhau ghép lại.
+  for (final t in [...ws, for (var i = 0; i + 1 < ws.length; i++) ws[i] + ws[i + 1]]) {
     // "bank" trong từ: vietinbank, mbanking, smartbanking, vpbankonline…
     if (t.contains('bank') || _bankExact.contains(t) || _bankPrefix.any(t.startsWith)) return true;
   }

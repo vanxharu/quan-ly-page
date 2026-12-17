@@ -15,7 +15,7 @@ String cleanErr(Object e) => friendlyError(e);
 bool isTokenError(Object? e) {
   if (e == null) return false;
   if (e is ApiError && e.tokenExpired) return true;
-  return RegExp(r'#190|access token|session has expired|session is invalid', caseSensitive: false).hasMatch('$e');
+  return RegExp(r'#190|error validating access token|access token (has expired|is invalid)|session has expired|session is invalid', caseSensitive: false).hasMatch('$e');
 }
 
 // ── Bình luận ──

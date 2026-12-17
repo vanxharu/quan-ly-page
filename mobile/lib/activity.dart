@@ -18,9 +18,19 @@ class ActivityEntry {
   static ActivityEntry? fromJson(dynamic j) {
     if (j is! Map) return null;
     final at = j['at'];
-    if (at is! num) return null;
+    // Mốc giờ ngoài phạm vi DateTime (±8.64e15 ms) hoặc NaN: bỏ riêng dòng này, không làm mất cả nhật ký.
+    if (at is! num || at.isNaN || at.abs() > 8.64e15) return null;
     return ActivityEntry(DateTime.fromMillisecondsSinceEpoch(at.toInt()), '${j['k'] ?? ''}', '${j['p'] ?? ''}', '${j['t'] ?? ''}');
   }
+}
+
+/// Cắt chuỗi tối đa [max] đơn vị UTF-16, không cắt đôi cặp surrogate (emoji).
+String cutText(String s, int max) {
+  if (s.length <= max) return s;
+  var n = max;
+  final c = s.codeUnitAt(n - 1);
+  if (c >= 0xD800 && c <= 0xDBFF) n--;
+  return '${s.substring(0, n)}…';
 }
 
 /// Câu ghi nhật ký cho một bài: đầu nội dung (tối đa [max] ký tự), số ảnh, giờ hẹn.
@@ -28,7 +38,7 @@ String activityPostText(String text, int images, DateTime? at, {int max = 80}) {
   final t = text.trim().replaceAll(RegExp(r'\s+'), ' ');
   String two(int n) => n.toString().padLeft(2, '0');
   return [
-    if (t.isNotEmpty) t.length > max ? '${t.substring(0, max)}…' : t,
+    if (t.isNotEmpty) cutText(t, max),
     if (images > 0) '$images ảnh',
     if (at != null) 'hẹn ${two(at.hour)}:${two(at.minute)} ${two(at.day)}/${two(at.month)}/${at.year}',
   ].join(' · ');
@@ -143,6 +153,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
     );
     if (ok != true) return;
     await ActivityLog.clear();
+    if (mounted) setState(() => kind = page = null); // bộ lọc cũ không còn chip để bỏ
     await load();
   }
 

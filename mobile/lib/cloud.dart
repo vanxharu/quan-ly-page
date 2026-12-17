@@ -25,7 +25,8 @@ Map<String, dynamic> mergeList(Map? a, Map? b) {
     if (g is Map) g.forEach((k, v) => gone['$k'] = max(gone['$k'] ?? 0, _num(v)));
   }
   final by = <String, Map>{};
-  for (final x in [...(a?['items'] as List? ?? []), ...(b?['items'] as List? ?? [])].whereType<Map>()) {
+  List items(Map? m) => m?['items'] is List ? m!['items'] as List : const [];
+  for (final x in [...items(a), ...items(b)].whereType<Map>()) {
     final id = '${x['id'] ?? ''}';
     if (id.isEmpty || gone.containsKey(id)) continue;
     final c = by[id];
