@@ -1,8 +1,11 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
@@ -129,7 +132,10 @@ String? placedId(Map q, Map l, List<Map> orders, {required bool multi}) {
 const uncertainMsg = 'Chưa rõ Baostar đã tạo đơn chưa (mất kết nối lúc tạo). Xem Lịch sử đơn trên Baostar trước khi tạo lại để tránh trừ tiền 2 lần';
 
 /// Dòng báo giá lần trước mất kết nối khi tạo đơn (có thể Baostar đã tạo) và chưa có mã đơn.
-List<Map> uncertainLines(Map quote) => [for (final l in linesOf(quote)) if (l['uncertain'] != null && '${l['providerOrderId'] ?? ''}'.isEmpty) l];
+List<Map> uncertainLines(Map quote) => [
+  for (final l in linesOf(quote))
+    if (l['uncertain'] != null && '${l['providerOrderId'] ?? ''}'.isEmpty && '${(l['done'] as Map?)?['providerOrderId'] ?? ''}'.isEmpty) l,
+];
 
 class PlaceError implements Exception {
   final List<String> ids;
@@ -204,8 +210,11 @@ Future<List<String>> placeQuote(
         id = _placed[key] = await place(q, l);
       } catch (e) {
         // ApiError = Baostar đã trả lời là không tạo (thiếu số dư…): thử lại an toàn. Lỗi mạng / đọc phản hồi: chưa rõ.
-        final sure = e is ApiError && !e.message.contains('không phải JSON');
-        if (!sure) l['uncertain'] = now();
+        final sure = !((e is ApiError && e.message.contains('không phải JSON')) || e is http.ClientException || e is SocketException || e is TimeoutException);
+        if (!sure) {
+          l['uncertain'] = now();
+          q['scheduleAt'] = 0; // máy chủ bot không tự tạo lại đúng giờ hẹn (QA-601: máy chủ chưa biết cờ "chưa rõ")
+        }
         l['error'] = sure ? friendlyError(e) : '${friendlyError(e)} · $uncertainMsg';
         errors.add(l['error']);
         await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
