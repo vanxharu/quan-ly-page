@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -121,10 +122,64 @@ class _PostScreenState extends State<PostScreen> {
     GptSettings.load().then((g) => mounted ? setState(() => gpt = g) : null);
     refreshAccount();
     SharedPreferences.getInstance().then((p) => mounted ? setState(() => viaBs = p.getBool('postViaBs') ?? false) : null);
+    loadDraft();
+    text.addListener(saveDraftSoon);
+  }
+
+  // Bản nháp: chữ + ảnh được lưu trên máy, thoát màn hình / tắt app không mất bài ChatGPT vừa tạo. Đăng xong thì xoá.
+  Timer? _draftTimer;
+  Future<File> _draftImage() async => File('${(await getApplicationSupportDirectory()).path}/post-draft.img');
+
+  Future<void> loadDraft() async {
+    final p = await SharedPreferences.getInstance();
+    final t = p.getString('postDraft') ?? '';
+    final f = await _draftImage();
+    final img = await f.exists() ? await f.readAsBytes() : null;
+    if (!mounted || (t.isEmpty && img == null)) return;
+    setState(() {
+      if (text.text.isEmpty) text.text = t;
+      if (image == null && img != null && img.isNotEmpty) {
+        image = img;
+        imageName = isPng(img) ? 'bai-viet.png' : 'bai-viet.jpg';
+      }
+    });
+  }
+
+  void saveDraftSoon() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 600), saveDraft);
+  }
+
+  Future<void> saveDraft() async {
+    final t = text.text, img = image; // chụp trước khi chờ: dispose() cũng gọi hàm này
+    (await SharedPreferences.getInstance()).setString('postDraft', t);
+    final f = await _draftImage();
+    if (img == null) {
+      if (await f.exists()) await f.delete();
+    } else {
+      await f.writeAsBytes(img);
+    }
+  }
+
+  Future<void> clearDraft() async {
+    text.clear();
+    setState(() => image = null);
+    await saveDraft();
+  }
+
+  /// Đặt ảnh mới (thư viện / ChatGPT) và lưu nháp.
+  void setImage(Uint8List? img, [String name = 'bai-viet.jpg']) {
+    setState(() {
+      image = img;
+      imageName = name;
+    });
+    saveDraftSoon();
   }
 
   @override
   void dispose() {
+    _draftTimer?.cancel();
+    saveDraft();
     text.dispose();
     topic.dispose();
     super.dispose();
@@ -141,12 +196,7 @@ class _PostScreenState extends State<PostScreen> {
     final f = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85, maxWidth: 2048);
     if (f == null) return;
     final bytes = await f.readAsBytes();
-    if (mounted) {
-      setState(() {
-        image = bytes;
-        imageName = f.name;
-      });
-    }
+    if (mounted) setImage(bytes, f.name);
   }
 
   String get pageName => session.pages.where((p) => chosen.contains(p.id)).map((p) => p.name).firstOrNull ?? '';
@@ -188,13 +238,16 @@ class _PostScreenState extends State<PostScreen> {
       );
       await refreshAccount();
       if (!mounted || r == null) return;
-      setState(() {
-        if (r.text != null) text.text = r.text!;
-        if (r.image != null) {
-          image = r.image;
-          imageName = 'chatgpt.jpg';
-        }
-      });
+      if (r.text != null) text.text = r.text!;
+      if (r.image != null) setImage(r.image, 'chatgpt.jpg');
+      setState(() {});
+      toast(
+        r.image != null
+            ? 'Đã có ${r.text != null ? 'bài + ' : ''}ảnh từ ChatGPT. Xem lại rồi đăng.'
+            : r.text != null
+            ? (what == 'both' ? 'Đã có bài, chưa có ảnh: bấm Tạo ảnh để thử lại.' : 'Đã có bài từ ChatGPT.')
+            : 'ChatGPT chưa trả về gì.',
+      );
       return;
     }
     setState(() => gptBusy = what);
@@ -208,10 +261,7 @@ class _PostScreenState extends State<PostScreen> {
         if (mounted) setState(() => gptBusy = 'image');
         final img = await gptMakeImage(gpt, text.text.trim());
         if (!mounted) return;
-        setState(() {
-          image = img;
-          imageName = 'chatgpt.png';
-        });
+        setImage(img, 'chatgpt.png');
       }
     } catch (e) {
       if (mounted) toast('$e');
@@ -440,10 +490,8 @@ class _PostScreenState extends State<PostScreen> {
     }
     if (!mounted) return;
     setState(() => busy = false);
-    if (ok == pages.length) {
-      text.clear();
-      setState(() => image = null);
-    }
+    if (ok == pages.length) await clearDraft();
+    if (!mounted) return;
     await showDialog(
       context: context,
       builder: (c) => AlertDialog(
@@ -593,12 +641,17 @@ class _PostScreenState extends State<PostScreen> {
               children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(10),
-                  child: Image.memory(image!, height: 200, width: double.infinity, fit: BoxFit.cover),
+                  child: Container(
+                    color: Bs.field,
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    width: double.infinity,
+                    child: Image.memory(image!, fit: BoxFit.contain),
+                  ),
                 ),
                 Positioned(
                   right: 6,
                   top: 6,
-                  child: IconButton.filledTonal(onPressed: lock ? null : () => setState(() => image = null), icon: const Icon(Icons.close)),
+                  child: IconButton.filledTonal(onPressed: lock ? null : () => setImage(null), icon: const Icon(Icons.close)),
                 ),
               ],
             )
