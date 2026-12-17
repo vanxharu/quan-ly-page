@@ -223,4 +223,10 @@ void main() {
     expect(await web.ask('Viết bài', (_) {}), 'Bài người dùng tự chép #shop');
     expect(web.diag.any((l) => l.contains('mã GH')), isTrue);
   });
+
+  test('answerFromPage: a hidden copy of the prompt after the answer does not hide the answer', () {
+    const prompt = 'Viết bài\nQUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là ⟦GH9030⟧ và dòng cuối cùng phải đúng là ⟦/GH9030⟧.';
+    expect(answerFromPage('$prompt\n⟦GH9030⟧\nBài thật #shop\n⟦/GH9030⟧\n$prompt', 9030), 'Bài thật #shop');
+    expect(answerFromPage('$prompt\n$prompt', 9030), '');
+  });
 }

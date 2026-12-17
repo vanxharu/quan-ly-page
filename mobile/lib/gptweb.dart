@@ -75,17 +75,21 @@ const markerPhrase = 'dòng cuối cùng phải đúng là';
 /// ChatGPT có thể viết mã bằng ngoặc khác (⟦⟧, [[ ]], 【】). Chưa có mã cuối của câu trả lời (đang viết) → ''.
 String answerFromPage(String page, int n) {
   final open = markOpen(n), close = markClose(n);
-  // Hết phần lời nhắc: mã cuối đi ngay sau câu markerPhrase lần cuối (lời nhắc bị thu gọn trên trang thì không có).
-  final phrase = page.lastIndexOf(markerPhrase);
-  final promptClose = phrase < 0 ? null : close.allMatches(page, phrase).firstOrNull;
-  final promptEnd = promptClose?.end ?? (phrase < 0 ? 0 : page.length);
-  final end = close.allMatches(page).where((m) => m.start >= promptEnd).lastOrNull;
-  if (end == null) return '';
-  final start = open.allMatches(page).where((m) => m.start >= promptEnd && m.end <= end.start).lastOrNull;
-  // Không thấy lời nhắc trên trang thì bắt buộc có cả mã đầu của câu trả lời (tránh lấy nhầm chữ khác trên trang).
-  if (start == null && phrase < 0) return '';
-  final seg = page.substring(start?.end ?? promptEnd, end.start).replaceFirst(RegExp(r'^[.\s]+'), '').trim();
-  return seg.contains(markerPhrase) ? '' : seg;
+  final phrases = RegExp(RegExp.escape(markerPhrase)).allMatches(page).map((m) => m.start).toList();
+  // Thử từng mã cuối từ dưới lên (trang có thể có bản sao lời nhắc nằm sau câu trả lời).
+  for (final end in close.allMatches(page).toList().reversed) {
+    final phrase = phrases.where((p) => p < end.start).lastOrNull;
+    // Mã cuối ngay sau câu markerPhrase là mã trong lời nhắc, không phải câu trả lời.
+    final promptClose = phrase == null ? null : close.allMatches(page, phrase).firstOrNull;
+    if (promptClose != null && promptClose.start == end.start) continue;
+    final promptEnd = promptClose?.end ?? 0;
+    final start = open.allMatches(page).where((m) => m.start >= promptEnd && m.end <= end.start).lastOrNull;
+    // Không thấy lời nhắc phía trên thì bắt buộc có cả mã đầu của câu trả lời.
+    if (start == null && phrase == null) continue;
+    final seg = page.substring(start?.end ?? promptEnd, end.start).replaceFirst(RegExp(r'^[.\s]+'), '').trim();
+    if (seg.isNotEmpty && !seg.contains(markerPhrase)) return seg;
+  }
+  return '';
 }
 
 /// Điều khiển trang ChatGPT trong WebView bằng JavaScript.
@@ -262,13 +266,17 @@ class GptWeb {
           return { t: body ? (body.innerText || body.textContent || '').trim() : '', busy: !done || !!$_stop, err: $_err,
             page: (document.querySelector('main') || document.body).innerText.slice(-20000), ans: (() => {
               // Tin trả lời chứa mã cuối: lấy khối lớn nhất quanh mã cuối mà không chứa lời nhắc (không phụ thuộc bộ chọn giao diện).
-              const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); let node = null, x;
-              while ((x = w.nextNode())) if (/\\/\\s*GH$n(?!\\d)/.test(x.nodeValue)) node = x;
-              if (!node) return '';
+              // Trang có thể giữ thêm bản sao lời nhắc (ẩn) nằm SAU câu trả lời: thử từng mã cuối từ dưới lên, bỏ mã nằm trong lời nhắc.
+              const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), nodes = []; let x;
+              while ((x = w.nextNode())) if (/\\/\\s*GH$n(?!\\d)/.test(x.nodeValue)) nodes.push(x);
               const bad = t => !t || t.includes(${jsonEncode(markerPhrase)}) || t.includes('QUAN TRỌNG: dòng đầu tiên');
-              let el = node.parentElement; if (!el || bad(el.innerText)) return '';
-              while (el.parentElement && el.parentElement !== document.body && !bad(el.parentElement.innerText)) el = el.parentElement;
-              return el.innerText.slice(-12000); })() }; })()''');
+              for (let i = nodes.length - 1; i >= 0; i--) {
+                let el = nodes[i].parentElement; if (!el || bad(el.innerText)) continue;
+                while (el.parentElement && el.parentElement !== document.body && !bad(el.parentElement.innerText)) el = el.parentElement;
+                return el.innerText.slice(-12000);
+              }
+              return '';
+              })() }; })()''');
         if (r is! Map) {
           _log('đọc trang: không có kết quả');
           continue;
