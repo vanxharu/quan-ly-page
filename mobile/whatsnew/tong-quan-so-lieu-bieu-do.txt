@@ -1,0 +1,8 @@
+TÍNH NĂNG MỚI
+• Menu › Tổng quan & số liệu Page: gộp "Tổng quan các Page" và "Số liệu Page" thành một màn. Đầu màn là 3 ô Tin khách gửi, Khách nhắn, Page trả lời của 7 ngày, mỗi ô có đường xu hướng nhỏ; chạm một ô để xem biểu đồ của chỉ số đó.
+• Biểu đồ theo dõi chung: cột theo từng ngày trong 7 ngày (ghi số trên đầu cột, kèm tổng, trung bình mỗi ngày, hôm nay), mỗi cột chia màu theo từng Page để thấy Page nào đóng góp bao nhiêu. Đổi chỉ số bằng các nút Tin khách gửi / Khách nhắn / Page trả lời.
+• So sánh các Page: thanh ngang xếp Page nhiều nhất lên đầu, ghi số và phần trăm, kèm đường xu hướng 7 ngày của từng Page.
+• Thẻ từng Page: ngoài lịch đăng, bài gần nhất, bình luận 24h, người theo dõi và cảnh báo như trước, nay có thêm số tin khách, khách, tin trả lời 7 ngày và biểu đồ nhỏ của Page đó.
+
+SỬA LỖI
+• Số liệu Page: trước đây sau khi chọn chỉ quản lý vài Page (Cài đặt › Áp dụng), ba ô tổng và biểu đồ giờ đông khách vẫn cộng cả tin nhắn của các Page đã bỏ chọn nên số bị lớn hơn thực tế. Nay mọi số, mọi biểu đồ chỉ tính các Page đang quản lý.
