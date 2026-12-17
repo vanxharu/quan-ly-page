@@ -117,7 +117,7 @@ void main() {
     final web = GptWeb(
       runner: (e) async {
         if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
-        if (e.contains('insertText')) {
+        if ((e.contains('insertText') && e.contains('const want'))) {
           prompt = RegExp(r'const want = ("(?:[^"\\]|\\.)*")').firstMatch(e)!.group(1)!;
           marker = RegExp(r'GH(\d+)').firstMatch(e)!.group(1)!;
           return true;
@@ -146,7 +146,7 @@ void main() {
     final web = GptWeb(
       runner: (e) async {
         if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
-        if (e.contains('insertText')) {
+        if ((e.contains('insertText') && e.contains('const want'))) {
           log.add('paste');
           return pasted = true;
         }
@@ -169,7 +169,7 @@ void main() {
     final web = GptWeb(
       runner: (e) async {
         if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
-        if (e.contains('insertText')) {
+        if ((e.contains('insertText') && e.contains('const want'))) {
           pastes++;
           return typed = true;
         }
@@ -215,7 +215,7 @@ void main() {
     final web = GptWeb(
       runner: (e) async {
         if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
-        if (e.contains('insertText')) return true; // dán không ăn: ô soạn vẫn giữ bản nháp cũ
+        if ((e.contains('insertText') && e.contains('const want'))) return true; // dán không ăn: ô soạn vẫn giữ bản nháp cũ
         if (e.contains('b.click()')) return ++clicks > 0;
         if (e.contains("return 'sent'")) return 'other';
         return null;
@@ -232,7 +232,7 @@ void main() {
     final web = GptWeb(
       runner: (e) async {
         if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
-        if (e.contains('insertText')) {
+        if ((e.contains('insertText') && e.contains('const want'))) {
           sentPrompts.add(RegExp(r'const want = ("(?:[^"\\]|\\.)*")').firstMatch(e)!.group(1)!);
           return typed = true;
         }
@@ -272,7 +272,7 @@ void main() {
     web = GptWeb(
       runner: (e) async {
         if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
-        if (e.contains('insertText')) return true;
+        if ((e.contains('insertText') && e.contains('const want'))) return true;
         if (e.contains('b.click()')) return sent = true;
         if (e.contains("return 'sent'")) return sent ? 'sent' : 'typed';
         if (e.contains('data-message-complete')) {

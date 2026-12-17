@@ -31,11 +31,28 @@ const _same =
     r'''((has, want, why, tok) => { const n = s => String(s || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), h = n(has), w = n(want);
   const wc = w.match(/gh\d{3,}/g) || [], codes = (h.match(/gh\d{3,}/g) || []).every(c => wc.includes(c)), ratio = w.length ? h.length / w.length : 0;
   const head = h.includes(w.slice(0, 20)), tail = h.includes(w.slice(-20));
-  if (why) return 'dài ' + h.length + '/' + w.length + ' mã ' + codes + ' đầu ' + head + ' cuối ' + tail;
+  if (why) return 'dài ' + h.length + '/' + w.length + ' mã ' + codes + ' (ô ' + (h.match(/gh\d{3,}/g) || []).join(',') + ' / cần ' + wc.join(',') + ') đầu ' + head + ' cuối ' + tail;
   if (h === w) return true; if (!h) return false;
   // Có mã riêng của lần này (tok): ô soạn có mã đó, không có mã khác, đủ dài là đúng lời nhắc.
   if (tok && codes && h.includes(String(tok).toLowerCase()) && ratio >= 0.8 && ratio <= 1.25) return true;
   return codes && ratio >= 0.8 && ratio <= 1.25 && head && tail; })''';
+
+/// Ghi [want] vào ô soạn, THAY toàn bộ chữ cũ (ChatGPT giữ bản nháp lời nhắc lần trước trong ô soạn).
+/// WebView điện thoại có thể bỏ qua chọn hết + insertText, và ProseMirror khôi phục lại khi ghi thẳng innerHTML:
+/// thử lần lượt (1) qua chính ProseMirror (view.dispatch), (2) chọn hết + xoá + insertText, (3) ghi thẳng. Trả về đã thay được chưa.
+const _setEditor = r'''((e, want, ok) => {
+  if (e.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, want); e.dispatchEvent(new Event('input', { bubbles: true })); return ok(); }
+  e.focus();
+  try {
+    const view = (e.pmViewDesc && e.pmViewDesc.view) || (e.editor && e.editor.view) || (e.cmView && e.cmView.view);
+    if (view && view.state && view.dispatch) { const st = view.state; view.dispatch(want ? st.tr.insertText(want, 0, st.doc.content.size) : st.tr.delete(0, st.doc.content.size)); if (ok()) return true; }
+  } catch (_) {}
+  const all = () => { const r = document.createRange(); r.selectNodeContents(e); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
+  try { all(); document.execCommand('delete', false); if (want) { all(); document.execCommand('insertText', false, want); } if (ok()) return true; } catch (_) {}
+  try { all(); e.dispatchEvent(new InputEvent('beforeinput', { inputType: 'deleteContentBackward', bubbles: true, cancelable: true })); } catch (_) {}
+  e.innerHTML = want ? want.split('\n').map(l => '<p>' + (l.replace(/&/g, '&amp;').replace(/</g, '&lt;') || '<br>') + '</p>').join('') : '<p><br></p>';
+  e.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  return ok(); })''';
 
 const _assist = '''[...document.querySelectorAll('[data-message-author-role="assistant"],li[data-message-role="assistant"]')]''';
 const _users = '''document.querySelectorAll('[data-message-author-role="user"],li[data-message-role="user"]').length''';
@@ -228,9 +245,9 @@ class GptWeb {
     }
   }
 
+  /// Xoá ô soạn sau mỗi lần hỏi: không để lời nhắc cũ thành bản nháp cho lần sau (Tạo nhiều bài: bài 2 kẹt lời nhắc bài 1).
   Future<void> _clear() => _try('''(() => { const e = $_editor; if (!e || !(e.value ?? e.innerText ?? '').trim()) return;
-      if (e.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, ''); e.dispatchEvent(new Event('input', { bubbles: true })); }
-      else { e.focus(); document.execCommand('selectAll', false); document.execCommand('delete', false); } })()''');
+      $_setEditor(e, '', () => !(e.value ?? e.innerText ?? '').trim()); })()''');
 
   /// Dán lời nhắc và bấm Gửi, kiểm tra đã gửi thật (trang ChatGPT có thể chưa nhận nút Gửi khi vừa tải).
   /// [token]: chuỗi chỉ có trong lời nhắc lần này (mã GHn): chỉ coi là đã gửi khi chuỗi đó hiện trên trang (ngoài ô soạn).
@@ -255,19 +272,9 @@ class GptWeb {
           || $count > ${shown0 is num ? shown0 : 0}) return 'sent';
         const e = $_editor, has = e ? (e.value ?? e.innerText ?? '') : '';
         return !has.trim() ? 'empty' : $_same(has, $want, false, $tok) ? 'typed' : 'other'; })()''', 'empty')}';
-    Future<void> paste() =>
-        _try('''(() => { const e = $_editor; if (!e) return false; e.focus(); const want = $want, has = (e.value ?? e.innerText ?? '').trim();
+    Future<void> paste() => _try('''(() => { const e = $_editor; if (!e) return false; const want = $want, has = (e.value ?? e.innerText ?? '').trim();
         if ($_same(has, want, false, $tok)) return true;
-        if (e.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, want); e.dispatchEvent(new Event('input', { bubbles: true })); }
-        else {
-          const ok = () => $_same(e.innerText, want, false, $tok);
-          const all = () => { const r = document.createRange(); r.selectNodeContents(e); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
-          all(); document.execCommand('insertText', false, want);
-          // WebView điện thoại có thể bỏ qua insertText (ô soạn vẫn giữ bản nháp cũ): ghi thẳng vào ô soạn.
-          // Không giả sự kiện dán: ChatGPT biến đoạn dán dài thành tệp đính kèm.
-          if (!ok()) { e.innerHTML = want.split('\\n').map(l => '<p>' + (l.replace(/&/g, '&amp;').replace(/</g, '&lt;') || '<br>') + '</p>').join(''); e.dispatchEvent(new InputEvent('input', { bubbles: true })); }
-        }
-        return true; })()''');
+        return $_setEditor(e, want, () => $_same(e.value ?? e.innerText, want, false, $tok)); })()''');
     if (!inChat) await _sleep(1000);
     for (var i = 0; i < 6; i++) {
       final st = await state();
