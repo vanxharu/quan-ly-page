@@ -688,14 +688,23 @@ class _PostScreenState extends State<PostScreen> {
             children: [
               for (final p in session.pages)
                 FilterChip(
-                  // Ảnh đại diện Page: phân biệt các Page trùng tên. Page đã chọn hiện dấu ✓ thay ảnh.
-                  avatar: chosen.contains(p.id)
-                      ? CircleAvatar(
-                          radius: 12,
-                          backgroundColor: Theme.of(context).colorScheme.primary,
-                          child: const Icon(Icons.check, size: 16, color: Colors.white),
-                        )
-                      : avatar(p.picture, p.name, r: 12),
+                  // Ảnh đại diện Page: phân biệt các Page trùng tên. Page đã chọn: dấu ✓ nhỏ ở góc ảnh (vẫn thấy ảnh).
+                  avatar: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      avatar(p.picture, p.name, r: 12),
+                      if (chosen.contains(p.id))
+                        Positioned(
+                          right: -4,
+                          bottom: -4,
+                          child: CircleAvatar(
+                            radius: 7,
+                            backgroundColor: Theme.of(context).colorScheme.primary,
+                            child: const Icon(Icons.check, size: 10, color: Colors.white),
+                          ),
+                        ),
+                    ],
+                  ),
                   showCheckmark: false,
                   label: Text(p.name, overflow: TextOverflow.ellipsis),
                   selected: chosen.contains(p.id),
