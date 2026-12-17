@@ -151,7 +151,7 @@ Future<String> guardDuplicate(FbPage p, String text, DateTime? at, Future<String
 /// Bài cùng nội dung Page vừa đăng (trong 5 phút): mã bài, hoặc null. Lỗi khi đọc → null.
 Future<String?> recentSamePost(FbPage p, String text) async {
   try {
-    final r = await fbGet('/${p.id}/feed', p.token, {'fields': 'id,message,created_time', 'limit': '5'});
+    final r = await fbGet('/${p.id}/feed', p.token, {'fields': 'id,message,created_time', 'limit': '10'});
     return samePostId(r['data'] as List? ?? const [], text, DateTime.now());
   } catch (_) {
     return null;
