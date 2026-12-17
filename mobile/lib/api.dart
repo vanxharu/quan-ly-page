@@ -438,12 +438,13 @@ class Vault {
 }
 
 // ── Máy chủ bot ──
-const _readOnlyActions = {'inbox', 'vault_get', 'flows', 'stats', 'diag', 'long_token', 'push_register'};
+const _readOnlyActions = {'inbox', 'vault_get', 'stats', 'diag', 'long_token', 'push_register'};
 
 /// Thao tác gửi lại an toàn khi kết nối rớt giữa chừng (chỉ đọc, hoặc ghi đè cùng một giá trị).
 bool serverRetryable(String action, Map<String, dynamic> body) =>
     _readOnlyActions.contains(action) ||
-    (action == 'post_schedule' && body['op'] == 'list') ||
+    action == 'post_schedule' || // máy chủ ghi theo mã bài (upsert / xoá theo post_id): gửi lại không tạo lịch thứ hai
+    (action == 'flows' && body['save'] == null && body['remove'] == null) || // flows cũng dùng để lưu / xoá kịch bản
     (action == 'bot_settings' && body.keys.every((k) => k == 'userToken'));
 
 Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {Duration timeout = httpTimeout}) async {
@@ -694,6 +695,7 @@ Future<List<FbComment>> loadComments(FbPage page, {DateTime? now}) async {
         if (rateLimitCodes.contains(e.code)) limited = true;
         break;
       } catch (_) {
+        limited = true; // mạng rớt: không đọc thêm trang của các bài còn lại (mỗi lần chờ tới 20 giây)
         break; // mạng chập chờn / quá thời gian ở trang sau: giữ bình luận đã tải, bỏ phần còn lại của bài này
       }
     }

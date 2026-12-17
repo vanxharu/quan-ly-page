@@ -45,8 +45,13 @@ class CommentsScreenState extends State<CommentsScreen> {
   final busy = <String>{}; // bình luận đang có thao tác (Thích / Ẩn / Xoá) chạy: chặn bấm lặp gửi 2 lần
 
   Future<bool> act(FbComment c, Future<void> Function() f, String done, {(String, String)? log}) async {
-    if (busy.contains(c.id)) return false;
-    setState(() => busy.add(c.id));
+    if (busy.contains(c.id)) {
+      // Bảng trả lời mở lại kèm chữ đã gõ và lời nhắc này (không mất câu trả lời, không gửi chồng).
+      lastError = 'Bình luận này đang có thao tác khác chạy, đợi vài giây rồi gửi lại.';
+      return false;
+    }
+    busy.add(c.id);
+    if (mounted) setState(() {});
     try {
       await f();
       if (log != null) ActivityLog.add(log.$1, c.page.name, log.$2);
@@ -378,7 +383,7 @@ class CommentsScreenState extends State<CommentsScreen> {
                             IconButton(
                               tooltip: 'Xoá',
                               icon: const Icon(Icons.delete_outline, size: 20, color: Bs.red),
-                              onPressed: () => remove(c),
+                              onPressed: busy.contains(c.id) ? null : () => remove(c),
                             ),
                           ],
                         ),

@@ -742,7 +742,9 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  int _loadGen = 0; // lần tải mới nhất: kết quả của lần tải cũ về muộn không ghi đè tin vừa gửi
+  // Thứ tự lần tải: chỉ áp kết quả mới hơn kết quả đã áp (kết quả cũ về muộn không ghi đè tin vừa gửi,
+  // nhưng tải chồng liên tục vẫn hiện được kết quả, không bỏ hết).
+  int _loadGen = 0, _srvApplied = 0, _graphApplied = 0;
 
   Future<void> load() async {
     final gen = ++_loadGen;
@@ -752,7 +754,8 @@ class _ChatScreenState extends State<ChatScreen> {
     if (session.token != null) {
       serverMessages(session.token!, c)
           .then((r) {
-            if (!mounted || gen != _loadGen) return;
+            if (!mounted || gen < _srvApplied) return;
+            _srvApplied = gen;
             if (r.messages.isNotEmpty) _serverMark = _mark(r.messages);
             srv = r.messages;
             setState(() {
@@ -770,7 +773,8 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     try {
       final m = withBotText(await loadMessages(c), srv, c.page.id);
-      if (gen != _loadGen) return; // đã có lần tải mới hơn
+      if (gen < _graphApplied) return; // đã áp kết quả của lần tải mới hơn
+      _graphApplied = gen;
       if (mounted)
         setState(() {
           msgs = m;
@@ -782,7 +786,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _saveMsgs();
       if (mounted) _syncLabels();
     } catch (e) {
-      if (gen != _loadGen) return;
+      if (gen < _graphApplied) return;
       if (mounted) setState(() => error = friendlyError(e));
       _settle();
     }

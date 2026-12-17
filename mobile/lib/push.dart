@@ -76,13 +76,24 @@ class Push {
         status.value = 'Bạn đã tắt quyền thông báo của app.';
         return;
       }
+      // Đã đăng xuất (hoặc đổi tài khoản) trong lúc chờ: dừng, không đăng ký máy này cho tài khoản cũ.
+      if (_fbToken != fbToken) return;
       final token = await FirebaseMessaging.instance.getToken();
+      if (_fbToken != fbToken) {
+        if (_fbToken.isEmpty) await FirebaseMessaging.instance.deleteToken().catchError((_) {});
+        return;
+      }
       if (token == null) {
         status.value = 'Không lấy được mã thông báo.';
         return;
       }
       // mode 'data': máy chủ chỉ gửi dữ liệu, app tự hiện thông báo có ô Trả lời.
       final r = await server('push_register', {'userToken': fbToken, 'fcmToken': token, 'mode': 'data'});
+      if (_fbToken != fbToken) {
+        // Đăng xuất đúng lúc máy chủ đang ghi: bỏ mã này để máy chủ không gửi được tin của tài khoản cũ nữa.
+        if (_fbToken.isEmpty) await FirebaseMessaging.instance.deleteToken().catchError((_) {});
+        return;
+      }
       status.value = 'Đang bật cho ${r['pages']} Page.';
       _offerBattery();
     } catch (e) {

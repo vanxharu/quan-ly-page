@@ -121,9 +121,31 @@ class MetaLabels {
         throw e;
       });
 
+  static final _creating = <String, Future<String>>{}; // pageId|tên → đang tạo nhãn (2 lần gọi cùng lúc không tạo 2 nhãn trùng)
+
   static Future<String> _id(FbPage p, String name) async {
     final m = await _page(p);
-    return m[_k(name)] ??= '${(await fbPost('/${p.id}/custom_labels', p.token, {'page_label_name': name.trim()}))['id']}';
+    final k = _k(name);
+    if (m[k] case final id?) return id;
+    final key = '${p.id}|$k';
+    return _creating[key] ??= () async {
+      try {
+        return m[k] = '${(await fbPost('/${p.id}/custom_labels', p.token, {'page_label_name': name.trim()}))['id']}';
+      } finally {
+        _creating.remove(key);
+      }
+    }();
+  }
+
+  /// Gắn nhãn; nhãn đã bị xoá trên Business Suite (Facebook báo mã 100) → quên danh sách nhãn đã nhớ, tải lại, thử 1 lần nữa.
+  static Future<void> _label(Conversation c, String l) async {
+    try {
+      await fbPost('/${await _id(c.page, l)}/label', c.page.token, {'user': c.customerId});
+    } on ApiError catch (e) {
+      if (e.code != 100) rethrow;
+      _ids.remove(c.page.id);
+      await fbPost('/${await _id(c.page, l)}/label', c.page.token, {'user': c.customerId});
+    }
   }
 
   /// Nhãn khách đang có trên Meta.
@@ -137,7 +159,7 @@ class MetaLabels {
 
   static Future<void> apply(Conversation c, {Iterable<String> add = const [], Iterable<String> remove = const []}) async {
     for (final l in add) {
-      await fbPost('/${await _id(c.page, l)}/label', c.page.token, {'user': c.customerId});
+      await _label(c, l);
     }
     for (final l in remove) {
       final id = (await _page(c.page))[_k(l)];

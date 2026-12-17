@@ -134,7 +134,6 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
   }
 
   // Các lần lưu nối đuôi nhau: hai lần chạy chồng (xoá thư mục / ghi tệp) làm hỏng bản nháp.
-  Future<void> _saving = Future.value();
 
   // Chưa đọc xong bản nháp cũ thì không lưu: rời màn hình sớm sẽ ghi danh sách rỗng đè mất nháp.
   bool _draftLoaded = false;
@@ -142,13 +141,14 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
   final _otherPages = <DraftRow>[];
 
   Future<void> saveDraft() {
-    if (!_draftLoaded) return _saving;
+    if (!_draftLoaded) return bulkDraftSaving;
     final snap = <DraftRow>[for (final i in items) (page: i.page.id, text: i.text.text, image: i.image, at: i.at), ..._otherPages];
-    return _saving = _saving.then((_) async => writeDraftDir(await _dir(), snap, keep: session.token != null));
+    return bulkDraftSaving = bulkDraftSaving.then((_) async => writeDraftDir(await _dir(), snap, keep: session.token != null));
   }
 
   Future<void> loadDraft() async {
     try {
+      await bulkDraftSaving; // màn hình trước vừa đóng còn đang lưu: chờ xong mới đọc (không đọc bản .old cũ)
       final rows = await readDraftDir(await _dir());
       final out = <BulkItem>[];
       for (final r in rows) {
@@ -671,3 +671,6 @@ Future<List<DraftRow>> readDraftDir(Directory dir) async {
   }
   return out;
 }
+
+/// Hàng đợi lưu bản nháp dùng chung cho mọi lần mở màn hình (và cho đăng xuất chờ lần lưu dở xong rồi mới xoá).
+Future<void> bulkDraftSaving = Future.value();

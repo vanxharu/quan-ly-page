@@ -76,8 +76,10 @@ void main() {
       expect(serverRetryable('inbox', {}), isTrue);
       expect(serverRetryable('vault_get', {}), isTrue);
       expect(serverRetryable('post_schedule', {'op': 'list'}), isTrue);
-      expect(serverRetryable('post_schedule', {'op': 'add'}), isFalse);
-      expect(serverRetryable('post_schedule', {'op': 'cancel'}), isFalse);
+      expect(serverRetryable('post_schedule', {'op': 'add'}), isTrue); // upsert theo post_id
+      expect(serverRetryable('flows', {}), isTrue);
+      expect(serverRetryable('flows', {'save': {'name': 'x'}}), isFalse);
+      expect(serverRetryable('flows', {'remove': 'id'}), isFalse);
       expect(serverRetryable('run_flow', {}), isFalse);
       expect(serverRetryable('vault_set', {}), isFalse);
       expect(serverRetryable('bot', {}), isFalse);

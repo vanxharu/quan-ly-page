@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'activity.dart' show ActivityLog;
+import 'bulkpost.dart' show bulkDraftSaving;
 import 'api.dart';
 import 'baostar.dart';
 import 'bank.dart';
@@ -167,13 +168,14 @@ final session = Session();
 bool isCachePrefKey(String k) => k == 'convCache' || k.startsWith('msgs_') || k.startsWith('testTo_');
 
 bool isAccountPrefKey(String k) =>
-    const {'convCache', 'postDraft', bankLogKey, 'gptAccount', ActivityLog.prefsKey}.contains(k) ||
+    const {'convCache', 'postDraft', bankLogKey, 'gptAccount', 'adAccountId', ActivityLog.prefsKey}.contains(k) ||
     k.startsWith('msgs_') ||
     k.startsWith('chatx_') ||
     k.startsWith('testTo_');
 
 /// Tệp nháp trên máy của tài khoản: ảnh nháp bài đăng (post.dart) và thư mục nháp đăng hàng loạt.
 Future<void> clearAccountFiles() async {
+  await bulkDraftSaving.catchError((_) {}); // lần lưu nháp đang dở xong rồi mới xoá, không để nó ghi lại sau
   try {
     final dir = (await getApplicationSupportDirectory()).path;
     // post-draft.img (ảnh đầu) và post-draft-2.img … post-draft-10.img (đăng nhiều ảnh).

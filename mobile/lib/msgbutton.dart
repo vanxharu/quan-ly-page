@@ -47,6 +47,8 @@ Future<String> adAccount(String userToken) async {
   return '${acc['id']}';
 }
 
+Future<void> forgetAdAccount() async => (await SharedPreferences.getInstance()).remove('adAccountId');
+
 final _granted = <String, bool>{};
 
 /// Tạo bài có nút Gửi tin nhắn. [at] = null: đăng ngay; có giờ: máy chủ bot đăng đúng giờ. Trả mã bài.
@@ -68,9 +70,17 @@ Future<String> publishWithButton(
   }
   try {
     await server('post_schedule', {'userToken': userToken, 'op': 'add', 'pageId': p.id, 'postId': story, 'at': at.toUtc().toIso8601String()});
-  } catch (e) {
-    // Bài ẩn chưa ai thấy: báo để hẹn cách thường thay thế.
+  } on ApiError catch (e) {
+    if (e.tokenExpired) rethrow;
+    // Máy chủ đã trả lời là không nhận: bài ẩn chưa ai thấy, báo để hẹn cách thường thay thế.
     throw ButtonUnavailable('Máy chủ bot chưa nhận lịch đăng ($e).');
+  } catch (e) {
+    // Rớt mạng / hết giờ chờ: máy chủ có thể ĐÃ nhận lịch. Hỏi lại danh sách trước khi hẹn cách khác (tránh 2 bài).
+    final rows = await server('post_schedule', {'userToken': userToken, 'op': 'list'}).catchError((_) => <String, dynamic>{});
+    final list = rows['posts'];
+    if (list is! List) throw Exception('Mất kết nối khi gửi lịch cho máy chủ bot, chưa rõ đã hẹn được chưa. Xem mục Bài đã lên lịch trước khi hẹn lại.');
+    final ok = list.whereType<Map>().any((r) => '${r['postId'] ?? r['post_id'] ?? r['id']}' == story);
+    if (!ok) throw ButtonUnavailable('Máy chủ bot chưa nhận lịch đăng ($e).');
   }
   return story;
 }
@@ -83,6 +93,8 @@ Future<String> _prepare(FbPage p, String userToken, String text, List<int>? imag
     rethrow;
   } on ApiError catch (e) {
     if (e.tokenExpired) rethrow;
+    // Tài khoản quảng cáo nhớ từ trước có thể không còn dùng được (đổi tài khoản Facebook, bị gỡ quyền): lần sau tìm lại.
+    if (e.code != null && !rateLimitCodes.contains(e.code)) await forgetAdAccount();
     throw ButtonUnavailable('Facebook chưa tạo được bài có nút (${e.message}).');
   } catch (e) {
     throw ButtonUnavailable('Chưa tạo được bài có nút ($e).');
