@@ -5,7 +5,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:quanlypage/api.dart';
+import 'package:quanlypage/bulkpost.dart';
 import 'package:quanlypage/post.dart';
+
+FbPage page(String id) => FbPage(id, 'Page $id', 'tok', '');
 
 void main() {
   group('QA-001 friendlyError', () {
@@ -28,6 +31,55 @@ void main() {
       final e = http.ClientException('fail', Uri.parse('https://graph.facebook.com/1/feed?access_token=SECRET'));
       expect(postError(e), 'Mất kết nối mạng, thử lại.');
       expect(postError(Exception('url?access_token=SECRET x')), isNot(contains('SECRET')));
+    });
+  });
+
+  group('QA-004/011 scheduleEach', () {
+    final now = DateTime(2026, 1, 1, 8);
+    test('bài lỗi không làm vỡ vòng lặp; bài thành công báo ngay; giờ hẹn kiểm lại trước mỗi bài', () async {
+      final a = BulkItem(page('1'), ' A ', at: now.add(const Duration(hours: 2)));
+      final b = BulkItem(page('2'), 'B', at: now.add(const Duration(hours: 3)));
+      final c = BulkItem(page('3'), 'C', at: now.add(const Duration(minutes: 5))); // quá sát
+      final d = BulkItem(page('4'), 'D', at: now.add(const Duration(hours: 4)));
+      final published = <String>[], done = <BulkItem>[], errors = <BulkItem, String>{};
+      final ok = await scheduleEach(
+        [a, b, c, d],
+        (i, text) async {
+          if (i == b) throw http.ClientException('x', Uri.parse('https://g/?access_token=S'));
+          published.add(text);
+        },
+        onDone: done.add,
+        onError: (i, e) => errors[i] = e,
+        now: () => now,
+      );
+      expect(ok, 2);
+      expect(published, ['A', 'D']);
+      expect(done, [a, d]);
+      expect(errors[b], 'Mất kết nối mạng, thử lại.');
+      expect(errors[c], contains('10 phút'));
+    });
+
+    test('onDone gọi trước khi bài sau bắt đầu (lưu nháp ngay, không hẹn trùng)', () async {
+      final a = BulkItem(page('1'), 'A', at: now.add(const Duration(hours: 2)));
+      final b = BulkItem(page('2'), 'B', at: now.add(const Duration(hours: 3)));
+      final log = <String>[];
+      await scheduleEach(
+        [a, b],
+        (i, text) async => log.add('pub $text'),
+        onDone: (i) => log.add('done ${i.text.text}'),
+        onError: (i, e) => log.add('err'),
+        now: () => now,
+      );
+      expect(log, ['pub A', 'done A', 'pub B', 'done B']);
+    });
+
+    test('chưa chọn giờ → lỗi, không đăng', () async {
+      final a = BulkItem(page('1'), 'A');
+      var called = false;
+      final ok = await scheduleEach([a], (i, t) async => called = true, onDone: (_) {}, onError: (i, e) => i.error = e);
+      expect(ok, 0);
+      expect(called, isFalse);
+      expect(a.error, 'Chưa chọn giờ đăng.');
     });
   });
 }

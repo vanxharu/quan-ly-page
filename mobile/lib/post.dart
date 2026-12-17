@@ -552,6 +552,12 @@ class _PostScreenState extends State<PostScreen> {
     setState(() => busy = true);
     final results = <String>[], done = <String, String>{}; // Page đã đăng → mã bài
     for (final p in pages) {
+      // Hộp thoại xác nhận / các Page trước có thể làm giờ hẹn không còn hợp lệ (dưới 10 phút): kiểm lại trước mỗi Page.
+      final late = when == null ? null : scheduleTimeError(when);
+      if (late != null) {
+        results.add('❌ ${p.name}: $late');
+        continue;
+      }
       try {
         done[p.id] = await publishPost(p, text.text.trim(), image: image, filename: imageName, button: button, at: when);
         results.add('✅ ${p.name}');
