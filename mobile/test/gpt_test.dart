@@ -12,6 +12,7 @@ void main() {
     expect(postMessages(s, 'Giảm giá Tết', 'Shop A'), allOf(contains('Giảm giá Tết'), contains('Shop A')));
     expect(postMessages(s, '', ''), contains('Tự chọn một chủ đề'));
     expect(imageMessage(s, 'Nội dung'), allOf(contains('0899779488'), contains('Nội dung')));
+    expect(imageMessage(s, 'Nội dung', followUp: true), contains('vừa viết ở trên'));
   });
   test('image size near 5:4 when the model allows it', () {
     expect(imageSize('gpt-image-2'), '1280x1024');
