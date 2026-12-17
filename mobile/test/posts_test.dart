@@ -71,6 +71,33 @@ void main() {
     final c = PagePost(other, '2_3', 'C', '', '', t, true);
     final r = scheduleBreakdown([a, b, c], [page, other]);
     expect(r.map((x) => (x.page.id, x.facebook, x.server)), [('1', 1, 1), ('2', 1, 0)]);
-    expect(scheduleBreakdown([c], [page, other]).length, 1);
+    // Page chưa có bài hẹn vẫn hiện, lên đầu.
+    expect(scheduleBreakdown([c], [page, other]).map((x) => (x.page.id, x.facebook + x.server)), [('1', 0), ('2', 1)]);
+  });
+
+  test('compactCount and post insights', () {
+    expect([compactCount(950), compactCount(1234), compactCount(25000), compactCount(2500000)], ['950', '1,2K', '25K', '2,5Tr']);
+    final p = PagePost.fromJson(page, {
+      'id': '1_9',
+      'created_time': '2026-12-17T01:00:00+0000',
+      'insights': {
+        'data': [
+          {
+            'name': 'post_media_view',
+            'values': [
+              {'value': 1500},
+            ],
+          },
+          {
+            'name': 'post_total_media_view_unique',
+            'values': [
+              {'value': 900},
+            ],
+          },
+        ],
+      },
+    }, scheduled: false);
+    expect((p.views, p.reach), (1500, 900));
+    expect(PagePost.fromJson(page, {'id': '1_8'}, scheduled: false).views, -1);
   });
 }

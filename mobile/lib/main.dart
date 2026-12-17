@@ -379,6 +379,7 @@ class _LoginScreenState extends State<LoginScreen> {
         'pages_manage_engagement',
         'pages_read_user_content',
         'pages_manage_posts', // Đăng bài lên Page (Thêm › Đăng bài)
+        'read_insights', // Lượt xem / tiếp cận của bài đã đăng
         'ads_management', // Bài ảnh / hẹn giờ có nút Gửi tin nhắn thật (tạo qua tài khoản quảng cáo, như bản PC)
       ],
     );
@@ -550,7 +551,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       child: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (i) {
-          if (i == 1 && tab != 1) commentsKey.currentState?.refresh();
+          if (i == 1 && tab != 1) commentsKey.currentState?.opened();
           if (i == 2 && tab != 2) postsKey.currentState?.opened();
           if (i != tab && !Motion.off(context)) fade.forward(from: 0);
           setState(() => tab = i);

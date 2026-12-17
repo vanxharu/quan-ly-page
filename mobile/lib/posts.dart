@@ -67,11 +67,22 @@ String pageLabel(FbPage p, List<FbPage> all) {
 }
 
 /// Đếm bài hẹn theo Page và theo nơi giữ lịch: trên lịch Facebook (Business Suite thấy) / máy chủ bot giữ (bài có nút nhắn tin).
-List<({FbPage page, int facebook, int server})> scheduleBreakdown(List<PagePost> l, List<FbPage> pages) => [
-  for (final pg in pages)
-    if (l.any((p) => p.page.id == pg.id))
+/// Có đủ mọi Page; Page chưa có bài hẹn lên đầu để dễ thấy Page nào thiếu bài.
+List<({FbPage page, int facebook, int server})> scheduleBreakdown(List<PagePost> l, List<FbPage> pages) {
+  final rows = [
+    for (final pg in pages)
       (page: pg, facebook: l.where((p) => p.page.id == pg.id && !p.viaServer).length, server: l.where((p) => p.page.id == pg.id && p.viaServer).length),
-];
+  ];
+  return [...rows.where((r) => r.facebook + r.server == 0), ...rows.where((r) => r.facebook + r.server > 0)];
+}
+
+/// Số gọn: 1234 → 1,2K; 2500000 → 2,5Tr.
+String compactCount(int n) {
+  String f(double v) => (v >= 100 ? v.toStringAsFixed(0) : v.toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '')).replaceAll('.', ',');
+  if (n >= 1000000) return '${f(n / 1000000)}Tr';
+  if (n >= 1000) return '${f(n / 1000)}K';
+  return '$n';
+}
 
 /// Đuôi mã bài (6 số cuối) để phân biệt 2 bài giống nhau.
 String shortPostId(String id) {
@@ -198,13 +209,17 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   @override
   void initState() {
     super.initState();
-    tabs.addListener(() => setState(() {}));
     SharedPreferences.getInstance().then((p) => mounted ? setState(() => compact = p.getBool('postsCompact') ?? false) : null);
     if (!widget.asTab) refresh();
   }
 
-  /// Mở thẻ Đăng bài: lần đầu thì tải, các lần sau tải lại cho thấy bài mới.
-  void opened() => refresh();
+  DateTime? loadedAt;
+
+  /// Mở thẻ Đăng bài: lần đầu thì tải; quay lại thì giữ nguyên danh sách, chỉ tải lại ngầm khi đã quá 5 phút
+  /// (trước đây lần nào chuyển thẻ cũng tải lại toàn bộ, gây giật).
+  void opened() {
+    if (!loaded || loadedAt == null || DateTime.now().difference(loadedAt!) > const Duration(minutes: 5)) refresh();
+  }
 
   /// Mở một màn đăng bài, quay về thì tải lại danh sách (bài vừa đăng / hẹn hiện ngay).
   Future<void> openThen(Widget screen, {bool toScheduled = false}) async {
@@ -285,6 +300,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
         ..addAll(errs);
       loading = false;
       loaded = true;
+      loadedAt = DateTime.now();
     });
   }
 
@@ -447,7 +463,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(i, size: 13, color: Bs.text2),
-          Text(' $n', style: small),
+          Text(' ${compactCount(n)}', style: small),
         ],
       ),
     );
@@ -523,6 +539,8 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                         metric(Icons.thumb_up_alt_outlined, p.reactions),
                         metric(Icons.mode_comment_outlined, p.comments),
                         metric(Icons.share_outlined, p.shares),
+                        if (p.views >= 0) metric(Icons.visibility_outlined, p.views),
+                        if (p.reach >= 0) metric(Icons.people_outline, p.reach),
                       ],
                     ),
                   ],
@@ -629,6 +647,16 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                   const SizedBox(width: 14),
                   const Icon(Icons.share_outlined, size: 15, color: Bs.text2),
                   Text(' ${p.shares}', style: stat),
+                  if (p.views >= 0) ...[
+                    const SizedBox(width: 14),
+                    const Icon(Icons.visibility_outlined, size: 15, color: Bs.text2),
+                    Text(' ${compactCount(p.views)} xem', style: stat),
+                  ],
+                  if (p.reach >= 0) ...[
+                    const SizedBox(width: 14),
+                    const Icon(Icons.people_outline, size: 15, color: Bs.text2),
+                    Text(' ${compactCount(p.reach)} tiếp cận', style: stat),
+                  ],
                   const Spacer(),
                   TextButton(onPressed: () => open(p), child: const Text('Xem bài')),
                 ],
@@ -665,7 +693,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
 
   /// Bảng đối chiếu với Business Suite: mỗi Page bao nhiêu bài trên lịch Facebook, bao nhiêu bài máy chủ bot giữ.
   Widget scheduleSummary(List<PagePost> shown) {
-    final rows = scheduleBreakdown(shown, pages);
+    final rows = scheduleBreakdown(shown, pageFilter == null ? pages : pages.where((p) => p.id == pageFilter).toList());
     const small = TextStyle(color: Bs.text2, fontSize: 13);
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
@@ -674,7 +702,10 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('${shown.length} bài hẹn', style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text(
+            '${shown.length} bài hẹn${rows.any((r) => r.facebook + r.server == 0) ? ' · ${rows.where((r) => r.facebook + r.server == 0).length} Page chưa có bài' : ''}',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
           const SizedBox(height: 4),
           for (final r in rows)
             Padding(
@@ -692,7 +723,13 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                             text: '${pageLabel(r.page, pages)}: ',
                             style: const TextStyle(fontWeight: FontWeight.w600, color: Bs.text),
                           ),
-                          TextSpan(text: '${r.facebook} trên lịch Facebook'),
+                          if (r.facebook + r.server == 0)
+                            const TextSpan(
+                              text: 'CHƯA CÓ BÀI HẸN',
+                              style: TextStyle(color: Bs.amberDark, fontWeight: FontWeight.w700),
+                            )
+                          else
+                            TextSpan(text: '${r.facebook} trên lịch Facebook'),
                           if (r.server > 0) TextSpan(text: ' · ${r.server} có nút nhắn tin (máy chủ bot đăng)'),
                         ],
                       ),
@@ -742,7 +779,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                 ],
               ),
             ),
-          if (sched && loaded && shown.isNotEmpty) scheduleSummary(shown),
+          if (sched && loaded && pages.isNotEmpty) scheduleSummary(shown),
           if (!loaded) const SkeletonList(count: 4, card: true),
           if (loaded && shown.isEmpty)
             EmptyState(
@@ -816,8 +853,32 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
           : null,
       body: session.pages.isEmpty
           ? const EmptyState(icon: Icons.flag_outlined, text: 'Chưa có Page nào. Đăng nhập Facebook để xem bài.')
-          : TabBarView(controller: tabs, children: [list(published, sched: false), list(scheduled, sched: true)]),
+          : TabBarView(
+              controller: tabs,
+              children: [
+                KeepAlive(child: list(published, sched: false)),
+                KeepAlive(child: list(scheduled, sched: true)),
+              ],
+            ),
     );
+  }
+}
+
+/// Giữ trang con của TabBarView khi vuốt sang trang kia (không dựng lại, giữ chỗ đang cuộn).
+class KeepAlive extends StatefulWidget {
+  const KeepAlive({super.key, required this.child});
+  final Widget child;
+  @override
+  State<KeepAlive> createState() => _KeepAliveState();
+}
+
+class _KeepAliveState extends State<KeepAlive> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }
 
