@@ -210,6 +210,47 @@ void main() {
     expect(states.first, isNot(contains('location.pathname')));
   });
 
+  test('submit: never clicks Send while the composer holds an old draft', () async {
+    var clicks = 0;
+    final web = GptWeb(
+      runner: (e) async {
+        if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+        if (e.contains('insertText')) return true; // dán không ăn: ô soạn vẫn giữ bản nháp cũ
+        if (e.contains('b.click()')) return ++clicks > 0;
+        if (e.contains("return 'sent'")) return 'other';
+        return null;
+      },
+    )..pace = 0;
+    final err = await web.ask('Viết bài', (_) {}, timeout: Duration.zero).then((_) => '', onError: (e) => '$e');
+    expect(err, contains('Không gửi được'));
+    expect(clicks, 0);
+  });
+
+  test('ask: code line goes first; resends once when the code never shows on the page', () async {
+    final sentPrompts = <String>[];
+    var typed = false;
+    final web = GptWeb(
+      runner: (e) async {
+        if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+        if (e.contains('insertText')) {
+          sentPrompts.add(RegExp(r'const want = ("(?:[^"\\]|\\.)*")').firstMatch(e)!.group(1)!);
+          return typed = true;
+        }
+        if (e.contains('b.click()')) {
+          typed = false;
+          return true;
+        }
+        if (e.contains("return 'sent'")) return typed ? 'typed' : 'empty';
+        if (e.contains('data-message-complete')) return {'t': '', 'busy': false, 'err': '', 'page': 'đoạn chat cũ ⟦/GH9030⟧', 'ans': ''};
+        return null;
+      },
+    )..pace = 0;
+    final err = await web.ask('Viết bài', (_) {}).then((_) => '', onError: (e) => '$e');
+    expect(err, contains('chưa nhận lời nhắc'));
+    expect(sentPrompts.length, 2);
+    expect(sentPrompts.first, startsWith('"QUAN TRỌNG: dòng đầu tiên'));
+  });
+
   test('markers in any bracket style; answerFromBlock reads the reply block', () {
     expect(
       answerFromPage(
