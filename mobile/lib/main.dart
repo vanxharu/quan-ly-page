@@ -14,6 +14,7 @@ import 'bank.dart';
 import 'botsettings.dart';
 import 'cloud.dart';
 import 'comments.dart';
+import 'goldtime.dart' show resyncPostReminders;
 import 'more.dart';
 import 'notify.dart' show initNotify, launchData, onPostReminderTap;
 import 'post.dart' show PostScreen;
@@ -188,6 +189,8 @@ void main() {
       await initNotify();
       if ((await launchData())?['type'] == 'postReminder' && session.token != null) onPostReminderTap?.call();
     } catch (_) {}
+    // Hẹn lại nhắc giờ vàng theo múi giờ hiện tại của máy (đổi múi giờ / giờ mùa hè từ lần hẹn trước).
+    await resyncPostReminders().catchError((e) => debugPrint('main: hẹn lại nhắc giờ vàng lỗi: $e'));
     Updater.whatsNew().whenComplete(() => Updater.check(silent: true));
   });
   runApp(const App());
