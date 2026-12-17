@@ -261,7 +261,7 @@ class _PostScreenState extends State<PostScreen> {
         if (mounted) setState(() => gptBusy = 'image');
         final img = await gptMakeImage(gpt, text.text.trim());
         if (!mounted) return;
-        setImage(img, 'chatgpt.png');
+        setImage(img, isPng(img) ? 'chatgpt.png' : 'chatgpt.jpg');
       }
     } catch (e) {
       if (mounted) toast('$e');
@@ -476,28 +476,54 @@ class _PostScreenState extends State<PostScreen> {
     if (busy) return;
     final pages = session.pages.where((p) => chosen.contains(p.id)).toList();
     if (pages.isEmpty || (text.text.trim().isEmpty && image == null)) return;
+    // Đăng lên nhiều Page là việc công khai, không tự gỡ được: hỏi lại một lần.
+    if (pages.length > 1) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text('Đăng lên ${pages.length} Page?'),
+          content: Text(pages.map((p) => '• ${p.name}').join('\n')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Đăng')),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return;
+    }
     setState(() => busy = true);
-    final results = <String>[];
-    var ok = 0;
+    final results = <String>[], done = <String, String>{}; // Page đã đăng → mã bài
     for (final p in pages) {
       try {
-        await publishPost(p, text.text.trim(), image: image, filename: imageName, button: button);
-        ok++;
+        done[p.id] = await publishPost(p, text.text.trim(), image: image, filename: imageName, button: button);
         results.add('✅ ${p.name}');
       } catch (e) {
         results.add('❌ ${p.name}: ${postError(e)}');
       }
     }
     if (!mounted) return;
-    setState(() => busy = false);
+    final ok = done.length;
+    setState(() {
+      busy = false;
+      // Đăng lỗi một phần: bỏ chọn các Page đã đăng, bấm Đăng lại chỉ đăng Page lỗi (không đăng trùng).
+      if (ok < pages.length) chosen.removeAll(done.keys);
+    });
     if (ok == pages.length) await clearDraft();
     if (!mounted) return;
+    final firstId = done.values.firstWhere((id) => id.isNotEmpty, orElse: () => '');
     await showDialog(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(ok == pages.length ? 'Đã đăng bài' : 'Đăng xong $ok/${pages.length} Page'),
-        content: Text(results.join('\n')),
-        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Đóng'))],
+        content: Text([...results, if (ok > 0 && ok < pages.length) '\nChỉ còn chọn Page lỗi: bấm Đăng để thử lại.'].join('\n')),
+        actions: [
+          if (firstId.isNotEmpty)
+            TextButton(
+              onPressed: () => launchUrl(Uri.parse('https://www.facebook.com/$firstId'), mode: LaunchMode.externalApplication),
+              child: const Text('Xem bài'),
+            ),
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Đóng')),
+        ],
       ),
     );
   }
