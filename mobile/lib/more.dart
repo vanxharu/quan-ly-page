@@ -86,7 +86,7 @@ class MoreScreen extends StatelessWidget {
             child: BsGroup(
               children: [
                 item(Icons.insights_outlined, Bs.blue, 'Số liệu Page', 'Tin khách, khách mới, giờ đông khách (7 ngày)', const StatsScreen()),
-                item(Icons.post_add_outlined, Bs.blue, 'Đăng bài', 'Đăng lên Page, có nút Gửi tin nhắn', const PostScreen()),
+                item(Icons.post_add_outlined, Bs.blue, 'Đăng bài', 'Tạo bài + ảnh bằng ChatGPT, đăng lên Page hoặc qua Business Suite', const PostScreen()),
                 item(Icons.campaign_outlined, Bs.cyan, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
                 item(Icons.bolt, Bs.cyan, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
               ],

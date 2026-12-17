@@ -11,3 +11,7 @@ Bản đầu: **Tin nhắn** (hộp thư chung mọi Page, lọc theo Page, tr�
 1. **Meta (app VNPAGE › Cài đặt › Cơ bản › Thêm nền tảng › Android):** Package `com.vanxharu.quanlypage`, Class `com.vanxharu.quanlypage.MainActivity`, Key hash của khoá ký phát hành.
 2. **GitHub secrets:** `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `FB_CLIENT_TOKEN` (VNPAGE › Cài đặt › Nâng cao › Client token), `GOOGLE_SERVICES_JSON`.
 3. **Thông báo:** tạo project Firebase, thêm app Android `com.vanxharu.quanlypage`, tải `google-services.json` (dán vào secret trên). Tạo khoá dịch vụ (Project settings › Service accounts › Generate new private key) và dán nội dung JSON vào secret `FCM_SERVICE_ACCOUNT` của Supabase Edge Functions. Chạy lại `server/schema.sql`, triển khai lại `fb-admin` và `fb-webhook`.
+
+## Đăng bài: ChatGPT + Business Suite
+
+Thêm › Đăng bài: ô **Tạo bằng ChatGPT** viết bài và tạo ảnh ngang ~5:4. Mặc định dùng **tài khoản ChatGPT đăng nhập ngay trong app** (`lib/gptweb.dart`: mở chatgpt.com trong WebView, giữ phiên đăng nhập, tự dán lời nhắc, đọc bài / tải ảnh, cùng cách làm với `desktop/gpt-ask.js`). Tuỳ chọn ở nút ⚙: dùng khoá API OpenAI (Chat Completions `gpt-5-mini`, Images `gpt-image-2`, khoá lưu trong bộ nhớ an toàn), sửa được mô hình và prompt. **Cách đăng › Business Suite** chép nội dung vào bộ nhớ tạm rồi gửi chữ + ảnh sang app Meta Business Suite (ACTION_SEND) để tự điền bài; người dùng chọn Page và bấm Đăng / Lên lịch trong Business Suite. Chưa cài thì mời mở CH Play; Business Suite không nhận chia sẻ thì mở bảng chọn app.

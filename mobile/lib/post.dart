@@ -1,10 +1,17 @@
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'crm.dart' show businessSuitePackage;
+import 'gpt.dart';
+import 'gptweb.dart';
 import 'main.dart';
 import 'theme.dart';
 
@@ -55,6 +62,41 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
   }
 }
 
+const _native = MethodChannel('quanlypage/update');
+
+/// Gửi chữ + ảnh sang Meta Business Suite để app đó tự điền bài. Trả "ok" / "missing" / "nolink" / "error".
+/// Không có Business Suite nhận chia sẻ thì [fallback] mở bảng chọn app (Facebook, Business Suite web…).
+Future<String> shareToBusinessSuite(String text, Uint8List? image, {bool fallback = true}) async {
+  // Có bản Business Suite bỏ qua chữ được chia sẻ: chép sẵn để dán.
+  await Clipboard.setData(ClipboardData(text: text));
+  String? path;
+  if (image != null) {
+    final dir = Directory('${(await getTemporaryDirectory()).path}/share')..createSync(recursive: true);
+    final f = File('${dir.path}/bai-viet-${DateTime.now().millisecondsSinceEpoch}.${isPng(image) ? 'png' : 'jpg'}');
+    for (final old in dir.listSync()) {
+      try {
+        old.deleteSync();
+      } catch (_) {}
+    }
+    await f.writeAsBytes(image);
+    path = f.path;
+  }
+  Future<String> send(String pkg) async {
+    try {
+      return '${await _native.invokeMethod('shareTo', {'package': pkg, 'text': text, 'path': path})}';
+    } catch (_) {
+      return 'error';
+    }
+  }
+
+  final r = await send(businessSuitePackage);
+  if (r == 'nolink' && fallback) return await send('') == 'ok' ? 'chooser' : r;
+  return r;
+}
+
+/// Ảnh PNG (ảnh ChatGPT) hay JPG (ảnh thư viện).
+bool isPng(List<int> b) => b.length > 4 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47;
+
 class PostScreen extends StatefulWidget {
   const PostScreen({super.key});
   @override
@@ -62,23 +104,30 @@ class PostScreen extends StatefulWidget {
 }
 
 class _PostScreenState extends State<PostScreen> {
-  final text = TextEditingController();
+  final text = TextEditingController(), topic = TextEditingController();
   final chosen = <String>{};
   Uint8List? image;
   String imageName = 'bai-viet.jpg';
-  bool button = true, busy = false;
+  bool button = true, busy = false, viaBs = false;
+  String gptBusy = ''; // "" | "text" | "image" | "both"
+  GptSettings gpt = GptSettings();
 
   @override
   void initState() {
     super.initState();
     if (session.pages.isNotEmpty) chosen.add(session.pages.first.id);
+    GptSettings.load().then((g) => mounted ? setState(() => gpt = g) : null);
+    SharedPreferences.getInstance().then((p) => mounted ? setState(() => viaBs = p.getBool('postViaBs') ?? false) : null);
   }
 
   @override
   void dispose() {
     text.dispose();
+    topic.dispose();
     super.dispose();
   }
+
+  void toast(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
   Future<void> pick() async {
     final f = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85, maxWidth: 2048);
@@ -89,6 +138,239 @@ class _PostScreenState extends State<PostScreen> {
         image = bytes;
         imageName = f.name;
       });
+    }
+  }
+
+  String get pageName => session.pages.where((p) => chosen.contains(p.id)).map((p) => p.name).firstOrNull ?? '';
+
+  /// [what]: "text" viết bài, "image" tạo ảnh cho bài đang có, "both" viết bài rồi tạo ảnh.
+  Future<void> runGpt(String what) async {
+    if (gptBusy.isNotEmpty || busy) return;
+    if (gpt.useApi && gpt.apiKey.trim().isEmpty) {
+      await openGptSettings();
+      if (!mounted || gpt.apiKey.trim().isEmpty) return;
+    }
+    if (what == 'image' && text.text.trim().isEmpty) return toast('Viết hoặc tạo bài trước, ảnh sẽ vẽ theo nội dung bài.');
+    if (what != 'image' && text.text.trim().isNotEmpty) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Thay nội dung đang soạn?'),
+          content: const Text('Bài ChatGPT viết sẽ thay cho nội dung đang có trong ô.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Thay')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    if (!gpt.useApi) {
+      if (!mounted) return;
+      final r = await Navigator.push<GptWebResult>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => GptWebScreen(
+            settings: gpt,
+            postPrompt: what == 'image' ? null : postMessages(gpt, topic.text, pageName),
+            makeImage: what != 'text',
+            imageFor: what == 'image' ? text.text.trim() : null,
+          ),
+        ),
+      );
+      if (!mounted || r == null) return;
+      setState(() {
+        if (r.text != null) text.text = r.text!;
+        if (r.image != null) {
+          image = r.image;
+          imageName = 'chatgpt.jpg';
+        }
+      });
+      return;
+    }
+    setState(() => gptBusy = what);
+    try {
+      if (what != 'image') {
+        final t = await gptWritePost(gpt, topic: topic.text, pageName: pageName);
+        if (!mounted) return;
+        setState(() => text.text = t);
+      }
+      if (what != 'text') {
+        if (mounted) setState(() => gptBusy = 'image');
+        final img = await gptMakeImage(gpt, text.text.trim());
+        if (!mounted) return;
+        setState(() {
+          image = img;
+          imageName = 'chatgpt.png';
+        });
+      }
+    } catch (e) {
+      if (mounted) toast('$e');
+    } finally {
+      if (mounted) setState(() => gptBusy = '');
+    }
+  }
+
+  Future<void> openGptSettings() async {
+    final key = TextEditingController(text: gpt.apiKey),
+        tm = TextEditingController(text: gpt.textModel),
+        im = TextEditingController(text: gpt.imageModel),
+        pp = TextEditingController(text: gpt.postPrompt),
+        ip = TextEditingController(text: gpt.imagePrompt);
+    var show = false, useApi = gpt.useApi;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: const Text('Cài đặt ChatGPT'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Tài khoản ChatGPT')),
+                    ButtonSegment(value: true, label: Text('Khoá API')),
+                  ],
+                  selected: {useApi},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (v) => set(() => useApi = v.first),
+                ),
+                const SizedBox(height: 8),
+                if (!useApi) ...[
+                  const Text(
+                    'Dùng tài khoản ChatGPT đăng nhập ngay trong app (miễn phí hoặc Plus, không cần khoá API). '
+                    'ChatGPT mở trong app, tự dán lời nhắc và lấy bài + ảnh về. Bản miễn phí bị giới hạn số ảnh mỗi ngày.',
+                    style: TextStyle(color: Bs.text2, fontSize: 13),
+                  ),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.push(c, MaterialPageRoute(builder: (_) => GptWebScreen(settings: gpt))),
+                    icon: const Icon(Icons.login),
+                    label: const Text('Đăng nhập / xem ChatGPT'),
+                  ),
+                ] else ...[
+                  const Text(
+                    'Dùng khoá API của tài khoản OpenAI (platform.openai.com › API keys, cần nạp tiền). Khoá chỉ lưu trên máy này.',
+                    style: TextStyle(color: Bs.text2, fontSize: 13),
+                  ),
+                  TextField(
+                    controller: key,
+                    obscureText: !show,
+                    autocorrect: false,
+                    decoration: InputDecoration(
+                      labelText: 'Khoá API (sk-…)',
+                      suffixIcon: IconButton(icon: Icon(show ? Icons.visibility_off : Icons.visibility), onPressed: () => set(() => show = !show)),
+                    ),
+                  ),
+                  TextField(
+                    controller: tm,
+                    autocorrect: false,
+                    decoration: const InputDecoration(labelText: 'Mô hình viết bài'),
+                  ),
+                  TextField(
+                    controller: im,
+                    autocorrect: false,
+                    decoration: const InputDecoration(labelText: 'Mô hình tạo ảnh'),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                TextField(
+                  controller: pp,
+                  minLines: 3,
+                  maxLines: 8,
+                  decoration: const InputDecoration(labelText: 'Prompt viết bài'),
+                ),
+                TextField(
+                  controller: ip,
+                  minLines: 3,
+                  maxLines: 8,
+                  decoration: const InputDecoration(labelText: 'Prompt tạo ảnh'),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => set(() {
+                      pp.text = defaultPostPrompt;
+                      ip.text = defaultImagePrompt;
+                      tm.text = 'gpt-5-mini';
+                      im.text = 'gpt-image-2';
+                    }),
+                    child: const Text('Khôi phục mặc định'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lưu')),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      final g = GptSettings(
+        useApi: useApi,
+        apiKey: key.text.trim(),
+        textModel: tm.text,
+        imageModel: im.text,
+        postPrompt: pp.text,
+        imagePrompt: ip.text,
+      );
+      await g.save();
+      final fresh = await GptSettings.load();
+      if (mounted) setState(() => gpt = fresh);
+    }
+    for (final c in [key, tm, im, pp, ip]) {
+      c.dispose();
+    }
+  }
+
+  Future<void> setViaBs(bool v) async {
+    setState(() => viaBs = v);
+    (await SharedPreferences.getInstance()).setBool('postViaBs', v);
+  }
+
+  /// Mở Meta Business Suite với bài + ảnh đã điền sẵn.
+  Future<void> openBs() async {
+    final t = text.text.trim();
+    if (t.isEmpty && image == null) return;
+    final page = session.pages.where((p) => chosen.contains(p.id)).firstOrNull;
+    final body = button && page != null ? withMessengerLine(page.id, t) : t;
+    setState(() => busy = true);
+    final r = await shareToBusinessSuite(body, image);
+    if (!mounted) return;
+    setState(() => busy = false);
+    switch (r) {
+      case 'ok':
+        toast('Đã mở Business Suite. Nếu ô chữ trống: nhấn giữ › Dán (nội dung đã được chép).');
+      case 'chooser':
+        toast('Business Suite không nhận chia sẻ, chọn app để đăng. Nội dung đã được chép.');
+      case 'missing':
+        final go = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('Chưa cài Meta Business Suite'),
+            content: const Text('Cài app Meta Business Suite để đăng bài với chữ và ảnh điền sẵn. Nội dung bài đã được chép.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Đóng')),
+              FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Mở CH Play')),
+            ],
+          ),
+        );
+        if (go == true) {
+          final ok = await launchUrl(
+            Uri.parse('market://details?id=$businessSuitePackage'),
+            mode: LaunchMode.externalApplication,
+          ).catchError((_) => false);
+          if (!ok) {
+            await launchUrl(Uri.parse('https://play.google.com/store/apps/details?id=$businessSuitePackage'), mode: LaunchMode.externalApplication);
+          }
+        }
+      default:
+        toast('Không mở được Business Suite. Nội dung bài đã được chép.');
     }
   }
 
@@ -124,15 +406,96 @@ class _PostScreenState extends State<PostScreen> {
     );
   }
 
+  Widget gptCard() {
+    final working = gptBusy.isNotEmpty, lock = working || busy;
+    Widget spin(String key, IconData icon) =>
+        gptBusy == key ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Icon(icon, size: 20);
+    return Card(
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      color: Bs.blueSoft,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.auto_awesome, color: Bs.blue, size: 20),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('Tạo bằng ChatGPT', style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+                IconButton(tooltip: 'Cài đặt ChatGPT', onPressed: lock ? null : openGptSettings, icon: const Icon(Icons.settings_outlined)),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: TextField(
+                controller: topic,
+                enabled: !lock,
+                minLines: 1,
+                maxLines: 3,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  hintText: 'Chủ đề / yêu cầu (để trống: ChatGPT tự chọn)',
+                  isDense: true,
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(borderSide: BorderSide.none),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: lock ? null : () => runGpt('both'),
+                  icon: spin('both', Icons.auto_awesome),
+                  label: const Text('Bài + ảnh'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: lock ? null : () => runGpt('text'),
+                  icon: spin('text', Icons.edit_note),
+                  label: const Text('Viết bài'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: lock ? null : () => runGpt('image'),
+                  icon: spin('image', Icons.image_outlined),
+                  label: const Text('Tạo ảnh'),
+                ),
+              ],
+            ),
+            if (working)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  gptBusy == 'image' ? 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…' : 'ChatGPT đang viết bài…',
+                  style: const TextStyle(color: Bs.text2, fontSize: 13),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final can = chosen.isNotEmpty && !busy;
+    final lock = busy || gptBusy.isNotEmpty;
+    final hasContent = text.text.trim().isNotEmpty || image != null;
+    final can = !lock && hasContent && (viaBs || chosen.isNotEmpty);
     return Scaffold(
       appBar: AppBar(title: const Text('Đăng bài')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('Đăng lên Page', style: TextStyle(fontWeight: FontWeight.w600)),
+          gptCard(),
+          const SizedBox(height: 14),
+          Text(viaBs ? 'Page (cho dòng link Messenger)' : 'Đăng lên Page', style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -142,7 +505,12 @@ class _PostScreenState extends State<PostScreen> {
                 FilterChip(
                   label: Text(p.name, overflow: TextOverflow.ellipsis),
                   selected: chosen.contains(p.id),
-                  onSelected: busy ? null : (v) => setState(() => v ? chosen.add(p.id) : chosen.remove(p.id)),
+                  onSelected: lock
+                      ? null
+                      : (v) => setState(() {
+                          if (viaBs) chosen.clear();
+                          v ? chosen.add(p.id) : chosen.remove(p.id);
+                        }),
                 ),
             ],
           ),
@@ -151,7 +519,8 @@ class _PostScreenState extends State<PostScreen> {
             controller: text,
             minLines: 4,
             maxLines: 12,
-            enabled: !busy,
+            enabled: !lock,
+            onChanged: (_) => setState(() {}),
             textCapitalization: TextCapitalization.sentences,
             decoration: const InputDecoration(hintText: 'Nội dung bài viết…', border: OutlineInputBorder()),
           ),
@@ -161,34 +530,68 @@ class _PostScreenState extends State<PostScreen> {
               children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(10),
-                  child: Image.memory(image!, height: 180, width: double.infinity, fit: BoxFit.cover),
+                  child: Image.memory(image!, height: 200, width: double.infinity, fit: BoxFit.cover),
                 ),
                 Positioned(
                   right: 6,
                   top: 6,
-                  child: IconButton.filledTonal(onPressed: busy ? null : () => setState(() => image = null), icon: const Icon(Icons.close)),
+                  child: IconButton.filledTonal(onPressed: lock ? null : () => setState(() => image = null), icon: const Icon(Icons.close)),
                 ),
               ],
             )
           else
-            OutlinedButton.icon(onPressed: busy ? null : pick, icon: const Icon(Icons.image_outlined), label: const Text('Thêm ảnh')),
+            OutlinedButton.icon(onPressed: lock ? null : pick, icon: const Icon(Icons.image_outlined), label: const Text('Thêm ảnh')),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: button,
-            onChanged: busy ? null : (v) => setState(() => button = v),
-            title: const Text('Nút "Gửi tin nhắn"'),
+            onChanged: lock ? null : (v) => setState(() => button = v),
+            title: Text(viaBs ? 'Thêm dòng "Nhắn tin cho Page"' : 'Nút "Gửi tin nhắn"'),
             subtitle: Text(
-              image == null
+              viaBs
+                  ? 'Thêm "💬 Nhắn tin cho Page: m.me/…" của Page đã chọn ở cuối bài.'
+                  : image == null
                   ? 'Bài chữ: có nút Gửi tin nhắn thật, khách bấm là mở Messenger của Page.'
                   : 'Bài có ảnh: Facebook không cho gắn nút qua app, nên thêm dòng "💬 Nhắn tin cho Page: m.me/…" ở cuối bài.',
               style: const TextStyle(color: Bs.text2, fontSize: 13),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
+          const Text('Cách đăng', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, icon: Icon(Icons.send_rounded), label: Text('Đăng từ app')),
+              ButtonSegment(value: true, icon: Icon(Icons.business_center_outlined), label: Text('Business Suite')),
+            ],
+            selected: {viaBs},
+            onSelectionChanged: lock
+                ? null
+                : (s) {
+                    if (s.first && chosen.length > 1) setState(() => chosen.retainAll({chosen.first}));
+                    setViaBs(s.first);
+                  },
+          ),
+          if (viaBs)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text(
+                'Mở app Meta Business Suite với chữ và ảnh đã điền sẵn; bạn chọn Page, xem lại rồi bấm Đăng (hoặc Lên lịch) trong Business Suite.',
+                style: TextStyle(color: Bs.text2, fontSize: 13),
+              ),
+            ),
+          const SizedBox(height: 10),
           FilledButton.icon(
-            onPressed: can ? post : null,
-            icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_rounded),
-            label: Text(busy ? 'Đang đăng…' : 'Đăng ${chosen.length > 1 ? 'lên ${chosen.length} Page' : 'bài'}'),
+            onPressed: can ? (viaBs ? openBs : post) : null,
+            icon: busy
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : Icon(viaBs ? Icons.open_in_new : Icons.send_rounded),
+            label: Text(
+              viaBs
+                  ? 'Mở Business Suite để đăng'
+                  : busy
+                  ? 'Đang đăng…'
+                  : 'Đăng ${chosen.length > 1 ? 'lên ${chosen.length} Page' : 'bài'}',
+            ),
           ),
         ],
       ),

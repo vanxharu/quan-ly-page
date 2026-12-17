@@ -1,0 +1,29 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:quanlypage/gpt.dart';
+import 'package:quanlypage/post.dart';
+
+void main() {
+  test('cleanPostText strips code fences', () {
+    expect(cleanPostText('```\nXin chào #shop\n```'), 'Xin chào #shop');
+    expect(cleanPostText('  Bài viết  '), 'Bài viết');
+  });
+  test('prompts include topic and page', () {
+    final s = GptSettings();
+    expect(postMessages(s, 'Giảm giá Tết', 'Shop A'), allOf(contains('Giảm giá Tết'), contains('Shop A')));
+    expect(postMessages(s, '', ''), contains('Tự chọn một chủ đề'));
+    expect(imageMessage(s, 'Nội dung'), allOf(contains('0899779488'), contains('Nội dung')));
+  });
+  test('image size near 5:4 when the model allows it', () {
+    expect(imageSize('gpt-image-2'), '1280x1024');
+    expect(imageSize('gpt-image-1'), '1536x1024');
+  });
+  test('friendly OpenAI errors', () {
+    expect(gptErrorText(401, '{}'), contains('Khoá API'));
+    expect(gptErrorText(429, '{"error":{"message":"You exceeded your current quota"}}'), contains('hạn mức'));
+    expect(gptErrorText(400, '{"error":{"message":"Bad model"}}'), 'Bad model');
+  });
+  test('isPng detects PNG header', () {
+    expect(isPng([0x89, 0x50, 0x4E, 0x47, 0x0D]), isTrue);
+    expect(isPng([0xFF, 0xD8, 0xFF, 0xE0, 0x00]), isFalse);
+  });
+}

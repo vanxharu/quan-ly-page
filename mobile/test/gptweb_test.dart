@@ -1,0 +1,86 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:quanlypage/gptweb.dart';
+
+void main() {
+  test('between / cleanWebAnswer read the marked answer', () {
+    expect(between('x ⟦GH1234⟧ a ⟦/GH1234⟧ q ⟦GH1234⟧\nBài viết\n⟦/GH1234⟧', '⟦GH1234⟧', '⟦/GH1234⟧'), 'Bài viết');
+    expect(between('không có mã', 'A', 'B'), '');
+    expect(cleanWebAnswer('⟦GH12⟧\n```\nXin chào\n```\n⟦/GH12⟧'), 'Xin chào');
+  });
+
+  test('ask: types the prompt, waits, returns the marked answer; every script is valid JS', () async {
+    final scripts = <String>[];
+    var sent = false, polls = 0;
+    String marker = '';
+    final web = GptWeb(
+      runner: (e) async {
+        scripts.add(e);
+        if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+        if (e.contains("insertText")) {
+          marker = RegExp(r'⟦GH\d+⟧').firstMatch(e)!.group(0)!;
+          return true;
+        }
+        if (e.contains('b.click()')) {
+          sent = true;
+          return true;
+        }
+        if (e.contains("return 'sent'")) return sent ? 'sent' : (marker.isEmpty ? 'empty' : 'typed');
+        if (e.contains('page:')) {
+          polls++;
+          final end = marker.replaceFirst('⟦', '⟦/');
+          return {'t': 'Bài', 'busy': polls < 2, 'err': '', 'page': '$marker\nBài viết hay #shop\n$end'};
+        }
+        if (e.endsWith('.length')) return 0;
+        return null;
+      },
+    )..pace = 0;
+    expect(await web.ask('Viết bài', (_) {}), 'Bài viết hay #shop');
+    expect(scripts.any((s) => s.contains('Viết bài')), isTrue);
+    // Kiểm tra cú pháp JS bằng node nếu có.
+    final node = Process.runSync('which', ['node']).stdout.toString().trim();
+    if (node.isEmpty) return;
+    for (final s in {...scripts}) {
+      final f = File('${Directory.systemTemp.path}/qlp_check.js')..writeAsStringSync('(async () => { return ($s); });');
+      final r = Process.runSync(node, ['--check', f.path]);
+      expect(r.exitCode, 0, reason: '${r.stderr}\n$s');
+    }
+  });
+
+  test('ask: logged-out page asks for login', () async {
+    final web = GptWeb(runner: (e) async => e.contains('ed: !!') ? {'ed': false, 'out': true, 'auth': false} : null)..pace = 0;
+    expect(web.ask('x', (_) {}), throwsA(isA<LoginNeeded>()));
+  });
+
+  test('image: scripts are valid JS and the JPEG is decoded', () async {
+    final scripts = <String>[];
+    var sent = false, n = 0;
+    final jpeg = base64Encode([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]);
+    final web = GptWeb(
+      runner: (e) async {
+        scripts.add(e);
+        if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+        if (e.contains('create image')) return true;
+        if (e.contains('document.images].map')) return <String>[];
+        if (e.contains("insertText")) return true;
+        if (e.contains('b.click()')) return sent = true;
+        if (e.contains("return 'sent'")) return sent ? 'sent' : 'typed';
+        if (e.contains('naturalWidth')) return {'src': 'https://chatgpt.com/img/1', 'busy': ++n < 3, 'err': ''};
+        if (e.contains('toDataURL')) return 'data:image/jpeg;base64,$jpeg';
+        return null;
+      },
+    )..pace = 0;
+    // Ảnh "đứng yên" > 6 giây mới tải: chờ thật ở đây nên tăng thời gian kiểm thử.
+    final img = await web.image('Vẽ ảnh', (_) {});
+    expect(img.sublist(0, 2), [0xFF, 0xD8]);
+    final node = Process.runSync('which', ['node']).stdout.toString().trim();
+    if (node.isEmpty) return;
+    for (final s in {...scripts}) {
+      final f = File('${Directory.systemTemp.path}/qlp_check.js')..writeAsStringSync('(async () => { return ($s); });');
+      final r = Process.runSync(node, ['--check', f.path]);
+      expect(r.exitCode, 0, reason: '${r.stderr}\n$s');
+    }
+  }, timeout: const Timeout(Duration(seconds: 40)));
+}

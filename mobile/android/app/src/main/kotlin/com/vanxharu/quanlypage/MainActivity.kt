@@ -74,6 +74,33 @@ class MainActivity : FlutterActivity() {
                         result.success("nolink")
                     }
                 }
+                // Đăng bài bằng app khác (Meta Business Suite): gửi sẵn chữ + ảnh qua ACTION_SEND để app đó tự điền bài.
+                // "ok" / "missing" (chưa cài) / "nolink" (app không nhận chia sẻ) / "error".
+                "shareTo" -> {
+                    val pkg = call.argument<String>("package") ?: ""
+                    val text = call.argument<String>("text") ?: ""
+                    val path = call.argument<String>("path")
+                    val send = Intent(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (text.isNotEmpty()) send.putExtra(Intent.EXTRA_TEXT, text)
+                    try {
+                        if (path.isNullOrEmpty()) send.type = "text/plain" else {
+                            val uri = FileProvider.getUriForFile(this, "$packageName.update_provider", File(path))
+                            send.type = "image/*"
+                            send.putExtra(Intent.EXTRA_STREAM, uri)
+                            send.clipData = android.content.ClipData.newRawUri("", uri)
+                            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        if (pkg.isNotEmpty()) send.setPackage(pkg)
+                        if (pkg.isNotEmpty() && packageManager.getLaunchIntentForPackage(pkg) == null) result.success("missing")
+                        else if (send.resolveActivity(packageManager) == null) result.success("nolink")
+                        else {
+                            startActivity(if (pkg.isEmpty()) Intent.createChooser(send, "Đăng bài bằng").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else send)
+                            result.success("ok")
+                        }
+                    } catch (e: Exception) {
+                        result.success("error")
+                    }
+                }
                 // Mở màn hình chính của một app.
                 "launchApp" -> {
                     val main = packageManager.getLaunchIntentForPackage(call.arguments as String)

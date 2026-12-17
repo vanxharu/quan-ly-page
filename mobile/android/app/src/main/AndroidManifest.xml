@@ -88,6 +88,11 @@
         </intent>
         <!-- Nút Facebook ở trang Chi tiết mở hội thoại bằng app Meta Business Suite -->
         <package android:name="com.facebook.pages.app"/>
+        <!-- Đăng bài: chia sẻ chữ + ảnh sang Meta Business Suite (hoặc app khác nếu chưa cài) -->
+        <intent>
+            <action android:name="android.intent.action.SEND"/>
+            <data android:mimeType="*/*"/>
+        </intent>
         <!-- Mở trang cá nhân khách thẳng trong app Facebook (fb://profile/<UID>) -->
         <intent>
             <action android:name="android.intent.action.VIEW"/>
