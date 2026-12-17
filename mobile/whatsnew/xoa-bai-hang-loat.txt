@@ -1,0 +1,2 @@
+TÍNH NĂNG MỚI
+• Đăng bài: xoá hàng loạt. Bấm nút chọn nhiều (biểu tượng danh sách có dấu tick) trên thanh tiêu đề, giữ lâu một bài, hoặc vào ⋮ › Chọn nhiều để xoá. Bấm vào các bài để chọn (có Chọn hết), rồi bấm thùng rác. App hỏi lại một lần rồi xoá lần lượt, báo bài nào lỗi. Ở thẻ Đã lên lịch là huỷ hẹn các bài đã chọn (kể cả bài có nút nhắn tin do máy chủ bot giữ). Xoá từng bài vẫn ở ⋮ › Huỷ hẹn (xoá bài).
