@@ -163,4 +163,29 @@ void main() {
     await web.ask('Viết bài', (_) {}, timeout: Duration.zero).catchError((_) => '');
     expect(log.take(2), ['paste', 'send-ours']);
   });
+
+  test('submit: composer cleared after clicking Send counts as sent (no second send)', () async {
+    var pastes = 0, clicks = 0, typed = false;
+    final web = GptWeb(
+      runner: (e) async {
+        if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+        if (e.contains('insertText')) {
+          pastes++;
+          return typed = true;
+        }
+        if (e.contains('b.click()')) {
+          clicks++;
+          typed = false; // ChatGPT xoá ô soạn, nhưng giao diện không khớp bộ chọn tin người dùng
+          return true;
+        }
+        if (e.contains("return 'sent'")) return typed ? 'typed' : 'empty';
+        if (e.contains('data-message-complete')) return {'t': '', 'busy': true, 'err': '', 'page': ''};
+        if (e.endsWith('.length')) return 0;
+        return null;
+      },
+    )..pace = 0;
+    final err = await web.ask('Viết bài', (_) {}, timeout: Duration.zero).then((_) => '', onError: (e) => '$e');
+    expect(err, isNot(contains('Không gửi được')));
+    expect([pastes, clicks], [1, 1]);
+  });
 }
