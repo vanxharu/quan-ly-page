@@ -70,3 +70,23 @@ Nhánh `claude/project-thread-e2jvm4`, PR 161. Một phiên Claude làm tuần t
 
 ## Đề nghị thử trên máy
 1. Cài đặt › Page đang quản lý: bỏ chọn 1 Page có đơn đang chờ, rồi mở Đơn hàng › chi tiết đơn › Nhắn khách. 2. Bật chế độ máy bay ngay sau khi bấm Đăng (bài chữ) rồi tắt: app phải báo "đã đăng" hoặc "có thể vẫn đã lên", không mời thử lại. 3. Mở Cài đặt ngay khi vừa mở app: các ô Page phải được tick. 4. Tạo đơn từ báo giá rồi kéo xuống cập nhật trạng thái ngay: đơn vừa tạo phải còn trong danh sách.
+
+---
+
+# Đợt ổn định 4 — 18/12/2026, 06:30–07:30 (giờ VN)
+
+Nhánh `claude/project-thread-mshtz4`. Một phiên Claude làm tuần tự (không dùng subagent). Rollback: revert PR (mỗi lỗi một commit nhỏ).
+
+## Kết quả
+- **7 lỗi phát hiện, 7 đã sửa** (1 HIGH, 1 MEDIUM, 5 LOW), chi tiết R5-01..R5-07 trong BUG_TRACKER.md. Tập trung vào lỗi ghi nhận chưa sửa của đợt 3 và hai tính năng mới gộp tối qua chưa được rà (#158 chọn nhiều bài để xoá, #160 Tổng quan & số liệu).
+- Nặng nhất: số điện thoại "+84…" trong thông báo ví bị đọc thành số tiền khi tự nhận chuyển khoản (R5-01), và Bảng giá bán đè mất gói PC vừa thêm (R5-02).
+- **Test:** 289 → 293, xanh hết. `flutter analyze`: 0 error, 0 warning.
+- Ghi chú cho người dùng: `mobile/whatsnew/on-dinh-dot-4.txt` (Trước/Sau).
+- Không build APK trong đợt (máy không có Android SDK); CI build khi gộp.
+
+## KHÔNG kiểm được
+- Thông báo ví thật có số +84 (chỉ thử bằng chuỗi mẫu).
+- R5-02, R5-03, R5-04, R5-06 chỉ kiểm bằng đọc code (cần máy thật / PC sửa cùng lúc).
+
+## Đề nghị thử trên máy
+1. Đăng bài › giữ lâu 1 bài để chọn, bấm nút Quay lại: phải thôi chọn, không thoát. 2. Khung chat › Đánh dấu là khách hàng, quay ra danh sách, bấm Hoàn tác: nhãn phải mất. 3. Mở Bảng giá bán trên điện thoại, thêm gói trên PC, rồi sửa 1 gói khác trên điện thoại: gói PC vừa thêm phải còn.
