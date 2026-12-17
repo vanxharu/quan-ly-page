@@ -52,8 +52,9 @@ class Session extends ChangeNotifier {
   Future<void> setHiddenPages(Set<String> ids) async {
     hiddenPages = ids;
     _pages = null;
-    (await SharedPreferences.getInstance()).setStringList('hiddenPages', ids.toList());
+    await (await SharedPreferences.getInstance()).setStringList('hiddenPages', ids.toList());
     notifyListeners();
+    Push.pagesChanged();
   }
 
   bool loading = true;
@@ -780,7 +781,6 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         ),
         const SectionHeader('Phiên bản'),
         const BsGroup(children: [UpdateTile(), ChangelogTile()]),
-        SectionHeader('Page đang quản lý (${session.pages.length}/${session.allPages.length})'),
         const PagePickerGroup(),
         BsGroup(
           children: [
@@ -820,8 +820,13 @@ class _PagePickerGroupState extends State<PagePickerGroup> {
       for (final p in session.allPages)
         if (!picked.contains(p.id)) p.id,
     });
-    postsKey.currentState?.refresh();
-    commentsKey.currentState?.refresh();
+    // Đang lọc theo một Page vừa bỏ chọn → về Tất cả Page.
+    final ids = {for (final p in session.pages) p.id};
+    final posts = postsKey.currentState, comments = commentsKey.currentState;
+    if (posts != null && posts.pageFilter != null && !ids.contains(posts.pageFilter)) posts.pageFilter = null;
+    if (comments != null && comments.pageFilter != null && !ids.contains(comments.pageFilter)) comments.pageFilter = null;
+    posts?.refresh();
+    comments?.refresh();
     if (!mounted) return;
     setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Đã áp dụng: quản lý ${session.pages.length} Page.')));
@@ -830,36 +835,42 @@ class _PagePickerGroupState extends State<PagePickerGroup> {
   @override
   Widget build(BuildContext context) {
     final all = session.allPages;
-    return BsGroup(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text('Đã chọn ${picked.length}/${all.length}', style: const TextStyle(color: Bs.text2)),
+        SectionHeader('Page đang quản lý (${session.pages.length}/${all.length})'),
+        BsGroup(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text('Đã chọn ${picked.length}/${all.length}', style: const TextStyle(color: Bs.text2)),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => picked = picked.length == all.length ? {} : {for (final p in all) p.id}),
+                    child: Text(picked.length == all.length ? 'Bỏ chọn hết' : 'Chọn hết'),
+                  ),
+                  FilledButton(onPressed: changed && picked.isNotEmpty ? apply : null, child: const Text('Áp dụng')),
+                ],
               ),
-              TextButton(
-                onPressed: () => setState(() => picked = picked.length == all.length ? {} : {for (final p in all) p.id}),
-                child: Text(picked.length == all.length ? 'Bỏ chọn hết' : 'Chọn hết'),
+            ),
+            if (picked.isEmpty)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
+                child: Text('Chọn ít nhất 1 Page.', style: TextStyle(color: Bs.red, fontSize: 12)),
               ),
-              FilledButton(onPressed: changed && picked.isNotEmpty ? apply : null, child: const Text('Áp dụng')),
-            ],
-          ),
+            for (final p in all)
+              CheckboxListTile(
+                value: picked.contains(p.id),
+                onChanged: (v) => setState(() => v == true ? picked.add(p.id) : picked.remove(p.id)),
+                secondary: avatar(p.picture, p.name),
+                title: Text(p.name),
+                controlAffinity: ListTileControlAffinity.trailing,
+              ),
+          ],
         ),
-        if (picked.isEmpty)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Text('Chọn ít nhất 1 Page.', style: TextStyle(color: Bs.red, fontSize: 12)),
-          ),
-        for (final p in all)
-          CheckboxListTile(
-            value: picked.contains(p.id),
-            onChanged: (v) => setState(() => v == true ? picked.add(p.id) : picked.remove(p.id)),
-            secondary: avatar(p.picture, p.name),
-            title: Text(p.name),
-            controlAffinity: ListTileControlAffinity.trailing,
-          ),
       ],
     );
   }

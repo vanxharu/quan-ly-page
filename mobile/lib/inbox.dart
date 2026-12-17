@@ -115,6 +115,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     session.addListener(_onSession);
+    _pageIds = session.pages.map((p) => p.id).join(',');
     Push.incoming.addListener(_onIncoming);
     WidgetsBinding.instance.addObserver(this);
     // Bộ nhớ đệm hỏng / lỗi đọc vẫn phải tự tải hộp thư (trước đây lỗi làm then() không chạy).
@@ -155,8 +156,18 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     if (s == AppLifecycleState.resumed && session.token != null && !loading) serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
   }
 
+  String _pageIds = '';
   void _onSession() {
-    if (convs.isEmpty && session.pages.isNotEmpty && !loading) refresh();
+    // Đổi Page đang quản lý (Cài đặt › Áp dụng): bỏ ngay hội thoại của Page đã bỏ chọn, tải lại để có Page mới chọn.
+    final ids = session.pages.map((p) => p.id).join(',');
+    final changed = _pageIds.isNotEmpty && ids != _pageIds;
+    _pageIds = ids;
+    if (changed) {
+      final keep = _pages;
+      if (pageFilter != null && !keep.containsKey(pageFilter)) pageFilter = null;
+      setState(() => convs = convs.where((c) => keep.containsKey(c.page.id)).toList());
+    }
+    if ((changed || convs.isEmpty) && session.pages.isNotEmpty && !loading) refresh();
   }
 
   Map<String, FbPage> get _pages => {for (final p in session.pages) p.id: p};
@@ -244,9 +255,12 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     _filling = true;
     try {
       final todo = convs.where((c) => c.pic.isEmpty && _picTried.add(c.key)).take(100).toList();
-      final n = await fillPics(todo, onBatch: () {
-        if (mounted) setState(() {});
-      });
+      final n = await fillPics(
+        todo,
+        onBatch: () {
+          if (mounted) setState(() {});
+        },
+      );
       if (n > 0) _saveCache();
       // Bị giới hạn giữa chừng: khách chưa hỏi được để lượt sau (sau thời gian ngừng) hỏi lại.
       for (final c in todo) {

@@ -131,8 +131,10 @@ class Cloud {
   static Future<void> saveList(String k, {List<Map> upsert = const [], List<String> remove = const []}) async {
     await load(token!);
     final t = now();
+    // Bản sửa phải có mốc lớn hơn bản đang lưu: hai lần ghi cùng một mili giây (vd khoá tạo đơn rồi mở khoá ngay) thì bản sau vẫn thắng.
+    final old = {for (final x in (part(k)['items'] as List? ?? const []).whereType<Map>()) '${x['id']}': _stamp(x)};
     for (final x in upsert) {
-      x['updatedAt'] = t;
+      x['updatedAt'] = max(t, (old['${x['id']}'] ?? 0) + 1);
     }
     final mine = {
       'items': upsert,
