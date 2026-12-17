@@ -136,45 +136,34 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
   // Các lần lưu nối đuôi nhau: hai lần chạy chồng (xoá thư mục / ghi tệp) làm hỏng bản nháp.
   Future<void> _saving = Future.value();
 
-  Future<void> saveDraft() {
-    final snap = [for (final i in items) (page: i.page.id, text: i.text.text, image: i.image, at: i.at)];
-    return _saving = _saving.then((_) => _writeDraft(snap));
-  }
+  // Chưa đọc xong bản nháp cũ thì không lưu: rời màn hình sớm sẽ ghi danh sách rỗng đè mất nháp.
+  bool _draftLoaded = false;
+  // Bài nháp của Page hiện không có trong danh sách (Page tạm mất quyền / chưa tải): giữ nguyên khi lưu, không xoá.
+  final _otherPages = <DraftRow>[];
 
-  Future<void> _writeDraft(List<({String page, String text, Uint8List? image, DateTime? at})> snap) async {
-    try {
-      final dir = await _dir();
-      if (await dir.exists()) await dir.delete(recursive: true);
-      // Đăng xuất đóng màn hình này (dispose lưu nháp) sau khi đã xoá nháp của tài khoản: không ghi lại.
-      if (snap.isEmpty || session.token == null) return;
-      await dir.create(recursive: true);
-      final list = [];
-      for (final (n, i) in snap.indexed) {
-        if (i.image != null) await File('${dir.path}/$n.img').writeAsBytes(i.image!);
-        list.add({'page': i.page, 'text': i.text, 'img': i.image != null, 'at': i.at?.millisecondsSinceEpoch});
-      }
-      await File('${dir.path}/items.json').writeAsString(jsonEncode(list));
-    } catch (e) {
-      debugPrint('bulkpost: không lưu được bản nháp: $e');
-    }
+  Future<void> saveDraft() {
+    if (!_draftLoaded) return _saving;
+    final snap = <DraftRow>[for (final i in items) (page: i.page.id, text: i.text.text, image: i.image, at: i.at), ..._otherPages];
+    return _saving = _saving.then((_) async => writeDraftDir(await _dir(), snap, keep: session.token != null));
   }
 
   Future<void> loadDraft() async {
     try {
-      final dir = await _dir();
-      final f = File('${dir.path}/items.json');
-      if (!await f.exists()) return;
-      final list = jsonDecode(await f.readAsString()) as List;
+      final rows = await readDraftDir(await _dir());
       final out = <BulkItem>[];
-      for (final (n, j) in list.whereType<Map>().indexed) {
-        final page = pages.where((p) => p.id == j['page']).firstOrNull;
-        if (page == null) continue;
-        final img = j['img'] == true ? await File('${dir.path}/$n.img').readAsBytes() : null;
-        final at = j['at'] is int ? DateTime.fromMillisecondsSinceEpoch(j['at']) : null;
-        out.add(BulkItem(page, '${j['text'] ?? ''}', image: img, at: at));
+      for (final r in rows) {
+        final page = pages.where((p) => p.id == r.page).firstOrNull;
+        if (page == null) {
+          _otherPages.add(r);
+        } else {
+          out.add(BulkItem(page, r.text, image: r.image, at: r.at));
+        }
       }
       if (mounted && out.isNotEmpty) setState(() => items.insertAll(0, out));
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _draftLoaded = true;
+    }
   }
 
   void toast(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
@@ -632,4 +621,53 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
       ),
     );
   }
+}
+
+typedef DraftRow = ({String page, String text, Uint8List? image, DateTime? at});
+
+/// Ghi bản nháp an toàn khi app bị tắt giữa chừng: ghi hết vào thư mục tạm rồi mới đổi tên thay bản cũ
+/// (lúc nào trên máy cũng còn một bản đầy đủ). [keep] = false (đã đăng xuất) hoặc danh sách rỗng → xoá nháp.
+Future<void> writeDraftDir(Directory dir, List<DraftRow> snap, {bool keep = true}) async {
+  final tmp = Directory('${dir.path}.tmp'), old = Directory('${dir.path}.old');
+  try {
+    if (snap.isEmpty || !keep) {
+      for (final d in [dir, tmp, old]) {
+        if (await d.exists()) await d.delete(recursive: true);
+      }
+      return;
+    }
+    if (await tmp.exists()) await tmp.delete(recursive: true);
+    await tmp.create(recursive: true);
+    final list = [];
+    for (final (n, i) in snap.indexed) {
+      if (i.image != null) await File('${tmp.path}/$n.img').writeAsBytes(i.image!);
+      list.add({'page': i.page, 'text': i.text, 'img': i.image != null, 'at': i.at?.millisecondsSinceEpoch});
+    }
+    await File('${tmp.path}/items.json').writeAsString(jsonEncode(list), flush: true);
+    if (await old.exists()) await old.delete(recursive: true);
+    if (await dir.exists()) await dir.rename(old.path);
+    await tmp.rename(dir.path);
+    if (await old.exists()) await old.delete(recursive: true);
+  } catch (e) {
+    debugPrint('bulkpost: không lưu được bản nháp: $e');
+  }
+}
+
+/// Đọc bản nháp; nếu app bị tắt đúng lúc đổi tên (chỉ còn bản `.old`) thì đọc bản đó.
+Future<List<DraftRow>> readDraftDir(Directory dir) async {
+  var d = dir;
+  if (!await File('${d.path}/items.json').exists()) {
+    d = Directory('${dir.path}.old');
+    if (!await File('${d.path}/items.json').exists()) return [];
+  }
+  final list = jsonDecode(await File('${d.path}/items.json').readAsString());
+  if (list is! List) return [];
+  final out = <DraftRow>[];
+  for (final (n, j) in list.indexed) {
+    if (j is! Map) continue;
+    final img = j['img'] == true ? await File('${d.path}/$n.img').readAsBytes() : null;
+    final at = j['at'] is int ? DateTime.fromMillisecondsSinceEpoch(j['at']) : null;
+    out.add((page: '${j['page']}', text: '${j['text'] ?? ''}', image: img, at: at));
+  }
+  return out;
 }

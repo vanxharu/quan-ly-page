@@ -70,8 +70,10 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
       final r = await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 90)));
       final j = graphResult(r);
       return '${j['post_id'] ?? j['id'] ?? ''}';
-    } on TimeoutException {
-      // Hết giờ chờ nhưng Facebook có thể đã nhận ảnh: bài đăng ngay mà đã lên thì dùng bài đó, tránh người dùng bấm lại ra 2 bài (QA-016).
+    } catch (e) {
+      // Lỗi từ Facebook (đã trả lời) thì báo luôn; chỉ dò bài trùng khi mất kết nối / hết giờ chờ (không rõ ảnh đã lên chưa).
+      if (e is ApiError || !(e is TimeoutException || e is SocketException || e is http.ClientException)) rethrow;
+      // Hết giờ chờ / rớt mạng giữa chừng nhưng Facebook có thể đã nhận ảnh: bài đăng ngay mà đã lên thì dùng bài đó, tránh người dùng bấm lại ra 2 bài (QA-016).
       // Bài hẹn giờ không hiện trong /feed nên không dò được: báo lỗi như cũ.
       if (at == null) {
         final dup = await recentSamePost(p, text);

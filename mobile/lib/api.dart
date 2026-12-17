@@ -438,6 +438,14 @@ class Vault {
 }
 
 // ── Máy chủ bot ──
+const _readOnlyActions = {'inbox', 'vault_get', 'flows', 'stats', 'diag', 'long_token', 'push_register'};
+
+/// Thao tác gửi lại an toàn khi kết nối rớt giữa chừng (chỉ đọc, hoặc ghi đè cùng một giá trị).
+bool serverRetryable(String action, Map<String, dynamic> body) =>
+    _readOnlyActions.contains(action) ||
+    (action == 'post_schedule' && body['op'] == 'list') ||
+    (action == 'bot_settings' && body.keys.every((k) => k == 'userToken'));
+
 Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {Duration timeout = httpTimeout}) async {
   Future<http.Response> post(http.Client cl) => cl
       .post(
@@ -451,6 +459,8 @@ Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {D
     r = await post(client);
   } on http.ClientException {
     // Kết nối cũ bị máy chủ đóng giữa chừng ("Connection closed while receiving data"): mở kết nối mới, thử lại một lần.
+    // Chỉ thử lại thao tác chỉ đọc / gửi lại vô hại: máy chủ có thể đã làm xong (vd. đã gửi kịch bản cho khách) rồi mới rớt kết nối.
+    if (!serverRetryable(action, body)) rethrow;
     final fresh = http.Client();
     try {
       r = await post(fresh);
@@ -683,6 +693,8 @@ Future<List<FbComment>> loadComments(FbPage page, {DateTime? now}) async {
       } on ApiError catch (e) {
         if (rateLimitCodes.contains(e.code)) limited = true;
         break;
+      } catch (_) {
+        break; // mạng chập chờn / quá thời gian ở trang sau: giữ bình luận đã tải, bỏ phần còn lại của bài này
       }
     }
   }

@@ -181,8 +181,10 @@ Future<void> clearAccountFiles() async {
       final img = File('$dir/$n');
       if (await img.exists()) await img.delete();
     }
-    final bulk = Directory('$dir/bulk-draft');
-    if (await bulk.exists()) await bulk.delete(recursive: true);
+    for (final n in ['bulk-draft', 'bulk-draft.tmp', 'bulk-draft.old']) {
+      final bulk = Directory('$dir/$n');
+      if (await bulk.exists()) await bulk.delete(recursive: true);
+    }
   } catch (e) {
     debugPrint('signOut: không xoá được tệp nháp: $e');
   }

@@ -117,7 +117,17 @@ Future<void> resyncPostReminders() async {
 
 /// Lên lịch lại thông báo nhắc hằng ngày (trước mỗi giờ vàng [remindLead] phút). Tắt nhắc thì xoá hết.
 /// Trả false nếu máy không cho hẹn (giữ cài đặt, lần mở app sau thử lại); lỗi được ghi log.
-Future<bool> syncPostReminders(GoldenHours g) async {
+/// Các lần hẹn lại chạy nối tiếp (bật rồi tắt nhanh, xoá 2 giờ liên tiếp): lần sau luôn chạy sau lần trước,
+/// trạng thái cuối cùng thắng, không còn nhắc sót khi đã tắt.
+Future<bool> syncPostReminders(GoldenHours g) {
+  final run = _remindChain.then((_) => _syncPostRemindersNow(g));
+  _remindChain = run.then((_) {}, onError: (_) {});
+  return run;
+}
+
+Future<void> _remindChain = Future.value();
+
+Future<bool> _syncPostRemindersNow(GoldenHours g) async {
   final plugin = FlutterLocalNotificationsPlugin();
   try {
     await initNotify();
