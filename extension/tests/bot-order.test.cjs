@@ -108,7 +108,7 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   Object.assign(vault.quotes.value.items[0],{state:'quote',pageKey:'123',saidPaidAt:Date.now()-11*60e3});
   const pw=new Set();global.fetch=(f=>async(url,opt={})=>{const u=new URL(url);
     if(u.pathname.endsWith('/app_config')&&opt.method==='POST'){const k=JSON.parse(opt.body).key,out=pw.has(k)?[]:[{key:k}];pw.add(k);return {ok:true,status:200,text:async()=>JSON.stringify(out)};}
-    if(u.pathname.endsWith('/user_vault')&&(opt.method||'GET')==='GET'&&u.searchParams.get('select').includes('quotes:'))return {ok:true,status:200,text:async()=>JSON.stringify([{fb_user_id:'42',quotes:vault.quotes}])};return f(url,opt);})(global.fetch);
+    if(u.pathname.endsWith('/user_vault')&&(opt.method||'GET')==='GET'&&u.searchParams.get('select').includes('quotes:'))return {ok:true,status:200,text:async()=>JSON.stringify([{fb_user_id:'42',quotes:vault.quotes,svc:vault.svc}])};return f(url,opt);})(global.fetch);
   sent.length=0;assert.deepEqual(await ad.paidWaits(),{paidWaits:1});
   assert.match(sent[0].text,/Admin đang kiểm tra/);
   assert.ok(vault.quotes.value.items[0].waitSentAt>0);
@@ -139,5 +139,23 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   // Gói tối đa < 1.000: ví dụ số lượng không vượt tối đa.
   vault.svc.value.packages[0].max=500;await post('ORDER:k:a');await say(long);await say('5');
   assert.match(sent.at(-1).text,/vd 500\)/);
+  // Bước gửi STK (kịch bản Hướng dẫn chuyển khoản) gửi kèm ảnh VietQR: có báo giá đang chờ → có sẵn số tiền + mã DV; chưa có → QR tài khoản.
+  assert.equal(wh.wantsPayQr({text:'ACB · STK 83301'}),true);assert.equal(wh.wantsPayQr({text:'ACB · STK 83301',qr:false}),false);
+  assert.equal(wh.wantsPayQr({text:'Cảm ơn ạ'}),false);assert.equal(wh.wantsPayQr({text:'x',qr:true}),true);
+  const now=Date.now(),qs=[{id:'q1',state:'quote',psid:'U',sell:70000,payCode:'DVOLD111',at:now-5e3,expiresAt:now+1e6},
+    {id:'q2',state:'quote',psid:'U',sell:90000,payCode:'DVNEW222',at:now,expiresAt:now+1e6},{id:'q3',state:'paid',psid:'U',sell:1,payCode:'DVPAID33',at:now+1},
+    {id:'q4',state:'quote',psid:'U',sell:5,payCode:'DVEXP444',at:now+2,expiresAt:now-1},{id:'q5',state:'quote',psid:'X',sell:5,payCode:'DVOTH555',at:now+3}];
+  assert.equal(wh.openQuoteOf(qs,'U').payCode,'DVNEW222');assert.equal(wh.openQuoteOf(qs,'Z'),null);
+  flowRow.steps.push({id:'ck',text:'🏦 ACB · STK 83301',qr:true,buttons:[{title:'Đã chuyển rồi',next:'s2'}]});
+  vault.quotes.value.items=[];state.conv.flow=null;sent.length=0;await post('STEP:f1:ck');
+  const img=sent.filter(m=>m.attachment?.type==='image');
+  assert.equal(img.length,1);assert.match(img[0].attachment.payload.url,/img\.vietqr\.io\/image\/970416-83301-compact2\.png\?accountName=NGUYEN/);
+  assert.doesNotMatch(img[0].attachment.payload.url,/amount=/);
+  vault.quotes.value.items=qs;sent.length=0;await post('STEP:f1:ck');
+  const u2=sent.find(m=>m.attachment?.type==='image').attachment.payload.url;
+  assert.match(u2,/amount=90000&addInfo=DVNEW222/);assert.ok(sent.some(m=>/DVNEW222 · 90\.000đ/.test(m.text||'')));
+  // Chưa có tài khoản ngân hàng: không gửi ảnh hỏng.
+  const inv=vault.svc.value.invoice;vault.svc.value.invoice={};sent.length=0;await post('STEP:f1:ck');
+  assert.equal(sent.filter(m=>m.attachment?.type==='image').length,0);vault.svc.value.invoice=inv;
   console.log('bot-order ok');
 })().catch(e=>{console.error(e);process.exit(1);});
