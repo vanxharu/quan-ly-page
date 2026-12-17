@@ -69,9 +69,36 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
     return '${r['id'] ?? ''}';
   } on ApiError catch (e) {
     if (e.tokenExpired || RegExp(r'pages_manage_posts|#200', caseSensitive: false).hasMatch(e.message)) rethrow;
+    // Facebook có thể báo lỗi dù bài đã lên (lỗi tạm thời): có bài cùng nội dung vừa đăng thì dùng bài đó, không đăng thêm bài thứ hai.
+    final dup = await recentSamePost(p, text);
+    if (dup != null) return dup;
     // Facebook không nhận nút cho bài này: đăng kèm link m.me thay vì báo lỗi.
     return '${(await fbPost('/${p.id}/feed', p.token, {'message': withMessengerLine(p.id, text), ...sched}))['id'] ?? ''}';
   }
+}
+
+/// Bài cùng nội dung Page vừa đăng (trong 5 phút): mã bài, hoặc null. Lỗi khi đọc → null.
+Future<String?> recentSamePost(FbPage p, String text) async {
+  try {
+    final r = await fbGet('/${p.id}/feed', p.token, {'fields': 'id,message,created_time', 'limit': '5'});
+    return samePostId(r['data'] as List? ?? const [], text, DateTime.now());
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Tìm trong [feed] bài có nội dung bắt đầu bằng [text] (bỏ khoảng trắng), tạo trong 5 phút trước [now].
+String? samePostId(List feed, String text, DateTime now) {
+  String n(String s) => s.replaceAll(RegExp(r'\s+'), '');
+  final want = n(text);
+  if (want.isEmpty) return null;
+  for (final x in feed) {
+    if (x is! Map) continue;
+    final t = DateTime.tryParse('${x['created_time'] ?? ''}');
+    if (t == null || now.difference(t).inMinutes.abs() > 5) continue;
+    if (n('${x['message'] ?? ''}').startsWith(want)) return '${x['id']}';
+  }
+  return null;
 }
 
 const _native = MethodChannel('quanlypage/update');
@@ -483,7 +510,9 @@ class _PostScreenState extends State<PostScreen> {
 
   Future<void> post() async {
     if (busy) return;
-    final pages = session.pages.where((p) => chosen.contains(p.id)).toList();
+    // Mỗi Page một lần (danh sách Page có thể lặp một Page).
+    final seen = <String>{};
+    final pages = session.pages.where((p) => chosen.contains(p.id) && seen.add(p.id)).toList();
     if (pages.isEmpty || (text.text.trim().isEmpty && image == null)) return;
     final when = at;
     if (when != null) {
@@ -503,7 +532,7 @@ class _PostScreenState extends State<PostScreen> {
           ],
         ),
       );
-      if (go != true || !mounted) return;
+      if (go != true || !mounted || busy) return;
     }
     setState(() => busy = true);
     final results = <String>[], done = <String, String>{}; // Page đã đăng → mã bài
@@ -659,14 +688,23 @@ class _PostScreenState extends State<PostScreen> {
             children: [
               for (final p in session.pages)
                 FilterChip(
-                  // Ảnh đại diện Page: phân biệt các Page trùng tên. Page đã chọn hiện dấu ✓ thay ảnh.
-                  avatar: chosen.contains(p.id)
-                      ? CircleAvatar(
-                          radius: 12,
-                          backgroundColor: Theme.of(context).colorScheme.primary,
-                          child: const Icon(Icons.check, size: 16, color: Colors.white),
-                        )
-                      : avatar(p.picture, p.name, r: 12),
+                  // Ảnh đại diện Page: phân biệt các Page trùng tên. Page đã chọn: dấu ✓ nhỏ ở góc ảnh (vẫn thấy ảnh).
+                  avatar: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      avatar(p.picture, p.name, r: 12),
+                      if (chosen.contains(p.id))
+                        Positioned(
+                          right: -4,
+                          bottom: -4,
+                          child: CircleAvatar(
+                            radius: 7,
+                            backgroundColor: Theme.of(context).colorScheme.primary,
+                            child: const Icon(Icons.check, size: 10, color: Colors.white),
+                          ),
+                        ),
+                    ],
+                  ),
                   showCheckmark: false,
                   label: Text(p.name, overflow: TextOverflow.ellipsis),
                   selected: chosen.contains(p.id),

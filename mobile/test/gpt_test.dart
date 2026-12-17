@@ -31,4 +31,14 @@ void main() {
     expect(postLink('123_456'), 'https://www.facebook.com/123/posts/456');
     expect(postLink('789'), 'https://www.facebook.com/photo.php?fbid=789');
   });
+  test('samePostId: finds a post that already went up, so it is not posted twice', () {
+    final now = DateTime.utc(2026, 12, 17, 6, 25);
+    final feed = [
+      {'id': '1_old', 'message': 'Bài A #x', 'created_time': '2026-12-17T06:00:00+0000'},
+      {'id': '1_new', 'message': 'Bài A #x\n\nNhắn tin: m.me/1', 'created_time': '2026-12-17T06:24:30+0000'},
+    ];
+    expect(samePostId(feed, 'Bài A  #x', now), '1_new');
+    expect(samePostId(feed, 'Bài B', now), isNull);
+    expect(samePostId(feed.sublist(0, 1), 'Bài A #x', now), isNull);
+  });
 }
