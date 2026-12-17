@@ -803,3 +803,71 @@ Future<String> conversationLink(Conversation c) async {
     return '';
   }
 }
+
+// ── Bài đã đăng / đã lên lịch (Thêm › Bài đã đăng) ──
+class PagePost {
+  final FbPage page;
+  final String id, picture, link;
+  String message;
+  DateTime at; // giờ đăng (bài đã đăng) hoặc giờ hẹn (bài lên lịch)
+  final bool scheduled;
+  final int reactions, comments, shares;
+  PagePost(this.page, this.id, this.message, this.picture, this.link, this.at, this.scheduled, {this.reactions = 0, this.comments = 0, this.shares = 0});
+
+  /// Đọc một bài từ Graph (published_posts / scheduled_posts).
+  static PagePost fromJson(FbPage page, Map j, {required bool scheduled}) {
+    final sec = (j['scheduled_publish_time'] as num?)?.toInt();
+    final at = scheduled && sec != null
+        ? DateTime.fromMillisecondsSinceEpoch(sec * 1000)
+        : DateTime.tryParse('${j['created_time'] ?? ''}')?.toLocal() ?? DateTime(2000);
+    int total(dynamic v) => ((v is Map ? (v['summary'] is Map ? v['summary']['total_count'] : v['count']) : null) as num?)?.toInt() ?? 0;
+    final id = '${j['id'] ?? ''}';
+    return PagePost(
+      page,
+      id,
+      '${j['message'] ?? ''}',
+      '${j['full_picture'] ?? ''}',
+      '${j['permalink_url'] ?? ''}'.isNotEmpty ? '${j['permalink_url']}' : 'https://www.facebook.com/$id',
+      at,
+      scheduled,
+      reactions: total(j['reactions']),
+      comments: total(j['comments']),
+      shares: total(j['shares']),
+    );
+  }
+}
+
+/// Bài đã đăng ([scheduled] = false) hoặc đã lên lịch của một Page, mới/gần nhất trước.
+/// Page không cho đọc số tương tác (thiếu quyền) thì đọc lại không kèm số.
+Future<List<PagePost>> loadPagePosts(FbPage page, {bool scheduled = false, int limit = 25}) async {
+  const base = 'id,message,full_picture,permalink_url,created_time';
+  Future<Map<String, dynamic>> get(String fields) =>
+      fbGet('/${page.id}/${scheduled ? 'scheduled_posts' : 'published_posts'}', page.token, {'fields': fields, 'limit': '$limit'});
+  Map<String, dynamic> r;
+  if (scheduled) {
+    r = await get('$base,scheduled_publish_time');
+  } else {
+    try {
+      r = await get('$base,shares,reactions.summary(true).limit(0),comments.summary(true).limit(0)');
+    } on ApiError catch (e) {
+      if (e.tokenExpired) rethrow;
+      r = await get(base);
+    }
+  }
+  return [for (final j in (r['data'] as List? ?? []).whereType<Map>()) PagePost.fromJson(page, j, scheduled: scheduled)];
+}
+
+/// Facebook chỉ nhận giờ hẹn từ 10 phút đến 75 ngày kể từ lúc gửi. Trả câu lỗi, null nếu hợp lệ.
+String? scheduleTimeError(DateTime at, [DateTime? now]) {
+  final n = now ?? DateTime.now();
+  if (at.isBefore(n.add(const Duration(minutes: 10)))) return 'Giờ hẹn phải sau hiện tại ít nhất 10 phút.';
+  if (at.isAfter(n.add(const Duration(days: 75)))) return 'Facebook chỉ cho hẹn trước tối đa 75 ngày.';
+  return null;
+}
+
+int unixSeconds(DateTime t) => t.millisecondsSinceEpoch ~/ 1000;
+
+Future<void> editPostText(PagePost p, String text) => fbPost('/${p.id}', p.page.token, {'message': text});
+Future<void> deletePagePost(PagePost p) => fbDelete('/${p.id}', p.page.token);
+Future<void> publishScheduledNow(PagePost p) => fbPost('/${p.id}', p.page.token, {'is_published': true});
+Future<void> reschedulePost(PagePost p, DateTime at) => fbPost('/${p.id}', p.page.token, {'scheduled_publish_time': unixSeconds(at)});

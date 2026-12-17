@@ -1,0 +1,439 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'api.dart';
+import 'main.dart';
+import 'theme.dart';
+
+const _weekdays = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+/// "T5 18/12 09:30" (thêm năm khi khác năm nay).
+String fmtWhen(DateTime t, [DateTime? now]) {
+  final n = now ?? DateTime.now();
+  return '${_weekdays[t.weekday - 1]} ${t.day}/${t.month}${t.year == n.year ? '' : '/${t.year}'} ${_two(t.hour)}:${_two(t.minute)}';
+}
+
+/// Còn bao lâu tới giờ hẹn: "còn 25 phút", "còn 3 giờ", "còn 2 ngày", hoặc "quá giờ".
+String untilLabel(DateTime t, [DateTime? now]) {
+  final d = t.difference(now ?? DateTime.now());
+  if (d.isNegative) return 'quá giờ';
+  if (d.inMinutes < 60) return 'còn ${d.inMinutes} phút';
+  if (d.inHours < 24) return 'còn ${d.inHours} giờ';
+  return 'còn ${d.inDays} ngày';
+}
+
+/// Chọn ngày rồi giờ đăng. Mặc định 1 giờ tới (làm tròn 5 phút). Huỷ giữa chừng → null.
+Future<DateTime?> pickPostTime(BuildContext context, DateTime? initial) async {
+  final now = DateTime.now();
+  var start = initial ?? now.add(const Duration(hours: 1));
+  start = DateTime(start.year, start.month, start.day, start.hour, start.minute - start.minute % 5);
+  final day = await showDatePicker(
+    context: context,
+    initialDate: start,
+    firstDate: DateTime(now.year, now.month, now.day),
+    lastDate: now.add(const Duration(days: 75)),
+    helpText: 'Ngày đăng',
+  );
+  if (day == null || !context.mounted) return null;
+  final time = await showTimePicker(
+    context: context,
+    initialTime: TimeOfDay.fromDateTime(start),
+    helpText: 'Giờ đăng',
+    builder: (c, child) => MediaQuery(data: MediaQuery.of(c).copyWith(alwaysUse24HourFormat: true), child: child!),
+  );
+  if (time == null) return null;
+  final at = DateTime(day.year, day.month, day.day, time.hour, time.minute);
+  final err = scheduleTimeError(at);
+  if (err != null && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    return null;
+  }
+  return at;
+}
+
+/// Thêm › Bài viết: bài đã đăng và bài đã lên lịch của mọi Page. Sửa chữ, xoá, đăng ngay, đổi giờ, huỷ hẹn.
+class PostsScreen extends StatefulWidget {
+  const PostsScreen({super.key, this.scheduled = false});
+  final bool scheduled; // mở sẵn thẻ Đã lên lịch
+  @override
+  State<PostsScreen> createState() => _PostsScreenState();
+}
+
+class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStateMixin {
+  late final tabs = TabController(length: 2, vsync: this, initialIndex: widget.scheduled ? 1 : 0);
+  List<PagePost> published = [], scheduled = [];
+  final errors = <String>[];
+  final working = <String>{}; // bài đang xử lý (nút quay vòng)
+  final expanded = <String>{};
+  bool loading = false, loaded = false;
+  int limit = 25; // số bài đã đăng mỗi Page, Tải thêm thì tăng
+  String? pageFilter;
+
+  @override
+  void initState() {
+    super.initState();
+    tabs.addListener(() => setState(() {}));
+    refresh();
+  }
+
+  @override
+  void dispose() {
+    tabs.dispose();
+    super.dispose();
+  }
+
+  Future<void> refresh() async {
+    if (loading || session.pages.isEmpty) return;
+    setState(() => loading = true);
+    final errs = <String>[], pub = <PagePost>[], sch = <PagePost>[];
+    await Future.wait([
+      for (final p in session.pages) ...[
+        loadPagePosts(p, limit: limit).then(pub.addAll).catchError((e) => errs.add('${p.name}: $e')),
+        loadPagePosts(p, scheduled: true, limit: 100).then(sch.addAll).catchError((e) => errs.add('${p.name} (lên lịch): $e')),
+      ],
+    ]);
+    pub.sort((a, b) => b.at.compareTo(a.at));
+    sch.sort((a, b) => a.at.compareTo(b.at));
+    if (!mounted) return;
+    setState(() {
+      published = pub;
+      scheduled = sch;
+      errors
+        ..clear()
+        ..addAll(errs);
+      loading = false;
+      loaded = true;
+    });
+  }
+
+  void toast(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  /// Chạy một thao tác trên bài, báo kết quả rồi tải lại danh sách.
+  Future<void> act(PagePost p, Future<void> Function() f, String done, {bool reload = true}) async {
+    setState(() => working.add(p.id));
+    try {
+      await f();
+      if (mounted) toast(done);
+      if (reload) await refresh();
+    } catch (e) {
+      if (mounted) toast('Lỗi: ${postsError(e)}');
+    } finally {
+      if (mounted) setState(() => working.remove(p.id));
+    }
+  }
+
+  Future<bool> confirm(String title, String body, String ok, {bool danger = false}) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Thôi')),
+            FilledButton(
+              style: danger ? FilledButton.styleFrom(backgroundColor: Bs.red) : null,
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(ok),
+            ),
+          ],
+        ),
+      ) ==
+      true;
+
+  Future<void> edit(PagePost p) async {
+    final box = TextEditingController(text: p.message);
+    final t = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Sửa nội dung · ${p.page.name}', style: Theme.of(ctx).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            TextField(
+              controller: box,
+              autofocus: true,
+              minLines: 4,
+              maxLines: 12,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 8),
+            FilledButton(onPressed: () => Navigator.pop(ctx, box.text.trim()), child: const Text('Lưu')),
+          ],
+        ),
+      ),
+    );
+    box.dispose();
+    if (t == null || t == p.message.trim()) return;
+    await act(
+      p,
+      () async {
+        await editPostText(p, t);
+        p.message = t;
+      },
+      'Đã sửa nội dung bài.',
+      reload: false,
+    );
+  }
+
+  Future<void> remove(PagePost p) async {
+    final ok = await confirm(
+      p.scheduled ? 'Huỷ bài đã lên lịch?' : 'Xoá bài trên Facebook?',
+      p.scheduled
+          ? 'Bài hẹn ${fmtWhen(p.at)} trên ${p.page.name} sẽ bị xoá và không được đăng. Không khôi phục được.'
+          : 'Bài sẽ bị xoá khỏi ${p.page.name} cùng bình luận và lượt thích. Không khôi phục được.',
+      p.scheduled ? 'Huỷ hẹn' : 'Xoá bài',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    await act(p, () => deletePagePost(p), p.scheduled ? 'Đã huỷ bài hẹn.' : 'Đã xoá bài.');
+  }
+
+  Future<void> publishNow(PagePost p) async {
+    if (!await confirm('Đăng bài này ngay?', 'Bài sẽ lên ${p.page.name} bây giờ thay vì ${fmtWhen(p.at)}.', 'Đăng ngay') || !mounted) return;
+    await act(p, () => publishScheduledNow(p), 'Đã đăng bài lên ${p.page.name}.');
+  }
+
+  Future<void> changeTime(PagePost p) async {
+    final at = await pickPostTime(context, p.at.isAfter(DateTime.now()) ? p.at : null);
+    if (at == null || !mounted) return;
+    await act(p, () => reschedulePost(p, at), 'Đã đổi giờ đăng: ${fmtWhen(at)}');
+  }
+
+  void open(PagePost p) => launchUrl(
+    Uri.parse(p.scheduled ? 'https://business.facebook.com/latest/posts/scheduled_posts?asset_id=${Uri.encodeComponent(p.page.id)}' : p.link),
+    mode: LaunchMode.externalApplication,
+  );
+
+  List<PagePost> visible(List<PagePost> l) => pageFilter == null ? l : l.where((p) => p.page.id == pageFilter).toList();
+
+  Widget card(PagePost p) {
+    final busy = working.contains(p.id), late = p.scheduled && p.at.isBefore(DateTime.now()), open_ = expanded.contains(p.id);
+    final stat = TextStyle(color: Bs.text2, fontSize: 13);
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+      elevation: 0,
+      color: Bs.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 4, 6),
+            child: Row(
+              children: [
+                avatar(p.page.picture, p.page.name, r: 16),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        p.page.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      Row(
+                        children: [
+                          Icon(p.scheduled ? Icons.schedule : Icons.public, size: 13, color: Bs.text3),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(fmtWhen(p.at), style: const TextStyle(color: Bs.text3, fontSize: 12)),
+                          ),
+                          if (p.scheduled) ...[
+                            const SizedBox(width: 6),
+                            late ? const BsTag('Quá giờ, Facebook chưa đăng', color: Bs.amberDark, bg: Bs.amberSoft) : BsTag(untilLabel(p.at)),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                if (busy)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  )
+                else
+                  PopupMenuButton<String>(
+                    onSelected: (v) => switch (v) {
+                      'edit' => edit(p),
+                      'time' => changeTime(p),
+                      'now' => publishNow(p),
+                      'copy' => Clipboard.setData(ClipboardData(text: p.message)).then((_) => toast('Đã chép nội dung bài.')),
+                      'open' => open(p),
+                      _ => remove(p),
+                    },
+                    itemBuilder: (_) => [
+                      if (p.scheduled) const PopupMenuItem(value: 'now', child: Text('Đăng ngay')),
+                      if (p.scheduled) const PopupMenuItem(value: 'time', child: Text('Đổi giờ đăng')),
+                      const PopupMenuItem(value: 'edit', child: Text('Sửa nội dung')),
+                      const PopupMenuItem(value: 'copy', child: Text('Chép nội dung')),
+                      PopupMenuItem(value: 'open', child: Text(p.scheduled ? 'Mở Business Suite' : 'Xem trên Facebook')),
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Text(p.scheduled ? 'Huỷ hẹn (xoá bài)' : 'Xoá bài', style: const TextStyle(color: Bs.red)),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          if (p.message.isNotEmpty)
+            InkWell(
+              onTap: () => setState(() => open_ ? expanded.remove(p.id) : expanded.add(p.id)),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Text(p.message, maxLines: open_ ? null : 4, overflow: open_ ? null : TextOverflow.ellipsis),
+              ),
+            ),
+          if (p.picture.isNotEmpty)
+            GestureDetector(
+              onTap: p.scheduled ? null : () => open(p),
+              child: Image.network(p.picture, height: 180, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+            ),
+          if (!p.scheduled)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+              child: Row(
+                children: [
+                  const Icon(Icons.thumb_up_alt_outlined, size: 15, color: Bs.text2),
+                  Text(' ${p.reactions}', style: stat),
+                  const SizedBox(width: 14),
+                  const Icon(Icons.mode_comment_outlined, size: 15, color: Bs.text2),
+                  Text(' ${p.comments}', style: stat),
+                  const SizedBox(width: 14),
+                  const Icon(Icons.share_outlined, size: 15, color: Bs.text2),
+                  Text(' ${p.shares}', style: stat),
+                  const Spacer(),
+                  TextButton(onPressed: () => open(p), child: const Text('Xem bài')),
+                ],
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+              child: Wrap(
+                spacing: 6,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: busy ? null : () => publishNow(p),
+                    icon: const Icon(Icons.send_rounded, size: 18),
+                    label: const Text('Đăng ngay'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : () => changeTime(p),
+                    icon: const Icon(Icons.edit_calendar_outlined, size: 18),
+                    label: const Text('Đổi giờ'),
+                  ),
+                  TextButton(
+                    onPressed: busy ? null : () => remove(p),
+                    style: TextButton.styleFrom(foregroundColor: Bs.red),
+                    child: const Text('Huỷ hẹn'),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget list(List<PagePost> all, {required bool sched}) {
+    final shown = visible(all);
+    final more = !sched && limit < 100 && session.pages.any((pg) => all.where((p) => p.page.id == pg.id).length >= limit);
+    return RefreshIndicator(
+      onRefresh: refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(top: 8, bottom: 24),
+        children: [
+          for (final e in errors) errorBanner(postsError(e), margin: const EdgeInsets.fromLTRB(12, 0, 12, 8)),
+          if (session.pages.length > 1)
+            SizedBox(
+              height: 44,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                children: [
+                  for (final pg in [null, ...session.pages])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(pg?.name ?? 'Tất cả Page', overflow: TextOverflow.ellipsis),
+                        selected: pageFilter == pg?.id,
+                        onSelected: (_) => setState(() => pageFilter = pg?.id),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          if (!loaded) const SkeletonList(count: 4, card: true),
+          if (loaded && shown.isEmpty)
+            EmptyState(
+              icon: sched ? Icons.event_available_outlined : Icons.article_outlined,
+              text: sched ? 'Chưa có bài nào đang hẹn giờ.\nHẹn giờ ở màn Đăng bài hoặc Business Suite.' : 'Chưa có bài đã đăng.',
+            ),
+          for (final p in shown) card(p),
+          if (loaded && more)
+            Center(
+              child: TextButton(
+                onPressed: loading
+                    ? null
+                    : () {
+                        limit = limit >= 50 ? 100 : 50;
+                        refresh();
+                      },
+                child: Text(loading ? 'Đang tải…' : 'Tải thêm bài cũ hơn'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final nSched = visible(scheduled).length;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Bài viết'),
+        actions: [
+          IconButton(
+            tooltip: 'Tải lại',
+            onPressed: loading ? null : refresh,
+            icon: loading ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh),
+          ),
+        ],
+        bottom: TabBar(
+          controller: tabs,
+          tabs: [
+            const Tab(text: 'Đã đăng'),
+            Tab(text: loaded && nSched > 0 ? 'Đã lên lịch ($nSched)' : 'Đã lên lịch'),
+          ],
+        ),
+      ),
+      body: session.pages.isEmpty
+          ? const EmptyState(icon: Icons.flag_outlined, text: 'Chưa có Page nào. Đăng nhập Facebook để xem bài.')
+          : TabBarView(controller: tabs, children: [list(published, sched: false), list(scheduled, sched: true)]),
+    );
+  }
+}
+
+/// Lỗi thiếu quyền đọc/sửa bài → câu dễ hiểu.
+String postsError(Object e) {
+  final m = '$e';
+  return RegExp(r'pages_read_engagement|pages_manage_posts|#200|#10\b|permission', caseSensitive: false).hasMatch(m)
+      ? '$m\nThiếu quyền quản lý bài: vào Cài đặt › Đăng xuất rồi đăng nhập Facebook lại, cho phép mọi quyền Page.'
+      : m;
+}
