@@ -15,8 +15,11 @@ import 'theme.dart';
 
 class MoreScreen extends StatelessWidget {
   const MoreScreen({super.key});
+  // Dựng lại khi đổi Page đang quản lý (Cài đặt › Áp dụng) để thẻ đầu đếm đúng số Page đã chọn.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: session, builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     void open(Widget page) => Navigator.push(context, MaterialPageRoute(builder: (_) => page));
     Widget item(IconData i, Color c, String t, String sub, Widget page) => ListTile(
       leading: BsIcon(i, color: c),

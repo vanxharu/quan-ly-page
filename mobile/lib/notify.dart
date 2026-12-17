@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart' show friendlyError, server;
 
@@ -124,6 +125,12 @@ String _esc(String s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').repl
 
 /// Thông báo tin khách giống Business Suite: 1 ảnh tròn của khách (+ huy hiệu app do Android tự gắn), "Đến <Page>", tên khách, nội dung.
 Future<void> showMessage(Map<String, dynamic> d) async {
+  // Page đã bỏ chọn ở Cài đặt › Page đang quản lý: không báo (máy chủ vẫn gửi, lọc ở máy; luồng nền đọc lại lựa chọn mới nhất).
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    if ((prefs.getStringList('hiddenPages') ?? const []).contains('${d['pageId']}')) return;
+  } catch (_) {}
   await initNotify();
   final text = '${d['text'] ?? ''}', name = '${d['name'] ?? ''}'.isEmpty ? 'Khách' : '${d['name']}';
   final page = '${d['pageName'] ?? ''}', title = page.isEmpty ? name : 'Đến $page';

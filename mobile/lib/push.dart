@@ -18,6 +18,13 @@ const _project = String.fromEnvironment('FIREBASE_PROJECT_ID');
 
 class Push {
   static final status = ValueNotifier('Chưa bật');
+  static bool _on = false;
+
+  /// Thông báo chỉ hiện tin của Page đang chọn ở Cài đặt › Page đang quản lý (lọc ngay trên máy, xem showMessage).
+  static void pagesChanged() {
+    if (_on) status.value = 'Đang bật cho ${session.pages.length} Page.';
+  }
+
   static bool _started = false;
   static String _fbToken = ''; // token Facebook mới nhất, dùng khi Firebase đổi mã thông báo
 
@@ -94,7 +101,8 @@ class Push {
         if (_fbToken.isEmpty) await FirebaseMessaging.instance.deleteToken().catchError((_) {});
         return;
       }
-      status.value = 'Đang bật cho ${r['pages']} Page.';
+      _on = true;
+      pagesChanged();
       _offerBattery();
     } catch (e) {
       status.value = 'Lỗi bật thông báo: ${friendlyError(e)}';
