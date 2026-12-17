@@ -2,6 +2,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
@@ -62,6 +63,9 @@ class Push {
   static Future<void> register(String fbToken) async {
     if (_apiKey.isEmpty) {
       status.value = 'Bản này chưa cấu hình Firebase.';
+      // Không có Firebase thì requestPermission của FCM không chạy: vẫn xin quyền thông báo (Android 13+)
+      // cho nhắc giờ vàng, nhận tiền ngân hàng, tạo bài xong… qua flutter_local_notifications.
+      await askLocalPermission();
       return;
     }
     _fbToken = fbToken;
@@ -83,6 +87,20 @@ class Push {
       _offerBattery();
     } catch (e) {
       status.value = 'Lỗi bật thông báo: ${friendlyError(e)}';
+    }
+  }
+
+  /// Xin quyền POST_NOTIFICATIONS qua flutter_local_notifications (đã có quyền thì không hiện gì). Lỗi → false.
+  static Future<bool> askLocalPermission() async {
+    try {
+      await initNotify();
+      return await FlutterLocalNotificationsPlugin()
+              .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+              ?.requestNotificationsPermission() ??
+          true;
+    } catch (e) {
+      debugPrint('push: không xin được quyền thông báo: $e');
+      return false;
     }
   }
 
