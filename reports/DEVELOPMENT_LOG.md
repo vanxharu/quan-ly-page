@@ -12,3 +12,10 @@
 
 Giữ nguyên: đăng qua web fb.com, tạo bài bằng ChatGPT web, Business Suite (Business Suite chỉ nhận ảnh đầu khi chọn nhiều ảnh, có ghi chú trên màn).
 Không xin quyền Facebook mới. Không thêm/nâng thư viện. Không đổi package/applicationId.
+
+## Đợt 2 (17/12, 19:02–20:02)
+- Môi trường: cài lại Flutter 3.50.3 + Android SDK 36/37.0, NDK 28.2. Maven Central trả 429 → init script Gradle ở máy build (`~/.gradle/init.d`) trỏ sang `maven-central.storage-download.googleapis.com`. Không đổi tệp build trong repo (Flutter tự sửa `minSdk` khi build, đã hoàn lại).
+- `cdb782b` chu kỳ 1: QA-201..208, QA-016, QA-022 (`lib/sha256.dart` mới).
+- `9b2440d` chu kỳ 2: QA-201 (flows), QA-301..308, khoá nút bình luận khi bận.
+- `cdcb973`: QA-401..403.
+- Không đụng `posts.dart` / `posts_test.dart` (PR 150 đang chờ).

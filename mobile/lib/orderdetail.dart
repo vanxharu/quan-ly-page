@@ -88,11 +88,25 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     if (mounted) setState(() => busy = false);
   }
 
+  // Đơn đã đổi (có thể đã báo khách) nhưng lưu lên máy chủ lỗi: bấm lại thì lưu tiếp, không nhắn khách lần nữa.
+  bool unsaved = false;
+
   Future<String> updateStatus() async {
     final b = await BaostarStore.load();
-    if (!applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) return 'Trạng thái chưa đổi.';
-    final told = await tellDoneOrders([o]);
-    await Cloud.saveList('orders', upsert: [o]);
+    var told = 0;
+    if (applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) {
+      told = await tellDoneOrders([o]);
+      unsaved = true;
+    } else if (!unsaved) {
+      return 'Trạng thái chưa đổi.';
+    }
+    try {
+      await Cloud.saveList('orders', upsert: [o]);
+      unsaved = false;
+    } catch (e) {
+      // Không báo "Lỗi" chung chung: khách có thể đã được nhắn, chỉ còn bước lưu.
+      return '${told > 0 ? 'Đã báo khách nhưng ' : ''}chưa lưu được trạng thái lên máy chủ (${friendlyError(e)}). Bấm Cập nhật lại để lưu, không nhắn khách lần nữa.';
+    }
     return 'Đã cập nhật: ${statusVi('${o['svcStatus']}')}${told > 0 ? ' · đã báo khách' : ''}';
   }
 

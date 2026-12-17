@@ -190,6 +190,8 @@ class _FlowsScreenState extends State<FlowsScreen> {
   Future<void> seed() async {
     setState(() => loading = true);
     try {
+      // Đọc lại danh sách trên máy chủ trước: lần tải trước lỗi (danh sách rỗng) thì không tạo thêm bộ mẫu trùng.
+      flows = await flowsCall();
       // Đã có kịch bản mẫu: ghi đè đúng kịch bản cùng tên (giữ mã để nút Bắt đầu / menu vẫn trỏ đúng).
       String? idOf(String name) => flows.where((f) => f['name'] == name).map((f) => '${f['id']}').firstOrNull;
       Map withId(Map f) => {...f, if (idOf('${f['name']}') != null) 'id': idOf('${f['name']}')};

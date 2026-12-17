@@ -1,11 +1,11 @@
-# TEAM_STATUS (cập nhật 17:35)
+# TEAM_STATUS (đợt 2, cập nhật cuối đợt)
 
 | Agent | Trạng thái |
 |---|---|
-| Agent 1 – Dev | Xong 2 vòng: Tổng quan, Nhật ký, Xoá bình luận, Đăng nhiều ảnh. Ngừng nhận tính năng mới (chu kỳ 6). |
-| Agent 2 – QA | Xong vòng 1 (24 lỗi) và vòng 2 (6 lỗi mới, 33 test). Vòng 2 bị ngắt trước khi gửi báo cáo chữ. |
-| Agent 3 – Debugger | Vòng 1 xong 14 lỗi; vòng 2 xong 8 lỗi rồi bị ngắt. Tech Lead tiếp vai này: QA-101..106, TL-001, QA-016. |
+| Agent 1 – Dev | Đợt này không mở tính năng lớn: ưu tiên sửa lỗi theo quy tắc "có lỗi thì sửa trước". Thêm: so SHA-256 khi cập nhật app, trạng thái lỗi rõ ở màn Bình luận. |
+| Agent 2 – QA | 3 lượt kiểm độc lập (subagent riêng, chỉ được thêm tệp test `qa3_*`, không sửa `lib/`): tìm 26 lỗi mới, xác nhận lại các bản sửa, viết 14 test. |
+| Agent 3 – Debugger | Tech Lead (phiên chính) đảm nhận tuần tự: sửa 27 lỗi, viết `round3_test.dart`. |
 
-- Tiến độ: chu kỳ 6/6 (tổng kết). Thời gian dùng ~125/180 phút tính tới 17:35, trong đó ~80 phút gián đoạn.
-- Lỗi CRITICAL tồn: 0 · HIGH tồn: 0 · MEDIUM tồn: 1 (QA-010, chờ quyết định) · LOW tồn: 2.
-- Build: 3 APK release thành công (ký debug), 221/221 test xanh.
+- Thời gian: ~38/60 phút, 3 chu kỳ (bản trước ghi nhầm 60/60).
+- Lỗi CRITICAL tồn: 0 · HIGH tồn: 1 phía PC/máy chủ (QA-601, ngoài phạm vi Android; app đã chặn phần của mình) · MEDIUM tồn: 1 (QA-010, giữ nguyên theo quyết định của Văn) · LOW tồn: 1 (QA-024).
+- Build: 3 APK release (ký debug), 255/255 test xanh, `flutter analyze` 0 error / 0 warning.

@@ -1,8 +1,11 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
@@ -126,6 +129,14 @@ String? placedId(Map q, Map l, List<Map> orders, {required bool multi}) {
 }
 
 /// Tạo đơn còn lỗi một phần: ids = mã đơn đã có (kể cả lần trước).
+const uncertainMsg = 'Chưa rõ Baostar đã tạo đơn chưa (mất kết nối lúc tạo). Xem Lịch sử đơn trên Baostar trước khi tạo lại để tránh trừ tiền 2 lần';
+
+/// Dòng báo giá lần trước mất kết nối khi tạo đơn (có thể Baostar đã tạo) và chưa có mã đơn.
+List<Map> uncertainLines(Map quote) => [
+  for (final l in linesOf(quote))
+    if (l['uncertain'] != null && '${l['providerOrderId'] ?? ''}'.isEmpty && '${(l['done'] as Map?)?['providerOrderId'] ?? ''}'.isEmpty) l,
+];
+
 class PlaceError implements Exception {
   final List<String> ids;
   final String message;
@@ -142,6 +153,7 @@ Future<List<String>> placeQuote(
   Future<String> Function(Map quote, Map line) place = placeLine,
   void Function(int done, int total)? onProgress,
   void Function(List<Map> lines, int current)? onLines, // từng dòng: dòng đang tạo, dòng có providerOrderId / error
+  bool retryUncertain = false, // Văn đã xác nhận: dòng "chưa rõ" (mất kết nối lần trước) vẫn tạo lại
 }) async {
   await Cloud.load(Cloud.token!);
   final fresh = Cloud.items('quotes').where((x) => x['id'] == quote['id']).firstOrNull;
@@ -187,15 +199,29 @@ Future<List<String>> placeQuote(
     done++;
     final key = '${q['payCode']}|${l['id']}';
     var id = placedId(q, l, Cloud.items('orders'), multi: multi) ?? _placed[key];
+    if (id == null && l['uncertain'] != null && !retryUncertain) {
+      // Lần trước mất kết nối sau khi gửi lệnh tạo đơn: Baostar có thể đã tạo và trừ tiền. Không tự tạo lại.
+      l['error'] = uncertainMsg;
+      errors.add(uncertainMsg);
+      continue;
+    }
     if (id == null) {
       try {
         id = _placed[key] = await place(q, l);
       } catch (e) {
-        l['error'] = friendlyError(e);
-        errors.add(friendlyError(e));
+        // ApiError = Baostar đã trả lời là không tạo (thiếu số dư…): thử lại an toàn. Lỗi mạng / đọc phản hồi: chưa rõ.
+        final sure = !((e is ApiError && e.message.contains('không phải JSON')) || e is http.ClientException || e is SocketException || e is TimeoutException);
+        if (!sure) {
+          l['uncertain'] = now();
+          q['scheduleAt'] = 0; // máy chủ bot không tự tạo lại đúng giờ hẹn (QA-601: máy chủ chưa biết cờ "chưa rõ")
+        }
+        l['error'] = sure ? friendlyError(e) : '${friendlyError(e)} · $uncertainMsg';
+        errors.add(l['error']);
+        await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
         continue;
       }
     }
+    l.remove('uncertain');
     // Như PC: l.done = dòng đã có đơn (PC bỏ qua dòng này khi bấm Tạo đơn).
     l['providerOrderId'] = id;
     l['done'] = {...?(l['done'] as Map?), 'orderId': (l['done'] as Map?)?['orderId'] ?? orderIdOf(id), 'providerOrderId': id};
@@ -223,6 +249,29 @@ Future<List<String>> placeQuote(
 /// Tạo đơn cho báo giá và hiện danh sách từng đơn: chờ / đang tạo / đã tạo #mã / lỗi. Xong hết thì tự đóng,
 /// có lỗi thì để Văn xem rồi bấm Đóng (lỗi vẫn ném ra cho nơi gọi).
 Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Function(int done, int total)? onProgress}) async {
+  // Dòng "chưa rõ" (QA-501): hỏi Văn trước khi tạo lại, vì Baostar có thể đã tạo và trừ tiền.
+  final unsure = uncertainLines(quote);
+  var retryUncertain = false;
+  if (unsure.isNotEmpty) {
+    final names = unsure.map((l) => '${l['displayName'] ?? l['serviceName'] ?? ''}').where((n) => n.isNotEmpty).join(', ');
+    retryUncertain =
+        await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+            title: const Text('Có thể đã tạo đơn rồi'),
+            content: Text(
+              'Lần trước mất kết nối đúng lúc tạo đơn${names.isEmpty ? '' : ' ($names)'}, Baostar có thể đã tạo và trừ tiền.\n\n'
+              'Mở Lịch sử đơn trên Baostar kiểm tra link này trước. Chỉ bấm "Vẫn tạo lại" khi chắc chắn chưa có đơn.',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Bỏ qua dòng này')),
+              TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('Vẫn tạo lại')),
+            ],
+          ),
+        ) ==
+        true;
+    if (!context.mounted) throw PlaceError(const [], uncertainMsg);
+  }
   final tick = ValueNotifier(0);
   var lines = linesOf(quote), at = -1;
   Object? err;
@@ -247,6 +296,7 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
   try {
     final ids = await placeQuote(
       quote,
+      retryUncertain: retryUncertain,
       onProgress: onProgress,
       onLines: (ls, i) {
         lines = ls;

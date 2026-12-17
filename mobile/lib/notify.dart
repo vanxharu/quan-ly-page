@@ -1,5 +1,7 @@
 // Thông báo tin khách do app tự hiện (máy chủ gửi tin chỉ có dữ liệu): có ô Trả lời và nút Đã đọc ngay trên thông báo,
 // chạy cả khi app đã tắt (Firebase đánh thức app ở chế độ nền).
+import 'dart:async';
+import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -227,6 +229,20 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
       }
     }
   } catch (e) {
+    // Hết giờ chờ / rớt mạng khi trả lời: Facebook có thể đã nhận tin. Không mời gửi lại 1 chạm (khách nhận 2 lần),
+    // bấm thông báo mở hội thoại để xem tin đã tới chưa.
+    if (r.actionId == 'reply' && (e is TimeoutException || e is SocketException || e is http.ClientException)) {
+      await _plugin.show(
+        id: id,
+        title: 'Chưa chắc đã gửi cho ${d['name'] ?? 'khách'}',
+        body: 'Mạng chậm nên chưa biết tin đã tới chưa. Bấm để mở hội thoại kiểm tra trước khi gửi lại.\nTin của bạn: $text',
+        payload: jsonEncode(d),
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails('messages', 'Tin nhắn khách', importance: Importance.max, priority: Priority.high, onlyAlertOnce: true),
+        ),
+      );
+      return;
+    }
     await _plugin.show(
       id: id,
       title: 'Chưa gửi được cho ${d['name'] ?? 'khách'}',

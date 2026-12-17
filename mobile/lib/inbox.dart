@@ -742,14 +742,20 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
+  // Thứ tự lần tải: chỉ áp kết quả mới hơn kết quả đã áp (kết quả cũ về muộn không ghi đè tin vừa gửi,
+  // nhưng tải chồng liên tục vẫn hiện được kết quả, không bỏ hết).
+  int _loadGen = 0, _srvApplied = 0, _graphApplied = 0;
+
   Future<void> load() async {
+    final gen = ++_loadGen;
     // Báo giá bot vừa tạo cho khách nằm ở kho chung: tải lại để hiện thanh "Đã nhận tiền".
     if (session.token != null) Cloud.load(session.token!).then((_) => mounted ? setState(() {}) : null).catchError((_) {});
     // Máy chủ bot trả nhanh (chỉ chữ) → hiện trước; Facebook có đủ ảnh/tệp → thay vào khi về.
     if (session.token != null) {
       serverMessages(session.token!, c)
           .then((r) {
-            if (!mounted) return;
+            if (!mounted || gen < _srvApplied) return;
+            _srvApplied = gen;
             if (r.messages.isNotEmpty) _serverMark = _mark(r.messages);
             srv = r.messages;
             setState(() {
@@ -767,6 +773,8 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     try {
       final m = withBotText(await loadMessages(c), srv, c.page.id);
+      if (gen < _graphApplied) return; // đã áp kết quả của lần tải mới hơn
+      _graphApplied = gen;
       if (mounted)
         setState(() {
           msgs = m;
@@ -778,6 +786,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _saveMsgs();
       if (mounted) _syncLabels();
     } catch (e) {
+      if (gen < _graphApplied) return;
       if (mounted) setState(() => error = friendlyError(e));
       _settle();
     }
@@ -801,6 +810,8 @@ class _ChatScreenState extends State<ChatScreen> {
           pending.remove(shown);
         });
       }
+      // Lần tải bắt đầu trước khi gửi (chưa có tin này) về sau thì bỏ, chỉ nhận từ lần tải dưới đây trở đi.
+      _srvApplied = _graphApplied = _loadGen + 1;
       load();
     } catch (e) {
       if (mounted) {

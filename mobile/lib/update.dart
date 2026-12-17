@@ -14,12 +14,22 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'main.dart';
+import 'sha256.dart';
 import 'theme.dart';
 
 class Release {
   final int build;
   final String name, apk;
-  Release(this.build, this.name, this.apk);
+
+  /// SHA-256 (hex) GitHub công bố cho tệp APK; '' = bản cũ chưa có, bỏ qua bước so.
+  final String sha256;
+  Release(this.build, this.name, this.apk, [this.sha256 = '']);
+}
+
+/// "sha256:abc…" (trường digest của tệp trên GitHub) → "abc…"; dạng khác → ''.
+String assetSha256(Object? digest) {
+  final m = RegExp(r'^sha256:([0-9a-fA-F]{64})$').firstMatch('${digest ?? ''}');
+  return m == null ? '' : m[1]!.toLowerCase();
 }
 
 /// Đuôi tệp APK hợp với máy này (APK tách theo loại chip: arm64-v8a / armeabi-v7a / x86_64).
@@ -34,11 +44,13 @@ Release? latestRelease(List releases, [String? abi]) {
   Release? best;
   for (final r in releases.whereType<Map>()) {
     final m = RegExp(r'^android-\d+\.\d+\.(\d+)$').firstMatch('${r['tag_name']}');
-    final apks = (r['assets'] as List? ?? []).whereType<Map>().map((a) => '${a['browser_download_url']}').where((u) => u.endsWith('.apk'));
-    final apk = apks.where((u) => abi != null && u.endsWith('-$abi.apk')).firstOrNull ?? apks.firstOrNull;
+    final apks = (r['assets'] as List? ?? []).whereType<Map>().where((a) => '${a['browser_download_url']}'.endsWith('.apk'));
+    final apk = apks.where((a) => abi != null && '${a['browser_download_url']}'.endsWith('-$abi.apk')).firstOrNull ?? apks.firstOrNull;
     if (m == null || apk == null || r['draft'] == true) continue;
     final b = int.parse(m[1]!);
-    if (best == null || b > best.build) best = Release(b, '${r['tag_name']}'.replaceFirst('android-', ''), apk);
+    if (best == null || b > best.build) {
+      best = Release(b, '${r['tag_name']}'.replaceFirst('android-', ''), '${apk['browser_download_url']}', assetSha256(apk['digest']));
+    }
   }
   return best;
 }
@@ -317,6 +329,7 @@ class Updater {
         const stall = Duration(seconds: 30);
         final cl = http.Client();
         var got = 0, total = 0;
+        final hash = Sha256();
         try {
           final res = await cl.send(http.Request('GET', Uri.parse(r.apk))).timeout(stall);
           if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
@@ -325,6 +338,7 @@ class Updater {
           try {
             await for (final chunk in res.stream.timeout(stall)) {
               sink.add(chunk);
+              hash.add(chunk);
               got += chunk.length;
               state.value = total > 0 ? 'Đang tải bản ${r.name}… ${got * 100 ~/ total}%' : 'Đang tải bản ${r.name}… ${got ~/ 1048576} MB';
             }
@@ -337,6 +351,11 @@ class Updater {
           cl.close();
         }
         if (total > 0 && got != total) throw Exception('tải thiếu dữ liệu');
+        // Tệp tải về phải đúng mã băm GitHub công bố: hỏng / bị tráo thì xoá, không mở trình cài.
+        if (r.sha256.isNotEmpty && hash.hex() != r.sha256) {
+          await part.delete().catchError((_) => part);
+          throw Exception('tệp tải về bị hỏng (không khớp mã kiểm tra), bấm Thử lại');
+        }
         await part.rename(f.path);
       }
       state.value =

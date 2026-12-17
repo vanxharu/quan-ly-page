@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'pageapi.dart' show agoLabel;
+import 'pageapi.dart' show agoLabel, cleanErr;
 import 'theme.dart';
 
 /// Một dòng nhật ký: lúc nào, loại thao tác, Page nào, nội dung.
@@ -102,9 +102,14 @@ abstract final class ActivityLog {
     return decode((await SharedPreferences.getInstance()).getString(prefsKey));
   }
 
-  static Future<void> clear() => _chain = _chain.then((_) async {
-    await (await SharedPreferences.getInstance()).remove(prefsKey);
-  });
+  /// Xoá nhật ký. Lỗi trả về cho người gọi nhưng không làm hỏng hàng đợi (các lần ghi sau vẫn chạy).
+  static Future<void> clear() {
+    final op = _chain.then((_) async {
+      await (await SharedPreferences.getInstance()).remove(prefsKey);
+    });
+    _chain = op.catchError((_) {});
+    return op;
+  }
 }
 
 /// Màn xem nhật ký: lọc theo loại / Page, xoá nhật ký.
@@ -126,7 +131,12 @@ class _ActivityScreenState extends State<ActivityScreen> {
   }
 
   Future<void> load() async {
-    final l = await ActivityLog.load();
+    var l = all;
+    try {
+      l = await ActivityLog.load();
+    } catch (_) {
+      // đọc lỗi: giữ danh sách đang có, không kẹt vòng quay
+    }
     if (mounted) {
       setState(() {
         all = l;
@@ -152,7 +162,11 @@ class _ActivityScreenState extends State<ActivityScreen> {
       ),
     );
     if (ok != true) return;
-    await ActivityLog.clear();
+    try {
+      await ActivityLog.clear();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Không xoá được nhật ký: ${cleanErr(e)}')));
+    }
     if (mounted) setState(() => kind = page = null); // bộ lọc cũ không còn chip để bỏ
     await load();
   }

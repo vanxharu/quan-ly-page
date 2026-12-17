@@ -25,3 +25,26 @@ Không được coi các mục trên là "đã hoạt động" cho tới khi th�
 
 ## Tồn đọng
 QA-010 (bắt buộc keystore khi build release — cần chủ dự án quyết), QA-022 (SHA-256 khi tự cập nhật), QA-024 (phân trang hộp thư).
+
+---
+
+# Đợt 2 — 17/12/2026, 19:02–19:40 (giờ VN), dùng ~38/60 phút
+
+Nhánh `claude/project-thread-mrgqib`. Rollback: mỗi chu kỳ một commit (`cdb782b`, `9b2440d`, `cdcb973`) trên nền `7bac4c2` (main lúc bắt đầu); revert từng commit là quay lại được.
+
+## Cách đội vận hành (nói thật)
+- Agent 2 (QA) là subagent Claude thật, chạy 3 lượt độc lập: chỉ được đọc `lib/` và thêm tệp test `qa3_*`, không sửa code app.
+- Agent 1 (Dev) và Agent 3 (Debugger) do Tech Lead (phiên chính) làm tuần tự, không chạy song song. Chia file: QA chỉ ghi `test/qa3_*`, Tech Lead ghi `lib/` và `test/round3_test.dart`. Không đụng `posts.dart` (PR 150).
+
+## Kết quả
+- **26 lỗi mới phát hiện, 24 sửa hẳn**, QA-601 sửa phần của app, QA-603 tồn; thêm 2 lỗi tồn đợt 1 đã sửa (QA-016, QA-022). Trong app Android không còn CRITICAL/HIGH. Tồn: QA-601 phía PC/máy chủ (PC bấm "Thử lại" vẫn có thể tạo đơn Baostar trùng sau khi rớt mạng — cần sửa `js/services.js`, `server/fb-admin.ts`), QA-603, QA-010 (giữ nguyên theo quyết định của Văn), QA-024 (hộp thư lấy tối đa 300 hội thoại do máy chủ giới hạn).
+- Nặng nhất đã sửa: rớt mạng khiến app tự gửi lại thao tác đã chạy (kịch bản gửi khách 2 lần, lưu kịch bản 2 bản), đơn Baostar trùng (trừ tiền 2 lần) khi rớt mạng lúc tạo đơn, hẹn bài có nút ra 2 bài, nháp Tạo nhiều bài có thể mất khi app bị tắt.
+- **Tính năng:** đợt này ưu tiên sửa lỗi, không thêm tính năng lớn. Cải tiến: so SHA-256 khi cập nhật app; màn Bình luận báo rõ khi không tải được.
+- **Test:** 221 → 255, xanh hết. `flutter analyze`: 0 error, 0 warning.
+- **APK:** 3 bản release 1.0.902 (bản cuối; 1.0.901 là bản giữa đợt) build thành công, kiểm bằng `aapt2` + `apksigner` (ký khoá DEBUG). Xem `release/README.md`.
+
+## KHÔNG kiểm được (không có điện thoại / máy ảo / tài khoản thật)
+- Cài APK, mở app, logcat, crash runtime.
+- Gọi thật máy chủ bot và Graph: chạy kịch bản khi rớt mạng, hẹn bài có nút, gắn nhãn, đăng ký thông báo.
+- Tải bản cập nhật thật và so SHA-256 trên máy (chỉ test bằng vector chuẩn và tệp 3 MB).
+- QA-403 chỉ kiểm bằng đọc code (màn chat cần WebView/máy thật).

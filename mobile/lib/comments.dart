@@ -42,7 +42,16 @@ class CommentsScreenState extends State<CommentsScreen> {
   String lastError = ''; // lỗi lần gửi trước, hiện trong bảng trả lời mở lại (bảng che mất snack)
 
   /// log: (loại, nội dung) ghi vào Nhật ký hoạt động khi thao tác thành công.
+  final busy = <String>{}; // bình luận đang có thao tác (Thích / Ẩn / Xoá) chạy: chặn bấm lặp gửi 2 lần
+
   Future<bool> act(FbComment c, Future<void> Function() f, String done, {(String, String)? log}) async {
+    if (busy.contains(c.id)) {
+      // Bảng trả lời mở lại kèm chữ đã gõ và lời nhắc này (không mất câu trả lời, không gửi chồng).
+      lastError = 'Bình luận này đang có thao tác khác chạy, đợi vài giây rồi gửi lại.';
+      return false;
+    }
+    busy.add(c.id);
+    if (mounted) setState(() {});
     try {
       await f();
       if (log != null) ActivityLog.add(log.$1, c.page.name, log.$2);
@@ -55,6 +64,9 @@ class CommentsScreenState extends State<CommentsScreen> {
       lastError = 'Lỗi: ${cleanErr(e)}$hint';
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(lastError)));
       return false;
+    } finally {
+      busy.remove(c.id);
+      if (mounted) setState(() {});
     }
   }
 
@@ -251,7 +263,9 @@ class CommentsScreenState extends State<CommentsScreen> {
         child: ListView(
           children: [
             for (final e in errors) errorBanner(e),
-            if (loaded && shown.isEmpty) const EmptyState(icon: Icons.mode_comment_outlined, text: 'Chưa có bình luận mới.'),
+            if (loaded && shown.isEmpty && session.pages.isNotEmpty && errors.length >= session.pages.length)
+              const EmptyState(icon: Icons.cloud_off_outlined, text: 'Không tải được bình luận. Kéo xuống để thử lại.')
+            else if (loaded && shown.isEmpty) const EmptyState(icon: Icons.mode_comment_outlined, text: 'Chưa có bình luận mới.'),
             const SizedBox(height: 6),
             // Lần đầu tải: khung xương thẻ bình luận.
             if (!loaded && list.isEmpty && session.pages.isNotEmpty) const SkeletonList(count: 5, card: true),
@@ -324,7 +338,7 @@ class CommentsScreenState extends State<CommentsScreen> {
                             IconButton(
                               tooltip: 'Thích',
                               icon: Icon(c.liked ? Icons.thumb_up : Icons.thumb_up_outlined, size: 20, color: Bs.blue),
-                              onPressed: c.liked
+                              onPressed: c.liked || busy.contains(c.id)
                                   ? null
                                   : () => act(
                                       c,
@@ -351,20 +365,25 @@ class CommentsScreenState extends State<CommentsScreen> {
                             IconButton(
                               tooltip: c.hidden ? 'Hiện lại' : 'Ẩn',
                               icon: Icon(c.hidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20, color: Bs.amber),
-                              onPressed: () => act(
-                                c,
-                                () async {
-                                  await hideComment(c, !c.hidden);
-                                  c.hidden = !c.hidden;
-                                },
-                                c.hidden ? 'Đã hiện lại' : 'Đã ẩn',
-                                log: ('hide', '${c.hidden ? 'Hiện lại' : 'Ẩn'} bình luận của ${c.fromName}: ${short(c.message)}'),
-                              ),
+                              onPressed: busy.contains(c.id)
+                                  ? null
+                                  : () {
+                                      final target = !c.hidden; // giữ đích trước khi chờ mạng: không lật 2 lần
+                                      act(
+                                        c,
+                                        () async {
+                                          await hideComment(c, target);
+                                          c.hidden = target;
+                                        },
+                                        target ? 'Đã ẩn' : 'Đã hiện lại',
+                                        log: ('hide', '${target ? 'Ẩn' : 'Hiện lại'} bình luận của ${c.fromName}: ${short(c.message)}'),
+                                      );
+                                    },
                             ),
                             IconButton(
                               tooltip: 'Xoá',
                               icon: const Icon(Icons.delete_outline, size: 20, color: Bs.red),
-                              onPressed: () => remove(c),
+                              onPressed: busy.contains(c.id) ? null : () => remove(c),
                             ),
                           ],
                         ),
