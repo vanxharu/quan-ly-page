@@ -13,19 +13,19 @@ Trạng thái: ĐÃ SỬA = có commit + test (hoặc lý do không test đượ
 | QA-007 | MEDIUM | Baostar services/refill không timeout | ĐÃ SỬA (30s), test |
 | QA-008 | MEDIUM | Token trong URL ảnh người bình luận | ĐÃ SỬA (redirect=0 lấy URL CDN), test |
 | QA-009 | MEDIUM | allowBackup mặc định true | ĐÃ SỬA (`allowBackup=false`) |
-| QA-010 | MEDIUM | Release tự ký debug khi thiếu keystore | KHÔNG SỬA: đổi cấu hình ký là thay đổi quan trọng, để chủ dự án quyết |
+| QA-010 | MEDIUM | Release tự ký debug khi thiếu keystore | GIỮ NGUYÊN theo quyết định của Văn (17/12, đợt 2): CI đã cảnh báo khi thiếu khoá |
 | QA-011 | MEDIUM | Giờ hẹn chỉ kiểm 1 lần trước xác nhận | ĐÃ SỬA (kiểm trước mỗi Page/bài) |
 | QA-012 | MEDIUM | Bình luận không phân trang | ĐÃ SỬA (paging.next có giới hạn), test |
 | QA-013 | MEDIUM | Lỗi giới hạn tần suất Graph không báo rõ; _fillPics ~200 request | ĐÃ SỬA, test |
 | QA-014 | LOW | Tranh chấp đăng xuất / tải kho | ĐÃ SỬA (thế hệ), test |
 | QA-015 | LOW | Đăng xuất không xoá hết dữ liệu tài khoản | ĐÃ SỬA; Tech Lead chỉnh: phiên hết hạn KHÔNG xoá nháp/lịch sử (tránh mất dữ liệu) |
-| QA-016 | LOW | Đăng ảnh có thể trùng khi timeout | TỒN (post.dart; cần dò bài trùng như nhánh chữ) |
+| QA-016 | LOW | Đăng ảnh có thể trùng khi timeout | ĐÃ SỬA (đợt 1: hết giờ; đợt 2: thêm rớt mạng SocketException/ClientException) – QA xác nhận |
 | QA-017 | LOW | Nhắc giờ vàng theo UTC | ĐÃ SỬA, test |
 | QA-018 | LOW | Không xin POST_NOTIFICATIONS khi không có Firebase | ĐÃ SỬA |
 | QA-019 | LOW | Push.register khởi tạo lại | ĐÃ SỬA |
 | QA-020 | LOW | Rò TextEditingController (bulkpost) | ĐÃ SỬA |
 | QA-021 | LOW | Ép kiểu `as num` dữ liệu đồng bộ | ĐÃ SỬA, test |
-| QA-022 | LOW | Tải APK cập nhật không so SHA-256 | TỒN (không có thư viện SHA-256 sẵn, không thêm thư viện) |
+| QA-022 | LOW | Tải APK cập nhật không so SHA-256 | ĐÃ SỬA đợt 2 (`sha256.dart` tự viết, so với `digest` của tệp trên GitHub; test vector chuẩn + so `sha256sum`) – QA xác nhận |
 | QA-023 | LOW | KeepAliveService thiếu onTimeout (Android 15) | ĐÃ SỬA (build Kotlin thành công) |
 | QA-024 | LOW | Hộp thư không phân trang | TỒN (máy chủ bot bù một phần) |
 | QA-101 | LOW | mergeList ném TypeError khi `items` không phải List | ĐÃ SỬA, test QA |
@@ -36,4 +36,32 @@ Trạng thái: ĐÃ SỬA = có commit + test (hoặc lý do không test đượ
 | QA-106 | LOW | Nhãn "Viettel Money" không được nhận | ĐÃ SỬA, test QA |
 | TL-001 | HIGH | (Tech Lead rà) QA-015 làm phiên hết hạn xoá nháp bài/lịch sử nhận tiền/nhật ký | ĐÃ SỬA trước khi phát hành |
 
-Tổng: 31 lỗi phát hiện · 27 đã sửa · 4 tồn (QA-010, 016, 022, 024; không có CRITICAL/HIGH tồn).
+
+Tổng đợt 1: 31 lỗi phát hiện · 28 đã sửa · 3 tồn.
+
+## Đợt 2 (17/12/2026, 19:02–20:02 giờ VN)
+
+| Mã | Mức | Mô tả | Trạng thái |
+|---|---|---|---|
+| QA-201 | HIGH | `server()` tự gửi lại MỌI thao tác khi rớt kết nối → chạy kịch bản cho khách 2 lần, lưu kịch bản ra 2 bản | ĐÃ SỬA (`serverRetryable`: chỉ thao tác chỉ đọc / upsert), test – QA xác nhận (lần 2, sau khi bổ sung `flows` save/remove) |
+| QA-202 | MEDIUM | Lỗi mạng ở trang bình luận sau → cả Page lỗi, mất bình luận đã tải | ĐÃ SỬA, test – QA xác nhận |
+| QA-203 | MEDIUM | Bấm 2 lần Ẩn/Thích → trạng thái sai, nhật ký ghi đôi | ĐÃ SỬA (khoá `busy` theo bình luận, giữ đích trước khi chờ) – QA xác nhận |
+| QA-204 | MEDIUM | Nháp Tạo nhiều bài: ghi không nguyên tử, rời màn sớm xoá nháp, bài của Page vắng bị xoá | ĐÃ SỬA (ghi .tmp rồi đổi tên, `_draftLoaded`, giữ bài Page vắng), test – QA xác nhận |
+| QA-205 | MEDIUM | Kết quả tải khung chat cũ về muộn ghi đè tin vừa gửi | ĐÃ SỬA (thứ tự tải) – QA xác nhận sau QA-403 |
+| QA-206 | LOW | Hẹn nhắc giờ vàng chạy chồng → nhắc sót khi đã tắt | ĐÃ SỬA (xếp hàng) – QA xác nhận |
+| QA-207 | LOW | Lỗi Xoá nhật ký làm hỏng hàng đợi → không ghi nhật ký nữa, màn quay mãi | ĐÃ SỬA – QA xác nhận |
+| QA-208 | LOW | Mất mạng mọi Page vẫn hiện "Chưa có bình luận mới" | ĐÃ SỬA – QA xác nhận |
+| QA-301 | MEDIUM | Hẹn bài ảnh có nút: rớt mạng sau khi máy chủ nhận lịch → hẹn thêm bài thường → 2 bài | ĐÃ SỬA (hỏi lại `list`), test – QA xác nhận |
+| QA-302 | MEDIUM | `adAccountId` của tài khoản cũ còn sau đăng xuất → bài có nút lỗi mãi | ĐÃ SỬA, test – QA xác nhận |
+| QA-303 | LOW | (phát sinh từ QA-202) mất mạng → đọc tiếp các bài sau, quay ~200 giây/Page | ĐÃ SỬA, test – QA xác nhận |
+| QA-304 | LOW | (phát sinh từ QA-205) tải chồng liên tục → không bao giờ áp kết quả | ĐÃ SỬA (áp kết quả mới hơn kết quả đã áp) – QA xác nhận |
+| QA-305 | MEDIUM | Đăng xuất lúc đang bật thông báo → vẫn nhận tin tài khoản cũ | ĐÃ SỬA – QA xác nhận |
+| QA-306 | LOW | Nhãn bị xoá trên Business Suite → gắn lỗi mãi; tạo nhãn trùng | ĐÃ SỬA (thử lại khi mã 100, gộp lần tạo) – QA xác nhận |
+| QA-307 | LOW | Đơn xong: đã nhắn khách nhưng lưu lỗi → khách bị nhắn lại, bấm lại không lưu | ĐÃ SỬA (`unsaved`) – QA xác nhận |
+| QA-308 | LOW | Thoát/mở lại Tạo nhiều bài thật nhanh đọc bản .old; đăng xuất lúc đang lưu để lại nháp | ĐÃ SỬA (hàng đợi lưu dùng chung) – QA xác nhận |
+| QA-401 | LOW | (phát sinh từ QA-201) gửi lại `cancel` → báo "Không tìm thấy bài hẹn" dù đã huỷ | ĐÃ SỬA, test |
+| QA-402 | MEDIUM | Máy chủ chậm ghi lịch sau lần hỏi `list` → vẫn có thể ra 2 bài | ĐÃ SỬA (xoá bài ẩn trước khi hẹn cách thường; không xoá được thì báo lỗi), test |
+| QA-403 | MEDIUM | (phát sinh từ QA-304) lần tải bắt đầu trước khi gửi che mất tin vừa gửi | ĐÃ SỬA (`_send` bỏ mọi lần tải cũ hơn) |
+
+Tổng đợt 2: 19 lỗi mới phát hiện · 19 đã sửa (+ 2 lỗi tồn đợt 1: QA-016, QA-022) · QA-401..403 được Tech Lead sửa sau lượt QA cuối, có test cho 401/402, QA-403 chỉ kiểm bằng đọc code.
+Còn tồn: QA-010 (giữ nguyên theo quyết định), QA-024 (hộp thư không phân trang). Ghi chú nhỏ QA nêu, chưa làm: APK đã tải từ trước không so lại mã; gỡ nhãn chưa thử lại khi mã 100; cờ `unsaved` ở đơn chỉ nhớ trong màn hình đang mở.

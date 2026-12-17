@@ -21,3 +21,6 @@ Phạm vi: chỉ app Android (`mobile/`, Flutter). App PC (`desktop/`, `extensio
 
 ## Danh sách ưu tiên đã chọn
 Sửa HIGH → MEDIUM có ảnh hưởng dữ liệu → tính năng Fanpage bằng Graph API chính thức với quyền đã có (Tổng quan, Nhật ký, Xoá bình luận, Nhiều ảnh) → LOW.
+
+## Đợt 2
+- Rủi ro chính tìm thấy: gửi lại yêu cầu không idempotent khi rớt mạng (máy chủ bot), tranh chấp bất đồng bộ (tải chat, hẹn nhắc, nháp), dữ liệu tài khoản cũ còn sau đăng xuất. Đã sửa, xem BUG_TRACKER.md.

@@ -13,3 +13,7 @@
 
 Kích thước APK arm64 release: 22,4 MB (bản 1.0.200 trên Releases: 20,7 MB; tăng do thêm màn mới và build không có Firebase/không cắt giống CI — chưa so cùng điều kiện).
 Tốc độ khởi động, CPU, RAM: chưa đo (cần thiết bị + `adb shell am start -W`, Android Studio Profiler).
+
+## Đợt 2
+- QA-303: mất mạng khi đọc bình luận không còn chờ ~20 giây × 10 bài mỗi Page; dừng đọc thêm ngay.
+- SHA-256 tính dần trong lúc tải (không đọc lại tệp ~22 MB sau khi tải). Chưa đo thời gian thực trên máy.

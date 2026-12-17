@@ -17,3 +17,10 @@
 - **QA-022**: cập nhật APK trong app chưa so SHA-256 (Android vẫn kiểm chữ ký khi cài).
 - Token vẫn đi trong query `access_token=` (chuẩn Graph); chuyển sang header `Authorization: Bearer` sẽ giảm rủi ro log, chưa làm vì đụng mọi lời gọi.
 - Graph API: chỉ dùng quyền app đã xin (pages_read_engagement, pages_manage_posts, pages_read_user_content, pages_manage_engagement, pages_messaging…), không thêm quyền mới, không tự động hoá spam.
+
+## Đợt 2
+- QA-022 đã sửa: APK cập nhật được so SHA-256 với `digest` GitHub công bố; sai thì xoá, không mở trình cài. Bản phát hành cũ không có digest thì bỏ qua bước so.
+- QA-305: đăng xuất giữa lúc đăng ký thông báo không còn để máy nhận tin tài khoản cũ.
+- QA-302: `adAccountId` thuộc dữ liệu tài khoản, xoá khi đăng xuất.
+- QA-010: giữ nguyên theo quyết định của chủ dự án.
+- Không có token / khoá nào được ghi vào repo hay báo cáo.

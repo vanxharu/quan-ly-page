@@ -12,3 +12,12 @@ Giờ theo Việt Nam (UTC+7). Từ 16:02 đến 17:22 đội bị dừng ~80 ph
 | 6 – Tổng kết | 17:32– | – | – | 3 (QA-010, 022, 024) | – | 221 xanh | Build cuối vào `release/` |
 
 Việc cần tiếp tục: kiểm trên điện thoại thật (danh sách ở FINAL_REPORT.md), quyết QA-010 (bắt buộc keystore khi build release), QA-022, QA-024.
+
+## Đợt 2 (60 phút, 19:02–20:02 giờ VN)
+
+| Chu kỳ | Lỗi phát hiện | Đã sửa | Tồn | Chức năng mới | Test | Build APK |
+|---|---|---|---|---|---|---|
+| 1 – QA tìm lỗi, Debugger sửa | 8 (QA-201..208) | 10 (201..208 + tồn QA-016, QA-022) | 2 (QA-010, 024) | So SHA-256 APK cập nhật; màn "không tải được bình luận" | 221 → 236 xanh | Lần 1 lỗi: Maven Central trả 429 (môi trường) |
+| 2 – QA kiểm lại + lỗi mới, Debugger sửa | 11 (QA-301..308, 401..403) + 1 chỗ QA-201 chưa đạt | 12 | 2 (QA-010, 024) | – | 236 → 249 xanh | Đổi nguồn thư viện sang bản sao Maven Central của Google (chỉ ở máy build, không đổi repo) → build 3 APK thành công |
+
+Việc cần tiếp tục: kiểm trên điện thoại thật; QA-024 (phân trang hộp thư); các ghi chú nhỏ ở cuối BUG_TRACKER.md.
