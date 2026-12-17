@@ -41,7 +41,7 @@ String postLink(String id) {
   return m != null ? 'https://www.facebook.com/${m[1]}/posts/${m[2]}' : 'https://www.facebook.com/photo.php?fbid=$id';
 }
 
-/// Đăng 1 bài lên Page. Bài chữ + [button]: nút "Gửi tin nhắn" thật (call_to_action MESSAGE_PAGE).
+/// Đăng 1 bài lên Page. [button]: bài nào cũng thêm dòng link m.me; bài chữ còn có nút "Gửi tin nhắn" thật (call_to_action MESSAGE_PAGE).
 /// Bài ảnh + [button]: ảnh + dòng link m.me. [at]: hẹn giờ trên Facebook (null = đăng ngay). Trả về mã bài.
 Future<String> publishPost(FbPage p, String text, {List<int>? image, String filename = 'bai-viet.jpg', bool button = true, DateTime? at}) async {
   final sched = at == null ? <String, dynamic>{} : {'published': false, 'scheduled_publish_time': unixSeconds(at)};
@@ -59,7 +59,8 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
   try {
     final r = await fbPost('/${p.id}/feed', p.token, {
       ...sched,
-      'message': text,
+      // Có nút Gửi tin nhắn thật vẫn ghi thêm dòng link nhắn tin cho chắc.
+      'message': withMessengerLine(p.id, text),
       'link': link,
       'call_to_action': {
         'type': 'MESSAGE_PAGE',
@@ -491,9 +492,11 @@ class _PostScreenState extends State<PostScreen> {
   Future<void> openBs() async {
     final t = text.text.trim();
     if (t.isEmpty && image == null) return;
-    // Business Suite gắn được nút "Gửi tin nhắn" thật ngay trong khung soạn bài: không chèn link m.me vào bài.
+    // Bài nào cũng ghi thêm dòng link nhắn tin; Business Suite còn bật được nút "Gửi tin nhắn" thật trong khung soạn bài.
+    final page = session.pages.where((p) => chosen.contains(p.id)).firstOrNull;
+    final body = button && page != null ? withMessengerLine(page.id, t) : t;
     setState(() => busy = true);
-    final r = await shareToBusinessSuite(t, image);
+    final r = await shareToBusinessSuite(body, image);
     if (!mounted) return;
     setState(() => busy = false);
     switch (r) {
@@ -881,10 +884,10 @@ class _PostScreenState extends State<PostScreen> {
             subtitle: Text(
               viaBs
                   // Chia sẻ sang Business Suite chỉ điền được chữ + ảnh, không bật hộ nút được.
-                  ? 'Business Suite gắn được nút "Gửi tin nhắn" thật: trong khung soạn bài của Business Suite, bật nút Gửi tin nhắn trước khi bấm Đăng. App không chèn link vào bài.'
+                  ? 'Thêm dòng "💬 Nhắn tin cho Page: m.me/…" ở cuối bài. Muốn có thêm nút "Gửi tin nhắn" thật: bật nút đó trong khung soạn bài của Business Suite trước khi bấm Đăng.'
                   : image == null
-                  ? 'Bài chữ: app gắn nút "Gửi tin nhắn" thật, khách bấm là mở Messenger của Page.'
-                  : 'Bài có ảnh: Facebook không cho app gắn nút vào bài ảnh, nên app thêm dòng "💬 Nhắn tin cho Page: m.me/…" ở cuối bài. Muốn có nút thật cho bài ảnh: chọn Cách đăng › Business Suite.',
+                  ? 'Thêm dòng "💬 Nhắn tin cho Page: m.me/…" ở cuối bài, kèm nút "Gửi tin nhắn" thật.'
+                  : 'Thêm dòng "💬 Nhắn tin cho Page: m.me/…" ở cuối bài. Facebook không cho app gắn nút vào bài ảnh; muốn có nút thật cho bài ảnh: chọn Cách đăng › Business Suite.',
               style: const TextStyle(color: Bs.text2, fontSize: 13),
             ),
           ),
