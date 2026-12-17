@@ -39,7 +39,7 @@ Trạng thái: ĐÃ SỬA = có commit + test (hoặc lý do không test đượ
 
 Tổng đợt 1: 31 lỗi phát hiện · 28 đã sửa · 3 tồn.
 
-## Đợt 2 (17/12/2026, 19:02–20:02 giờ VN)
+## Đợt 2 (17/12/2026, 19:02–19:40 giờ VN)
 
 | Mã | Mức | Mô tả | Trạng thái |
 |---|---|---|---|
@@ -63,5 +63,14 @@ Tổng đợt 1: 31 lỗi phát hiện · 28 đã sửa · 3 tồn.
 | QA-402 | MEDIUM | Máy chủ chậm ghi lịch sau lần hỏi `list` → vẫn có thể ra 2 bài | ĐÃ SỬA (xoá bài ẩn trước khi hẹn cách thường; không xoá được thì báo lỗi), test |
 | QA-403 | MEDIUM | (phát sinh từ QA-304) lần tải bắt đầu trước khi gửi che mất tin vừa gửi | ĐÃ SỬA (`_send` bỏ mọi lần tải cũ hơn) |
 
-Tổng đợt 2: 19 lỗi mới phát hiện · 19 đã sửa (+ 2 lỗi tồn đợt 1: QA-016, QA-022) · QA-401..403 được Tech Lead sửa sau lượt QA cuối, có test cho 401/402, QA-403 chỉ kiểm bằng đọc code.
-Còn tồn: QA-010 (giữ nguyên theo quyết định), QA-024 (hộp thư không phân trang). Ghi chú nhỏ QA nêu, chưa làm: APK đã tải từ trước không so lại mã; gỡ nhãn chưa thử lại khi mã 100; cờ `unsaved` ở đơn chỉ nhớ trong màn hình đang mở.
+Tổng đợt 2 chu kỳ 1–2: 19 lỗi mới phát hiện · 19 đã sửa (+ 2 lỗi tồn đợt 1: QA-016, QA-022) · QA-401..403 được Tech Lead sửa sau lượt QA cuối, có test cho 401/402, QA-403 chỉ kiểm bằng đọc code.
+| QA-501 | HIGH | Tạo đơn Baostar: rớt kết nối sau khi Baostar nhận `add` → app mời thử lại → đơn thứ 2, trừ tiền 2 lần | ĐÃ SỬA (cờ `uncertain`, hỏi trước khi tạo lại; tự động khi nhận tiền không bảo "tạo lại"), test – QA xác nhận |
+| QA-502 | MEDIUM | Tải kịch bản lỗi rồi bấm Tạo kịch bản mẫu → bộ mẫu trùng | ĐÃ SỬA (đọc lại danh sách trước) – QA xác nhận |
+| QA-503 | MEDIUM | Trả lời trên thông báo hết giờ chờ → mời gửi lại → khách nhận 2 lần | ĐÃ SỬA – QA xác nhận |
+| QA-601 | HIGH | PC và máy chủ bot không biết cờ `uncertain` → vẫn có thể tạo lại đơn | PHÍA APP: bỏ giờ hẹn máy chủ khi đánh dấu chưa rõ. PHÍA PC/MÁY CHỦ: TỒN (ngoài phạm vi Android) |
+| QA-602 | LOW | Hỏi "có thể đã tạo đơn" nhầm khi PC đã tạo dòng đó | ĐÃ SỬA (xét cả `done.providerOrderId`) |
+| QA-603 | LOW | Hộp thoại đọc bản báo giá của nơi gọi, không phải bản mới từ kho | TỒN (chưa gặp được với các nơi gọi hiện tại) |
+| QA-604 | LOW | Lỗi trên máy trước khi gửi lệnh cũng bị coi là "chưa rõ" | ĐÃ SỬA (chỉ lỗi mạng / phản hồi hỏng mới là chưa rõ) |
+
+Chu kỳ 3: 7 lỗi phát hiện · 5 sửa hẳn · QA-601 sửa phía app · QA-603 tồn.
+Còn tồn: QA-601 phía PC/máy chủ, QA-603, QA-010 (giữ nguyên theo quyết định), QA-024 (hộp thư không phân trang). Ghi chú nhỏ QA nêu, chưa làm: APK đã tải từ trước không so lại mã; gỡ nhãn chưa thử lại khi mã 100; cờ `unsaved` ở đơn chỉ nhớ trong màn hình đang mở.

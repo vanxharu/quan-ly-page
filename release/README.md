@@ -8,7 +8,15 @@ APK build ngày 17/12/2026 bởi đội 3 agent (bản 1.0.900, build 900), từ
 | QuanLyPage-1.0.900-20261217-armeabi-v7a.apk | 20,5 MB | 4e94e5a8d942af3e |
 | QuanLyPage-1.0.900-20261217-x86_64.apk | 23,9 MB | 68625649d99911dc |
 
-**Đợt 2** (bản 1.0.901, build 901, cùng ngày, từ commit `cdcb973` của nhánh `claude/project-thread-mrgqib`):
+**Đợt 2 — bản cuối 1.0.902** (build 902, từ commit `82fc2aa`, dùng bản này):
+
+| Tệp | Cỡ | SHA-256 (16 ký tự đầu) |
+|---|---|---|
+| QuanLyPage-1.0.902-20261217-arm64-v8a.apk | 22,6 MB | f9d1ad175e10cd6a |
+| QuanLyPage-1.0.902-20261217-armeabi-v7a.apk | 20,5 MB | 1914a3bb3ce3d520 |
+| QuanLyPage-1.0.902-20261217-x86_64.apk | 23,9 MB | 8e492f5ea48b6cdd |
+
+Đợt 2 — bản giữa đợt (bản 1.0.901, build 901, cùng ngày, từ commit `cdcb973` của nhánh `claude/project-thread-mrgqib`):
 
 | Tệp | Cỡ | SHA-256 (16 ký tự đầu) |
 |---|---|---|

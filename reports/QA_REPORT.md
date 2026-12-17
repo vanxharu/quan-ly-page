@@ -25,4 +25,4 @@ Rà toàn bộ `lib/`, manifest, Kotlin: 24 lỗi (0 CRITICAL, 4 HIGH, 10 MEDIUM
 - 3 lượt QA độc lập bằng subagent riêng (chỉ đọc `lib/`, thêm test `qa3_*.dart`): `qa3_api_test.dart` (2 test, thất bại trên mã cũ → xanh sau sửa), `qa3_verify_round2_test.dart` (4), `qa3_verify_cycle2_test.dart` (9). Debugger thêm `round3_test.dart` (13).
 - Lượt kiểm lại 1: 9/10 bản sửa đạt, QA-201 thiếu `flows` save/remove → sửa lại, lượt 2 xác nhận.
 - Lượt kiểm lại 2: 9/10 đạt, QA-304 gây lại lỗi cũ (QA-403) → sửa; QA-401, QA-402 mới → sửa, có test.
-- Toàn bộ: 249/249 test xanh. Chưa kiểm trên thiết bị thật (xem FINAL_REPORT.md).
+- Toàn bộ: 255/255 test xanh (chu kỳ 3 thêm `qa5_test.dart`, `qa5_verify_test.dart`). Chưa kiểm trên thiết bị thật (xem FINAL_REPORT.md).
