@@ -74,3 +74,20 @@ Tổng đợt 2 chu kỳ 1–2: 19 lỗi mới phát hiện · 19 đã sửa (+ 
 
 Chu kỳ 3: 7 lỗi phát hiện · 5 sửa hẳn · QA-601 sửa phía app · QA-603 tồn.
 Còn tồn: QA-601 phía PC/máy chủ, QA-603, QA-010 (giữ nguyên theo quyết định), QA-024 (hộp thư không phân trang). Ghi chú nhỏ QA nêu, chưa làm: APK đã tải từ trước không so lại mã; gỡ nhãn chưa thử lại khi mã 100; cờ `unsaved` ở đơn chỉ nhớ trong màn hình đang mở.
+
+## Đợt ổn định 3 — 17/12/2026, 23:06–02:06 (giờ VN), nhánh `claude/project-thread-e2jvm4`, PR 161
+
+| Mã | Mức | Mô tả | Trạng thái |
+|---|---|---|---|
+| R4-01 | HIGH | Page bỏ chọn ở Cài đặt (tính năng mới #156/#157): đơn / báo giá của khách trên Page đó không nhắn được khách (nhận tiền tự tạo đơn báo "chưa nhắn khách", đơn xong không báo, nút Nhắn khách mờ, thẻ đơn mất tên/ảnh Page) | ĐÃ SỬA (`session.pageById` tìm cả Page ẩn), test |
+| R4-02 | MEDIUM | Đăng ngay bài chữ / bài nhiều ảnh rớt mạng → báo "thử lại", bấm lại ra 2 bài (bài 1 ảnh đã có dò từ QA-016) | ĐÃ SỬA (`guardDuplicate`: dò /feed; chưa thấy thì báo "có thể đã lên", không phải ApiError nên không đăng lại cách khác), test |
+| R4-03 | MEDIUM | Khung chat: tin "Chưa gửi được" vì rớt mạng dù khách đã nhận → chạm gửi lại, khách nhận 2 lần | ĐÃ SỬA (tải lại sau 3 giây, có thêm tin cùng chữ trong 10 phút quanh lúc gửi thì bỏ dấu lỗi), test hàm so |
+| R4-04 | MEDIUM | Trả lời bình luận rớt mạng → bảng mở lại kèm lỗi, gửi lại ra 2 trả lời giống nhau | ĐÃ SỬA (dò trả lời của Page dưới bình luận trước khi báo lỗi), test |
+| R4-05 | MEDIUM | Cài đặt › Page đang quản lý mở lúc Page chưa tải xong / có Page mới: ô trống dù Page đang dùng, tick 1 Page rồi Áp dụng là ẩn nhầm các Page khác | ĐÃ SỬA (theo danh sách mới khi chưa tick dở, nghe `session`), widget test |
+| R4-06 | LOW | Bình luận: Áp dụng đổi Page lúc đang tải → bình luận Page vừa bỏ chọn còn hiện, lần tải mới bị bỏ qua | ĐÃ SỬA (lọc theo Page đang quản lý, tải lại sau khi lần đang chạy xong) |
+| R4-07 | LOW | Hộp thư: như R4-06 (hội thoại Page bỏ chọn hiện lại do lần tải cũ về muộn; Page mới chọn chưa có hội thoại) | ĐÃ SỬA (lọc trong `_merge`, cờ tải lại) – chỉ kiểm bằng đọc code |
+| R4-08 | LOW | Gửi tin hàng loạt kèm ảnh: chữ tới, ảnh lỗi → khách còn được chọn, gửi lại nhận chữ lần 2 | ĐÃ SỬA (nhớ khách đã nhận chữ trong màn) – chỉ kiểm bằng đọc code |
+| R4-09 | MEDIUM | Hẹn giờ đăng (1 bài, nhiều ảnh, Hẹn tất cả) rớt mạng → bấm lại ra 2 bài hẹn cùng giờ | ĐÃ SỬA (dò `scheduled_posts` đúng giờ + cùng nội dung), test |
+| R4-10 | LOW | `flutter analyze` trên main có 1 warning (biến `r` thừa ở push.dart, từ #157) | ĐÃ SỬA |
+
+Ghi nhận, chưa sửa (thấp / cần thiết bị để chắc): `bankAmount` lấy số đầu tiên sau dấu "+", thông báo ví có số điện thoại "+84…" đứng trước số tiền có thể đọc sai số tiền (chưa có mẫu thật; báo giá sai số tiền chỉ ra "thiếu tiền", không tự tạo đơn sai). Bảng giá bán lưu danh sách gói từ bản đang mở, có thể đè thay đổi PC làm cùng lúc. Bảo hành (refill) rớt mạng rồi bấm lại có thể gửi 2 yêu cầu (miễn phí, Baostar thường từ chối trùng).
