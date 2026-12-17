@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Nhật ký thay đổi không còn bỏ sót: trước đây một bản có cả thay đổi có ghi chú chi tiết và thay đổi không có ghi chú thì chỉ hiện phần có ghi chú. Nay các thay đổi còn lại vẫn được liệt kê ở mục "THAY ĐỔI KHÁC". Ghi chú bản 1.0.302 được viết lại cho đủ.

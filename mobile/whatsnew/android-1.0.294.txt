@@ -22,4 +22,4 @@ SỬA LỖI
 • Dữ liệu khách và lịch sử nhận tiền không còn được Android sao lưu ra ngoài máy.
 • Màn ChatGPT: thoát ra lúc ChatGPT đòi đăng nhập thì app vẫn chạy ngầm kiểm tra mãi. Nay app dừng hẳn.
 • Android 15: dịch vụ chạy nền khi tạo bài hết hạn thì app có thể bị đóng. Nay app tự dừng dịch vụ đúng cách.
-• Sửa thêm nhiều chỗ có thể làm app văng khi đóng màn hình giữa lúc đang tải, hoặc khi dữ liệu đồng bộ từ PC có số ghi dạng chữ.
+• Sửa thêm nhiều chỗ có thể làm app văng: đóng màn hình khi đang tải, hoặc dữ liệu đồng bộ từ PC có số ghi dạng chữ.
