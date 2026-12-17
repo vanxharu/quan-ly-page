@@ -116,7 +116,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> load() async {
     final gen = ++_gen;
     final pages = List.of(session.pages);
-    setState(() => loadingIds.addAll(pages.map((p) => p.id)));
+    // Thay hẳn (không cộng dồn): lần tải cũ bị bỏ không tự gỡ Page của nó, Page đã bỏ khỏi danh sách giữa hai lần tải
+    // sẽ nằm mãi trong loadingIds → thanh tải chạy mãi, dòng "Page cần chú ý" không hiện.
+    setState(
+      () => loadingIds
+        ..clear()
+        ..addAll(pages.map((p) => p.id)),
+    );
     await Future.wait([runLimited(pages, 3, (p) => loadOne(p, gen)), loadReport(gen)]);
   }
 

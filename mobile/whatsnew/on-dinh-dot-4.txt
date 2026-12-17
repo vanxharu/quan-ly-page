@@ -1,0 +1,22 @@
+SỬA LỖI
+• Tự nhận chuyển khoản: thông báo ví có số điện thoại người gửi.
+Trước: thông báo có số "+84…" của người gửi (thường gặp ở ví) có thể bị đọc **số điện thoại thành số tiền**, báo giá bị coi là đã trả đủ dù khách chuyển thiếu, có khi tự tạo đơn luôn.
+Sau: số điện thoại +84 được bỏ qua, app chỉ lấy đúng số tiền vào (có dấu +); không thấy số tiền thì để bạn xác nhận tay.
+• Bảng giá bán: sửa, xoá, dán gói khi PC cũng đang sửa.
+Trước: lưu ở điện thoại dùng danh sách gói đang hiện trên màn, gói PC vừa thêm hoặc sửa trong lúc đó **bị xoá mất**.
+Sau: app tải bảng giá mới nhất rồi mới thêm / sửa / xoá đúng gói bạn chọn, gói khác giữ nguyên.
+• Bảng giá bán › Dán bảng giá: giá có phần lẻ.
+Trước: giá "12,5" bị đọc thành 125 (gấp 10 lần), trong khi ô Sửa gói đọc đúng 12,5.
+Sau: dán bảng giá đọc phần lẻ giống ô Sửa gói.
+• Đăng bài › Chọn nhiều để xoá: số bài đã chọn.
+Trước: chọn bài rồi đổi lọc Page hoặc tải lại, dòng "Đã chọn …" vẫn đếm cả bài không còn hiện, trong khi app chỉ xoá bài đang hiện; khi đang xoá, "Đang xoá x/y" không bao giờ tới đủ.
+Sau: chỉ đếm và xoá **bài đang hiện**, tiến độ xoá đếm đúng.
+• Đăng bài › Chọn nhiều để xoá: nút Quay lại của máy.
+Trước: đang chọn bài mà bấm nút Quay lại thì thoát luôn màn (hoặc thoát app).
+Sau: bấm Quay lại là thôi chọn, bấm lần nữa mới thoát.
+• Khung chat › Đánh dấu là khách hàng › Hoàn tác.
+Trước: đánh dấu xong rồi quay ra danh sách, bấm Hoàn tác trên thanh báo thì **không có gì xảy ra**, khách vẫn mang nhãn.
+Sau: Hoàn tác vẫn gỡ (hoặc gắn lại) nhãn kể cả khi đã rời khung chat.
+• Tổng quan & số liệu: thanh tải chạy mãi.
+Trước: danh sách Page đổi giữa hai lần tải thì thanh tải có thể chạy mãi và dòng "Page cần chú ý" không hiện.
+Sau: mỗi lần tải chỉ chờ đúng các Page đang quản lý.
