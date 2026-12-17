@@ -1,16 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:http/http.dart' as http;
 
 import 'api.dart';
 
 /// Câu lỗi để hiện cho người dùng: không lộ access_token, lỗi mạng thành câu dễ hiểu.
 /// (Tạm thời; Tech Lead sẽ hợp nhất với friendlyError trong api.dart.)
-String cleanErr(Object e) {
-  if (e is SocketException || e is http.ClientException || e is TimeoutException) return 'Mất kết nối mạng, thử lại.';
-  return '$e'.replaceAll(RegExp(r'access_token=[^&\s]+'), 'access_token=***');
-}
+String cleanErr(Object e) => friendlyError(e);
 
 /// Lỗi do token Page hết hạn / bị thu hồi (Graph mã 190, hoặc câu lỗi nói về access token).
 bool isTokenError(Object? e) {

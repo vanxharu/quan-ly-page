@@ -3,7 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
-import 'api.dart' show SmmService;
+import 'api.dart' show SmmService, friendlyError;
 import 'baostar.dart';
 import 'cloud.dart';
 import 'main.dart';
@@ -135,7 +135,7 @@ class _PriceListState extends State<PriceListScreen> {
       pkgs = _read();
       _say(done);
     } catch (e) {
-      _say('Chưa lưu được: $e');
+      _say('Chưa lưu được: ${friendlyError(e)}');
     }
     if (mounted) setState(() => busy = false);
   }

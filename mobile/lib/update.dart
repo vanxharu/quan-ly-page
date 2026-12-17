@@ -160,7 +160,7 @@ class Updater {
         state.value = 'Đang dùng bản mới nhất (${info.version})';
       }
     } catch (e) {
-      state.value = 'Không kiểm tra được cập nhật: ${'$e'.replaceFirst('Exception: ', '')}';
+      state.value = 'Không kiểm tra được cập nhật: ${friendlyError(e).replaceFirst('Exception: ', '')}';
     }
   }
 
@@ -211,7 +211,7 @@ class Updater {
       log = changelog(await fetchReleases());
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Không tải được nhật ký thay đổi: ${'$e'.replaceFirst('Exception: ', '')}')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Không tải được nhật ký thay đổi: ${friendlyError(e).replaceFirst('Exception: ', '')}')));
       }
       return;
     }

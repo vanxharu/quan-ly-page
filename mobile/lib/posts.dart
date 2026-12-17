@@ -197,8 +197,8 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
     final errs = <String>[], pub = <PagePost>[], sch = <PagePost>[];
     await Future.wait([
       for (final p in pages) ...[
-        loadPagePosts(p, limit: limit).then(pub.addAll).catchError((e) => errs.add('${p.name}: $e')),
-        loadPagePosts(p, scheduled: true, limit: 100).then(sch.addAll).catchError((e) => errs.add('${p.name} (lên lịch): $e')),
+        loadPagePosts(p, limit: limit).then(pub.addAll).catchError((e) => errs.add('${p.name}: ${friendlyError(e)}')),
+        loadPagePosts(p, scheduled: true, limit: 100).then(sch.addAll).catchError((e) => errs.add('${p.name} (lên lịch): ${friendlyError(e)}')),
       ],
     ]);
     pub.sort((a, b) => b.at.compareTo(a.at));
@@ -667,7 +667,7 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
 
 /// Lỗi thiếu quyền đọc/sửa bài → câu dễ hiểu.
 String postsError(Object e) {
-  final m = '$e';
+  final m = friendlyError(e);
   return RegExp(r'pages_read_engagement|pages_manage_posts|#200|#10\b|permission', caseSensitive: false).hasMatch(m)
       ? '$m\nThiếu quyền quản lý bài: vào Cài đặt › Đăng xuất rồi đăng nhập Facebook lại, cho phép mọi quyền Page.'
       : m;

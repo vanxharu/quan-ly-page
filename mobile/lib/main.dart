@@ -99,7 +99,7 @@ class Session extends ChangeNotifier {
       error = e.tokenExpired ? 'Phiên đăng nhập hết hạn, đăng nhập lại.' : e.message;
       if (e.tokenExpired) await signOut(notify: false, keepBaostar: true);
     } catch (e) {
-      error = 'Không tải được Page: $e';
+      error = 'Không tải được Page: ${friendlyError(e)}';
     }
   }
 
@@ -559,7 +559,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         if ('${svc['apiKey'] ?? ''}'.isEmpty) await Cloud.savePart('svc', {...svc, 'apiKey': store.key, 'apiUrl': store.url});
       }
     } catch (e) {
-      if (mounted) setState(() => msg = '$e');
+      if (mounted) setState(() => msg = friendlyError(e));
     }
   }
 
@@ -754,7 +754,7 @@ class _DiagScreenState extends State<DiagScreen> {
       final x = await server('diag', {'userToken': session.token});
       if (mounted) setState(() => r = x);
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = friendlyError(e));
     }
   }
 
@@ -885,7 +885,7 @@ class _FollowupScreenState extends State<FollowupScreen> {
       await Cloud.savePart('followup', {'enabled': enabled, 'hours': hours, 'text': text.text.trim()});
       if (mounted) snack(context, enabled ? 'Đã bật nhắc khách sau $hours giờ' : 'Đã tắt nhắc khách');
     } catch (e) {
-      if (mounted) snack(context, 'Chưa lưu được: $e');
+      if (mounted) snack(context, 'Chưa lưu được: ${friendlyError(e)}');
     }
     if (mounted) setState(() => saving = false);
   }
@@ -979,7 +979,7 @@ class _DoneNotifyScreenState extends State<DoneNotifyScreen> {
       await Cloud.savePart('donenotify', {'enabled': enabled, 'text': text.text.trim()});
       if (mounted) snack(context, enabled ? 'Đã bật báo khách khi đơn hoàn thành' : 'Đã tắt báo khách khi đơn hoàn thành');
     } catch (e) {
-      if (mounted) snack(context, 'Chưa lưu được: $e');
+      if (mounted) snack(context, 'Chưa lưu được: ${friendlyError(e)}');
     }
     if (mounted) setState(() => saving = false);
   }

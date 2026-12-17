@@ -182,7 +182,7 @@ class _FlowsScreenState extends State<FlowsScreen> {
       flows = await flowsCall(body);
       error = '';
     } catch (e) {
-      error = '$e';
+      error = friendlyError(e);
     }
     if (mounted) setState(() => loading = false);
   }
@@ -206,7 +206,7 @@ class _FlowsScreenState extends State<FlowsScreen> {
             .showSnackBar(const SnackBar(content: Text('Đã tạo 5 kịch bản mẫu. Chọn "Chào & chọn dịch vụ" cho nút Bắt đầu ở Cài đặt bot › Page › Menu.')));
       }
     } catch (e) {
-      error = '$e';
+      error = friendlyError(e);
     }
     if (mounted) setState(() => loading = false);
   }
@@ -333,7 +333,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
       });
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      _snack('$e');
+      _snack(friendlyError(e));
     }
     if (mounted) setState(() => saving = false);
   }
@@ -357,7 +357,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
       });
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      _snack('$e');
+      _snack(friendlyError(e));
     }
   }
 

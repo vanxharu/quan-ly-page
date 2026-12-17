@@ -162,7 +162,7 @@ class _StatsScreenState extends State<StatsScreen> {
       hours = hs is List && hs.length == 24 ? [for (final h in hs) (h as num? ?? 0).toInt()] : List.filled(24, 0);
       error = '';
     } catch (e) {
-      error = '$e';
+      error = friendlyError(e);
     }
     if (mounted) setState(() => loading = false);
   }
@@ -317,7 +317,7 @@ class _BulkScreenState extends State<BulkScreen> {
       all = (await serverConversations(session.token!, session.pages)).where(_open).toList();
       status = '';
     } catch (e) {
-      status = 'Không tải được khách: $e';
+      status = 'Không tải được khách: ${friendlyError(e)}';
     }
     if (mounted) {
       setState(() {
