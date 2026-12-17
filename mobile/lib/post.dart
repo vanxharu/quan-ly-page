@@ -14,6 +14,7 @@ import 'crm.dart' show businessSuitePackage, openInApp, openInFacebook;
 import 'gpt.dart';
 import 'gptweb.dart';
 import 'main.dart';
+import 'posts.dart';
 import 'theme.dart';
 
 /// Link mở Messenger của Page (khách bấm là nhắn được ngay).
@@ -41,20 +42,23 @@ String postLink(String id) {
 }
 
 /// Đăng 1 bài lên Page. Bài chữ + [button]: nút "Gửi tin nhắn" thật (call_to_action MESSAGE_PAGE).
-/// Bài ảnh + [button]: ảnh + dòng link m.me. Trả về mã bài.
-Future<String> publishPost(FbPage p, String text, {List<int>? image, String filename = 'bai-viet.jpg', bool button = true}) async {
+/// Bài ảnh + [button]: ảnh + dòng link m.me. [at]: hẹn giờ trên Facebook (null = đăng ngay). Trả về mã bài.
+Future<String> publishPost(FbPage p, String text, {List<int>? image, String filename = 'bai-viet.jpg', bool button = true, DateTime? at}) async {
+  final sched = at == null ? <String, dynamic>{} : {'published': false, 'scheduled_publish_time': unixSeconds(at)};
   if (image != null) {
     final req = http.MultipartRequest('POST', Uri.parse('$graph/${p.id}/photos').replace(queryParameters: {'access_token': p.token}))
       ..fields['message'] = button ? withMessengerLine(p.id, text) : text
+      ..fields.addAll({for (final e in sched.entries) e.key: '${e.value}'})
       ..files.add(http.MultipartFile.fromBytes('source', image, filename: filename));
     final r = await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 90)));
     final j = graphResult(r);
     return '${j['post_id'] ?? j['id'] ?? ''}';
   }
-  if (!button) return '${(await fbPost('/${p.id}/feed', p.token, {'message': text}))['id'] ?? ''}';
+  if (!button) return '${(await fbPost('/${p.id}/feed', p.token, {'message': text, ...sched}))['id'] ?? ''}';
   final link = messengerLink(p.id);
   try {
     final r = await fbPost('/${p.id}/feed', p.token, {
+      ...sched,
       'message': text,
       'link': link,
       'call_to_action': {
@@ -66,7 +70,7 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
   } on ApiError catch (e) {
     if (e.tokenExpired || RegExp(r'pages_manage_posts|#200', caseSensitive: false).hasMatch(e.message)) rethrow;
     // Facebook không nhận nút cho bài này: đăng kèm link m.me thay vì báo lỗi.
-    return '${(await fbPost('/${p.id}/feed', p.token, {'message': withMessengerLine(p.id, text)}))['id'] ?? ''}';
+    return '${(await fbPost('/${p.id}/feed', p.token, {'message': withMessengerLine(p.id, text), ...sched}))['id'] ?? ''}';
   }
 }
 
@@ -117,6 +121,7 @@ class _PostScreenState extends State<PostScreen> {
   Uint8List? image;
   String imageName = 'bai-viet.jpg';
   bool button = true, busy = false, viaBs = false;
+  DateTime? at; // hẹn giờ đăng (Đăng từ app), null = đăng ngay
   String bsPage = ''; // Page đã chuyển Business Suite sang (bước 1), '' = chưa
   String gptBusy = ''; // "" | "text" | "image" | "both"
   GptSettings gpt = GptSettings();
@@ -390,14 +395,7 @@ class _PostScreenState extends State<PostScreen> {
       ),
     );
     if (saved == true) {
-      final g = GptSettings(
-        useApi: useApi,
-        apiKey: key.text.trim(),
-        textModel: tm.text,
-        imageModel: im.text,
-        postPrompt: pp.text,
-        imagePrompt: ip.text,
-      );
+      final g = GptSettings(useApi: useApi, apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
       await g.save();
       final fresh = await GptSettings.load();
       if (mounted) setState(() => gpt = fresh);
@@ -426,10 +424,7 @@ class _PostScreenState extends State<PostScreen> {
       ),
     );
     if (go == true) {
-      final ok = await launchUrl(
-        Uri.parse('market://details?id=$businessSuitePackage'),
-        mode: LaunchMode.externalApplication,
-      ).catchError((_) => false);
+      final ok = await launchUrl(Uri.parse('market://details?id=$businessSuitePackage'), mode: LaunchMode.externalApplication).catchError((_) => false);
       if (!ok) {
         await launchUrl(Uri.parse('https://play.google.com/store/apps/details?id=$businessSuitePackage'), mode: LaunchMode.externalApplication);
       }
@@ -479,20 +474,32 @@ class _PostScreenState extends State<PostScreen> {
     }
   }
 
+  void openPosts({bool scheduled = false}) => Navigator.push(context, MaterialPageRoute(builder: (_) => PostsScreen(scheduled: scheduled)));
+
+  Future<void> chooseTime() async {
+    final t = await pickPostTime(context, at);
+    if (t != null && mounted) setState(() => at = t);
+  }
+
   Future<void> post() async {
     if (busy) return;
     final pages = session.pages.where((p) => chosen.contains(p.id)).toList();
     if (pages.isEmpty || (text.text.trim().isEmpty && image == null)) return;
+    final when = at;
+    if (when != null) {
+      final err = scheduleTimeError(when);
+      if (err != null) return toast(err);
+    }
     // Đăng lên nhiều Page là việc công khai, không tự gỡ được: hỏi lại một lần.
     if (pages.length > 1) {
       final go = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
-          title: Text('Đăng lên ${pages.length} Page?'),
-          content: Text(pages.map((p) => '• ${p.name}').join('\n')),
+          title: Text('${when == null ? 'Đăng' : 'Hẹn đăng'} lên ${pages.length} Page?'),
+          content: Text([if (when != null) 'Giờ đăng: ${fmtWhen(when)}\n', ...pages.map((p) => '• ${p.name}')].join('\n')),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Đăng')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(when == null ? 'Đăng' : 'Hẹn giờ')),
           ],
         ),
       );
@@ -502,7 +509,7 @@ class _PostScreenState extends State<PostScreen> {
     final results = <String>[], done = <String, String>{}; // Page đã đăng → mã bài
     for (final p in pages) {
       try {
-        done[p.id] = await publishPost(p, text.text.trim(), image: image, filename: imageName, button: button);
+        done[p.id] = await publishPost(p, text.text.trim(), image: image, filename: imageName, button: button, at: when);
         results.add('✅ ${p.name}');
       } catch (e) {
         results.add('❌ ${p.name}: ${postError(e)}');
@@ -514,6 +521,7 @@ class _PostScreenState extends State<PostScreen> {
       busy = false;
       // Đăng lỗi một phần: bỏ chọn các Page đã đăng, bấm Đăng lại chỉ đăng Page lỗi (không đăng trùng).
       if (ok < pages.length) chosen.removeAll(done.keys);
+      if (ok == pages.length) at = null;
     });
     if (ok == pages.length) await clearDraft();
     if (!mounted) return;
@@ -521,10 +529,24 @@ class _PostScreenState extends State<PostScreen> {
     await showDialog(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(ok == pages.length ? 'Đã đăng bài' : 'Đăng xong $ok/${pages.length} Page'),
-        content: Text([...results, if (ok > 0 && ok < pages.length) '\nChỉ còn chọn Page lỗi: bấm Đăng để thử lại.'].join('\n')),
+        title: Text(
+          ok == pages.length
+              ? (when == null ? 'Đã đăng bài' : 'Đã hẹn giờ ${fmtWhen(when)}')
+              : '${when == null ? 'Đăng' : 'Hẹn'} xong $ok/${pages.length} Page',
+        ),
+        content: Text(
+          [...results, if (ok > 0 && ok < pages.length) '\nChỉ còn chọn Page lỗi: bấm ${when == null ? 'Đăng' : 'Hẹn giờ'} để thử lại.'].join('\n'),
+        ),
         actions: [
-          if (firstId.isNotEmpty)
+          if (ok > 0 && when != null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(c);
+                openPosts(scheduled: true);
+              },
+              child: const Text('Xem bài đã lên lịch'),
+            ),
+          if (firstId.isNotEmpty && when == null)
             TextButton(
               onPressed: () => openInFacebook(postLink(firstId)),
               child: const Text('Xem bài'),
@@ -595,21 +617,9 @@ class _PostScreenState extends State<PostScreen> {
               spacing: 6,
               runSpacing: 6,
               children: [
-                FilledButton.tonalIcon(
-                  onPressed: lock ? null : () => runGpt('both'),
-                  icon: spin('both', Icons.auto_awesome),
-                  label: const Text('Bài + ảnh'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: lock ? null : () => runGpt('text'),
-                  icon: spin('text', Icons.edit_note),
-                  label: const Text('Viết bài'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: lock ? null : () => runGpt('image'),
-                  icon: spin('image', Icons.image_outlined),
-                  label: const Text('Tạo ảnh'),
-                ),
+                FilledButton.tonalIcon(onPressed: lock ? null : () => runGpt('both'), icon: spin('both', Icons.auto_awesome), label: const Text('Bài + ảnh')),
+                OutlinedButton.icon(onPressed: lock ? null : () => runGpt('text'), icon: spin('text', Icons.edit_note), label: const Text('Viết bài')),
+                OutlinedButton.icon(onPressed: lock ? null : () => runGpt('image'), icon: spin('image', Icons.image_outlined), label: const Text('Tạo ảnh')),
               ],
             ),
             if (working)
@@ -632,7 +642,10 @@ class _PostScreenState extends State<PostScreen> {
     final hasContent = text.text.trim().isNotEmpty || image != null;
     final can = !lock && hasContent && (viaBs || chosen.isNotEmpty);
     return Scaffold(
-      appBar: AppBar(title: const Text('Đăng bài')),
+      appBar: AppBar(
+        title: const Text('Đăng bài'),
+        actions: [IconButton(tooltip: 'Bài đã đăng / đã lên lịch', onPressed: () => openPosts(), icon: const Icon(Icons.view_list_outlined))],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -751,11 +764,42 @@ class _PostScreenState extends State<PostScreen> {
               label: const Text('2. Điền bài + ảnh vào Business Suite'),
             ),
           ] else ...[
+            const SizedBox(height: 12),
+            const Text('Thời gian đăng', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                ChoiceChip(label: const Text('Đăng ngay'), selected: at == null, onSelected: lock ? null : (_) => setState(() => at = null)),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: ChoiceChip(
+                    avatar: const Icon(Icons.schedule, size: 18),
+                    label: Text(at == null ? 'Hẹn giờ' : fmtWhen(at!), overflow: TextOverflow.ellipsis),
+                    selected: at != null,
+                    onSelected: lock ? null : (_) => chooseTime(),
+                  ),
+                ),
+              ],
+            ),
+            if (at != null)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  'Facebook tự đăng đúng giờ, kể cả khi tắt app. Xem, đổi giờ hoặc huỷ ở Bài đã lên lịch.',
+                  style: TextStyle(color: Bs.text2, fontSize: 13),
+                ),
+              ),
             const SizedBox(height: 10),
             FilledButton.icon(
               onPressed: can ? post : null,
-              icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_rounded),
-              label: Text(busy ? 'Đang đăng…' : 'Đăng ${chosen.length > 1 ? 'lên ${chosen.length} Page' : 'bài'}'),
+              icon: busy
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Icon(at == null ? Icons.send_rounded : Icons.schedule_send_outlined),
+              label: Text(
+                busy
+                    ? (at == null ? 'Đang đăng…' : 'Đang hẹn giờ…')
+                    : '${at == null ? 'Đăng' : 'Hẹn giờ'} ${chosen.length > 1 ? 'lên ${chosen.length} Page' : 'bài'}',
+              ),
             ),
           ],
         ],

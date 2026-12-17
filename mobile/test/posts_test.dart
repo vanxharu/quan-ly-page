@@ -1,0 +1,53 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:quanlypage/api.dart';
+import 'package:quanlypage/posts.dart';
+
+void main() {
+  final page = FbPage('1', 'Shop', 'tok', '');
+  test('PagePost reads published post with engagement', () {
+    final p = PagePost.fromJson(page, {
+      'id': '1_2',
+      'message': 'Xin chào',
+      'created_time': '2026-12-17T03:00:00+0000',
+      'full_picture': 'https://x/img.jpg',
+      'permalink_url': 'https://www.facebook.com/shop/posts/2',
+      'reactions': {
+        'data': [],
+        'summary': {'total_count': 12},
+      },
+      'comments': {
+        'data': [],
+        'summary': {'total_count': 3},
+      },
+      'shares': {'count': 2},
+    }, scheduled: false);
+    expect(p.message, 'Xin chào');
+    expect(p.reactions, 12);
+    expect(p.comments, 3);
+    expect(p.shares, 2);
+    expect(p.link, 'https://www.facebook.com/shop/posts/2');
+    expect(p.at.toUtc(), DateTime.utc(2026, 12, 17, 3));
+  });
+  test('PagePost reads scheduled time and falls back to post link', () {
+    final p = PagePost.fromJson(page, {'id': '1_9', 'scheduled_publish_time': 1797483600}, scheduled: true);
+    expect(p.at, DateTime.fromMillisecondsSinceEpoch(1797483600 * 1000));
+    expect(p.link, 'https://www.facebook.com/1_9');
+    expect(p.reactions, 0);
+    expect(unixSeconds(p.at), 1797483600);
+  });
+  test('scheduleTimeError enforces Facebook window', () {
+    final now = DateTime(2026, 12, 17, 10);
+    expect(scheduleTimeError(now.add(const Duration(minutes: 5)), now), isNotNull);
+    expect(scheduleTimeError(now.add(const Duration(hours: 1)), now), isNull);
+    expect(scheduleTimeError(now.add(const Duration(days: 80)), now), isNotNull);
+  });
+  test('fmtWhen and untilLabel', () {
+    final now = DateTime(2026, 12, 17, 10);
+    expect(fmtWhen(DateTime(2026, 12, 18, 9, 5), now), 'T6 18/12 09:05');
+    expect(fmtWhen(DateTime(2027, 1, 4, 20, 0), now), 'T2 4/1/2027 20:00');
+    expect(untilLabel(now.add(const Duration(minutes: 25)), now), 'còn 25 phút');
+    expect(untilLabel(now.add(const Duration(hours: 3)), now), 'còn 3 giờ');
+    expect(untilLabel(now.add(const Duration(days: 2)), now), 'còn 2 ngày');
+    expect(untilLabel(now.subtract(const Duration(minutes: 1)), now), 'quá giờ');
+  });
+}

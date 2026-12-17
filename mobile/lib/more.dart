@@ -10,6 +10,7 @@ import 'crm.dart';
 import 'inbox.dart';
 import 'main.dart';
 import 'post.dart';
+import 'posts.dart';
 import 'theme.dart';
 
 class MoreScreen extends StatelessWidget {
@@ -86,7 +87,14 @@ class MoreScreen extends StatelessWidget {
             child: BsGroup(
               children: [
                 item(Icons.insights_outlined, Bs.blue, 'Số liệu Page', 'Tin khách, khách mới, giờ đông khách (7 ngày)', const StatsScreen()),
-                item(Icons.post_add_outlined, Bs.blue, 'Đăng bài', 'Tạo bài + ảnh bằng ChatGPT, đăng lên Page hoặc qua Business Suite', const PostScreen()),
+                item(
+                  Icons.post_add_outlined,
+                  Bs.blue,
+                  'Đăng bài',
+                  'Tạo bài + ảnh bằng ChatGPT, đăng ngay, hẹn giờ hoặc qua Business Suite',
+                  const PostScreen(),
+                ),
+                item(Icons.view_list_outlined, Bs.blue, 'Bài đã đăng / đã lên lịch', 'Xem tương tác, sửa, xoá, đổi giờ, đăng ngay', const PostsScreen()),
                 item(Icons.campaign_outlined, Bs.cyan, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
                 item(Icons.bolt, Bs.cyan, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
               ],

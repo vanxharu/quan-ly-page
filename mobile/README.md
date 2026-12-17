@@ -15,3 +15,10 @@ Bản đầu: **Tin nhắn** (hộp thư chung mọi Page, lọc theo Page, tr�
 ## Đăng bài: ChatGPT + Business Suite
 
 Thêm › Đăng bài: ô **Tạo bằng ChatGPT** viết bài và tạo ảnh ngang ~5:4. Mặc định dùng **tài khoản ChatGPT đăng nhập ngay trong app** (`lib/gptweb.dart`: mở chatgpt.com trong WebView, giữ phiên đăng nhập, tự dán lời nhắc, đọc bài / tải ảnh, cùng cách làm với `desktop/gpt-ask.js`). Tuỳ chọn ở nút ⚙: dùng khoá API OpenAI (Chat Completions `gpt-5-mini`, Images `gpt-image-2`, khoá lưu trong bộ nhớ an toàn), sửa được mô hình và prompt. **Cách đăng › Business Suite** có 2 bước vì Business Suite phải chọn Page trước khi điền: (1) mở Business Suite ở đúng Page đã chọn (link `asset_id`; không nhận link thì mở app để tự chọn Page), (2) chép nội dung vào bộ nhớ tạm rồi gửi chữ + ảnh sang Business Suite (ACTION_SEND) để tự điền bài; người dùng bấm Đăng / Lên lịch trong Business Suite. Chưa cài thì mời mở CH Play; Business Suite không nhận chia sẻ thì mở bảng chọn app.
+
+## Bài đã đăng / đã lên lịch
+
+**Đăng từ app** có thêm **Thời gian đăng › Hẹn giờ** (Graph `published=false` + `scheduled_publish_time`, từ 10 phút đến 75 ngày): Facebook tự đăng đúng giờ, kể cả khi tắt app. Màn **Thêm › Bài đã đăng / đã lên lịch** (`lib/posts.dart`, cũng mở bằng nút danh sách trên màn Đăng bài) đọc `published_posts` và `scheduled_posts` của mọi Page, lọc theo Page:
+
+- **Đã đăng:** lượt cảm xúc, bình luận, chia sẻ; xem trên Facebook, sửa nội dung, chép, xoá bài. Tải thêm tới 100 bài mỗi Page.
+- **Đã lên lịch:** gồm cả bài hẹn qua Business Suite; còn bao lâu / quá giờ, đăng ngay, đổi giờ, sửa nội dung, huỷ hẹn (xoá bài).
