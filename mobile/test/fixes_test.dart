@@ -120,4 +120,36 @@ void main() {
       real.forEach((pkg, app) => expect(isBankApp(pkg, app), isTrue, reason: pkg));
     });
   });
+
+  group('QA-002 hàng chờ thông báo ngân hàng', () {
+    test('một mục lỗi không làm mất các mục sau', () async {
+      final handled = <String>[], failed = <String>[];
+      await processBankItems(
+        [
+          {'text': 'a'},
+          {'text': 'b'},
+          {'text': 'c'},
+        ],
+        (i) async {
+          if (i['text'] == 'b') throw http.ClientException('x', Uri.parse('https://s/?access_token=S'));
+          handled.add('${i['text']}');
+        },
+        (i, e) async => failed.add('${i['text']}'),
+      );
+      expect(handled, ['a', 'c']);
+      expect(failed, ['b']);
+    });
+    test('dòng lịch sử lỗi giữ số tiền + mã để gán tay, không lộ token', () {
+      final e = bankErrorLog(
+        {'pkg': 'com.VCB', 'app': 'Vietcombank', 'text': 'TK 123 +150,000 VND ND DV28SGHQ'},
+        Exception('GET https://x?access_token=SECRET'),
+        1,
+      );
+      expect(e['kind'], 'error');
+      expect(e['amount'], 150000);
+      expect(e['codes'], ['DV28SGHQ']);
+      expect(e['app'], 'Vietcombank');
+      expect('${e['label']}', isNot(contains('SECRET')));
+    });
+  });
 }

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'api.dart' show friendlyError;
 import 'baostar.dart';
 import 'cloud.dart';
 import 'notify.dart';
@@ -72,7 +73,8 @@ BankMatch? matchBank(String text, List<Map> quotes) {
 /// Số dư Baostar (VND hoặc USD theo tỉ giá) đủ trả giá gốc báo giá.
 bool enoughBalance(num bal, String cur, num cost, num rate) => (cur.toUpperCase() == 'USD' ? bal * rate : bal) >= cost;
 
-/// Kết quả xử lý 1 thông báo (ghi vào Lịch sử nhận tiền). kind: ok | short | dup | nomatch | nocode | out.
+/// Kết quả xử lý 1 thông báo (ghi vào Lịch sử nhận tiền). kind: ok | short | dup | nomatch | nocode | out
+/// (+ 'error': chưa xử lý được, xem bankErrorLog).
 typedef BankResult = ({String kind, String label, Map? quote, String code, num? amount, List<String> codes});
 
 BankResult classifyBank(String text, List<Map> quotes) {
@@ -132,7 +134,55 @@ Future<void> bankMain() async {
 }
 
 /// Xử lý lần lượt (2 thông báo sát nhau không chạy song song).
-Future<void> processBank() => _running = (_running ?? Future.value()).then((_) => _process()).catchError((_) {});
+Future<void> processBank() => _running = (_running ?? Future.value()).then((_) => _process()).catchError((Object e) {
+  debugPrint('bank: lỗi xử lý thông báo ngân hàng: $e');
+});
+
+/// Xử lý từng thông báo riêng: một mục lỗi (Cloud/máy chủ/Baostar) không làm mất các mục còn lại của hàng chờ
+/// (hàng chờ bên Kotlin đã bị lấy ra, không có lần sau). Mục lỗi → [failed] (ghi lịch sử + báo người dùng).
+Future<void> processBankItems(List<Map> items, Future<void> Function(Map i) handle, Future<void> Function(Map i, Object e) failed) async {
+  for (final i in items) {
+    try {
+      await handle(i);
+    } catch (e) {
+      await failed(i, e);
+    }
+  }
+}
+
+/// Dòng Lịch sử nhận tiền cho thông báo chưa xử lý được (kind 'error'): vẫn gán tay được cho báo giá.
+Map bankErrorLog(Map i, Object e, Object at) {
+  final text = '${i['text']}';
+  return {
+    'at': at,
+    'app': '${i['app']}'.isEmpty ? '${i['pkg']}' : '${i['app']}',
+    'pkg': '${i['pkg']}',
+    'amount': bankAmount(text),
+    'codes': payCodesIn(text),
+    'kind': 'error',
+    'label': 'Chưa xử lý được: ${friendlyError(e)}',
+  };
+}
+
+Future<void> _failed(Map i, Object e) async {
+  debugPrint('bank: không xử lý được thông báo của ${i['pkg']}: $e');
+  final entry = bankErrorLog(i, e, now());
+  try {
+    await addBankLog(entry);
+  } catch (err) {
+    debugPrint('bank: không ghi được lịch sử nhận tiền: $err');
+  }
+  final amount = entry['amount'] as num?;
+  if (amount == null) return; // tiền ra / không rõ số tiền: không cần báo
+  try {
+    await bankAlert(
+      'Có tiền vào, chưa xử lý được – mở app',
+      'Nhận ${money(amount)} theo thông báo ${entry['app']}. Mở app › Lịch sử nhận tiền để gán cho báo giá. (${friendlyError(e)})',
+    );
+  } catch (err) {
+    debugPrint('bank: không hiện được thông báo: $err'); // không chặn các mục sau trong hàng chờ
+  }
+}
 
 Future<void> _process() async {
   final raw = await bankChannel.invokeMethod<String>('take') ?? '[]';
@@ -141,48 +191,58 @@ Future<void> _process() async {
   await initNotify();
   final user = await const FlutterSecureStorage().read(key: 'fbToken') ?? '';
   if (user.isEmpty) return bankAlert('Có tiền vào nhưng app chưa đăng nhập', 'Mở app đăng nhập để tự nhận chuyển khoản.');
-  await Cloud.load(user);
+  Object? loadError;
+  try {
+    await Cloud.load(user);
+  } catch (e) {
+    loadError = e; // không có báo giá để khớp: từng mục vào Lịch sử nhận tiền dạng lỗi, không bỏ mất
+  }
   final auto = (await SharedPreferences.getInstance()).getBool(bankAutoRunKey) ?? true;
-  for (final i in items) {
-    final r = classifyBank('${i['text']}', Cloud.items('quotes'));
-    final from = '${i['app']}'.isEmpty ? '${i['pkg']}' : '${i['app']}';
-    await addBankLog({'at': now(), 'app': from, 'pkg': '${i['pkg']}', 'amount': r.amount, 'codes': r.codes, 'kind': r.kind, 'label': r.label})
-        .catchError((_) {}); // lỗi ghi lịch sử không được chặn nhận tiền
-    final q = r.quote, amount = r.amount ?? 0, code = r.code;
-    if (r.kind == 'nomatch') {
-      await bankAlert('Nhận ${money(amount)} · $code', 'Không thấy báo giá chờ trả có mã này (đã tạo đơn hoặc huỷ?). Theo thông báo $from.');
-      continue;
+  await processBankItems(items, (i) async {
+    if (loadError != null) throw loadError;
+    await _handle(i, auto);
+  }, _failed);
+}
+
+Future<void> _handle(Map i, bool auto) async {
+  final r = classifyBank('${i['text']}', Cloud.items('quotes'));
+  final from = '${i['app']}'.isEmpty ? '${i['pkg']}' : '${i['app']}';
+  await addBankLog({'at': now(), 'app': from, 'pkg': '${i['pkg']}', 'amount': r.amount, 'codes': r.codes, 'kind': r.kind, 'label': r.label})
+      .catchError((_) {}); // lỗi ghi lịch sử không được chặn nhận tiền
+  final q = r.quote, amount = r.amount ?? 0, code = r.code;
+  if (r.kind == 'nomatch') {
+    await bankAlert('Nhận ${money(amount)} · $code', 'Không thấy báo giá chờ trả có mã này (đã tạo đơn hoặc huỷ?). Theo thông báo $from.');
+    return;
+  }
+  if (q == null || r.kind == 'dup') return; // tiền ra / không mã / thông báo lặp lại, đã xác nhận tay
+  final name = '${q['customer']?['name'] ?? 'khách'}';
+  if (r.kind == 'short') {
+    await bankAlert('Khách chuyển thiếu: $name', 'Nhận ${money(amount)}, báo giá $code cần ${money(quoteDue(q))}. Kiểm tra rồi xác nhận tay.');
+    return;
+  }
+  await markBankPaid(q);
+  if (!auto || scheduledLater(q)) {
+    await bankAlert(
+      'Đã nhận ${money(amount)} · $name',
+      scheduledLater(q) ? 'Báo giá $code sẽ lên đơn lúc ${whenText(scheduleOf(q))}.' : 'Báo giá $code đã thu. Mở app bấm Tạo đơn.',
+    );
+    return;
+  }
+  try {
+    final cost = linesOf(q).fold<num>(0, (s, l) => s + ((l['cost'] ?? 0) as num));
+    final (bal, cur) = await (await BaostarStore.load()).balanceInfo();
+    if (!enoughBalance(bal, cur, cost, usdRate)) {
+      await bankAlert('Đã nhận ${money(amount)} · $name', 'Số dư Baostar không đủ (còn $bal $cur, cần ~${money(cost)}). Nạp tiền rồi mở app bấm Tạo đơn.');
+      return;
     }
-    if (q == null || r.kind == 'dup') continue; // tiền ra / không mã / thông báo lặp lại, đã xác nhận tay
-    final name = '${q['customer']?['name'] ?? 'khách'}';
-    if (r.kind == 'short') {
-      await bankAlert('Khách chuyển thiếu: $name', 'Nhận ${money(amount)}, báo giá $code cần ${money(quoteDue(q))}. Kiểm tra rồi xác nhận tay.');
-      continue;
-    }
-    await markBankPaid(q);
-    if (!auto || scheduledLater(q)) {
-      await bankAlert(
-        'Đã nhận ${money(amount)} · $name',
-        scheduledLater(q) ? 'Báo giá $code sẽ lên đơn lúc ${whenText(scheduleOf(q))}.' : 'Báo giá $code đã thu. Mở app bấm Tạo đơn.',
-      );
-      continue;
-    }
-    try {
-      final cost = linesOf(q).fold<num>(0, (s, l) => s + ((l['cost'] ?? 0) as num));
-      final (bal, cur) = await (await BaostarStore.load()).balanceInfo();
-      if (!enoughBalance(bal, cur, cost, usdRate)) {
-        await bankAlert('Đã nhận ${money(amount)} · $name', 'Số dư Baostar không đủ (còn $bal $cur, cần ~${money(cost)}). Nạp tiền rồi mở app bấm Tạo đơn.');
-        continue;
-      }
-      final ids = await placeQuote(q);
-      final told = await sendAsPage('${q['pageKey'] ?? ''}', '${q['psid'] ?? ''}', orderDoneText(q, ids));
-      await bankAlert(
-        'Đã nhận ${money(amount)} · $name',
-        'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}${told ? ' và nhắn khách' : ' (chưa nhắn được khách)'}.',
-      );
-    } catch (e) {
-      await bankAlert('Đã nhận ${money(amount)} · $name', 'Tạo đơn lỗi: $e. Mở app tạo lại.');
-    }
+    final ids = await placeQuote(q);
+    final told = await sendAsPage('${q['pageKey'] ?? ''}', '${q['psid'] ?? ''}', orderDoneText(q, ids));
+    await bankAlert(
+      'Đã nhận ${money(amount)} · $name',
+      'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}${told ? ' và nhắn khách' : ' (chưa nhắn được khách)'}.',
+    );
+  } catch (e) {
+    await bankAlert('Đã nhận ${money(amount)} · $name', 'Tạo đơn lỗi: ${friendlyError(e)}. Mở app tạo lại.');
   }
 }
 
@@ -218,7 +278,7 @@ class _BankLogScreenState extends State<BankLogScreen> {
   static Color color(String kind) => switch (kind) {
     'ok' || 'dup' => Bs.green,
     'short' => Bs.amber,
-    'nocode' || 'nomatch' => Bs.red,
+    'nocode' || 'nomatch' || 'error' => Bs.red,
     _ => Bs.text2,
   };
 
@@ -330,7 +390,7 @@ class _BankLogScreenState extends State<BankLogScreen> {
                                       crossAxisAlignment: WrapCrossAlignment.center,
                                       children: [
                                         BsTag('${e['label']}', color: color('${e['kind']}')),
-                                        if (['nocode', 'nomatch'].contains(e['kind']) && e['amount'] != null)
+                                        if (['nocode', 'nomatch', 'error'].contains(e['kind']) && e['amount'] != null)
                                           TextButton(onPressed: () => assign(e), child: const Text('Gán cho báo giá…')),
                                       ],
                                     ),
