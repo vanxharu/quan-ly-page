@@ -4,9 +4,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -134,10 +134,23 @@ class GptWeb {
   Future<dynamic> _try(String expr, [dynamic fallback]) async {
     try {
       return await js(expr);
-    } catch (_) {
+    } catch (e) {
+      _log('JS lỗi (${expr.replaceAll(RegExp(r'\s+'), ' ').substring(0, min(50, expr.length))}…): ${'$e'.substring(0, min(200, '$e'.length))}');
       return fallback;
     }
   }
+
+  /// Chẩn đoán: các lần đọc trang gần nhất (không có token / cookie), để người dùng chép gửi khi app đứng.
+  final diag = <String>[];
+  String diagPage = '';
+  void _log(String s) {
+    final now = DateTime.now().toIso8601String();
+    diag.add('${now.substring(11, 19)} $s');
+    if (diag.length > 40) diag.removeAt(0);
+  }
+
+  /// Bài người dùng tự chép (nút Sao chép của ChatGPT) rồi bấm "Dùng bài vừa chép": dùng ngay, không chờ đọc trang.
+  String? manual;
 
   /// Thời gian chờ giữa các lần kiểm tra (kiểm thử đặt 0).
   double pace = 1;
@@ -227,7 +240,7 @@ class GptWeb {
   /// Chỉ xong khi thấy mã cuối (dòng cuối câu trả lời): chưa thấy thì chưa làm bước tiếp (tạo ảnh).
   Future<String> ask(String prompt, void Function(String) step, {Duration timeout = const Duration(minutes: 6)}) async {
     await ready(step);
-    final n = 1000 + Random().nextInt(9000), a = '⟦GH$n⟧', b = '⟦/GH$n⟧';
+    final n = 1000 + Random.secure().nextInt(9000), a = '⟦GH$n⟧', b = '⟦/GH$n⟧';
     final full = '$prompt\n\nQUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là $a và $markerPhrase $b.';
     final before = await _try('$_assist.length', 0);
     try {
@@ -237,6 +250,7 @@ class GptWeb {
       final end = DateTime.now().add(timeout);
       while (DateTime.now().isBefore(end)) {
         await _sleep(900);
+        if (manual != null) return manual!;
         final r = await _try('''(() => { const a = $_assist; const el = a.length > ${before is num ? before : 0} ? a[a.length - 1] : null;
           const body = el && (el.querySelector('[data-assistant-markdown-root],.markdown,[data-message-content]') || el);
           const done = el && el.hasAttribute('data-message-role') ? el.hasAttribute('data-message-complete') : true;
@@ -250,7 +264,10 @@ class GptWeb {
               let el = node.parentElement; if (!el || bad(el.innerText)) return '';
               while (el.parentElement && el.parentElement !== document.body && !bad(el.parentElement.innerText)) el = el.parentElement;
               return el.innerText.slice(-30000); })() }; })()''');
-        if (r is! Map) continue;
+        if (r is! Map) {
+          _log('đọc trang: không có kết quả');
+          continue;
+        }
         // Chỉ đọc trong tin trả lời MỚI của ChatGPT: lời nhắc của mình cũng chứa hai mã đánh dấu, đọc cả trang sẽ lấy nhầm lời nhắc.
         final t = '${r['t'] ?? ''}';
         final seg = between(t, a, b);
@@ -258,7 +275,13 @@ class GptWeb {
         // Giao diện ChatGPT đổi (không tìm thấy tin trả lời / nút Dừng còn hiện): đọc theo mã cuối trên cả trang.
         // Mã cuối là dòng cuối câu trả lời: thấy nó 2 lần đọc liền (chữ không đổi) là xong.
         final ans = answerFromBlock('${r['ans'] ?? ''}', n);
-        final fromPage = ans.isNotEmpty ? ans : answerFromPage('${r['page'] ?? ''}', n);
+        final page = '${r['page'] ?? ''}';
+        final fromPage = ans.isNotEmpty ? ans : answerFromPage(page, n);
+        diagPage = page.length > 3000 ? page.substring(page.length - 3000) : page;
+        _log(
+          'mã GH$n: tin=${t.length} busy=${r['busy']} trang=${page.length} mãcuối=${markClose(n).allMatches(page).length} '
+          'khối=${'${r['ans'] ?? ''}'.length} bài=${fromPage.length}',
+        );
         if (fromPage.isNotEmpty) {
           if (fromPage == pageAnswer) return fromPage;
           pageAnswer = fromPage;
@@ -393,8 +416,9 @@ class _GptWebScreenState extends State<GptWebScreen> {
     try {
       if (widget.postPrompt != null && text == null) {
         final t = cleanWebAnswer(await web.ask(widget.postPrompt!, say));
-        if (!looksLikePost(t))
+        if (!looksLikePost(t)) {
           throw Exception('Chưa đọc được bài ChatGPT viết (bài trống hoặc lẫn lời nhắc). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
+        }
         text = t;
       }
       Uint8List? img;
@@ -413,6 +437,37 @@ class _GptWebScreenState extends State<GptWebScreen> {
     } finally {
       if (mounted) setState(() => running = false);
     }
+  }
+
+  /// Dự phòng khi app chưa nhận ra bài đã xong: người dùng bấm nút Sao chép dưới bài của ChatGPT rồi bấm nút này.
+  Future<void> useCopied() async {
+    final m = ScaffoldMessenger.of(context);
+    final t = cleanWebAnswer((await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '');
+    if (!looksLikePost(t)) {
+      m.showSnackBar(const SnackBar(content: Text('Chưa có bài trong bộ nhớ tạm: bấm nút Sao chép (2 ô vuông) ngay dưới bài của ChatGPT trước.')));
+      return;
+    }
+    web.manual = t;
+    m.showSnackBar(const SnackBar(content: Text('Đã nhận bài vừa chép.')));
+  }
+
+  /// Chép thông tin chẩn đoán (các lần app đọc trang ChatGPT) để gửi cho người sửa app.
+  Future<void> copyDiag() async {
+    final m = ScaffoldMessenger.of(context);
+    final url = await web.c.currentUrl().catchError((_) => null);
+    await Clipboard.setData(
+      ClipboardData(
+        text: jsonEncode({
+          'banApp': version,
+          'trang': url == null ? '' : Uri.parse(url).replace(query: '').toString(),
+          'buoc': step,
+          'loi': error,
+          'nhatKy': web.diag,
+          'chuCuoiTrang': web.diagPage,
+        }),
+      ),
+    );
+    m.showSnackBar(const SnackBar(content: Text('Đã chép chẩn đoán. Dán gửi cho Claude trong luồng chat.')));
   }
 
   Future<void> retry() async {
@@ -463,6 +518,19 @@ class _GptWebScreenState extends State<GptWebScreen> {
                     const SizedBox(width: 10),
                   ],
                   Expanded(child: Text(banner, style: const TextStyle(fontSize: 13))),
+                ],
+              ),
+            ),
+          if (!widget.loginOnly && (running || error.isNotEmpty))
+            Container(
+              color: Bs.surface,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Wrap(
+                spacing: 4,
+                children: [
+                  if (running && widget.postPrompt != null && text == null)
+                    TextButton.icon(onPressed: useCopied, icon: const Icon(Icons.content_paste, size: 18), label: const Text('Dùng bài vừa chép')),
+                  TextButton.icon(onPressed: copyDiag, icon: const Icon(Icons.bug_report_outlined, size: 18), label: const Text('Chép chẩn đoán')),
                 ],
               ),
             ),

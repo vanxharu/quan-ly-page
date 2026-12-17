@@ -203,4 +203,24 @@ void main() {
     expect(answerFromBlock('[[GH90301]] x [[/GH90301]]', 9030), '');
     expect(cleanWebAnswer('ChatGPT đã nói:\n〚GH12〛\nXin chào\n〚/GH12〛'), 'Xin chào');
   });
+
+  test('manual answer (copied by the user) ends the wait', () async {
+    late GptWeb web;
+    var sent = false;
+    web = GptWeb(
+      runner: (e) async {
+        if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+        if (e.contains('insertText')) return true;
+        if (e.contains('b.click()')) return sent = true;
+        if (e.contains("return 'sent'")) return sent ? 'sent' : 'typed';
+        if (e.contains('data-message-complete')) {
+          web.manual = 'Bài người dùng tự chép #shop';
+          return {'t': '', 'busy': true, 'err': '', 'page': '', 'ans': ''};
+        }
+        return null;
+      },
+    )..pace = 0;
+    expect(await web.ask('Viết bài', (_) {}), 'Bài người dùng tự chép #shop');
+    expect(web.diag.any((l) => l.contains('mã GH')), isTrue);
+  });
 }
