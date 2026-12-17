@@ -9,6 +9,8 @@ import 'flows.dart';
 import 'crm.dart';
 import 'inbox.dart';
 import 'main.dart';
+import 'bulkpost.dart';
+import 'goldtime.dart';
 import 'post.dart';
 import 'posts.dart';
 import 'theme.dart';
@@ -94,7 +96,9 @@ class MoreScreen extends StatelessWidget {
                   'Tạo bài + ảnh bằng ChatGPT, đăng ngay, hẹn giờ hoặc qua Business Suite',
                   const PostScreen(),
                 ),
+                item(Icons.library_add_outlined, Bs.blue, 'Tạo nhiều bài', 'Nhiều bài cho nhiều Page một lần, tự xếp vào giờ vàng', const BulkPostScreen()),
                 item(Icons.view_list_outlined, Bs.blue, 'Bài đã đăng / đã lên lịch', 'Xem tương tác, sửa, xoá, đổi giờ, đăng ngay', const PostsScreen()),
+                item(Icons.alarm, Bs.amber, 'Giờ vàng & nhắc lên bài', 'Sửa giờ vàng, thông báo nhắc trước giờ đăng', const GoldenHoursScreen()),
                 item(Icons.campaign_outlined, Bs.cyan, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
                 item(Icons.bolt, Bs.cyan, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
               ],

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'goldtime.dart';
 import 'main.dart';
 import 'theme.dart';
 
@@ -65,8 +66,56 @@ String shortPostId(String id) {
   return tail.length > 6 ? tail.substring(tail.length - 6) : tail;
 }
 
-/// Chọn ngày rồi giờ đăng. Mặc định 1 giờ tới (làm tròn 5 phút). Huỷ giữa chừng → null.
+/// Chọn giờ đăng: giờ vàng sắp tới (điền sẵn, bấm là chọn) hoặc "Giờ khác…" chọn ngày + giờ tuỳ ý. Huỷ → null.
 Future<DateTime?> pickPostTime(BuildContext context, DateTime? initial) async {
+  final g = await GoldenHours.load();
+  if (!context.mounted) return null;
+  final slots = nextGoldenSlots(g.minutes, 8);
+  final pick = await showModalBottomSheet<Object>(
+    context: context,
+    showDragHandle: true,
+    builder: (c) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Chọn giờ đăng', style: Theme.of(c).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            const Text('Giờ vàng sắp tới (khách lướt Facebook đông):', style: TextStyle(color: Bs.text2, fontSize: 13)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final t in slots)
+                  ChoiceChip(
+                    avatar: const Icon(Icons.local_fire_department_outlined, size: 18, color: Bs.amberDark),
+                    label: Text(slotLabel(t)),
+                    selected: initial != null && initial.isAtSameMomentAs(t),
+                    onSelected: (_) => Navigator.pop(c, t),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(onPressed: () => Navigator.pop(c, 'custom'), icon: const Icon(Icons.edit_calendar_outlined), label: const Text('Giờ khác…')),
+            TextButton.icon(onPressed: () => Navigator.pop(c, 'edit'), icon: const Icon(Icons.tune), label: const Text('Sửa giờ vàng & nhắc lên bài')),
+          ],
+        ),
+      ),
+    ),
+  );
+  if (pick is DateTime || pick == null || !context.mounted) return pick as DateTime?;
+  if (pick == 'edit') {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const GoldenHoursScreen()));
+    return context.mounted ? pickPostTime(context, initial) : null;
+  }
+  return pickCustomTime(context, initial);
+}
+
+/// Chọn ngày rồi giờ đăng tuỳ ý. Mặc định 1 giờ tới (làm tròn 5 phút). Huỷ giữa chừng → null.
+Future<DateTime?> pickCustomTime(BuildContext context, DateTime? initial) async {
   final now = DateTime.now();
   var start = initial ?? now.add(const Duration(hours: 1));
   start = DateTime(start.year, start.month, start.day, start.hour, start.minute - start.minute % 5);
