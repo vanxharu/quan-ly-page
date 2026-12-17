@@ -50,4 +50,17 @@ void main() {
     expect(untilLabel(now.add(const Duration(days: 2)), now), 'còn 2 ngày');
     expect(untilLabel(now.subtract(const Duration(minutes: 1)), now), 'quá giờ');
   });
+  test('duplicates: same id is dropped, same text twice is flagged', () {
+    final t = DateTime(2026, 12, 17, 13, 25);
+    final other = FbPage('2', 'Shop', 'tok', '');
+    final a = PagePost(page, '1_100', 'Bài A', '', '', t, false);
+    final a2 = PagePost(page, '1_100', 'Bài A', '', '', t, false);
+    final b = PagePost(page, '1_200', 'Bài A', '', '', t.add(const Duration(minutes: 1)), false);
+    final c = PagePost(other, '2_300', 'Bài A', '', '', t, false);
+    expect(uniquePosts([a, a2, b, c]).map((p) => p.id), ['1_100', '1_200', '2_300']);
+    expect(likelyDuplicates([a, b, c]), {'1_100', '1_200'});
+    expect(pageLabel(page, [page, other]), 'Shop · …1');
+    expect(pageLabel(page, [page]), 'Shop');
+    expect(shortPostId('123_9876543210'), '543210');
+  });
 }
