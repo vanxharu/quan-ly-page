@@ -56,17 +56,17 @@ Nhánh `claude/project-thread-mrgqib`. Rollback: mỗi chu kỳ một commit (`c
 Nhánh `claude/project-thread-e2jvm4`, PR 161. Một phiên Claude làm tuần tự (không dùng subagent). Rollback: revert PR 161 (mỗi lỗi một commit nhỏ).
 
 ## Kết quả
-- **10 lỗi phát hiện, 10 đã sửa** (1 HIGH, 5 MEDIUM, 4 LOW), chi tiết R4-01..R4-10 trong BUG_TRACKER.md. Ưu tiên đúng như yêu cầu: tính năng có sẵn chạy ổn định, không thêm tính năng lớn.
-- Chủ đề chính: (1) tính năng chọn Page mới gộp tối nay làm đơn của Page bị bỏ chọn không nhắn được khách và có thể ẩn nhầm Page; (2) rớt mạng đúng lúc gửi làm đăng bài, hẹn giờ, tin chat, trả lời bình luận, gửi hàng loạt bị ra 2 lần.
-- **Test:** 261 → 277, xanh hết. `flutter analyze`: 0 error, 0 warning (main trước đó có 1 warning).
+- **15 lỗi phát hiện, 15 đã sửa** (2 HIGH, 7 MEDIUM, 6 LOW), chi tiết R4-01..R4-15 trong BUG_TRACKER.md. Ưu tiên đúng như yêu cầu: tính năng có sẵn chạy ổn định, không thêm tính năng lớn.
+- Nặng nhất: (1) hai lần lưu dữ liệu chung cùng lúc làm mất đơn vừa tạo khỏi danh sách Đơn hàng (R4-11); (2) tính năng chọn Page gộp tối nay làm đơn của Page bị bỏ chọn không nhắn được khách (R4-01) và có thể ẩn nhầm Page (R4-05); (3) rớt mạng đúng lúc gửi làm đăng bài, hẹn giờ, bài có nút, tin chat, trả lời bình luận, gửi hàng loạt bị ra 2 lần (R4-02/03/04/08/09/14).
+- **Test:** 261 → 282, xanh hết. `flutter analyze`: 0 error, 0 warning (main trước đó có 1 warning).
 - Ghi chú cho người dùng: `mobile/whatsnew/on-dinh-dot-3.txt` (Trước/Sau).
 - CI main của #157 đỏ ở bước tạo GitHub Release do GitHub trả HTTP 500 (test và build đều qua); bản 1.0.321 không được phát hành, lần gộp kế tiếp tạo bản mới gồm cả thay đổi đó.
 
 ## KHÔNG kiểm được (không có điện thoại / máy ảo / tài khoản thật)
 - Cài APK, mở app, giao diện thật của Cài đặt › Page đang quản lý.
-- Graph thật: `/{page}/scheduled_posts` trả `scheduled_publish_time` dạng số (đã xử lý cả dạng chuỗi giờ), `/{comment}/comments` có `from` của Page.
-- Tình huống rớt mạng thật lúc đăng / gửi: chỉ giả lập bằng MockClient.
-- R4-07, R4-08 chỉ kiểm bằng đọc code.
+- Graph thật: `/{page}/scheduled_posts` trả `scheduled_publish_time` (đã xử lý dạng số và chuỗi giờ), `/{comment}/comments` có `from` của Page, bật lại `is_published` lần 2 cho cùng bài.
+- Tình huống rớt mạng thật lúc đăng / gửi / lưu: chỉ giả lập bằng MockClient.
+- R4-07, R4-08, R4-13, R4-15 chỉ kiểm bằng đọc code.
 
 ## Đề nghị thử trên máy
-1. Cài đặt › Page đang quản lý: bỏ chọn 1 Page có đơn đang chờ, rồi mở Đơn hàng › chi tiết đơn › Nhắn khách. 2. Bật chế độ máy bay ngay sau khi bấm Đăng (bài chữ) rồi tắt: app phải báo "đã đăng" hoặc "có thể vẫn đã lên", không mời thử lại. 3. Mở Cài đặt ngay khi vừa mở app: các ô Page phải được tick.
+1. Cài đặt › Page đang quản lý: bỏ chọn 1 Page có đơn đang chờ, rồi mở Đơn hàng › chi tiết đơn › Nhắn khách. 2. Bật chế độ máy bay ngay sau khi bấm Đăng (bài chữ) rồi tắt: app phải báo "đã đăng" hoặc "có thể vẫn đã lên", không mời thử lại. 3. Mở Cài đặt ngay khi vừa mở app: các ô Page phải được tick. 4. Tạo đơn từ báo giá rồi kéo xuống cập nhật trạng thái ngay: đơn vừa tạo phải còn trong danh sách.
