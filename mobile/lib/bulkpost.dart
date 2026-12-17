@@ -161,54 +161,62 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     ];
     stop = false;
     var made = 0;
-    for (final (k, job) in jobs.indexed) {
-      if (stop || !mounted) break;
-      setState(() => working = 'Đang tạo bài ${k + 1}/${jobs.length} cho ${job.page.name}…');
-      final topic = bulkTopic(list, k, job.nth, perPage);
-      String? text;
-      Uint8List? image;
-      try {
-        if (gpt.useApi) {
-          text = await gptWritePost(gpt, topic: topic, pageName: job.page.name);
-          if (withImage && mounted && !stop) {
-            setState(() => working = 'Đang vẽ ảnh bài ${k + 1}/${jobs.length}…');
-            image = await gptMakeImage(gpt, text);
-          }
-        } else {
-          final r = await Navigator.push<GptWebResult>(
-            context,
-            MaterialPageRoute(
-              builder: (_) => GptWebScreen(settings: gpt, postPrompt: postMessages(gpt, topic, job.page.name), makeImage: withImage),
-            ),
-          );
-          if (r?.text == null) {
-            // Quay lại giữa chừng: hỏi dừng hay tạo tiếp.
+    // Chạy tiếp khi ra ngoài app / tắt màn hình (thông báo "Đang tạo…"), báo một lần khi xong cả lượt.
+    await GptWebScreenBg.start('Đang tạo ${jobs.length} bài…');
+    try {
+      for (final (k, job) in jobs.indexed) {
+        if (stop || !mounted) break;
+        setState(() => working = 'Đang tạo bài ${k + 1}/${jobs.length} cho ${job.page.name}…');
+        await GptWebScreenBg.update(working);
+        final topic = bulkTopic(list, k, job.nth, perPage);
+        String? text;
+        Uint8List? image;
+        try {
+          if (gpt.useApi) {
+            text = await gptWritePost(gpt, topic: topic, pageName: job.page.name);
+            if (withImage && mounted && !stop) {
+              setState(() => working = 'Đang vẽ ảnh bài ${k + 1}/${jobs.length}…');
+              image = await gptMakeImage(gpt, text);
+            }
+          } else {
             if (!mounted) break;
-            final go = await showDialog<bool>(
-              context: context,
-              builder: (c) => AlertDialog(
-                title: const Text('Dừng tạo bài?'),
-                content: Text('Đã tạo $made/${jobs.length} bài.'),
-                actions: [
-                  TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Dừng')),
-                  FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Tạo tiếp')),
-                ],
+            final r = await Navigator.push<GptWebResult>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => GptWebScreen(settings: gpt, postPrompt: postMessages(gpt, topic, job.page.name), makeImage: withImage),
               ),
             );
-            if (go != true) break;
-            continue;
+            if (r?.text == null) {
+              // Quay lại giữa chừng: hỏi dừng hay tạo tiếp.
+              if (!mounted) break;
+              final go = await showDialog<bool>(
+                context: context,
+                builder: (c) => AlertDialog(
+                  title: const Text('Dừng tạo bài?'),
+                  content: Text('Đã tạo $made/${jobs.length} bài.'),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Dừng')),
+                    FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Tạo tiếp')),
+                  ],
+                ),
+              );
+              if (go != true) break;
+              continue;
+            }
+            text = r!.text;
+            image = r.image;
           }
-          text = r!.text;
-          image = r.image;
+        } catch (e) {
+          if (mounted) toast('Bài ${k + 1}: $e');
         }
-      } catch (e) {
-        if (mounted) toast('Bài ${k + 1}: $e');
+        if (text == null || text.trim().isEmpty || !mounted) continue;
+        made++;
+        final at = nextFreeSlot(job.page.id);
+        setState(() => items.add(BulkItem(job.page, text!.trim(), image: image, at: at)));
+        saveDraft();
       }
-      if (text == null || text.trim().isEmpty || !mounted) continue;
-      made++;
-      final at = nextFreeSlot(job.page.id);
-      setState(() => items.add(BulkItem(job.page, text!.trim(), image: image, at: at)));
-      saveDraft();
+    } finally {
+      await GptWebScreenBg.stop(made > 0 ? 'Đã tạo xong $made bài. Bấm để mở app.' : '');
     }
     if (mounted) setState(() => working = '');
     if (mounted && made > 0) toast('Đã tạo $made bài, xếp sẵn vào giờ vàng. Xem lại rồi bấm Hẹn tất cả.');
@@ -443,18 +451,20 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         children: [
           const Text('Page', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final p in pages)
-                FilterChip(
-                  avatar: avatar(p.picture, p.name, r: 10),
-                  label: Text(pageLabel(p, pages), overflow: TextOverflow.ellipsis),
-                  selected: chosen.contains(p.id),
-                  onSelected: lock ? null : (v) => setState(() => v ? chosen.add(p.id) : chosen.remove(p.id)),
-                ),
-            ],
+          PageSelectField(
+            selected: pages.where((p) => chosen.contains(p.id)).toList(),
+            onTap: lock
+                ? null
+                : () async {
+                    final picked = await showPagePicker(context, pages: pages, initial: chosen, title: 'Tạo bài cho Page');
+                    if (picked != null && mounted) {
+                      setState(
+                        () => chosen
+                          ..clear()
+                          ..addAll(picked),
+                      );
+                    }
+                  },
           ),
           const SizedBox(height: 12),
           Row(
