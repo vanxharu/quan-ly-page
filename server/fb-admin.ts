@@ -703,10 +703,15 @@ async function bot({ userToken, pageId, enabled, psid, minutes }) {
   return { pages: await db(`page_settings?page_id=in.(${ids.join(',')})&select=page_id,bot_enabled`) };
 }
 // App Android: số liệu 7 ngày từ CSDL máy chủ bot (tin khách, khách, giờ đông khách) cho các Page của người dùng.
+// Thêm cho biểu đồ: days = các ngày (giờ VN, cũ → mới); mỗi Page có daily {inbound, outbound, customers} theo ngày và hours riêng.
 async function stats({ userToken, days = 7 }) {
   const ids = await userPages(userToken);
-  if (!ids.length) return { pages: {}, hours: Array(24).fill(0) };
-  const since = new Date(Date.now() - Math.min(Number(days) || 7, 30) * 864e5).toISOString();
+  const nd = Math.min(Math.max(Number(days) || 7, 1), 30), VN = 7 * 36e5;
+  // Tính từ 0h (giờ VN) của ngày đầu để tổng = cộng các cột ngày.
+  const start = Math.floor((Date.now() + VN) / 864e5 - (nd - 1)) * 864e5 - VN;
+  const dayKeys = Array.from({ length: nd }, (_, i) => new Date(start + VN + i * 864e5).toISOString().slice(0, 10));
+  if (!ids.length) return { pages: {}, hours: Array(24).fill(0), days: dayKeys };
+  const since = new Date(start).toISOString();
   // Supabase trả tối đa 1000 dòng mỗi lần → đọc từng trang 1000 dòng (tối đa 50 trang) cho đủ số liệu.
   const rows = [];
   for (let off = 0; off < 50000; off += 1000) {
@@ -714,13 +719,23 @@ async function stats({ userToken, days = 7 }) {
     rows.push(...part);
     if (part.length < 1000) break;
   }
+  const zeros = () => Array(nd).fill(0);
   const pages = {}, hours = Array(24).fill(0);
   for (const r of rows) {
-    const p = (pages[r.page_id] ||= { inbound: 0, outbound: 0, customers: new Set() });
-    if (r.from_page) p.outbound++; else { p.inbound++; p.customers.add(r.psid); hours[(new Date(r.created_at).getUTCHours() + 7) % 24]++; }
+    const p = (pages[r.page_id] ||= { inbound: 0, outbound: 0, customers: new Set(), hours: Array(24).fill(0), daily: { inbound: zeros(), outbound: zeros(), customers: zeros() }, dayCust: Array.from({ length: nd }, () => new Set()) });
+    const t = new Date(r.created_at).getTime(), d = Math.floor((t - start) / 864e5);
+    if (d < 0 || d >= nd) continue;
+    if (r.from_page) { p.outbound++; p.daily.outbound[d]++; continue; }
+    const h = (new Date(t).getUTCHours() + 7) % 24;
+    p.inbound++; p.daily.inbound[d]++; p.customers.add(r.psid); p.dayCust[d].add(r.psid); hours[h]++; p.hours[h]++;
   }
-  for (const k in pages) pages[k].customers = pages[k].customers.size;
-  return { pages, hours };
+  for (const k in pages) {
+    const p = pages[k];
+    p.customers = p.customers.size;
+    p.daily.customers = p.dayCust.map((s) => s.size);
+    delete p.dayCust;
+  }
+  return { pages, hours, days: dayKeys };
 }
 
 async function serve(req) {
