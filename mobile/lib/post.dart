@@ -290,22 +290,30 @@ class _PostScreenState extends State<PostScreen> {
       return;
     }
     setState(() => gptBusy = what);
+    // Thoát app khi đang tạo vẫn chạy tiếp (thông báo "Đang tạo bài…").
+    await GptWebScreenBg.start(what == 'image' ? 'Đang tạo ảnh…' : 'Đang viết bài…');
+    var done = '';
     try {
       if (what != 'image') {
         final t = await gptWritePost(gpt, topic: topic.text, pageName: pageName);
         if (!mounted) return;
         setState(() => text.text = t);
+        await saveDraft();
       }
       if (what != 'text') {
         if (mounted) setState(() => gptBusy = 'image');
+        await GptWebScreenBg.start('Đang tạo ảnh…');
         final img = await gptMakeImage(gpt, text.text.trim());
         if (!mounted) return;
         setImage(img, isPng(img) ? 'chatgpt.png' : 'chatgpt.jpg');
       }
+      done = what == 'both' ? 'Đã tạo xong bài và ảnh. Bấm để mở app.' : what == 'image' ? 'Đã tạo xong ảnh. Bấm để mở app.' : 'Đã viết xong bài. Bấm để mở app.';
     } catch (e) {
       if (mounted) toast('$e');
+      done = 'Tạo bài bị lỗi. Bấm để mở app xem.';
     } finally {
       if (mounted) setState(() => gptBusy = '');
+      await GptWebScreenBg.stop(done);
     }
   }
 
