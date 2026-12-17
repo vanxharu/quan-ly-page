@@ -24,6 +24,15 @@ const _editor =
     '''[...document.querySelectorAll('#prompt-textarea,[data-testid="prompt-textarea"],div[contenteditable="true"].ProseMirror,textarea#mobile-composer-prompt,form textarea')].find(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })''';
 const _send =
     '''(() => { const e = $_editor, f = e && e.closest('form'); return document.querySelector('[data-testid="send-button"],[data-testid="fruitjuice-send-button"],#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="Send message"],button[aria-label="Gửi lời nhắc"],button[aria-label="Gửi tin nhắn"]') || (f && f.querySelector('button[type=submit]')); })()''';
+
+/// So ô soạn với lời nhắc, nới lỏng: bỏ khoảng trắng / ký tự ẩn, chuẩn hoá Unicode (NFC); ô soạn điện thoại có thể thêm bớt xuống dòng,
+/// khoảng trắng. Không khớp nếu ô soạn có mã GHn KHÁC (bản nháp cũ của lần trước).
+const _same =
+    r'''((has, want) => { const n = s => String(s || '').normalize('NFC').replace(/[\s\u00a0\u200b-\u200d\u2060\ufeff]+/g, ''), h = n(has), w = n(want);
+  if (h === w) return true; if (!h) return false;
+  const wc = w.match(/GH\d{3,}/g) || []; if ((h.match(/GH\d{3,}/g) || []).some(c => !wc.includes(c))) return false;
+  return h.length >= w.length * 0.9 && h.length <= w.length * 1.1 && h.includes(w.slice(0, 30)) && h.includes(w.slice(-30)); })''';
+
 const _assist = '''[...document.querySelectorAll('[data-message-author-role="assistant"],li[data-message-role="assistant"]')]''';
 const _users = '''document.querySelectorAll('[data-message-author-role="user"],li[data-message-role="user"]').length''';
 const _stop =
@@ -225,18 +234,18 @@ class GptWeb {
     Future<String> state() async =>
         '${await _try('''(() => { if (${token != null ? 'false' : "$_users > ${users0 is num ? users0 : 0} || (${!inChat} && /\\/(c|uc)\\//.test(location.pathname)) || $_stop"}
           || $count > ${shown0 is num ? shown0 : 0}) return 'sent';
-        const e = $_editor, has = e ? (e.value ?? e.innerText ?? '') : '', n = s => s.replace(/\\s+/g, '');
-        return !has.trim() ? 'empty' : n(has) === n($want) ? 'typed' : 'other'; })()''', 'empty')}';
+        const e = $_editor, has = e ? (e.value ?? e.innerText ?? '') : '';
+        return !has.trim() ? 'empty' : $_same(has, $want) ? 'typed' : 'other'; })()''', 'empty')}';
     Future<void> paste() =>
         _try('''(() => { const e = $_editor; if (!e) return false; e.focus(); const want = $want, has = (e.value ?? e.innerText ?? '').trim();
-        if (has === want.trim()) return true;
+        if ($_same(has, want)) return true;
         if (e.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, want); e.dispatchEvent(new Event('input', { bubbles: true })); }
         else {
-          const n = s => s.replace(/\\s+/g, ''), ok = () => n(e.innerText || '') === n(want);
+          const ok = () => $_same(e.innerText, want);
           const all = () => { const r = document.createRange(); r.selectNodeContents(e); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
           all(); document.execCommand('insertText', false, want);
-          // WebView điện thoại có thể bỏ qua insertText (ô soạn vẫn giữ bản nháp cũ): thử dán (ProseMirror nhận sự kiện dán), rồi ghi thẳng.
-          if (!ok()) { all(); try { const dt = new DataTransfer(); dt.setData('text/plain', want); e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); } catch (_) {} }
+          // WebView điện thoại có thể bỏ qua insertText (ô soạn vẫn giữ bản nháp cũ): ghi thẳng vào ô soạn.
+          // Không giả sự kiện dán: ChatGPT biến đoạn dán dài thành tệp đính kèm.
           if (!ok()) { e.innerHTML = want.split('\\n').map(l => '<p>' + (l.replace(/&/g, '&amp;').replace(/</g, '&lt;') || '<br>') + '</p>').join(''); e.dispatchEvent(new InputEvent('input', { bubbles: true })); }
         }
         return true; })()''');
@@ -250,7 +259,11 @@ class GptWeb {
       final st2 = await state();
       if (st2 == 'sent') return;
       if (st2 != 'typed') {
-        _log('ô soạn chưa nhận lời nhắc ($st2), dán lại');
+        final d = await _try('''(() => { const e = $_editor; if (!e) return 'không thấy ô soạn'; const has = e.value ?? e.innerText ?? '';
+          return e.tagName + '#' + e.id + '.' + String(e.className).slice(0, 40) + ' dài=' + has.length + '/' + $want.length
+            + ' đầu=' + JSON.stringify(has.slice(0, 80)) + ' cuối=' + JSON.stringify(has.slice(-80)); })()''');
+        _log('ô soạn chưa nhận lời nhắc ($st2): $d');
+        diagPage = '${await _try("(document.querySelector('main') || document.body).innerText.slice(-3000)", '')}';
         continue;
       }
       final clicked = await _try('(() => { const b = $_send; if (b && !b.disabled) { b.click(); return true; } return false; })()', false) == true;
