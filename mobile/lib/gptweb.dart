@@ -231,7 +231,14 @@ class GptWeb {
         _try('''(() => { const e = $_editor; if (!e) return false; e.focus(); const want = $want, has = (e.value ?? e.innerText ?? '').trim();
         if (has === want.trim()) return true;
         if (e.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, want); e.dispatchEvent(new Event('input', { bubbles: true })); }
-        else { document.execCommand('selectAll', false); document.execCommand('insertText', false, want); }
+        else {
+          const n = s => s.replace(/\\s+/g, ''), ok = () => n(e.innerText || '') === n(want);
+          const all = () => { const r = document.createRange(); r.selectNodeContents(e); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); };
+          all(); document.execCommand('insertText', false, want);
+          // WebView điện thoại có thể bỏ qua insertText (ô soạn vẫn giữ bản nháp cũ): thử dán (ProseMirror nhận sự kiện dán), rồi ghi thẳng.
+          if (!ok()) { all(); try { const dt = new DataTransfer(); dt.setData('text/plain', want); e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); } catch (_) {} }
+          if (!ok()) { e.innerHTML = want.split('\\n').map(l => '<p>' + (l.replace(/&/g, '&amp;').replace(/</g, '&lt;') || '<br>') + '</p>').join(''); e.dispatchEvent(new InputEvent('input', { bubbles: true })); }
+        }
         return true; })()''');
     if (!inChat) await _sleep(1000);
     for (var i = 0; i < 6; i++) {
@@ -239,15 +246,29 @@ class GptWeb {
       if (st == 'sent') return;
       if (st != 'typed') await paste();
       await _sleep((inChat && i == 0 ? 300 : 600) + i * 400);
+      // Chỉ bấm Gửi khi ô soạn chứa ĐÚNG lời nhắc lần này: không gửi nhầm bản nháp cũ ChatGPT còn giữ.
+      final st2 = await state();
+      if (st2 == 'sent') return;
+      if (st2 != 'typed') {
+        _log('ô soạn chưa nhận lời nhắc ($st2), dán lại');
+        continue;
+      }
       final clicked = await _try('(() => { const b = $_send; if (b && !b.disabled) { b.click(); return true; } return false; })()', false) == true;
       var emptied = 0;
-      for (var t = 0; t < 20; t++) {
+      var s2 = '';
+      for (var t = 0; t < (token == null ? 20 : 40); t++) {
         await _sleep(400);
-        final s2 = await state();
+        s2 = await state();
         if (s2 == 'sent') return;
         // Đã bấm Gửi và ô soạn chứa lời nhắc bị xoá trắng (ChatGPT xoá ô soạn khi gửi): coi là đã gửi, không dán + gửi lại (tránh gửi 2 lần).
-        if (clicked && s2 == 'empty' && ++emptied >= 2) return;
+        // Có mã riêng ([token]) thì chờ mã hiện trên trang: ô soạn trống còn có thể do ChatGPT mở lại đoạn chat cũ.
+        if (token == null && clicked && s2 == 'empty' && ++emptied >= 2) return;
         if (t >= 6 && s2 == 'typed') break;
+      }
+      // Đã bấm Gửi, ô soạn trống mà chưa thấy mã: không gửi lại (tránh gửi 2 lần); [ask] tự gửi lại một lần nếu mã mãi không hiện.
+      if (token != null && clicked && s2 == 'empty') {
+        _log('đã bấm Gửi nhưng chưa thấy mã $token trên trang');
+        return;
       }
     }
     throw Exception('Không gửi được lời nhắc cho ChatGPT (nút Gửi không phản hồi). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
@@ -259,12 +280,14 @@ class GptWeb {
     await ready(step);
     final n = 1000 + Random.secure().nextInt(9000), a = '⟦GH$n⟧', b = '⟦/GH$n⟧';
     manual = null;
-    final full = '$prompt\n\nQUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là $a và $markerPhrase $b.';
+    // Dòng mã đặt ĐẦU lời nhắc: ChatGPT điện thoại thu gọn lời nhắc dài ("Xem thêm"), mã ở cuối có thể không hiện để nhận ra đã gửi.
+    final full = 'QUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là $a và $markerPhrase $b.\n\n$prompt';
     final before = await _try('$_assist.length', 0);
     try {
       await _submit(full, step, token: 'GH$n');
       step('ChatGPT đang viết bài…');
       var pageAnswer = '';
+      var missing = 0, resent = false;
       final end = DateTime.now().add(timeout);
       while (DateTime.now().isBefore(end)) {
         await _sleep(900);
@@ -308,6 +331,17 @@ class GptWeb {
           'mã GH$n: tin=${t.length} busy=${r['busy']} trang=${page.length} mãcuối=${markClose(n).allMatches(page).length} '
           'khối=${'${r['ans'] ?? ''}'.length} bài=${fromPage.length}',
         );
+        // Mã của lần này không có trên trang (ChatGPT mở lại đoạn chat cũ / chưa nhận lời nhắc): gửi lại một lần, rồi báo lỗi rõ ràng thay vì chờ mãi.
+        if (t.isEmpty && fromPage.isEmpty && !page.contains('GH$n') && ++missing >= 20) {
+          if (resent) throw Exception('ChatGPT chưa nhận lời nhắc (trang đang mở đoạn chat khác). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
+          _log('không thấy mã GH$n trên trang, gửi lại lời nhắc');
+          resent = true;
+          missing = 0;
+          await _submit(full, step, token: 'GH$n');
+          step('ChatGPT đang viết bài…');
+        } else if (page.contains('GH$n')) {
+          missing = 0;
+        }
         if (fromPage.isNotEmpty) {
           if (fromPage == pageAnswer) return fromPage;
           pageAnswer = fromPage;
