@@ -302,7 +302,7 @@ class _PostScreenState extends State<PostScreen> {
       }
       if (what != 'text') {
         if (mounted) setState(() => gptBusy = 'image');
-        await GptWebScreenBg.start('Đang tạo ảnh…');
+        await GptWebScreenBg.update('Đang tạo ảnh…');
         final img = await gptMakeImage(gpt, text.text.trim());
         if (!mounted) return;
         setImage(img, isPng(img) ? 'chatgpt.png' : 'chatgpt.jpg');

@@ -181,9 +181,24 @@ class GptWeb {
     return r is String ? r : null;
   }
 
+  /// App ở nền / tắt màn hình: trang ChatGPT thấy mình bị ẩn (visibilityState = hidden) có thể ngừng vẽ câu trả lời
+  /// (requestAnimationFrame không chạy khi ẩn). Giả là trang vẫn hiện và cho requestAnimationFrame chạy bằng hẹn giờ khi bị ẩn.
+  Future<void> keepVisible() => _try(r'''(() => { if (window.__qlpVis) return true; window.__qlpVis = true;
+      const real = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+      const isHidden = () => { try { return real.get.call(document); } catch (_) { return false; } };
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+      for (const t of ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze']) { window.addEventListener(t, e => e.stopImmediatePropagation(), true); document.addEventListener(t, e => e.stopImmediatePropagation(), true); }
+      const raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window), timers = new Map(); let n = 0;
+      window.requestAnimationFrame = cb => { const id = ++n, r = raf(t => { if (timers.has(id)) { clearTimeout(timers.get(id)[1]); timers.delete(id); cb(t); } });
+        timers.set(id, [r, setTimeout(() => { if (timers.has(id) && isHidden()) { caf(timers.get(id)[0]); timers.delete(id); cb(performance.now()); } }, 120)]); return id; };
+      window.cancelAnimationFrame = id => { const x = timers.get(id); if (x) { caf(x[0]); clearTimeout(x[1]); timers.delete(id); } };
+      return true; })()''');
+
   /// Chờ ô soạn ChatGPT sẵn sàng; chưa đăng nhập → [LoginNeeded].
   Future<void> ready(void Function(String) step) async {
     step('Đang mở ChatGPT…');
+    await keepVisible();
     final end = DateTime.now().add(const Duration(seconds: 60));
     while (DateTime.now().isBefore(end)) {
       final r = await _try('''(() => ({ ed: !!($_editor), out: !!document.querySelector('[data-testid="login-button"],[data-testid="mobile-login-button"]') ||
@@ -191,7 +206,7 @@ class GptWeb {
         auth: /\\/(auth|log-in|login)|auth\\.openai\\.com/.test(location.href) }))()''');
       if (r is Map) {
         if (r['out'] == true || r['auth'] == true) throw LoginNeeded();
-        if (r['ed'] == true) return;
+        if (r['ed'] == true) return keepVisible();
       }
       await _sleep(500);
     }
@@ -304,6 +319,7 @@ class GptWeb {
       final end = DateTime.now().add(timeout);
       while (DateTime.now().isBefore(end)) {
         await _sleep(900);
+        await keepVisible(); // trang có thể vừa tải lại
         final m = manual;
         if (m != null) {
           manual = null;
@@ -391,6 +407,7 @@ class GptWeb {
       var since = DateTime.now();
       while (DateTime.now().isBefore(end)) {
         await _sleep(1500);
+        await keepVisible();
         final r = await _try('''(() => { const base = new Set(${jsonEncode(base)}), ok = $ok;
           const img = [...document.images].filter(i => i.naturalWidth >= 256 && i.naturalHeight >= 256 && ok(i.currentSrc || i.src) && !base.has(i.currentSrc || i.src)
             && !/avatar|\\/icon/i.test(i.currentSrc || i.src) && !i.closest('[data-message-author-role="user"],li[data-message-role="user"]')).pop();
@@ -454,10 +471,25 @@ class GptWebScreenBg {
     } catch (_) {}
   }
 
-  static Future<void> start(String text) => call('bgStart', {'text': text});
+  static var _depth = 0, _last = '';
 
-  /// [done]: báo "đã xong" bằng thông báo nếu lúc đó app đang ở ngoài ('' = không báo).
-  static Future<void> stop(String done) => call('bgStop', {'done': done});
+  /// Bật (hoặc đổi chữ thông báo). Gọi lồng nhau được (vd "Tạo nhiều bài" bọc cả vòng lặp, mỗi bài lại gọi): chỉ tắt ở lần [stop] cuối.
+  static Future<void> start(String text, {bool nest = true}) {
+    if (nest) _depth++;
+    _last = text;
+    return call('bgStart', {'text': text});
+  }
+
+  /// Đổi chữ thông báo đang hiện (không tính lồng).
+  static Future<void> update(String text) => _depth > 0 && text != _last ? start(text, nest: false) : Future.value();
+
+  /// [done]: báo "đã xong" bằng thông báo nếu lúc đó app đang ở ngoài ('' = không báo). Còn lớp ngoài thì chỉ giảm đếm, không tắt.
+  static Future<void> stop(String done) {
+    if (_depth > 0) _depth--;
+    if (_depth > 0) return Future.value();
+    _last = '';
+    return call('bgStop', {'done': done});
+  }
 }
 
 class _GptWebScreenState extends State<GptWebScreen> {
@@ -495,11 +527,10 @@ class _GptWebScreenState extends State<GptWebScreen> {
 
   void say(String s) {
     if (!mounted) return;
-    if (s != step && running) bg('bgStart', {'text': s});
+    if (running) GptWebScreenBg.update(s);
     setState(() => step = s);
   }
 
-  static Future<void> bg(String method, [Map<String, String>? args]) => GptWebScreenBg.call(method, args);
 
   Future<void> run() async {
     if (running) return;
@@ -508,7 +539,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
       login = false;
       error = '';
     });
-    await bg('bgStart', {'text': step.isEmpty ? 'Đang tạo bài…' : step});
+    await GptWebScreenBg.start(step.isEmpty ? 'Đang tạo bài…' : step);
     var done = '';
     try {
       if (widget.postPrompt != null && text == null) {
@@ -540,7 +571,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
       if (!web.cancelled) done = 'Tạo bài bị lỗi. Bấm để mở app xem.';
     } finally {
       if (mounted) setState(() => running = false);
-      await bg('bgStop', {'done': done});
+      await GptWebScreenBg.stop(done);
     }
   }
 
