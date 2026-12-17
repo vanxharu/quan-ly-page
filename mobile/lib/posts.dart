@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'activity.dart';
 import 'api.dart';
 import 'goldtime.dart';
 import 'main.dart';
@@ -219,10 +222,12 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
   void toast(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
   /// Chạy một thao tác trên bài, báo kết quả rồi tải lại danh sách.
-  Future<void> act(PagePost p, Future<void> Function() f, String done, {bool reload = true}) async {
+  /// [log]: loại thao tác ghi vào nhật ký hoạt động khi thành công (null = không ghi).
+  Future<void> act(PagePost p, Future<void> Function() f, String done, {bool reload = true, String? log, String? logText}) async {
     setState(() => working.add(p.id));
     try {
       await f();
+      if (log != null) unawaited(ActivityLog.add(log, p.page.name, logText ?? '$done ${activityPostText(p.message, 0, null)}'.trim()));
       if (mounted) toast(done);
       if (reload) await refresh();
     } catch (e) {
@@ -288,6 +293,8 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
       },
       'Đã sửa nội dung bài.',
       reload: false,
+      log: 'post_edit',
+      logText: 'Đã sửa nội dung bài: ${activityPostText(t, 0, null)}',
     );
   }
 
@@ -301,18 +308,18 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
       danger: true,
     );
     if (!ok || !mounted) return;
-    await act(p, () => deletePagePost(p), p.scheduled ? 'Đã huỷ bài hẹn.' : 'Đã xoá bài.');
+    await act(p, () => deletePagePost(p), p.scheduled ? 'Đã huỷ bài hẹn.' : 'Đã xoá bài.', log: 'post_delete');
   }
 
   Future<void> publishNow(PagePost p) async {
     if (!await confirm('Đăng bài này ngay?', 'Bài sẽ lên ${p.page.name} bây giờ thay vì ${fmtWhen(p.at)}.', 'Đăng ngay') || !mounted) return;
-    await act(p, () => publishScheduledNow(p), 'Đã đăng bài lên ${p.page.name}.');
+    await act(p, () => publishScheduledNow(p), 'Đã đăng bài lên ${p.page.name}.', log: 'post_now');
   }
 
   Future<void> changeTime(PagePost p) async {
     final at = await pickPostTime(context, p.at.isAfter(DateTime.now()) ? p.at : null);
     if (at == null || !mounted) return;
-    await act(p, () => reschedulePost(p, at), 'Đã đổi giờ đăng: ${fmtWhen(at)}');
+    await act(p, () => reschedulePost(p, at), 'Đã đổi giờ đăng: ${fmtWhen(at)}', log: 'post_time');
   }
 
   void open(PagePost p) => launchUrl(

@@ -69,9 +69,51 @@ class _DashboardScreenState extends State<DashboardScreen> {
           padding: const EdgeInsets.only(top: 8, bottom: 24),
           children: [
             if (pages.isEmpty) const EmptyState(icon: Icons.storefront_outlined, text: 'Chưa có Page nào.'),
+            if (pages.isNotEmpty) _totals(dashTotals(pages.map((p) => p.id), stats, errors, now), pages.length),
             if (pages.isNotEmpty && warn > 0 && loadingIds.isEmpty)
               errorBanner('$warn/${pages.length} Page cần chú ý', margin: const EdgeInsets.fromLTRB(12, 4, 12, 4)),
             for (final (i, p) in pages.indexed) FadeSlideIn(id: 'dash${p.id}', index: i, child: _card(p, now)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Dòng tổng đầu màn: bài lên lịch 24h tới, bình luận 24h, số Page cần chú ý.
+  Widget _totals(DashTotals t, int total) {
+    Widget cell(IconData icon, Color color, String value, String label) => Expanded(
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 18, color: color),
+              const SizedBox(width: 4),
+              Text(
+                value,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: color),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12, color: Bs.text2),
+          ),
+        ],
+      ),
+    );
+    final partial = t.loadedPages < total ? ' (${t.loadedPages}/$total Page)' : '';
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 5),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+        child: Row(
+          children: [
+            cell(Icons.schedule, Bs.blue, '${t.scheduled24h}', 'bài lên lịch 24h tới$partial'),
+            cell(Icons.mode_comment_outlined, Bs.cyan, '${t.comments24h}', 'bình luận 24h$partial'),
+            cell(Icons.warning_amber_rounded, t.warnPages > 0 ? Bs.amberDark : Bs.green, '${t.warnPages}', 'Page cần chú ý'),
           ],
         ),
       ),

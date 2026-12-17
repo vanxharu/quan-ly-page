@@ -9,12 +9,14 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'activity.dart';
 import 'api.dart';
 import 'bulkpost.dart';
 import 'crm.dart' show businessSuitePackage, openInApp, openInFacebook;
 import 'gpt.dart';
 import 'gptweb.dart';
 import 'main.dart';
+import 'pageapi.dart';
 import 'posts.dart';
 import 'theme.dart';
 
@@ -147,8 +149,9 @@ class PostScreen extends StatefulWidget {
 class _PostScreenState extends State<PostScreen> {
   final text = TextEditingController(), topic = TextEditingController();
   final chosen = <String>{};
-  Uint8List? image;
-  String imageName = 'bai-viet.jpg';
+  List<PostImage> images = []; // tối đa [maxPostImages] ảnh; 1 ảnh đăng như cũ, nhiều ảnh đăng bài attached_media
+  Uint8List? get image => images.firstOrNull?.bytes;
+  String get imageName => images.firstOrNull?.name ?? 'bai-viet.jpg';
   bool button = true, busy = false, viaBs = false;
   DateTime? at; // hẹn giờ đăng (Đăng từ app), null = đăng ngay
   String bsPage = ''; // Page đã chuyển Business Suite sang (bước 1), '' = chưa
@@ -168,20 +171,19 @@ class _PostScreenState extends State<PostScreen> {
   }
 
   // Bản nháp: chữ + ảnh được lưu trên máy, thoát màn hình / tắt app không mất bài ChatGPT vừa tạo. Đăng xong thì xoá.
+  // Ảnh đầu vẫn ở "post-draft.img" như bản cũ, ảnh sau ở "post-draft-2.img"… (xem draftImageName).
   Timer? _draftTimer;
-  Future<File> _draftImage() async => File('${(await getApplicationSupportDirectory()).path}/post-draft.img');
+  Future<Directory> _draftDir() async => getApplicationSupportDirectory();
 
   Future<void> loadDraft() async {
     final p = await SharedPreferences.getInstance();
     final t = p.getString('postDraft') ?? '';
-    final f = await _draftImage();
-    final img = await f.exists() ? await f.readAsBytes() : null;
-    if (!mounted || (t.isEmpty && img == null)) return;
+    final imgs = await readDraftImages(await _draftDir());
+    if (!mounted || (t.isEmpty && imgs.isEmpty)) return;
     setState(() {
       if (text.text.isEmpty) text.text = t;
-      if (image == null && img != null && img.isNotEmpty) {
-        image = img;
-        imageName = isPng(img) ? 'bai-viet.png' : 'bai-viet.jpg';
+      if (images.isEmpty && imgs.isNotEmpty) {
+        images = [for (final (i, b) in imgs.indexed) (bytes: b, name: '${i == 0 ? 'bai-viet' : 'bai-viet-${i + 1}'}.${isPng(b) ? 'png' : 'jpg'}')];
       }
     });
   }
@@ -192,28 +194,26 @@ class _PostScreenState extends State<PostScreen> {
   }
 
   Future<void> saveDraft() async {
-    final t = text.text, img = image; // chụp trước khi chờ: dispose() cũng gọi hàm này
+    final t = text.text, imgs = [for (final i in images) i.bytes]; // chụp trước khi chờ: dispose() cũng gọi hàm này
     (await SharedPreferences.getInstance()).setString('postDraft', t);
-    final f = await _draftImage();
-    if (img == null) {
-      if (await f.exists()) await f.delete();
-    } else {
-      await f.writeAsBytes(img);
-    }
+    await writeDraftImages(await _draftDir(), imgs);
   }
 
   Future<void> clearDraft() async {
     text.clear();
-    setState(() => image = null);
+    setState(() => images = []);
     await saveDraft();
   }
 
-  /// Đặt ảnh mới (thư viện / ChatGPT) và lưu nháp.
+  /// Đặt ảnh mới (ChatGPT; null = bỏ hết ảnh) và lưu nháp. Thay toàn bộ ảnh đang chọn bằng ảnh này.
   void setImage(Uint8List? img, [String name = 'bai-viet.jpg']) {
-    setState(() {
-      image = img;
-      imageName = name;
-    });
+    setState(() => images = img == null ? [] : [(bytes: img, name: name)]);
+    saveDraftSoon();
+  }
+
+  /// Bỏ một ảnh khỏi bài.
+  void removeImage(int i) {
+    setState(() => images = [...images]..removeAt(i));
     saveDraftSoon();
   }
 
@@ -233,11 +233,22 @@ class _PostScreenState extends State<PostScreen> {
 
   void toast(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
+  /// Chọn ảnh từ thư viện (nhiều ảnh), thêm vào các ảnh đang có, tối đa [maxPostImages].
   Future<void> pick() async {
-    final f = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85, maxWidth: 2048);
-    if (f == null) return;
-    final bytes = await f.readAsBytes();
-    if (mounted) setImage(bytes, f.name);
+    final room = maxPostImages - images.length;
+    if (room <= 0) return toast('Mỗi bài tối đa $maxPostImages ảnh.');
+    final files = await ImagePicker().pickMultiImage(imageQuality: 85, maxWidth: 2048, limit: room > 1 ? room : null);
+    if (files.isEmpty) return;
+    final picked = <PostImage>[];
+    for (final f in files.take(room)) {
+      picked.add((bytes: await f.readAsBytes(), name: f.name));
+    }
+    if (!mounted) return;
+    final r = addLimited(images, picked);
+    setState(() => images = r.list);
+    saveDraftSoon();
+    final dropped = r.dropped + files.length - picked.length;
+    if (dropped > 0) toast('Mỗi bài tối đa $maxPostImages ảnh: đã bỏ $dropped ảnh.');
   }
 
   String get pageName => session.pages.where((p) => chosen.contains(p.id)).map((p) => p.name).firstOrNull ?? '';
@@ -559,8 +570,12 @@ class _PostScreenState extends State<PostScreen> {
         continue;
       }
       try {
-        done[p.id] = await publishPost(p, text.text.trim(), image: image, filename: imageName, button: button, at: when);
+        final body = text.text.trim();
+        done[p.id] = images.length > 1
+            ? await publishMultiPhotoPost(p, button ? withMessengerLine(p.id, body) : body, images, at: when)
+            : await publishPost(p, body, image: image, filename: imageName, button: button, at: when);
         results.add('✅ ${p.name}');
+        unawaited(ActivityLog.add(when == null ? 'post' : 'schedule', p.name, activityPostText(body, images.length, when)));
       } catch (e) {
         results.add('❌ ${p.name}: ${postError(e)}');
       }
@@ -700,6 +715,38 @@ class _PostScreenState extends State<PostScreen> {
     });
   }
 
+  /// Lưới ảnh nhỏ (bài nhiều ảnh), mỗi ảnh có nút bỏ.
+  Widget imageGrid(bool lock) => GridView.count(
+    crossAxisCount: 4,
+    shrinkWrap: true,
+    physics: const NeverScrollableScrollPhysics(),
+    mainAxisSpacing: 6,
+    crossAxisSpacing: 6,
+    children: [
+      for (final (i, img) in images.indexed)
+        Stack(
+          fit: StackFit.expand,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.memory(img.bytes, fit: BoxFit.cover, cacheWidth: 240),
+            ),
+            Positioned(
+              right: 0,
+              top: 0,
+              child: IconButton.filledTonal(
+                tooltip: 'Bỏ ảnh này',
+                visualDensity: VisualDensity.compact,
+                iconSize: 16,
+                onPressed: lock ? null : () => removeImage(i),
+                icon: const Icon(Icons.close),
+              ),
+            ),
+          ],
+        ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final lock = busy || gptBusy.isNotEmpty;
@@ -737,7 +784,7 @@ class _PostScreenState extends State<PostScreen> {
             decoration: const InputDecoration(hintText: 'Nội dung bài viết…', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 10),
-          if (image != null)
+          if (images.length == 1)
             Stack(
               children: [
                 ClipRRect(
@@ -756,8 +803,25 @@ class _PostScreenState extends State<PostScreen> {
                 ),
               ],
             )
-          else
-            OutlinedButton.icon(onPressed: lock ? null : pick, icon: const Icon(Icons.image_outlined), label: const Text('Thêm ảnh')),
+          else if (images.length > 1)
+            imageGrid(lock),
+          if (images.length < maxPostImages)
+            Padding(
+              padding: EdgeInsets.only(top: images.isEmpty ? 0 : 6),
+              child: OutlinedButton.icon(
+                onPressed: lock ? null : pick,
+                icon: const Icon(Icons.add_photo_alternate_outlined),
+                label: Text(images.isEmpty ? 'Thêm ảnh (tối đa $maxPostImages)' : 'Thêm ảnh (${images.length}/$maxPostImages)'),
+              ),
+            ),
+          if (viaBs && images.length > 1)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'Business Suite chỉ nhận ảnh đầu tiên; thêm các ảnh còn lại trong khung soạn bài của Business Suite.',
+                style: TextStyle(color: Bs.amberDark, fontSize: 13),
+              ),
+            ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: button,
