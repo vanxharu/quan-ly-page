@@ -121,4 +121,54 @@ void main() {
       expect(sameTextCount([mine('')], mine(''), '111'), 0);
     });
   });
+
+  group('R4-04 Trả lời bình luận rớt mạng nhưng Facebook đã nhận', () {
+    late http.Client old;
+    setUp(() => old = client);
+    tearDown(() => client = old);
+    FbComment cm() => FbComment(page, '9_1', '9', '', 'u1', 'Lan', 'giá sao shop', DateTime(2026), false, false, 0);
+    Map<String, String> utf = {'content-type': 'application/json; charset=UTF-8'};
+
+    test('đã có trả lời của Page cùng chữ → coi là gửi xong (không mời gửi lại)', () async {
+      client = MockClient((r) async {
+        if (r.method == 'POST') throw http.ClientException('reset');
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'data': [
+              {'message': 'Dạ inbox shop ạ', 'from': {'id': '111'}},
+            ],
+          })),
+          200,
+          headers: utf,
+        );
+      });
+      await replyComment(cm(), 'Dạ inbox shop ạ');
+    });
+
+    test('chưa thấy trả lời → vẫn báo lỗi mạng; trả lời của khách cùng chữ không tính', () async {
+      client = MockClient((r) async {
+        if (r.method == 'POST') throw TimeoutException('x');
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'data': [
+              {'message': 'Dạ inbox shop ạ', 'from': {'id': 'u1'}},
+            ],
+          })),
+          200,
+          headers: utf,
+        );
+      });
+      await expectLater(replyComment(cm(), 'Dạ inbox shop ạ'), throwsA(isA<TimeoutException>()));
+    });
+
+    test('Facebook trả lỗi thật → báo lỗi, không dò', () async {
+      var gets = 0;
+      client = MockClient((r) async {
+        if (r.method == 'GET') gets++;
+        return http.Response(jsonEncode({'error': {'message': 'blocked', 'code': 368}}), 400);
+      });
+      await expectLater(replyComment(cm(), 'x'), throwsA(isA<ApiError>()));
+      expect(gets, 0);
+    });
+  });
 }
