@@ -28,10 +28,11 @@ void main() {
           return true;
         }
         if (e.contains("return 'sent'")) return sent ? 'sent' : (marker.isEmpty ? 'empty' : 'typed');
-        if (e.contains('page:')) {
+        if (e.contains('data-message-complete')) {
           polls++;
           final end = marker.replaceFirst('⟦', '⟦/');
-          return {'t': 'Bài', 'busy': polls < 2, 'err': '', 'page': '$marker\nBài viết hay #shop\n$end'};
+          // Lần đầu ChatGPT chưa trả lời (chưa có tin mới), sau đó trả lời có mã đánh dấu.
+          return polls < 2 ? {'t': '', 'busy': false, 'err': ''} : {'t': '$marker\nBài viết hay #shop\n$end', 'busy': polls < 3, 'err': ''};
         }
         if (e.endsWith('.length')) return 0;
         return null;
@@ -83,4 +84,14 @@ void main() {
       expect(r.exitCode, 0, reason: '${r.stderr}\n$s');
     }
   }, timeout: const Timeout(Duration(seconds: 40)));
+
+  test('account: reads the signed-in email; script is valid JS', () async {
+    String? script;
+    final web = GptWeb(runner: (e) async => (script = e).contains('/api/auth/session') ? 'a@b.com' : null);
+    expect(await web.account(), 'a@b.com');
+    final node = Process.runSync('which', ['node']).stdout.toString().trim();
+    if (node.isEmpty) return;
+    final f = File('${Directory.systemTemp.path}/qlp_check.js')..writeAsStringSync('(async () => { return ($script); });');
+    expect(Process.runSync(node, ['--check', f.path]).exitCode, 0);
+  });
 }
