@@ -7,8 +7,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 
@@ -36,6 +38,30 @@ class KeepAliveService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    // Tắt màn hình: máy có thể cho CPU / Wi-Fi ngủ, trang ChatGPT ngừng chạy. Giữ thức trong lúc tạo (tối đa 30 phút).
+    private var wake: PowerManager.WakeLock? = null
+    private var wifi: WifiManager.WifiLock? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        try {
+            wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "quanlypage:gpt").apply { acquire(30 * 60 * 1000L) }
+        } catch (e: Exception) {
+        }
+        try {
+            @Suppress("DEPRECATION")
+            wifi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "quanlypage:gpt").apply { setReferenceCounted(false); acquire() }
+        } catch (e: Exception) {
+        }
+    }
+
+    override fun onDestroy() {
+        try { if (wake?.isHeld == true) wake?.release() } catch (e: Exception) {}
+        try { if (wifi?.isHeld == true) wifi?.release() } catch (e: Exception) {}
+        super.onDestroy()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         channel(this)

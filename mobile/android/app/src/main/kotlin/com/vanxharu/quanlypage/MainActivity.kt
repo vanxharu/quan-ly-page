@@ -16,6 +16,7 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var resumed = false
+    private var bgActive = false // đang tạo bài bằng ChatGPT (dịch vụ nền đang chạy)
 
     override fun onResume() {
         super.onResume()
@@ -26,6 +27,33 @@ class MainActivity : FlutterActivity() {
     override fun onPause() {
         resumed = false
         super.onPause()
+        if (bgActive) keepWebViewsRunning()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (bgActive) keepWebViewsRunning()
+    }
+
+    /// Trang ChatGPT (WebView) phải chạy tiếp khi app ở nền / tắt màn hình: không để WebView bị tạm dừng,
+    /// và không để Android hạ ưu tiên (tắt) tiến trình hiển thị trang khi trang không còn hiện trên màn hình.
+    private fun keepWebViewsRunning() {
+        fun walk(v: android.view.View) {
+            if (v is android.webkit.WebView) {
+                try {
+                    v.onResume()
+                    v.resumeTimers()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) v.setRendererPriorityPolicy(android.webkit.WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                } catch (e: Exception) {
+                }
+            } else if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+        }
+        try {
+            walk(window.decorView)
+        } catch (e: Exception) {
+        }
     }
 
     // Cập nhật trong app: Dart tải APK vào filesDir/updates (giữ lại để lần sau khỏi tải), ở đây mở trình cài đặt.
@@ -126,12 +154,15 @@ class MainActivity : FlutterActivity() {
                 "bgStart" -> try {
                     val i = Intent(this, KeepAliveService::class.java).putExtra("text", call.argument<String>("text") ?: "Đang tạo bài…")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
+                    bgActive = true
+                    keepWebViewsRunning()
                     result.success(true)
                 } catch (e: Exception) {
                     result.success(false)
                 }
                 "bgStop" -> {
                     stopService(Intent(this, KeepAliveService::class.java))
+                    bgActive = false
                     val done = call.argument<String>("done")
                     // Xong lúc người dùng đang ở ngoài app: báo một thông báo, bấm vào mở lại app.
                     if (!done.isNullOrEmpty() && !resumed) try {
