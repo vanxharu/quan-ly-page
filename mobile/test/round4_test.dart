@@ -82,17 +82,30 @@ void main() {
       expect(posts, 2);
     });
 
-    test('hẹn giờ: lỗi mạng giữ nguyên (không dò /feed)', () async {
-      var gets = 0;
+    test('hẹn giờ: rớt mạng mà lịch Facebook đã có bài đúng giờ, cùng nội dung → dùng bài đó', () async {
+      final at = DateTime(2026, 12, 20, 19, 30);
       client = MockClient((r) async {
-        if (r.method == 'GET') gets++;
-        throw http.ClientException('reset');
+        expect(r.url.path, endsWith('/scheduled_posts'));
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'data': [
+              {'id': '111_7', 'message': 'Sale cuối tuần', 'scheduled_publish_time': unixSeconds(at) + 3600},
+              {'id': '111_8', 'message': 'Sale cuối tuần\n\n💬 Nhắn tin', 'scheduled_publish_time': unixSeconds(at)},
+            ],
+          })),
+          200,
+          headers: {'content-type': 'application/json; charset=UTF-8'},
+        );
       });
+      expect(await guardDuplicate(page, 'Sale cuối tuần', at, () => throw http.ClientException('reset')), '111_8');
+    });
+
+    test('hẹn giờ: rớt mạng, chưa thấy trên lịch → báo "có thể đã được hẹn"', () async {
+      client = MockClient((r) async => http.Response(jsonEncode({'data': []}), 200));
       await expectLater(
-        guardDuplicate(page, 'x', DateTime.now().add(const Duration(hours: 1)), () => throw http.ClientException('reset')),
-        throwsA(isA<http.ClientException>()),
+        guardDuplicate(page, 'x', DateTime(2026, 12, 20), () => throw http.ClientException('reset')),
+        throwsA(isA<PostUncertain>().having((e) => '$e', 'msg', contains('Bài đã lên lịch'))),
       );
-      expect(gets, 0);
     });
 
     test('bài nhiều ảnh: bước cuối hết giờ chờ nhưng đã lên → dùng bài đó', () async {

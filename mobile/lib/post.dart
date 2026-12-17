@@ -103,21 +103,48 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
 
 /// Rớt mạng lúc đăng ngay mà chưa thấy bài trên Page: bài có thể đã lên. Không phải [ApiError] để không bị đăng lại cách khác.
 class PostUncertain implements Exception {
+  final bool scheduled;
+  PostUncertain({this.scheduled = false});
   @override
-  String toString() => 'Mất kết nối mạng giữa chừng, bài có thể vẫn đã lên. Mở Bài đã đăng kiểm tra trước khi đăng lại.';
+  String toString() => scheduled
+      ? 'Mất kết nối mạng giữa chừng, bài có thể vẫn đã được hẹn. Mở Bài đã lên lịch kiểm tra trước khi hẹn lại.'
+      : 'Mất kết nối mạng giữa chừng, bài có thể vẫn đã lên. Mở Bài đã đăng kiểm tra trước khi đăng lại.';
+}
+
+/// Bài hẹn giờ cùng nội dung, đúng giờ [at] đã có trên lịch Facebook của Page: mã bài, hoặc null. Lỗi khi đọc → null.
+Future<String?> sameScheduledPost(FbPage p, String text, DateTime at) async {
+  try {
+    final r = await fbGet('/${p.id}/scheduled_posts', p.token, {'fields': 'id,message,scheduled_publish_time', 'limit': '50'});
+    return sameScheduledId(r['data'] as List? ?? const [], text, at);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Trong [list] (scheduled_posts) tìm bài hẹn đúng giờ [at] có nội dung bắt đầu bằng [text] (bỏ khoảng trắng).
+String? sameScheduledId(List list, String text, DateTime at) {
+  String n(String s) => s.replaceAll(RegExp(r'\s+'), '');
+  final want = n(text), t = unixSeconds(at);
+  if (want.isEmpty) return null;
+  for (final x in list.whereType<Map>()) {
+    final when = x['scheduled_publish_time'];
+    final sec = when is num ? when.toInt() : int.tryParse('$when') ?? (DateTime.tryParse('$when')?.millisecondsSinceEpoch ?? 0) ~/ 1000;
+    if (sec == t && n('${x['message'] ?? ''}').startsWith(want)) return '${x['id']}';
+  }
+  return null;
 }
 
 /// Đăng ngay ([at] null) mà rớt mạng / hết giờ chờ: Facebook có thể đã nhận bài. Có bài cùng nội dung vừa lên thì dùng bài đó
 /// (bấm Đăng lại không ra 2 bài, QA-016); chưa thấy thì báo "có thể đã lên" thay vì "thử lại". Lỗi Facebook đã trả lời thì báo nguyên.
-/// Bài hẹn giờ không hiện trong /feed nên không dò được: báo lỗi như cũ.
+/// Bài hẹn giờ: dò trong lịch hẹn của Page (scheduled_posts) bài đúng giờ hẹn, cùng nội dung.
 Future<String> guardDuplicate(FbPage p, String text, DateTime? at, Future<String> Function() send) async {
   try {
     return await send();
   } catch (e) {
-    if (at != null || e is ApiError || !isNetworkError(e)) rethrow;
-    final dup = await recentSamePost(p, text);
+    if (e is ApiError || !isNetworkError(e)) rethrow;
+    final dup = at == null ? await recentSamePost(p, text) : await sameScheduledPost(p, text, at);
     if (dup != null) return dup;
-    throw PostUncertain();
+    throw PostUncertain(scheduled: at != null);
   }
 }
 
