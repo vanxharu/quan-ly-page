@@ -11,6 +11,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'api.dart' show friendlyError;
 import 'gpt.dart';
 import 'theme.dart';
 
@@ -544,7 +545,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
 
 
   Future<void> run() async {
-    if (running) return;
+    if (running || !mounted) return; // web.load() xong sau khi đã đóng màn hình
     setState(() {
       running = true;
       login = false;
@@ -574,11 +575,14 @@ class _GptWebScreenState extends State<GptWebScreen> {
       if (mounted) Navigator.pop(context, GptWebResult(text: text, image: img));
     } on LoginNeeded {
       await saveGptAccount('');
-      _watch ??= Timer.periodic(const Duration(seconds: 2), (_) => checkAccount());
-      if (mounted) setState(() => login = true);
+      // Màn hình đã đóng (dispose đã huỷ _watch): không tạo Timer mới chạy mãi sau khi đóng.
+      if (mounted) {
+        _watch ??= Timer.periodic(const Duration(seconds: 2), (_) => checkAccount());
+        setState(() => login = true);
+      }
       done = 'ChatGPT cần đăng nhập. Bấm để mở app.';
     } catch (e) {
-      if (mounted && !web.cancelled) setState(() => error = '$e'.replaceFirst('Exception: ', ''));
+      if (mounted && !web.cancelled) setState(() => error = friendlyError(e).replaceFirst('Exception: ', ''));
       if (!web.cancelled) done = 'Tạo bài bị lỗi. Bấm để mở app xem.';
     } finally {
       if (mounted) setState(() => running = false);
