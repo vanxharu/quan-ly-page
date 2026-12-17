@@ -45,7 +45,19 @@ String between(String page, String a, String b) {
 }
 
 /// Bỏ mã đánh dấu còn sót và khối ``` khỏi bài ChatGPT trả về.
-String cleanWebAnswer(String s) => cleanPostText(s.replaceAll(RegExp(r'⟦/?GH\d+⟧'), ''));
+String cleanWebAnswer(String s) => cleanPostText(s.replaceAll(RegExp(r'[⟦\[【]{1,2}\s*/?\s*GH\d+\s*[⟧\]】]{1,2}'), ''));
+
+/// Đọc câu trả lời từ chữ của cả trang theo mã đánh dấu số [n] (không phụ thuộc giao diện ChatGPT).
+/// Lời nhắc của app chứa mã đầu rồi mã cuối một lần; câu trả lời là đoạn giữa mã đầu và mã cuối xuất hiện SAU mã cuối của lời nhắc.
+/// ChatGPT có thể viết mã bằng ngoặc khác (⟦⟧, [[ ]], 【】). Chưa có mã cuối của câu trả lời (đang viết) → ''.
+String answerFromPage(String page, int n) {
+  final open = RegExp('[⟦\\[【]{1,2}\\s*GH$n\\s*[⟧\\]】]{1,2}'), close = RegExp('[⟦\\[【]{1,2}\\s*/\\s*GH$n\\s*[⟧\\]】]{1,2}');
+  final closes = close.allMatches(page).toList();
+  if (closes.length < 2) return '';
+  final end = closes.last, promptEnd = closes.first.end;
+  final start = open.allMatches(page).where((m) => m.start >= promptEnd && m.end <= end.start).lastOrNull;
+  return page.substring(start?.end ?? promptEnd, end.start).replaceFirst(RegExp(r'^[.\s]+'), '').trim();
+}
 
 /// Điều khiển trang ChatGPT trong WebView bằng JavaScript.
 class GptWeb {
@@ -177,20 +189,27 @@ class GptWeb {
     try {
       await _submit(full, step);
       step('ChatGPT đang viết bài…');
-      var last = '', stable = 0;
+      var last = '', stable = 0, pageAnswer = '';
       final end = DateTime.now().add(timeout);
       while (DateTime.now().isBefore(end)) {
         await _sleep(900);
         final r = await _try('''(() => { const a = $_assist; const el = a.length > ${before is num ? before : 0} ? a[a.length - 1] : null;
           const body = el && (el.querySelector('[data-assistant-markdown-root],.markdown,[data-message-content]') || el);
           const done = el && el.hasAttribute('data-message-role') ? el.hasAttribute('data-message-complete') : true;
-          return { t: body ? (body.innerText || body.textContent || '').trim() : '', busy: !done || !!$_stop, err: $_err
-          }; })()''');
+          return { t: body ? (body.innerText || body.textContent || '').trim() : '', busy: !done || !!$_stop, err: $_err,
+            page: (document.querySelector('main') || document.body).innerText.slice(-80000) }; })()''');
         if (r is! Map) continue;
         // Chỉ đọc trong tin trả lời MỚI của ChatGPT: lời nhắc của mình cũng chứa hai mã đánh dấu, đọc cả trang sẽ lấy nhầm lời nhắc.
         final t = '${r['t'] ?? ''}';
         final seg = between(t, a, b);
         if (seg.isNotEmpty && r['busy'] != true) return seg;
+        // Giao diện ChatGPT đổi (không tìm thấy tin trả lời / nút Dừng còn hiện): đọc theo mã cuối trên cả trang.
+        // Mã cuối là dòng cuối câu trả lời: thấy nó 2 lần đọc liền (chữ không đổi) là xong.
+        final fromPage = answerFromPage('${r['page'] ?? ''}', n);
+        if (fromPage.isNotEmpty) {
+          if (fromPage == pageAnswer) return fromPage;
+          pageAnswer = fromPage;
+        }
         if ('${r['err'] ?? ''}'.isNotEmpty && t.isEmpty) throw Exception('ChatGPT báo lỗi: ${r['err']}');
         if (t.isNotEmpty && r['busy'] != true && t == last) {
           if (++stable >= 2) return t;

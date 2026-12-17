@@ -94,4 +94,37 @@ void main() {
     final f = File('${Directory.systemTemp.path}/qlp_check.js')..writeAsStringSync('(async () => { return ($script); });');
     expect(Process.runSync(node, ['--check', f.path]).exitCode, 0);
   });
+
+  test('answerFromPage skips the prompt and reads the answer, any bracket style', () {
+    const prompt = 'Viết bài\n\nQUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là ⟦GH8401⟧ và dòng cuối cùng phải đúng là ⟦/GH8401⟧.';
+    expect(answerFromPage(prompt, 8401), '');
+    expect(answerFromPage('$prompt\n⟦GH8401⟧\nBài đang viết', 8401), '');
+    expect(answerFromPage('$prompt\n⟦GH8401⟧\nBài hay #shop\n⟦/GH8401⟧\nCopy Like', 8401), 'Bài hay #shop');
+    expect(answerFromPage('$prompt\n[[GH8401]]\nBài hay\n[[/GH8401]]', 8401), 'Bài hay');
+    expect(answerFromPage('$prompt\nBài không có mã đầu\n[[/GH8401]]', 8401), 'Bài không có mã đầu');
+    expect(cleanWebAnswer('[[GH12]]\nXin chào\n[[/GH12]]'), 'Xin chào');
+  });
+
+  test('ask: finishes from the page text when the reply bubble is not found', () async {
+    var sent = false;
+    String marker = '', prompt = '';
+    final web = GptWeb(
+      runner: (e) async {
+        if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+        if (e.contains('insertText')) {
+          prompt = RegExp(r'const want = ("(?:[^"\\]|\\.)*")').firstMatch(e)!.group(1)!;
+          marker = RegExp(r'GH(\d+)').firstMatch(e)!.group(1)!;
+          return true;
+        }
+        if (e.contains('b.click()')) return sent = true;
+        if (e.contains("return 'sent'")) return sent ? 'sent' : (marker.isEmpty ? 'empty' : 'typed');
+        if (e.contains('data-message-complete')) {
+          return {'t': '', 'busy': true, 'err': '', 'page': '$prompt\n[[GH$marker]]\nBài xong\n[[/GH$marker]]'};
+        }
+        if (e.endsWith('.length')) return 0;
+        return null;
+      },
+    )..pace = 0;
+    expect(cleanWebAnswer(await web.ask('Viết bài', (_) {})), 'Bài xong');
+  });
 }
