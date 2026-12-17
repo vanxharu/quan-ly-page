@@ -21,4 +21,5 @@ Thêm › Đăng bài: ô **Tạo bằng ChatGPT** viết bài và tạo ảnh n
 **Đăng từ app** có thêm **Thời gian đăng › Hẹn giờ** (Graph `published=false` + `scheduled_publish_time`, từ 10 phút đến 75 ngày): Facebook tự đăng đúng giờ, kể cả khi tắt app. Màn **Thêm › Bài đã đăng / đã lên lịch** (`lib/posts.dart`, cũng mở bằng nút danh sách trên màn Đăng bài) đọc `published_posts` và `scheduled_posts` của mọi Page, lọc theo Page:
 
 - **Đã đăng:** lượt cảm xúc, bình luận, chia sẻ; xem trên Facebook, sửa nội dung, chép, xoá bài. Tải thêm tới 100 bài mỗi Page.
+- **Kiểu xem gọn** (nút trên thanh tiêu đề, nhớ lựa chọn): danh sách như Business Suite › Nội dung, mỗi dòng ảnh nhỏ, tiêu đề, Page, trạng thái + ngày, số liệu.
 - **Đã lên lịch:** gồm cả bài hẹn qua Business Suite; còn bao lâu / quá giờ, đăng ngay, đổi giờ, sửa nội dung, huỷ hẹn (xoá bài).
