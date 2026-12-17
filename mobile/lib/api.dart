@@ -733,14 +733,20 @@ Future<Conversation?> commentConversation(FbComment c) async {
 Future<int?> pageFollowers(FbPage p) async => ((await fbGet('/${p.id}', p.token, {'fields': 'followers_count,fan_count'}))['followers_count'] as num?)?.toInt();
 
 /// Ảnh đại diện khách qua Graph. Có Page không trả profile_pic → thử /{psid}/picture. Lỗi → ''.
+/// Riêng lỗi giới hạn tần suất thì ném ra (ApiError mã trong [rateLimitCodes]) để bên gọi ngừng hỏi tiếp.
 Future<String> profilePic(Conversation c) async {
   try {
     final p = '${(await fbGet('/${c.customerId}', c.page.token, {'fields': 'profile_pic'}))['profile_pic'] ?? ''}';
     if (p.isNotEmpty) return p;
+  } on ApiError catch (e) {
+    if (rateLimitCodes.contains(e.code)) rethrow;
   } catch (_) {}
   try {
     final d = (await fbGet('/${c.customerId}/picture', c.page.token, {'type': 'large', 'redirect': '0'}))['data'] as Map?;
     return d == null || d['is_silhouette'] == true ? '' : '${d['url'] ?? ''}';
+  } on ApiError catch (e) {
+    if (rateLimitCodes.contains(e.code)) rethrow;
+    return '';
   } catch (_) {
     return '';
   }
