@@ -191,6 +191,8 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   String? pageFilter;
   Set<String> dupes = {};
   bool compact = false; // kiểu xem gọn (như Business Suite) thay cho thẻ lớn
+  Set<String>? picked; // đang chọn nhiều bài để xoá hàng loạt (null = không chọn)
+  int deleting = -1; // đang xoá hàng loạt: số bài đã xử lý
 
   Future<void> setCompact(bool v) async {
     setState(() => compact = v);
@@ -209,6 +211,10 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   @override
   void initState() {
     super.initState();
+    // Đổi giữa Đã đăng / Đã lên lịch thì bỏ chọn (mỗi lần xoá hàng loạt chỉ trong một thẻ).
+    tabs.addListener(() {
+      if (picked != null && deleting < 0 && tabs.index != pickedTab) setState(() => picked = null);
+    });
     SharedPreferences.getInstance().then((p) => mounted ? setState(() => compact = p.getBool('postsCompact') ?? false) : null);
     if (!widget.asTab) refresh();
   }
@@ -428,6 +434,75 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     mode: LaunchMode.externalApplication,
   );
 
+  int pickedTab = 0;
+  List<PagePost> get current => visible(tabs.index == 1 ? scheduled : published);
+
+  void startPicking([PagePost? p]) => setState(() {
+    pickedTab = tabs.index;
+    picked = {if (p != null) p.id};
+  });
+
+  void togglePick(PagePost p) => setState(() => picked!.contains(p.id) ? picked!.remove(p.id) : picked!.add(p.id));
+
+  /// Xoá / huỷ hẹn hàng loạt các bài đã chọn (hỏi lại một lần, xoá lần lượt, báo bài lỗi).
+  Future<void> removeMany() async {
+    final l = current.where((p) => picked?.contains(p.id) ?? false).toList();
+    if (l.isEmpty) return;
+    final sched = l.every((p) => p.scheduled), n = l.length;
+    final pagesN = l.map((p) => p.page.id).toSet().length;
+    final ok = await confirm(
+      sched ? 'Huỷ $n bài đã lên lịch?' : 'Xoá $n bài trên Facebook?',
+      '${sched ? '$n bài hẹn sẽ bị xoá và không được đăng' : '$n bài sẽ bị xoá cùng bình luận và lượt thích'}'
+      '${pagesN > 1 ? ' (trên $pagesN Page)' : ' trên ${l.first.page.name}'}. Không khôi phục được.',
+      sched ? 'Huỷ $n bài' : 'Xoá $n bài',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      deleting = 0;
+      working.addAll(l.map((p) => p.id));
+    });
+    final fails = <String>[];
+    for (final p in l) {
+      try {
+        await deletePagePost(p);
+        if (p.viaServer) await serverCancel(session.token ?? '', p);
+        unawaited(ActivityLog.add('post_delete', p.page.name, '${sched ? 'Đã huỷ bài hẹn' : 'Đã xoá bài'} ${activityPostText(p.message, 0, null)}'.trim()));
+      } catch (e) {
+        fails.add('${p.page.name}: ${postsError(e)}');
+      }
+      if (mounted) setState(() => deleting++);
+    }
+    if (!mounted) return;
+    setState(() {
+      deleting = -1;
+      picked = null;
+      working.removeAll(l.map((p) => p.id));
+    });
+    toast(fails.isEmpty ? (sched ? 'Đã huỷ $n bài hẹn.' : 'Đã xoá $n bài.') : 'Xong ${n - fails.length}/$n bài. Lỗi: ${fails.toSet().take(3).join('; ')}');
+    await refresh();
+  }
+
+  /// Đang chọn nhiều: bấm vào bài để chọn/bỏ, ô tick góc phải. Không chọn: giữ lâu một bài để bắt đầu chọn.
+  Widget selectable(PagePost p, Widget child, {double right = 8}) {
+    if (picked == null) return GestureDetector(onLongPress: () => startPicking(p), child: child);
+    final on = picked!.contains(p.id);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: deleting >= 0 ? null : () => togglePick(p),
+      child: Stack(
+        children: [
+          AbsorbPointer(child: child),
+          Positioned(
+            top: 8,
+            right: right,
+            child: Icon(on ? Icons.check_circle : Icons.radio_button_unchecked, color: on ? Bs.blue : Bs.text3, size: 26),
+          ),
+        ],
+      ),
+    );
+  }
+
   List<PagePost> visible(List<PagePost> l) => pageFilter == null ? l : l.where((p) => p.page.id == pageFilter).toList();
 
   Widget menu(PagePost p) => PopupMenuButton<String>(
@@ -437,6 +512,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       'now' => publishNow(p),
       'copy' => Clipboard.setData(ClipboardData(text: p.message)).then((_) => toast('Đã chép nội dung bài.')),
       'open' => open(p),
+      'pick' => startPicking(p),
       _ => remove(p),
     },
     itemBuilder: (_) => [
@@ -445,6 +521,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       const PopupMenuItem(value: 'edit', child: Text('Sửa nội dung')),
       const PopupMenuItem(value: 'copy', child: Text('Chép nội dung')),
       PopupMenuItem(value: 'open', child: Text(p.scheduled ? 'Mở Business Suite' : 'Xem trên Facebook')),
+      const PopupMenuItem(value: 'pick', child: Text('Chọn nhiều để xoá')),
       PopupMenuItem(
         value: 'delete',
         child: Text(p.scheduled ? 'Huỷ hẹn (xoá bài)' : 'Xoá bài', style: const TextStyle(color: Bs.red)),
@@ -793,12 +870,12 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
               clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [
-                  for (final (i, p) in shown.indexed) ...[if (i > 0) const Divider(height: 1, indent: 86), row(p)],
+                  for (final (i, p) in shown.indexed) ...[if (i > 0) const Divider(height: 1, indent: 86), selectable(p, row(p))],
                 ],
               ),
             )
           else
-            for (final p in shown) card(p),
+            for (final p in shown) selectable(p, card(p), right: 20),
           if (loaded && more)
             Center(
               child: TextButton(
@@ -819,27 +896,51 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   @override
   Widget build(BuildContext context) {
     final nSched = visible(scheduled).length;
+    final sel = picked, cur = sel == null ? const <PagePost>[] : current;
+    final allOn = sel != null && cur.isNotEmpty && cur.every((p) => sel.contains(p.id));
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.asTab ? 'Đăng bài' : 'Bài viết'),
-        actions: [
-          if (widget.asTab)
-            IconButton(
-              tooltip: 'Giờ vàng & nhắc lên bài',
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GoldenHoursScreen())),
-              icon: const Icon(Icons.alarm),
-            ),
-          IconButton(
-            tooltip: compact ? 'Xem dạng thẻ' : 'Xem gọn như Business Suite',
-            onPressed: () => setCompact(!compact),
-            icon: Icon(compact ? Icons.view_agenda_outlined : Icons.view_list_outlined),
-          ),
-          IconButton(
-            tooltip: 'Tải lại',
-            onPressed: loading ? null : refresh,
-            icon: loading ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh),
-          ),
-        ],
+        leading: sel == null
+            ? null
+            : IconButton(tooltip: 'Thôi chọn', onPressed: deleting >= 0 ? null : () => setState(() => picked = null), icon: const Icon(Icons.close)),
+        title: Text(
+          sel == null
+              ? (widget.asTab ? 'Đăng bài' : 'Bài viết')
+              : deleting >= 0
+              ? 'Đang xoá $deleting/${sel.length}…'
+              : 'Đã chọn ${sel.length}',
+        ),
+        actions: sel != null
+            ? [
+                TextButton(
+                  onPressed: deleting >= 0 ? null : () => setState(() => picked = allOn ? {} : {for (final p in cur) p.id}),
+                  child: Text(allOn ? 'Bỏ chọn hết' : 'Chọn hết'),
+                ),
+                IconButton(
+                  tooltip: tabs.index == 1 ? 'Huỷ hẹn các bài đã chọn' : 'Xoá các bài đã chọn',
+                  onPressed: sel.isEmpty || deleting >= 0 ? null : removeMany,
+                  icon: const Icon(Icons.delete_outline, color: Bs.red),
+                ),
+              ]
+            : [
+                IconButton(tooltip: 'Chọn nhiều để xoá', onPressed: loaded ? () => startPicking() : null, icon: const Icon(Icons.checklist)),
+                if (widget.asTab)
+                  IconButton(
+                    tooltip: 'Giờ vàng & nhắc lên bài',
+                    onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GoldenHoursScreen())),
+                    icon: const Icon(Icons.alarm),
+                  ),
+                IconButton(
+                  tooltip: compact ? 'Xem dạng thẻ' : 'Xem gọn như Business Suite',
+                  onPressed: () => setCompact(!compact),
+                  icon: Icon(compact ? Icons.view_agenda_outlined : Icons.view_list_outlined),
+                ),
+                IconButton(
+                  tooltip: 'Tải lại',
+                  onPressed: loading ? null : refresh,
+                  icon: loading ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh),
+                ),
+              ],
         bottom: TabBar(
           controller: tabs,
           tabs: [
@@ -848,7 +949,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
           ],
         ),
       ),
-      floatingActionButton: widget.asTab
+      floatingActionButton: widget.asTab && sel == null
           ? FloatingActionButton.extended(onPressed: createMenu, icon: const Icon(Icons.edit_outlined), label: const Text('Tạo bài'))
           : null,
       body: session.pages.isEmpty
