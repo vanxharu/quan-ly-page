@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'bulkpost.dart';
 import 'crm.dart' show businessSuitePackage, openInApp, openInFacebook;
 import 'gpt.dart';
 import 'gptweb.dart';
@@ -681,7 +682,14 @@ class _PostScreenState extends State<PostScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Đăng bài'),
-        actions: [IconButton(tooltip: 'Bài đã đăng / đã lên lịch', onPressed: () => openPosts(), icon: const Icon(Icons.view_list_outlined))],
+        actions: [
+          IconButton(
+            tooltip: 'Tạo nhiều bài cho nhiều Page',
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BulkPostScreen())),
+            icon: const Icon(Icons.library_add_outlined),
+          ),
+          IconButton(tooltip: 'Bài đã đăng / đã lên lịch', onPressed: () => openPosts(), icon: const Icon(Icons.view_list_outlined)),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

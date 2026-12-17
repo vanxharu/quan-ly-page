@@ -1,0 +1,566 @@
+// Tạo nhiều bài cho nhiều Page một lần (ChatGPT hoặc soạn tay), tự xếp vào giờ vàng rồi hẹn tất cả lên Facebook.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'api.dart';
+import 'goldtime.dart';
+import 'gpt.dart';
+import 'gptweb.dart';
+import 'main.dart';
+import 'post.dart';
+import 'posts.dart';
+import 'theme.dart';
+
+class BulkItem {
+  FbPage page;
+  final TextEditingController text;
+  Uint8List? image;
+  DateTime? at;
+  String error = '';
+  BulkItem(this.page, String t, {this.image, this.at}) : text = TextEditingController(text: t);
+}
+
+/// Chủ đề cho bài thứ [k] (đếm chung mọi Page): mỗi dòng một chủ đề, dùng vòng lại khi hết.
+/// Page có nhiều bài: nhắc ChatGPT viết khác các bài trước của Page đó.
+String bulkTopic(List<String> topics, int k, int nth, int perPage) {
+  final base = topics.isEmpty ? '' : topics[k % topics.length];
+  if (perPage <= 1) return base;
+  final hint = 'Đây là bài ${nth + 1}/$perPage cho Page này: chọn góc nhìn, mở bài và kêu gọi khác hẳn các bài còn lại.';
+  return base.isEmpty ? hint : '$base. $hint';
+}
+
+/// Giờ vàng cho từng bài: bài thứ n của mỗi Page vào giờ vàng thứ n sắp tới (các Page đăng cùng khung giờ).
+List<DateTime> goldenTimesFor(List<String> pageIds, List<int> golden, {DateTime? now}) {
+  final count = <String, int>{};
+  for (final id in pageIds) {
+    count[id] = (count[id] ?? 0) + 1;
+  }
+  final most = count.values.fold(0, (a, b) => a > b ? a : b);
+  final slots = nextGoldenSlots(golden, most, now: now);
+  final seen = <String, int>{};
+  return [for (final id in pageIds) slots[seen[id] = (seen[id] ?? -1) + 1]];
+}
+
+class BulkPostScreen extends StatefulWidget {
+  const BulkPostScreen({super.key});
+  @override
+  State<BulkPostScreen> createState() => _BulkPostScreenState();
+}
+
+class _BulkPostScreenState extends State<BulkPostScreen> {
+  final chosen = <String>{};
+  final topics = TextEditingController();
+  final items = <BulkItem>[];
+  int perPage = 2;
+  bool withImage = true, button = true;
+  String working = ''; // việc đang chạy (hiện dưới nút), '' = rảnh
+  bool stop = false;
+  GptSettings gpt = GptSettings();
+  GoldenHours golden = GoldenHours(defaultGoldenHours);
+
+  List<FbPage> get pages {
+    final seen = <String>{};
+    return [
+      for (final p in session.pages)
+        if (seen.add(p.id)) p,
+    ];
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (pages.isNotEmpty) chosen.add(pages.first.id);
+    GptSettings.load().then((g) => mounted ? setState(() => gpt = g) : null);
+    GoldenHours.load().then((g) => mounted ? setState(() => golden = g) : null);
+    loadDraft();
+  }
+
+  @override
+  void dispose() {
+    saveDraft();
+    topics.dispose();
+    for (final i in items) {
+      i.text.dispose();
+    }
+    super.dispose();
+  }
+
+  // ── Bản nháp: bài đã tạo (chữ + ảnh + giờ) lưu trên máy, thoát màn hình không mất. ──
+  Future<Directory> _dir() async => Directory('${(await getApplicationSupportDirectory()).path}/bulk-draft');
+
+  Future<void> saveDraft() async {
+    final snap = [for (final i in items) (page: i.page.id, text: i.text.text, image: i.image, at: i.at)];
+    try {
+      final dir = await _dir();
+      if (await dir.exists()) await dir.delete(recursive: true);
+      if (snap.isEmpty) return;
+      await dir.create(recursive: true);
+      final list = [];
+      for (final (n, i) in snap.indexed) {
+        if (i.image != null) await File('${dir.path}/$n.img').writeAsBytes(i.image!);
+        list.add({'page': i.page, 'text': i.text, 'img': i.image != null, 'at': i.at?.millisecondsSinceEpoch});
+      }
+      await File('${dir.path}/items.json').writeAsString(jsonEncode(list));
+    } catch (_) {}
+  }
+
+  Future<void> loadDraft() async {
+    try {
+      final dir = await _dir();
+      final f = File('${dir.path}/items.json');
+      if (!await f.exists()) return;
+      final list = jsonDecode(await f.readAsString()) as List;
+      final out = <BulkItem>[];
+      for (final (n, j) in list.whereType<Map>().indexed) {
+        final page = pages.where((p) => p.id == j['page']).firstOrNull;
+        if (page == null) continue;
+        final img = j['img'] == true ? await File('${dir.path}/$n.img').readAsBytes() : null;
+        final at = j['at'] is int ? DateTime.fromMillisecondsSinceEpoch(j['at']) : null;
+        out.add(BulkItem(page, '${j['text'] ?? ''}', image: img, at: at));
+      }
+      if (mounted && out.isNotEmpty) setState(() => items.insertAll(0, out));
+    } catch (_) {}
+  }
+
+  void toast(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  /// Giờ vàng sắp tới mà Page này chưa có bài nào trong danh sách.
+  DateTime nextFreeSlot(String pageId) {
+    final used = {
+      for (final i in items)
+        if (i.page.id == pageId && i.at != null) i.at!.millisecondsSinceEpoch,
+    };
+    final slots = nextGoldenSlots(golden.minutes, used.length + 1 + 50);
+    return slots.firstWhere((t) => !used.contains(t.millisecondsSinceEpoch), orElse: () => slots.last);
+  }
+
+  /// Xếp lại giờ vàng cho mọi bài trong danh sách.
+  void arrangeGolden() {
+    final times = goldenTimesFor([for (final i in items) i.page.id], golden.minutes);
+    setState(() {
+      for (final (n, i) in items.indexed) {
+        i.at = times[n];
+      }
+    });
+    saveDraft();
+  }
+
+  Future<void> generate() async {
+    final sel = pages.where((p) => chosen.contains(p.id)).toList();
+    if (sel.isEmpty || working.isNotEmpty) return;
+    if (gpt.useApi && gpt.apiKey.trim().isEmpty) return toast('Chưa có khoá API: vào Đăng bài › ⚙ Cài đặt ChatGPT.');
+    final list = topics.text.split('\n').map((t) => t.trim()).where((t) => t.isNotEmpty).toList();
+    final jobs = [
+      for (var nth = 0; nth < perPage; nth++)
+        for (final p in sel) (page: p, nth: nth),
+    ];
+    stop = false;
+    var made = 0;
+    for (final (k, job) in jobs.indexed) {
+      if (stop || !mounted) break;
+      setState(() => working = 'Đang tạo bài ${k + 1}/${jobs.length} cho ${job.page.name}…');
+      final topic = bulkTopic(list, k, job.nth, perPage);
+      String? text;
+      Uint8List? image;
+      try {
+        if (gpt.useApi) {
+          text = await gptWritePost(gpt, topic: topic, pageName: job.page.name);
+          if (withImage && mounted && !stop) {
+            setState(() => working = 'Đang vẽ ảnh bài ${k + 1}/${jobs.length}…');
+            image = await gptMakeImage(gpt, text);
+          }
+        } else {
+          final r = await Navigator.push<GptWebResult>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => GptWebScreen(settings: gpt, postPrompt: postMessages(gpt, topic, job.page.name), makeImage: withImage),
+            ),
+          );
+          if (r?.text == null) {
+            // Quay lại giữa chừng: hỏi dừng hay tạo tiếp.
+            if (!mounted) break;
+            final go = await showDialog<bool>(
+              context: context,
+              builder: (c) => AlertDialog(
+                title: const Text('Dừng tạo bài?'),
+                content: Text('Đã tạo $made/${jobs.length} bài.'),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Dừng')),
+                  FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Tạo tiếp')),
+                ],
+              ),
+            );
+            if (go != true) break;
+            continue;
+          }
+          text = r!.text;
+          image = r.image;
+        }
+      } catch (e) {
+        if (mounted) toast('Bài ${k + 1}: $e');
+      }
+      if (text == null || text.trim().isEmpty || !mounted) continue;
+      made++;
+      final at = nextFreeSlot(job.page.id);
+      setState(() => items.add(BulkItem(job.page, text!.trim(), image: image, at: at)));
+      saveDraft();
+    }
+    if (mounted) setState(() => working = '');
+    if (mounted && made > 0) toast('Đã tạo $made bài, xếp sẵn vào giờ vàng. Xem lại rồi bấm Hẹn tất cả.');
+  }
+
+  void addManual() {
+    final p = pages.where((p) => chosen.contains(p.id)).firstOrNull ?? pages.firstOrNull;
+    if (p == null) return;
+    setState(() => items.add(BulkItem(p, '', at: nextFreeSlot(p.id))));
+    saveDraft();
+  }
+
+  Future<void> scheduleAll() async {
+    final todo = items.where((i) => i.text.text.trim().isNotEmpty || i.image != null).toList();
+    if (todo.isEmpty || working.isNotEmpty) return;
+    for (final i in todo) {
+      final err = i.at == null ? 'Chưa chọn giờ đăng.' : scheduleTimeError(i.at!);
+      if (err != null) {
+        setState(() => i.error = err);
+        return toast('Bài cho ${i.page.name}: $err');
+      }
+    }
+    final names = {for (final i in todo) i.page.name}.join(', ');
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Hẹn ${todo.length} bài lên Facebook?'),
+        content: Text('Page: $names\nFacebook sẽ tự đăng đúng giờ đã chọn. Xem, đổi giờ hoặc huỷ ở Bài đã lên lịch.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Hẹn tất cả')),
+        ],
+      ),
+    );
+    if (go != true || !mounted) return;
+    var ok = 0;
+    for (final (k, i) in todo.indexed) {
+      if (!mounted) return;
+      setState(() => working = 'Đang hẹn bài ${k + 1}/${todo.length}…');
+      try {
+        await publishPost(
+          i.page,
+          i.text.text.trim(),
+          image: i.image,
+          filename: i.image != null && isPng(i.image!) ? 'bai-viet.png' : 'bai-viet.jpg',
+          button: button,
+          at: i.at,
+        );
+        ok++;
+        setState(() => items.remove(i)); // đã hẹn: bỏ khỏi danh sách, bấm lại không hẹn trùng
+      } catch (e) {
+        setState(() => i.error = postError(e));
+      }
+    }
+    await saveDraft();
+    if (!mounted) return;
+    setState(() => working = '');
+    await showDialog(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(ok == todo.length ? 'Đã hẹn $ok bài' : 'Hẹn được $ok/${todo.length} bài'),
+        content: Text(ok == todo.length ? 'Facebook sẽ tự đăng đúng giờ.' : 'Bài lỗi vẫn ở danh sách kèm lý do: sửa rồi bấm Hẹn tất cả lần nữa.'),
+        actions: [
+          if (ok > 0)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(c);
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const PostsScreen(scheduled: true)));
+              },
+              child: const Text('Xem bài đã lên lịch'),
+            ),
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Đóng')),
+        ],
+      ),
+    );
+  }
+
+  Widget itemCard(BulkItem i, int n) {
+    final lock = working.isNotEmpty;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      elevation: 0,
+      color: Bs.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 4, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Text('${n + 1}.', style: const TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: PopupMenuButton<FbPage>(
+                    enabled: !lock,
+                    tooltip: 'Đổi Page',
+                    onSelected: (p) {
+                      setState(() => i.page = p);
+                      saveDraft();
+                    },
+                    itemBuilder: (_) => [for (final p in pages) PopupMenuItem(value: p, child: Text(pageLabel(p, pages)))],
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        avatar(i.page.picture, i.page.name, r: 10),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            pageLabel(i.page, pages),
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const Icon(Icons.arrow_drop_down, color: Bs.text2),
+                      ],
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                ActionChip(
+                  avatar: const Icon(Icons.schedule, size: 16),
+                  label: Text(i.at == null ? 'Chọn giờ' : slotLabel(i.at!)),
+                  onPressed: lock
+                      ? null
+                      : () async {
+                          final t = await pickPostTime(context, i.at);
+                          if (t == null || !mounted) return;
+                          setState(() {
+                            i.at = t;
+                            i.error = '';
+                          });
+                          saveDraft();
+                        },
+                ),
+                IconButton(
+                  tooltip: 'Bỏ bài này',
+                  onPressed: lock
+                      ? null
+                      : () {
+                          setState(() => items.remove(i));
+                          saveDraft();
+                        },
+                  icon: const Icon(Icons.close, size: 20),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: TextField(
+                controller: i.text,
+                enabled: !lock,
+                minLines: 3,
+                maxLines: 10,
+                onChanged: (_) => saveDraftSoon(),
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(hintText: 'Nội dung bài…', border: OutlineInputBorder(), isDense: true),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                if (i.image != null)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.memory(i.image!, width: 72, height: 58, fit: BoxFit.cover),
+                  ),
+                TextButton.icon(
+                  onPressed: lock
+                      ? null
+                      : () async {
+                          final f = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85, maxWidth: 2048);
+                          if (f == null) return;
+                          final b = await f.readAsBytes();
+                          if (mounted) setState(() => i.image = b);
+                          saveDraft();
+                        },
+                  icon: const Icon(Icons.image_outlined, size: 18),
+                  label: Text(i.image == null ? 'Thêm ảnh' : 'Đổi ảnh'),
+                ),
+                if (i.image != null)
+                  TextButton(
+                    onPressed: lock
+                        ? null
+                        : () {
+                            setState(() => i.image = null);
+                            saveDraft();
+                          },
+                    child: const Text('Bỏ ảnh'),
+                  ),
+              ],
+            ),
+            if (i.error.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4, right: 8),
+                child: Text(i.error, style: const TextStyle(color: Bs.red, fontSize: 13)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  DateTime? _lastType;
+  void saveDraftSoon() {
+    final now = _lastType = DateTime.now();
+    Future.delayed(const Duration(milliseconds: 800), () => _lastType == now ? saveDraft() : null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lock = working.isNotEmpty;
+    final sel = chosen.length;
+    final ready = items.where((i) => i.text.text.trim().isNotEmpty || i.image != null).length;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Tạo nhiều bài'),
+        actions: [
+          IconButton(
+            tooltip: 'Giờ vàng & nhắc lên bài',
+            onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => const GoldenHoursScreen()));
+              final g = await GoldenHours.load();
+              if (mounted) setState(() => golden = g);
+            },
+            icon: const Icon(Icons.alarm),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Text('Page', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final p in pages)
+                FilterChip(
+                  avatar: avatar(p.picture, p.name, r: 10),
+                  label: Text(pageLabel(p, pages), overflow: TextOverflow.ellipsis),
+                  selected: chosen.contains(p.id),
+                  onSelected: lock ? null : (v) => setState(() => v ? chosen.add(p.id) : chosen.remove(p.id)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              const Text('Số bài mỗi Page', style: TextStyle(fontWeight: FontWeight.w600)),
+              const Spacer(),
+              IconButton.outlined(onPressed: lock || perPage <= 1 ? null : () => setState(() => perPage--), icon: const Icon(Icons.remove, size: 18)),
+              SizedBox(
+                width: 36,
+                child: Text(
+                  '$perPage',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                ),
+              ),
+              IconButton.outlined(onPressed: lock || perPage >= 7 ? null : () => setState(() => perPage++), icon: const Icon(Icons.add, size: 18)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: topics,
+            enabled: !lock,
+            minLines: 2,
+            maxLines: 6,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(
+              labelText: 'Chủ đề (mỗi dòng một chủ đề)',
+              hintText: 'Để trống: ChatGPT tự chọn chủ đề khác nhau cho từng bài',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: withImage,
+            onChanged: lock ? null : (v) => setState(() => withImage = v),
+            title: const Text('Kèm ảnh ChatGPT cho mỗi bài'),
+            subtitle: const Text('Tắt để tạo nhanh hơn (chỉ chữ), thêm ảnh sau.', style: TextStyle(color: Bs.text2, fontSize: 13)),
+          ),
+          Text(
+            'Giờ vàng: ${golden.minutes.map(hhmm).join(', ')}. Bài thứ nhất của mỗi Page vào giờ vàng gần nhất, bài thứ hai vào giờ vàng kế tiếp…',
+            style: const TextStyle(color: Bs.text2, fontSize: 13),
+          ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            onPressed: lock || sel == 0 ? null : generate,
+            icon: const Icon(Icons.auto_awesome),
+            label: Text('Tạo ${sel * perPage} bài bằng ChatGPT'),
+          ),
+          if (lock)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                children: [
+                  const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(working, style: const TextStyle(color: Bs.text2, fontSize: 13)),
+                  ),
+                  if (working.startsWith('Đang tạo') || working.startsWith('Đang vẽ'))
+                    TextButton(onPressed: () => setState(() => stop = true), child: Text(stop ? 'Đang dừng…' : 'Dừng')),
+                ],
+              ),
+            ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Text('Bài đã tạo (${items.length})', style: const TextStyle(fontWeight: FontWeight.w600)),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: lock || items.isEmpty ? null : arrangeGolden,
+                icon: const Icon(Icons.auto_fix_high, size: 18),
+                label: const Text('Xếp giờ vàng'),
+              ),
+              TextButton.icon(onPressed: lock ? null : addManual, icon: const Icon(Icons.add, size: 18), label: const Text('Soạn tay')),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (items.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text(
+                'Chưa có bài. Bấm Tạo bằng ChatGPT hoặc Soạn tay.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Bs.text3),
+              ),
+            ),
+          for (final (n, i) in items.indexed) itemCard(i, n),
+          if (items.isNotEmpty) ...[
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: button,
+              onChanged: lock ? null : (v) => setState(() => button = v),
+              title: const Text('Nút / dòng "Gửi tin nhắn"'),
+              subtitle: const Text(
+                'Bài chữ có nút Gửi tin nhắn; bài ảnh thêm dòng "💬 Nhắn tin cho Page: m.me/…".',
+                style: TextStyle(color: Bs.text2, fontSize: 13),
+              ),
+            ),
+            FilledButton.icon(
+              onPressed: lock || ready == 0 ? null : scheduleAll,
+              icon: const Icon(Icons.schedule_send_outlined),
+              label: Text('Hẹn tất cả ($ready bài)'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

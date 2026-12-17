@@ -23,3 +23,9 @@ Thêm › Đăng bài: ô **Tạo bằng ChatGPT** viết bài và tạo ảnh n
 - **Đã đăng:** lượt cảm xúc, bình luận, chia sẻ; xem trên Facebook, sửa nội dung, chép, xoá bài. Tải thêm tới 100 bài mỗi Page.
 - **Kiểu xem gọn** (nút trên thanh tiêu đề, nhớ lựa chọn): danh sách như Business Suite › Nội dung, mỗi dòng ảnh nhỏ, tiêu đề, Page, trạng thái + ngày, số liệu.
 - **Đã lên lịch:** gồm cả bài hẹn qua Business Suite; còn bao lâu / quá giờ, đăng ngay, đổi giờ, sửa nội dung, huỷ hẹn (xoá bài).
+
+## Tạo nhiều bài, giờ vàng, nhắc lên bài
+
+- **Giờ vàng** (`lib/goldtime.dart`, Thêm › Giờ vàng & nhắc lên bài): điền sẵn 07:00, 11:30, 19:30, 21:00; sửa, thêm, xoá được. Khi hẹn giờ (Đăng bài, Bài đã lên lịch › Đổi giờ, Tạo nhiều bài) app hiện các giờ vàng sắp tới để bấm chọn, kèm **Giờ khác…** chọn ngày giờ tuỳ ý.
+- **Nhắc lên bài:** bật ở cùng màn; mỗi ngày thông báo trước mỗi giờ vàng 15 phút (thông báo hẹn sẵn trên máy, tự hẹn lại sau khi khởi động lại máy / cập nhật app). Bấm thông báo mở màn Đăng bài.
+- **Tạo nhiều bài** (`lib/bulkpost.dart`, Thêm › Tạo nhiều bài hoặc nút trên màn Đăng bài): chọn nhiều Page, số bài mỗi Page (1–7), chủ đề (mỗi dòng một chủ đề, để trống thì ChatGPT tự chọn), kèm ảnh hay không. ChatGPT viết lần lượt từng bài; bài thứ n của mỗi Page tự xếp vào giờ vàng thứ n sắp tới. Sửa chữ, đổi Page, đổi giờ, thêm/bỏ ảnh từng bài rồi **Hẹn tất cả**; bài đã hẹn rời khỏi danh sách, bài lỗi ở lại kèm lý do. Danh sách được lưu trên máy, thoát màn không mất.

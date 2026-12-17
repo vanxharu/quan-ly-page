@@ -12,6 +12,8 @@ import 'botsettings.dart';
 import 'cloud.dart';
 import 'comments.dart';
 import 'more.dart';
+import 'notify.dart' show initNotify, launchData, onPostReminderTap;
+import 'post.dart' show PostScreen;
 import 'pricelist.dart';
 import 'inbox.dart';
 import 'push.dart';
@@ -139,8 +141,14 @@ void main() {
     session.error = 'Phiên đăng nhập hết hạn, đăng nhập lại.';
     session.signOut(keepBaostar: true);
   };
-  session.restore().then((_) {
+  onPostReminderTap = () => navKey.currentState?.push(MaterialPageRoute(builder: (_) => const PostScreen()));
+  session.restore().then((_) async {
     if (session.token != null) Push.register(session.token!);
+    // Mở app bằng thông báo nhắc lên bài (khi app đang tắt hẳn).
+    try {
+      await initNotify();
+      if ((await launchData())?['type'] == 'postReminder' && session.token != null) onPostReminderTap?.call();
+    } catch (_) {}
     Updater.whatsNew().whenComplete(() => Updater.check(silent: true));
   });
   runApp(const App());

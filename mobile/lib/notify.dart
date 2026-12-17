@@ -25,6 +25,9 @@ bool _ready = false;
 /// Bấm vào thông báo (không phải nút): app mở hội thoại này. Gán trong push.dart.
 void Function(Map<String, dynamic> data)? onNotificationTap;
 
+/// Bấm thông báo nhắc lên bài: app mở màn Đăng bài. Gán trong main.dart.
+void Function()? onPostReminderTap;
+
 int notifId(Map d) => '${d['pageId']}_${d['psid']}'.hashCode & 0x7fffffff;
 
 Future<void> initNotify() async {
@@ -156,6 +159,7 @@ Future<void> showMessage(Map<String, dynamic> d) async {
 void _onResponse(NotificationResponse r) {
   final d = _decode(r.payload);
   if (d == null) return;
+  if (d['type'] == 'postReminder') return onPostReminderTap?.call();
   if (r.actionId == null) {
     onNotificationTap?.call(d);
   } else {
