@@ -639,6 +639,15 @@ class _PostScreenState extends State<PostScreen> {
             children: [
               for (final p in session.pages)
                 FilterChip(
+                  // Ảnh đại diện Page: phân biệt các Page trùng tên. Page đã chọn hiện dấu ✓ thay ảnh.
+                  avatar: chosen.contains(p.id)
+                      ? CircleAvatar(
+                          radius: 12,
+                          backgroundColor: Theme.of(context).colorScheme.primary,
+                          child: const Icon(Icons.check, size: 16, color: Colors.white),
+                        )
+                      : avatar(p.picture, p.name, r: 12),
+                  showCheckmark: false,
                   label: Text(p.name, overflow: TextOverflow.ellipsis),
                   selected: chosen.contains(p.id),
                   onSelected: lock
