@@ -95,7 +95,7 @@ class Push {
         return;
       }
       // mode 'data': máy chủ chỉ gửi dữ liệu, app tự hiện thông báo có ô Trả lời.
-      final r = await server('push_register', {'userToken': fbToken, 'fcmToken': token, 'mode': 'data'});
+      await server('push_register', {'userToken': fbToken, 'fcmToken': token, 'mode': 'data'});
       if (_fbToken != fbToken) {
         // Đăng xuất đúng lúc máy chủ đang ghi: bỏ mã này để máy chủ không gửi được tin của tài khoản cũ nữa.
         if (_fbToken.isEmpty) await FirebaseMessaging.instance.deleteToken().catchError((_) {});

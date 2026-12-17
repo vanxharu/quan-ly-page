@@ -29,8 +29,14 @@ class CommentsScreenState extends State<CommentsScreen> {
     if (!loaded || loadedAt == null || DateTime.now().difference(loadedAt!) > const Duration(minutes: 2)) refresh();
   }
 
+  bool _again = false; // có yêu cầu tải lại lúc đang tải (vd đổi Page ở Cài đặt): tải xong thì tải lại một lần
+
   Future<void> refresh() async {
-    if (loading || session.pages.isEmpty) return;
+    if (loading) {
+      _again = true;
+      return;
+    }
+    if (session.pages.isEmpty) return;
     setState(() => loading = true);
     errors.clear();
     final all = <FbComment>[];
@@ -43,6 +49,12 @@ class CommentsScreenState extends State<CommentsScreen> {
         loaded = true;
         loadedAt = DateTime.now();
       });
+    } else {
+      loading = false;
+    }
+    if (_again && mounted) {
+      _again = false;
+      refresh();
     }
   }
 
@@ -237,7 +249,9 @@ class CommentsScreenState extends State<CommentsScreen> {
   @override
   Widget build(BuildContext context) {
     if (!loaded && !loading && session.pages.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => refresh());
-    final shown = list.where((c) => pageFilter == null || c.page.id == pageFilter).toList();
+    // Chỉ Page đang quản lý (Page vừa bỏ chọn ở Cài đặt không còn hiện, kể cả khi danh sách chưa tải lại xong).
+    final visible = {for (final p in session.pages) p.id};
+    final shown = list.where((c) => visible.contains(c.page.id) && (pageFilter == null || c.page.id == pageFilter)).toList();
     return Scaffold(
       appBar: AppBar(
         title: const Text('Bình luận'),

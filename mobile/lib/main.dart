@@ -43,6 +43,9 @@ class Session extends ChangeNotifier {
     return l.isEmpty ? allPages : l;
   }();
   List<FbPage>? _pages;
+
+  /// Page theo mã, tìm cả Page đã bỏ chọn ở Cài đặt: đơn / báo giá của khách trên Page đó vẫn phải nhắn được khách.
+  FbPage? pageById(String id) => allPages.where((p) => p.id == id).firstOrNull;
   set pages(List<FbPage> v) {
     allPages = v;
     _pages = null;
@@ -810,9 +813,38 @@ class PagePickerGroup extends StatefulWidget {
 }
 
 class _PagePickerGroupState extends State<PagePickerGroup> {
-  late Set<String> picked = {for (final p in session.pages) p.id};
+  late Set<String> picked = saved, _base = saved;
+  bool _touched = false; // người dùng đã tick / bỏ tick (chưa Áp dụng)
 
   Set<String> get saved => {for (final p in session.pages) p.id};
+
+  /// Danh sách Page tải xong sau khi mở Cài đặt (mở lúc đang tải, hoặc có Page mới trên Facebook) mà người dùng chưa tick gì:
+  /// theo danh sách mới, không để Page đang dùng hiện ô trống (bấm Áp dụng sẽ ẩn nhầm Page đó).
+  void _sync() {
+    final s = saved;
+    if (_touched || (s.length == _base.length && s.containsAll(_base))) return;
+    picked = {...s};
+    _base = s;
+  }
+
+  void _onSession() => mounted ? setState(() {}) : null;
+
+  @override
+  void initState() {
+    super.initState();
+    session.addListener(_onSession);
+  }
+
+  @override
+  void dispose() {
+    session.removeListener(_onSession);
+    super.dispose();
+  }
+
+  void _edit(VoidCallback f) => setState(() {
+    _touched = true;
+    f();
+  });
   bool get changed => picked.length != saved.length || !picked.containsAll(saved);
 
   Future<void> apply() async {
@@ -828,12 +860,17 @@ class _PagePickerGroupState extends State<PagePickerGroup> {
     posts?.refresh();
     comments?.refresh();
     if (!mounted) return;
-    setState(() {});
+    setState(() {
+      _touched = false;
+      picked = saved;
+      _base = saved;
+    });
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Đã áp dụng: quản lý ${session.pages.length} Page.')));
   }
 
   @override
   Widget build(BuildContext context) {
+    _sync();
     final all = session.allPages;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -849,7 +886,7 @@ class _PagePickerGroupState extends State<PagePickerGroup> {
                     child: Text('Đã chọn ${picked.length}/${all.length}', style: const TextStyle(color: Bs.text2)),
                   ),
                   TextButton(
-                    onPressed: () => setState(() => picked = picked.length == all.length ? {} : {for (final p in all) p.id}),
+                    onPressed: () => _edit(() => picked = picked.length == all.length ? {} : {for (final p in all) p.id}),
                     child: Text(picked.length == all.length ? 'Bỏ chọn hết' : 'Chọn hết'),
                   ),
                   FilledButton(onPressed: changed && picked.isNotEmpty ? apply : null, child: const Text('Áp dụng')),
@@ -864,7 +901,7 @@ class _PagePickerGroupState extends State<PagePickerGroup> {
             for (final p in all)
               CheckboxListTile(
                 value: picked.contains(p.id),
-                onChanged: (v) => setState(() => v == true ? picked.add(p.id) : picked.remove(p.id)),
+                onChanged: (v) => _edit(() => v == true ? picked.add(p.id) : picked.remove(p.id)),
                 secondary: avatar(p.picture, p.name),
                 title: Text(p.name),
                 controlAffinity: ListTileControlAffinity.trailing,

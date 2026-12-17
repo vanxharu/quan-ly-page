@@ -65,7 +65,18 @@ Future<String> publishWithButton(
   final story = await _prepare(p, userToken, text, image, filename, poll);
   if (at == null) {
     // Bước cuối: lỗi ở đây có thể bài đã lên rồi, nên báo lỗi chứ không đăng lại cách khác (tránh 2 bài).
-    await fbPost('/$story', p.token, {'is_published': true});
+    // Rớt mạng ở bước này: bật lại đúng bài này (bật 2 lần vô hại), không để người dùng bấm Đăng lại tạo bài có nút thứ hai.
+    try {
+      await fbPost('/$story', p.token, {'is_published': true});
+    } catch (e) {
+      if (!isNetworkError(e)) rethrow;
+      try {
+        await fbPost('/$story', p.token, {'is_published': true});
+      } catch (e2) {
+        if (!isNetworkError(e2)) rethrow;
+        throw PostUncertain();
+      }
+    }
     return story;
   }
   try {

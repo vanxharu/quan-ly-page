@@ -167,6 +167,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       if (pageFilter != null && !keep.containsKey(pageFilter)) pageFilter = null;
       setState(() => convs = convs.where((c) => keep.containsKey(c.page.id)).toList());
     }
+    if (changed && loading) _again = true; // đang tải theo danh sách Page cũ: tải xong thì tải lại cho Page mới chọn
     if ((changed || convs.isEmpty) && session.pages.isNotEmpty && !loading) refresh();
   }
 
@@ -204,7 +205,9 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   DateTime _drawn = DateTime(2000);
   void _merge(Iterable<Conversation> fresh) {
     if (!mounted) return;
-    final next = mergeConversations(convs, fresh), sig = convSignature(next);
+    // Lần tải bắt đầu trước khi đổi Page ở Cài đặt về muộn: bỏ hội thoại của Page vừa bỏ chọn.
+    final keep = _pages;
+    final next = mergeConversations(convs, fresh.where((c) => keep.containsKey(c.page.id))), sig = convSignature(next);
     // Hỏi lại 15 giây/lần mà không có gì mới: khỏi vẽ lại cả hộp thư (vẫn vẽ mỗi phút để "x phút" đúng giờ).
     if (sig == _sig && DateTime.now().difference(_drawn) < const Duration(minutes: 1)) return;
     _sig = sig;
@@ -243,8 +246,14 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       // Lỗi gì cũng phải mở khoá, không thì tự tải lại (15 giây / khi quay lại app) dừng hẳn.
       if (mounted) setState(() => loading = false);
     }
+    if (_again) {
+      _again = false;
+      return refresh();
+    }
     _fillPics();
   }
+
+  bool _again = false;
 
   // Hội thoại lấy từ Facebook không kèm ảnh khách: hỏi Graph (tối đa 4 khách cùng lúc, 100 khách một lượt),
   // nhớ kết quả trong picCache để mở lại hộp thư không hỏi lại; Facebook báo giới hạn tần suất thì ngừng 10 phút.
@@ -552,6 +561,14 @@ class ChatOpen {
 
 String hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
+/// Số tin của Page (mã [pageId]) có cùng chữ với [m] trong [list], chỉ tính tin từ 10 phút trước lúc gửi [m] trở đi
+/// (danh sách cũ ngắn / dài khác nhau không làm sai phép so). Tin chỉ có ảnh không so được: luôn 0.
+int sameTextCount(List<Message> list, Message m, String pageId) {
+  if (m.text.isEmpty) return 0;
+  final since = m.at.subtract(const Duration(minutes: 10));
+  return list.where((x) => x.fromId == pageId && !x.at.isBefore(since) && x.text.trim() == m.text.trim()).length;
+}
+
 class ChatScreen extends StatefulWidget {
   final Conversation conv;
   const ChatScreen(this.conv, {super.key});
@@ -791,6 +808,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _graphApplied = gen;
       if (mounted)
         setState(() {
+          _settleUnsure(m);
           msgs = m;
           fromGraph = true;
           loaded = true;
@@ -828,12 +846,31 @@ class _ChatScreenState extends State<ChatScreen> {
       _srvApplied = _graphApplied = _loadGen + 1;
       load();
     } catch (e) {
+      // Rớt mạng / hết giờ chờ: Facebook có thể đã nhận tin. Nhớ số tin cùng chữ đang có, tải lại xem tin đã tới chưa
+      // (đã tới thì bỏ dấu lỗi, khách không bị nhận 2 lần khi chạm gửi lại).
+      if (isNetworkError(e) && shown.text.isNotEmpty) {
+        _unsure.putIfAbsent(shown, () => sameTextCount(msgs, shown, c.page.id));
+        Future.delayed(const Duration(seconds: 3), () => mounted ? load() : null);
+      }
       if (mounted) {
         setState(() {
           failed[shown] = action;
           error = 'Chưa gửi được: ${friendlyError(e)}';
         });
       }
+    }
+  }
+
+  /// Tin gửi lỗi vì rớt mạng → số tin cùng chữ của Page lúc đó (xem [sameTextCount]).
+  final _unsure = <Message, int>{};
+
+  /// Lần tải từ Facebook có thêm tin cùng chữ với tin "gửi lỗi vì rớt mạng": tin đã tới khách, bỏ dấu lỗi.
+  void _settleUnsure(List<Message> loaded) {
+    for (final e in _unsure.entries.toList()) {
+      if (sameTextCount(loaded, e.key, c.page.id) <= e.value) continue;
+      _unsure.remove(e.key);
+      failed.remove(e.key);
+      pending.remove(e.key);
     }
   }
 

@@ -282,8 +282,14 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     super.dispose();
   }
 
+  bool _again = false; // có yêu cầu tải lại lúc đang tải (vd đổi Page ở Cài đặt): tải xong thì tải lại một lần
+
   Future<void> refresh() async {
-    if (loading || session.pages.isEmpty) return;
+    if (loading) {
+      _again = true;
+      return;
+    }
+    if (session.pages.isEmpty) return;
     setState(() => loading = true);
     final errs = <String>[], pub = <PagePost>[], sch = <PagePost>[];
     await Future.wait([
@@ -296,7 +302,10 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     ]);
     pub.sort((a, b) => b.at.compareTo(a.at));
     sch.sort((a, b) => a.at.compareTo(b.at));
-    if (!mounted) return;
+    if (!mounted) {
+      loading = false;
+      return;
+    }
     setState(() {
       published = uniquePosts(pub);
       scheduled = uniquePosts(sch);
@@ -308,6 +317,10 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       loaded = true;
       loadedAt = DateTime.now();
     });
+    if (_again) {
+      _again = false;
+      refresh();
+    }
   }
 
   void toast(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
@@ -503,7 +516,11 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     );
   }
 
-  List<PagePost> visible(List<PagePost> l) => pageFilter == null ? l : l.where((p) => p.page.id == pageFilter).toList();
+  // Chỉ Page đang quản lý: Page vừa bỏ chọn ở Cài đặt không còn hiện, kể cả khi danh sách chưa tải lại xong.
+  List<PagePost> visible(List<PagePost> l) {
+    final ids = {for (final p in session.pages) p.id};
+    return l.where((p) => ids.contains(p.page.id) && (pageFilter == null || p.page.id == pageFilter)).toList();
+  }
 
   Widget menu(PagePost p) => PopupMenuButton<String>(
     onSelected: (v) => switch (v) {

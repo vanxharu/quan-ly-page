@@ -27,6 +27,19 @@ String friendlyError(Object e) {
   return '$e'.replaceAll(RegExp(r'access_token=[^&\s]+'), 'access_token=***');
 }
 
+/// Lỗi mạng (rớt kết nối / hết giờ chờ): không biết bên kia đã nhận yêu cầu hay chưa.
+bool isNetworkError(Object e) => e is TimeoutException || e is SocketException || e is http.ClientException;
+
+/// Rớt mạng lúc đăng ngay mà chưa thấy bài trên Page: bài có thể đã lên. Không phải [ApiError] để không bị đăng lại cách khác.
+class PostUncertain implements Exception {
+  final bool scheduled;
+  PostUncertain({this.scheduled = false});
+  @override
+  String toString() => scheduled
+      ? 'Mất kết nối mạng giữa chừng, bài có thể vẫn đã được hẹn. Mở Bài đã lên lịch kiểm tra trước khi hẹn lại.'
+      : 'Mất kết nối mạng giữa chừng, bài có thể vẫn đã lên. Mở Bài đã đăng kiểm tra trước khi đăng lại.';
+}
+
 /// Graph mã 4/17/32/613: Facebook giới hạn tần suất gọi.
 const rateLimitCodes = {4, 17, 32, 613};
 const rateLimitMessage = 'Facebook đang giới hạn tần suất, thử lại sau ít phút';
@@ -719,7 +732,26 @@ FbComment _comment(FbPage page, Map p, Map c) => FbComment(
   c['can_reply_privately'] != false,
 );
 
-Future<void> replyComment(FbComment c, String text) => fbPost('/${c.id}/comments', c.page.token, {'message': text});
+/// Trả lời bình luận. Rớt mạng / hết giờ chờ mà Facebook thật ra đã nhận (Page đã có trả lời cùng chữ) thì coi là xong,
+/// không báo lỗi để người dùng bấm gửi lại ra 2 trả lời giống nhau.
+Future<void> replyComment(FbComment c, String text) async {
+  try {
+    await fbPost('/${c.id}/comments', c.page.token, {'message': text});
+  } catch (e) {
+    if (!isNetworkError(e) || !await pageReplied(c, text)) rethrow;
+  }
+}
+
+/// Page đã có trả lời [text] dưới bình luận [c] chưa (đọc 25 trả lời mới nhất). Lỗi khi đọc → false.
+Future<bool> pageReplied(FbComment c, String text) async {
+  try {
+    final r = await fbGet('/${c.id}/comments', c.page.token, {'fields': 'message,from', 'order': 'reverse_chronological', 'limit': '25'});
+    return (r['data'] as List? ?? const []).whereType<Map>().any((x) => '${x['from']?['id']}' == c.page.id && '${x['message'] ?? ''}'.trim() == text.trim());
+  } catch (_) {
+    return false;
+  }
+}
+
 Future<void> likeComment(FbComment c) => fbPost('/${c.id}/likes', c.page.token, {});
 Future<void> hideComment(FbComment c, bool hide) => fbPost('/${c.id}', c.page.token, {'is_hidden': hide});
 

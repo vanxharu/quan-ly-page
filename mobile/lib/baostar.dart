@@ -781,7 +781,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     VoidCallback? onTap,
   }) {
     final name = '${o['customer']?['name'] ?? 'Khách'}';
-    final page = session.pages.where((p) => p.id == '${o['pageKey'] ?? ''}').firstOrNull;
+    final page = session.pageById('${o['pageKey'] ?? ''}');
     final pagePic = '${o['pageAvatar'] ?? ''}'.isNotEmpty ? '${o['pageAvatar']}' : page?.picture ?? '';
     final pageName = '${o['pageName'] ?? ''}'.isNotEmpty ? '${o['pageName']}' : page?.name ?? '';
     final pic = _pic(o);
@@ -990,8 +990,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
     for (final o in missed.where((o) => ((o['doneSentAt'] ?? 0) as num) > 0)) {
       changed.add(o);
     }
-    if (changed.isNotEmpty) await Cloud.saveList('orders', upsert: changed).catchError((_) {});
-    snack(changed.isEmpty ? 'Trạng thái đơn chưa đổi.' : 'Đã cập nhật ${changed.length} đơn${told > 0 ? ', đã báo khách $told đơn xong' : ''}.');
+    var saveErr = '';
+    if (changed.isNotEmpty) await Cloud.saveList('orders', upsert: changed).catchError((e) => saveErr = friendlyError(e));
+    snack(
+      saveErr.isNotEmpty
+          // Đã báo khách nhưng chưa lưu "đã báo": nói rõ, tránh tưởng chưa báo rồi nhắn tay thêm lần nữa.
+          ? 'Chưa lưu được trạng thái đơn ($saveErr).${told > 0 ? ' Đã báo khách $told đơn xong.' : ''} Kéo xuống để thử lại.'
+          : changed.isEmpty
+          ? 'Trạng thái đơn chưa đổi.'
+          : 'Đã cập nhật ${changed.length} đơn${told > 0 ? ', đã báo khách $told đơn xong' : ''}.',
+    );
     reload();
   }
 
@@ -1422,7 +1430,7 @@ String orderDoneText(Map q, List<String> ids) {
 
 /// Gửi tin cho khách của báo giá (theo Page + PSID lưu trong báo giá). Không có khách/Page → bỏ qua, trả false.
 Future<bool> tellQuoteCustomer(Map q, String text) async {
-  final page = session.pages.where((p) => p.id == '${q['pageKey'] ?? ''}').firstOrNull, psid = '${q['psid'] ?? ''}';
+  final page = session.pageById('${q['pageKey'] ?? ''}'), psid = '${q['psid'] ?? ''}';
   if (page == null || psid.isEmpty) return false;
   await sendToPsid(page, psid, text);
   return true;
