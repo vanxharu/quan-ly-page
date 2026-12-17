@@ -1,0 +1,2 @@
+TÍNH NĂNG MỚI
+• Cài đặt › Page đang quản lý: tick chọn những Page muốn quản lý rồi bấm Áp dụng. App chỉ hiện và làm việc với các Page đã chọn (hộp thư, bình luận, đăng bài, đơn hàng…). Page bỏ chọn chỉ bị ẩn khỏi app, không mất dữ liệu; tick lại là hiện lại. Có nút Chọn hết / Bỏ chọn hết.
