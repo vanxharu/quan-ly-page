@@ -13,8 +13,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'gpt.dart';
 import 'theme.dart';
 
-const chatgptUrl = 'https://chatgpt.com/?temporary-chat=true'; // viết bài: chat tạm thời (không lưu lịch sử)
-const chatgptImageUrl = 'https://chatgpt.com/'; // tạo ảnh: chat tạm thời không có công cụ tạo ảnh, phải dùng chat thường
+const chatgptUrl = 'https://chatgpt.com/?temporary-chat=true'; // chỉ viết bài: chat tạm thời (không lưu lịch sử)
+const chatgptImageUrl = 'https://chatgpt.com/'; // có tạo ảnh: chat tạm thời không có công cụ tạo ảnh, phải dùng chat thường
 
 /// Trình duyệt Chrome Android thường (bỏ dấu "; wv" của WebView) để trang đăng nhập không chặn.
 const _ua = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
@@ -47,16 +47,25 @@ String between(String page, String a, String b) {
 /// Bỏ mã đánh dấu còn sót và khối ``` khỏi bài ChatGPT trả về.
 String cleanWebAnswer(String s) => cleanPostText(s.replaceAll(RegExp(r'[⟦\[【]{1,2}\s*/?\s*GH\d+\s*[⟧\]】]{1,2}'), ''));
 
+/// Câu trong lời nhắc của app đứng ngay trước mã cuối: dùng để biết đâu là mã trong lời nhắc, đâu là mã trong câu trả lời.
+const markerPhrase = 'dòng cuối cùng phải đúng là';
+
 /// Đọc câu trả lời từ chữ của cả trang theo mã đánh dấu số [n] (không phụ thuộc giao diện ChatGPT).
-/// Lời nhắc của app chứa mã đầu rồi mã cuối một lần; câu trả lời là đoạn giữa mã đầu và mã cuối xuất hiện SAU mã cuối của lời nhắc.
+/// Lời nhắc của app (có thể hiện nhiều lần trên trang) chứa mã đầu và mã cuối; chỉ tính mã cuối nằm SAU lần cuối lời nhắc xuất hiện.
 /// ChatGPT có thể viết mã bằng ngoặc khác (⟦⟧, [[ ]], 【】). Chưa có mã cuối của câu trả lời (đang viết) → ''.
 String answerFromPage(String page, int n) {
   final open = RegExp('[⟦\\[【]{1,2}\\s*GH$n\\s*[⟧\\]】]{1,2}'), close = RegExp('[⟦\\[【]{1,2}\\s*/\\s*GH$n\\s*[⟧\\]】]{1,2}');
-  final closes = close.allMatches(page).toList();
-  if (closes.length < 2) return '';
-  final end = closes.last, promptEnd = closes.first.end;
+  // Hết phần lời nhắc: mã cuối đi ngay sau câu markerPhrase lần cuối (lời nhắc bị thu gọn trên trang thì không có).
+  final phrase = page.lastIndexOf(markerPhrase);
+  final promptClose = phrase < 0 ? null : close.allMatches(page, phrase).firstOrNull;
+  final promptEnd = promptClose?.end ?? (phrase < 0 ? 0 : page.length);
+  final end = close.allMatches(page).where((m) => m.start >= promptEnd).lastOrNull;
+  if (end == null) return '';
   final start = open.allMatches(page).where((m) => m.start >= promptEnd && m.end <= end.start).lastOrNull;
-  return page.substring(start?.end ?? promptEnd, end.start).replaceFirst(RegExp(r'^[.\s]+'), '').trim();
+  // Không thấy lời nhắc trên trang thì bắt buộc có cả mã đầu của câu trả lời (tránh lấy nhầm chữ khác trên trang).
+  if (start == null && phrase < 0) return '';
+  final seg = page.substring(start?.end ?? promptEnd, end.start).replaceFirst(RegExp(r'^[.\s]+'), '').trim();
+  return seg.contains(markerPhrase) ? '' : seg;
 }
 
 /// Điều khiển trang ChatGPT trong WebView bằng JavaScript.
@@ -181,15 +190,16 @@ class GptWeb {
   }
 
   /// Hỏi chữ: trả về câu trả lời của ChatGPT.
-  Future<String> ask(String prompt, void Function(String) step, {Duration timeout = const Duration(minutes: 4)}) async {
+  /// Chỉ xong khi thấy mã cuối (dòng cuối câu trả lời): chưa thấy thì chưa làm bước tiếp (tạo ảnh).
+  Future<String> ask(String prompt, void Function(String) step, {Duration timeout = const Duration(minutes: 6)}) async {
     await ready(step);
     final n = 1000 + Random().nextInt(9000), a = '⟦GH$n⟧', b = '⟦/GH$n⟧';
-    final full = '$prompt\n\nQUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là $a và dòng cuối cùng phải đúng là $b.';
+    final full = '$prompt\n\nQUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là $a và $markerPhrase $b.';
     final before = await _try('$_assist.length', 0);
     try {
       await _submit(full, step);
       step('ChatGPT đang viết bài…');
-      var last = '', stable = 0, pageAnswer = '';
+      var pageAnswer = '';
       final end = DateTime.now().add(timeout);
       while (DateTime.now().isBefore(end)) {
         await _sleep(900);
@@ -210,16 +220,9 @@ class GptWeb {
           if (fromPage == pageAnswer) return fromPage;
           pageAnswer = fromPage;
         }
-        if ('${r['err'] ?? ''}'.isNotEmpty && t.isEmpty) throw Exception('ChatGPT báo lỗi: ${r['err']}');
-        if (t.isNotEmpty && r['busy'] != true && t == last) {
-          if (++stable >= 2) return t;
-        } else {
-          stable = 0;
-        }
-        last = t;
+        if ('${r['err'] ?? ''}'.isNotEmpty && t.isEmpty && fromPage.isEmpty) throw Exception('ChatGPT báo lỗi: ${r['err']}');
       }
-      if (last.isNotEmpty) return last;
-      throw Exception('ChatGPT trả lời quá lâu, thử lại sau.');
+      throw Exception('Chưa thấy ChatGPT viết xong bài (thiếu mã kết thúc). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
     } finally {
       await _clear();
     }
@@ -313,7 +316,8 @@ class _GptWebScreenState extends State<GptWebScreen> {
   @override
   void initState() {
     super.initState();
-    web.load(image: imageStage).then((_) => widget.loginOnly ? null : run());
+    // Bài + ảnh làm trong CÙNG một đoạn chat thường: viết bài xong mới gửi lệnh tạo ảnh ngay trong đoạn chat đó.
+    web.load(image: widget.makeImage).then((_) => widget.loginOnly ? null : run());
     // Màn đăng nhập: cứ 2 giây đọc tài khoản đang đăng nhập để báo "Đã đăng nhập".
     if (widget.loginOnly) _watch = Timer.periodic(const Duration(seconds: 2), (_) => checkAccount());
   }
@@ -332,9 +336,6 @@ class _GptWebScreenState extends State<GptWebScreen> {
     super.dispose();
   }
 
-  /// Đang ở bước tạo ảnh (chỉ tạo ảnh, hoặc đã viết xong bài).
-  bool get imageStage => widget.makeImage && (widget.postPrompt == null || text != null);
-
   void say(String s) => mounted ? setState(() => step = s) : null;
 
   Future<void> run() async {
@@ -352,12 +353,8 @@ class _GptWebScreenState extends State<GptWebScreen> {
       }
       Uint8List? img;
       if (widget.makeImage) {
-        // Ảnh ở cuộc trò chuyện tạm thời mới cho sạch (không lẫn bài vừa viết).
-        if (widget.postPrompt != null) {
-          await web.load(image: true);
-          await Future.delayed(const Duration(seconds: 2));
-        }
-        img = await web.image(imageMessage(widget.settings, text ?? widget.imageFor ?? ''), say);
+        // Cùng đoạn chat với bài vừa viết (không mở chat mới).
+        img = await web.image(imageMessage(widget.settings, text ?? widget.imageFor ?? '', followUp: widget.postPrompt != null), say);
       }
       await checkAccount().catchError((_) {});
       if (mounted) Navigator.pop(context, GptWebResult(text: text, image: img));
@@ -373,7 +370,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
   }
 
   Future<void> retry() async {
-    await web.load(image: imageStage);
+    await web.load(image: widget.makeImage);
     await Future.delayed(const Duration(seconds: 2));
     run();
   }

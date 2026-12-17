@@ -103,6 +103,12 @@ void main() {
     expect(answerFromPage('$prompt\n[[GH8401]]\nBài hay\n[[/GH8401]]', 8401), 'Bài hay');
     expect(answerFromPage('$prompt\nBài không có mã đầu\n[[/GH8401]]', 8401), 'Bài không có mã đầu');
     expect(cleanWebAnswer('[[GH12]]\nXin chào\n[[/GH12]]'), 'Xin chào');
+    // Lời nhắc hiện 2 lần trên trang (bong bóng + bản ẩn), ChatGPT chưa trả lời: chưa xong.
+    expect(answerFromPage('$prompt\n$prompt', 8401), '');
+    expect(answerFromPage('$prompt\n$prompt\n⟦GH8401⟧\nĐang viết…', 8401), '');
+    // Lời nhắc bị thu gọn (không thấy trên trang): chỉ nhận khi có đủ mã đầu và mã cuối.
+    expect(answerFromPage('Bài không mã đầu\n⟦/GH8401⟧', 8401), '');
+    expect(answerFromPage('⟦GH8401⟧\nBài đủ\n⟦/GH8401⟧', 8401), 'Bài đủ');
   });
 
   test('ask: finishes from the page text when the reply bubble is not found', () async {

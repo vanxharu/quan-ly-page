@@ -95,9 +95,9 @@ String postMessages(GptSettings s, String topic, String pageName) =>
     '${topic.trim().isEmpty ? 'Tự chọn một chủ đề hữu ích, mới mẻ cho Page.' : 'Chủ đề / yêu cầu thêm: ${topic.trim()}'}\n'
     'Chỉ trả về đúng nội dung bài đăng (kèm hashtag), không lời dẫn, không giải thích, không dùng Markdown như **, #tiêu đề hay khối mã.';
 
-/// Lời nhắn tạo ảnh từ bài viết.
-String imageMessage(GptSettings s, String post) =>
-    '${s.imagePrompt}\n'
+/// Lời nhắn tạo ảnh từ bài viết. [followUp]: gửi tiếp trong đoạn chat vừa viết bài (ChatGPT đã có bài ở trên).
+String imageMessage(GptSettings s, String post, {bool followUp = false}) =>
+    '${followUp ? 'Bây giờ hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh cho bài viết bạn vừa viết ở trên. ' : ''}${s.imagePrompt}\n'
     'Bài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n'
     'Nếu có nhân vật thì theo phong cách minh hoạ/hoạt hình/3D, không vẽ người giống thật hay giống người nổi tiếng. '
     'Không bịa logo, chứng nhận, số liệu hay nội dung gây hiểu lầm.';
