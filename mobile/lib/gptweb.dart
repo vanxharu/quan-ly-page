@@ -147,7 +147,17 @@ class GptWeb {
       },
     );
 
-  Future<void> load({bool image = false}) => c.loadRequest(Uri.parse(image ? chatgptImageUrl : chatgptUrl));
+  bool _image = false;
+  Future<void> load({bool image = false}) {
+    _image = image;
+    return c.loadRequest(Uri.parse(image ? chatgptImageUrl : chatgptUrl));
+  }
+
+  /// Mở đoạn chat mới với lời nhắc điền sẵn qua địa chỉ (?q=): ChatGPT tự đặt lời nhắc vào ô soạn, thay cả bản nháp cũ
+  /// (ô soạn trên điện thoại có thể giữ lời nhắc lần trước mà app không xoá được).
+  Uri promptUrl(String prompt) => Uri.parse(_image ? chatgptImageUrl : chatgptUrl).replace(
+    queryParameters: {...Uri.parse(_image ? chatgptImageUrl : chatgptUrl).queryParameters, 'q': prompt},
+  );
 
   /// Chạy một biểu thức JS (có thể async) trong trang, trả kết quả qua kênh QLP.
   Future<dynamic> js(String expr, {Duration timeout = const Duration(seconds: 8)}) async {
@@ -321,6 +331,12 @@ class GptWeb {
     manual = null;
     // Dòng mã đặt ĐẦU lời nhắc: ChatGPT điện thoại thu gọn lời nhắc dài ("Xem thêm"), mã ở cuối có thể không hiện để nhận ra đã gửi.
     final full = 'QUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là $a và $markerPhrase $b.\n\n$prompt';
+    if (runner == null) {
+      step('Đang mở đoạn chat mới…');
+      await c.loadRequest(promptUrl(full));
+      await _sleep(2500);
+      await ready(step);
+    }
     final before = await _try('$_assist.length', 0);
     try {
       await _submit(full, step, token: 'GH$n');
