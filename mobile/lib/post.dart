@@ -29,7 +29,7 @@ String withMessengerLine(String pageId, String text) {
 
 /// Lỗi thiếu quyền đăng bài (token cũ chưa có pages_manage_posts) → câu dễ hiểu.
 String postError(Object e) {
-  final m = '$e';
+  final m = friendlyError(e); // lỗi mạng / che access_token trong URL
   return RegExp(r'pages_manage_posts|#200|permission', caseSensitive: false).hasMatch(m)
       ? 'Chưa có quyền đăng bài. Vào Cài đặt › Đăng xuất rồi đăng nhập Facebook lại, cho phép "Đăng bài" (pages_manage_posts).'
       : m;
@@ -311,7 +311,7 @@ class _PostScreenState extends State<PostScreen> {
       }
       done = what == 'both' ? 'Đã tạo xong bài và ảnh. Bấm để mở app.' : what == 'image' ? 'Đã tạo xong ảnh. Bấm để mở app.' : 'Đã viết xong bài. Bấm để mở app.';
     } catch (e) {
-      if (mounted) toast('$e');
+      if (mounted) toast(friendlyError(e));
       done = 'Tạo bài bị lỗi. Bấm để mở app xem.';
     } finally {
       if (mounted) setState(() => gptBusy = '');

@@ -136,7 +136,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       final fromGraph = Future.wait(
         session.pages.map(
           (p) => loadConversations(p).then(_merge).catchError((e) {
-            errors.add('${p.name}: $e');
+            errors.add('${p.name}: ${friendlyError(e)}');
           }),
         ),
       );
@@ -556,7 +556,7 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => before == null ? reactions.remove(m.id) : reactions[m.id] = before);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa thả cảm xúc được: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa thả cảm xúc được: ${friendlyError(e)}')));
     }
   }
 
@@ -685,7 +685,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _saveMsgs();
       if (mounted) _syncLabels();
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = friendlyError(e));
       _settle();
     }
   }
@@ -713,7 +713,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) {
         setState(() {
           failed[shown] = action;
-          error = 'Chưa gửi được: $e';
+          error = 'Chưa gửi được: ${friendlyError(e)}';
         });
       }
     }
@@ -849,7 +849,7 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       list = await flowsCall();
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Không tải được kịch bản: $e')));
+      messenger.showSnackBar(SnackBar(content: Text('Không tải được kịch bản: ${friendlyError(e)}')));
       return;
     }
     if (!mounted) return;
@@ -904,7 +904,7 @@ class _ChatScreenState extends State<ChatScreen> {
       messenger.showSnackBar(SnackBar(content: Text(st == null ? 'Đã gửi kịch bản "${f['name']}"' : 'Đã gửi block "${stepLabel(st)}"')));
       Future.delayed(const Duration(seconds: 3), () => mounted ? load() : null);
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Chưa gửi được: $e')));
+      messenger.showSnackBar(SnackBar(content: Text('Chưa gửi được: ${friendlyError(e)}')));
     }
   }
 
@@ -954,12 +954,12 @@ class _ChatScreenState extends State<ChatScreen> {
         try {
           await sendTextTo(c, orderDoneText(q, ids));
         } catch (e) {
-          told = ' (nhắn khách lỗi: $e)';
+          told = ' (nhắn khách lỗi: ${friendlyError(e)})';
         }
         say('Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}$told');
       }
     } catch (e) {
-      say('Lỗi tạo đơn: $e');
+      say('Lỗi tạo đơn: ${friendlyError(e)}');
     }
     if (mounted) setState(() => payStep = '');
   }
@@ -1102,7 +1102,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
     } catch (e) {
-      m.showSnackBar(SnackBar(content: Text('Chưa lưu được: $e')));
+      m.showSnackBar(SnackBar(content: Text('Chưa lưu được: ${friendlyError(e)}')));
     } finally {
       if (mounted) setState(() => _marking = false);
     }
@@ -1173,7 +1173,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(minutes == 0 ? 'Đã bật lại bot cho khách này' : 'Đã tạm dừng bot với khách này')));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: ${friendlyError(e)}')));
     }
   }
 

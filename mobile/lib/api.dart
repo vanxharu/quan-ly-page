@@ -1,5 +1,7 @@
 // Gọi Facebook Graph API, máy chủ bot (Supabase fb-admin) và API Baostar. Giống phần web (js/core.js, js/inbox.js, js/services.js).
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -16,6 +18,13 @@ class ApiError implements Exception {
   bool get tokenExpired => code == 190;
   @override
   String toString() => message;
+}
+
+/// Câu lỗi để hiện cho người dùng: lỗi mạng (toString của ClientException chứa cả URL kèm access_token)
+/// → câu chung; chuỗi khác thì che giá trị access_token để không lộ token lên màn hình / thông báo.
+String friendlyError(Object e) {
+  if (e is SocketException || e is http.ClientException || e is TimeoutException) return 'Mất kết nối mạng, thử lại.';
+  return '$e'.replaceAll(RegExp(r'access_token=[^&\s]+'), 'access_token=***');
 }
 
 /// Token Facebook hết hạn / không hợp lệ giữa chừng (Graph mã 190): main.dart gán để đăng xuất, mời đăng nhập lại.

@@ -71,7 +71,7 @@ class Push {
       status.value = 'Đang bật cho ${r['pages']} Page.';
       _offerBattery();
     } catch (e) {
-      status.value = 'Lỗi bật thông báo: $e';
+      status.value = 'Lỗi bật thông báo: ${friendlyError(e)}';
     }
   }
 

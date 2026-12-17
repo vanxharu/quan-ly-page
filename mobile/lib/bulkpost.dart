@@ -207,7 +207,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             image = r.image;
           }
         } catch (e) {
-          if (mounted) toast('Bài ${k + 1}: $e');
+          if (mounted) toast('Bài ${k + 1}: ${friendlyError(e)}');
         }
         if (text == null || text.trim().isEmpty || !mounted) continue;
         made++;
