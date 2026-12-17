@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
@@ -111,6 +112,12 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
   int limit = 25; // số bài đã đăng mỗi Page, Tải thêm thì tăng
   String? pageFilter;
   Set<String> dupes = {};
+  bool compact = false; // kiểu xem gọn (như Business Suite) thay cho thẻ lớn
+
+  Future<void> setCompact(bool v) async {
+    setState(() => compact = v);
+    (await SharedPreferences.getInstance()).setBool('postsCompact', v);
+  }
 
   /// Mỗi Page một lần (danh sách Page có thể lặp khi Facebook trả trùng giữa các trang kết quả).
   List<FbPage> get pages {
@@ -125,6 +132,7 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
   void initState() {
     super.initState();
     tabs.addListener(() => setState(() {}));
+    SharedPreferences.getInstance().then((p) => mounted ? setState(() => compact = p.getBool('postsCompact') ?? false) : null);
     refresh();
   }
 
@@ -265,6 +273,131 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
 
   List<PagePost> visible(List<PagePost> l) => pageFilter == null ? l : l.where((p) => p.page.id == pageFilter).toList();
 
+  Widget menu(PagePost p) => PopupMenuButton<String>(
+    onSelected: (v) => switch (v) {
+      'edit' => edit(p),
+      'time' => changeTime(p),
+      'now' => publishNow(p),
+      'copy' => Clipboard.setData(ClipboardData(text: p.message)).then((_) => toast('Đã chép nội dung bài.')),
+      'open' => open(p),
+      _ => remove(p),
+    },
+    itemBuilder: (_) => [
+      if (p.scheduled) const PopupMenuItem(value: 'now', child: Text('Đăng ngay')),
+      if (p.scheduled) const PopupMenuItem(value: 'time', child: Text('Đổi giờ đăng')),
+      const PopupMenuItem(value: 'edit', child: Text('Sửa nội dung')),
+      const PopupMenuItem(value: 'copy', child: Text('Chép nội dung')),
+      PopupMenuItem(value: 'open', child: Text(p.scheduled ? 'Mở Business Suite' : 'Xem trên Facebook')),
+      PopupMenuItem(
+        value: 'delete',
+        child: Text(p.scheduled ? 'Huỷ hẹn (xoá bài)' : 'Xoá bài', style: const TextStyle(color: Bs.red)),
+      ),
+    ],
+  );
+
+  /// Kiểu xem gọn như Business Suite › Nội dung: ảnh nhỏ, tiêu đề, Page, trạng thái + ngày, số liệu.
+  Widget row(PagePost p) {
+    final busy = working.contains(p.id), late = p.scheduled && p.at.isBefore(DateTime.now());
+    final title = p.message.trim().isEmpty ? '(Bài chỉ có ảnh)' : p.message.trim().split('\n').first;
+    const small = TextStyle(color: Bs.text2, fontSize: 12);
+    Widget metric(IconData i, int n) => Padding(
+      padding: const EdgeInsets.only(right: 12),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(i, size: 13, color: Bs.text2),
+          Text(' $n', style: small),
+        ],
+      ),
+    );
+    return InkWell(
+      onTap: () => open(p),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 0, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                width: 64,
+                height: 64,
+                color: Bs.field,
+                alignment: Alignment.center,
+                child: p.picture.isEmpty
+                    ? const Text(
+                        'Aa',
+                        style: TextStyle(color: Bs.text3, fontWeight: FontWeight.w600),
+                      )
+                    : Image.network(
+                        p.picture,
+                        width: 64,
+                        height: 64,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const Icon(Icons.image_outlined, color: Bs.text3),
+                      ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      avatar(p.page.picture, p.page.name, r: 8),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(pageLabel(p.page, pages), maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      p.scheduled
+                          ? (late ? const BsTag('Quá giờ', color: Bs.amberDark, bg: Bs.amberSoft) : const BsTag('Đã lên lịch'))
+                          : const BsTag('Đã đăng', color: Bs.greenDark, bg: Bs.greenSoft),
+                      Text(fmtWhen(p.at), style: small),
+                      if (p.scheduled && !late) Text(untilLabel(p.at), style: small),
+                      if (dupes.contains(p.id)) const BsTag('Đăng trùng?', color: Bs.amberDark, bg: Bs.amberSoft),
+                    ],
+                  ),
+                  if (!p.scheduled) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        metric(Icons.thumb_up_alt_outlined, p.reactions),
+                        metric(Icons.mode_comment_outlined, p.comments),
+                        metric(Icons.share_outlined, p.shares),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            busy
+                ? const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                  )
+                : menu(p),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget card(PagePost p) {
     final busy = working.contains(p.id), late = p.scheduled && p.at.isBefore(DateTime.now()), open_ = expanded.contains(p.id);
     final stat = TextStyle(color: Bs.text2, fontSize: 13);
@@ -321,27 +454,7 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
                     child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                   )
                 else
-                  PopupMenuButton<String>(
-                    onSelected: (v) => switch (v) {
-                      'edit' => edit(p),
-                      'time' => changeTime(p),
-                      'now' => publishNow(p),
-                      'copy' => Clipboard.setData(ClipboardData(text: p.message)).then((_) => toast('Đã chép nội dung bài.')),
-                      'open' => open(p),
-                      _ => remove(p),
-                    },
-                    itemBuilder: (_) => [
-                      if (p.scheduled) const PopupMenuItem(value: 'now', child: Text('Đăng ngay')),
-                      if (p.scheduled) const PopupMenuItem(value: 'time', child: Text('Đổi giờ đăng')),
-                      const PopupMenuItem(value: 'edit', child: Text('Sửa nội dung')),
-                      const PopupMenuItem(value: 'copy', child: Text('Chép nội dung')),
-                      PopupMenuItem(value: 'open', child: Text(p.scheduled ? 'Mở Business Suite' : 'Xem trên Facebook')),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text(p.scheduled ? 'Huỷ hẹn (xoá bài)' : 'Xoá bài', style: const TextStyle(color: Bs.red)),
-                      ),
-                    ],
-                  ),
+                  menu(p),
               ],
             ),
           ),
@@ -440,7 +553,19 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
               icon: sched ? Icons.event_available_outlined : Icons.article_outlined,
               text: sched ? 'Chưa có bài nào đang hẹn giờ.\nHẹn giờ ở màn Đăng bài hoặc Business Suite.' : 'Chưa có bài đã đăng.',
             ),
-          for (final p in shown) card(p),
+          if (compact && shown.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+              decoration: BoxDecoration(color: Bs.surface, borderRadius: BorderRadius.circular(12)),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  for (final (i, p) in shown.indexed) ...[if (i > 0) const Divider(height: 1, indent: 86), row(p)],
+                ],
+              ),
+            )
+          else
+            for (final p in shown) card(p),
           if (loaded && more)
             Center(
               child: TextButton(
@@ -465,6 +590,11 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
       appBar: AppBar(
         title: const Text('Bài viết'),
         actions: [
+          IconButton(
+            tooltip: compact ? 'Xem dạng thẻ' : 'Xem gọn như Business Suite',
+            onPressed: () => setCompact(!compact),
+            icon: Icon(compact ? Icons.view_agenda_outlined : Icons.view_list_outlined),
+          ),
           IconButton(
             tooltip: 'Tải lại',
             onPressed: loading ? null : refresh,
