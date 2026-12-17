@@ -80,7 +80,16 @@ Future<String> publishWithButton(
     final list = rows['posts'];
     if (list is! List) throw Exception('Mất kết nối khi gửi lịch cho máy chủ bot, chưa rõ đã hẹn được chưa. Xem mục Bài đã lên lịch trước khi hẹn lại.');
     final ok = list.whereType<Map>().any((r) => '${r['postId'] ?? r['post_id'] ?? r['id']}' == story);
-    if (!ok) throw ButtonUnavailable('Máy chủ bot chưa nhận lịch đăng ($e).');
+    if (!ok) {
+      // Máy chủ chậm có thể ghi lịch SAU lần hỏi này: xoá bài ẩn trên Facebook rồi mới hẹn cách thường (đến giờ máy chủ
+      // không còn bài để đăng → không ra 2 bài). Xoá không được thì báo lỗi, không hẹn thêm.
+      try {
+        await fbDelete('/$story', p.token);
+      } catch (_) {
+        throw Exception('Mất kết nối khi gửi lịch cho máy chủ bot, chưa rõ đã hẹn được chưa. Xem mục Bài đã lên lịch trước khi hẹn lại.');
+      }
+      throw ButtonUnavailable('Máy chủ bot chưa nhận lịch đăng ($e).');
+    }
   }
   return story;
 }

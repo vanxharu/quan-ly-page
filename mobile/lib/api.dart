@@ -443,7 +443,8 @@ const _readOnlyActions = {'inbox', 'vault_get', 'stats', 'diag', 'long_token', '
 /// Thao tác gửi lại an toàn khi kết nối rớt giữa chừng (chỉ đọc, hoặc ghi đè cùng một giá trị).
 bool serverRetryable(String action, Map<String, dynamic> body) =>
     _readOnlyActions.contains(action) ||
-    action == 'post_schedule' || // máy chủ ghi theo mã bài (upsert / xoá theo post_id): gửi lại không tạo lịch thứ hai
+    // máy chủ ghi theo mã bài (upsert / sửa theo post_id): gửi lại không tạo lịch thứ hai. Huỷ thì không: lần 2 báo "không tìm thấy".
+    (action == 'post_schedule' && const {'add', 'update', 'list'}.contains(body['op'])) ||
     (action == 'flows' && body['save'] == null && body['remove'] == null) || // flows cũng dùng để lưu / xoá kịch bản
     (action == 'bot_settings' && body.keys.every((k) => k == 'userToken'));
 

@@ -810,6 +810,8 @@ class _ChatScreenState extends State<ChatScreen> {
           pending.remove(shown);
         });
       }
+      // Lần tải bắt đầu trước khi gửi (chưa có tin này) về sau thì bỏ, chỉ nhận từ lần tải dưới đây trở đi.
+      _srvApplied = _graphApplied = _loadGen + 1;
       load();
     } catch (e) {
       if (mounted) {
