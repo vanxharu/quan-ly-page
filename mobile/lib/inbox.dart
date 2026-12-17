@@ -561,9 +561,13 @@ class ChatOpen {
 
 String hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
-/// Số tin của Page (mã [pageId]) có cùng chữ với [m] trong [list]. Tin chỉ có ảnh không so được: luôn 0.
-int sameTextCount(List<Message> list, Message m, String pageId) =>
-    m.text.isEmpty ? 0 : list.where((x) => x.fromId == pageId && x.text.trim() == m.text.trim()).length;
+/// Số tin của Page (mã [pageId]) có cùng chữ với [m] trong [list], chỉ tính tin từ 10 phút trước lúc gửi [m] trở đi
+/// (danh sách cũ ngắn / dài khác nhau không làm sai phép so). Tin chỉ có ảnh không so được: luôn 0.
+int sameTextCount(List<Message> list, Message m, String pageId) {
+  if (m.text.isEmpty) return 0;
+  final since = m.at.subtract(const Duration(minutes: 10));
+  return list.where((x) => x.fromId == pageId && !x.at.isBefore(since) && x.text.trim() == m.text.trim()).length;
+}
 
 class ChatScreen extends StatefulWidget {
   final Conversation conv;

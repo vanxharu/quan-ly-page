@@ -129,6 +129,11 @@ void main() {
       expect(sameTextCount([mine('Dạ', 1)], tried, '111') > before, isFalse);
       expect(sameTextCount([mine('Dạ', 1), mine('Dạ', 3)], tried, '111') > before, isTrue);
     });
+    test('tin cùng chữ cũ hơn 10 phút (lịch sử tải thêm) không tính', () {
+      final tried = mine('Dạ', 30);
+      expect(sameTextCount([mine('Dạ', 5), mine('Dạ', 10)], tried, '111'), 0);
+      expect(sameTextCount([mine('Dạ', 5), mine('Dạ', 31)], tried, '111'), 1);
+    });
     test('tin của khách cùng chữ không tính; tin chỉ ảnh không so', () {
       final tried = mine('ok');
       expect(sameTextCount([Message('ok', '999', DateTime(2026), const [])], tried, '111'), 0);
