@@ -7,8 +7,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'activity.dart';
 import 'api.dart';
+import 'bulkpost.dart';
 import 'goldtime.dart';
 import 'main.dart';
+import 'post.dart' show PostScreen;
 import 'msgbutton.dart';
 import 'theme.dart';
 
@@ -149,13 +151,18 @@ Future<DateTime?> pickCustomTime(BuildContext context, DateTime? initial) async 
 
 /// Thêm › Bài viết: bài đã đăng và bài đã lên lịch của mọi Page. Sửa chữ, xoá, đăng ngay, đổi giờ, huỷ hẹn.
 class PostsScreen extends StatefulWidget {
-  const PostsScreen({super.key, this.scheduled = false});
+  const PostsScreen({super.key, this.scheduled = false, this.asTab = false});
   final bool scheduled; // mở sẵn thẻ Đã lên lịch
+  /// Thẻ "Đăng bài" ở thanh dưới: gom Đăng bài, Tạo nhiều bài, Giờ vàng vào nút Tạo bài; chỉ tải khi mở thẻ lần đầu.
+  final bool asTab;
   @override
-  State<PostsScreen> createState() => _PostsScreenState();
+  State<PostsScreen> createState() => PostsScreenState();
 }
 
-class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStateMixin {
+/// Home gọi opened() khi chọn thẻ Đăng bài (IndexedStack giữ màn từ lúc mở app).
+final postsKey = GlobalKey<PostsScreenState>();
+
+class PostsScreenState extends State<PostsScreen> with SingleTickerProviderStateMixin {
   late final tabs = TabController(length: 2, vsync: this, initialIndex: widget.scheduled ? 1 : 0);
   List<PagePost> published = [], scheduled = [];
   final errors = <String>[];
@@ -186,7 +193,59 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
     super.initState();
     tabs.addListener(() => setState(() {}));
     SharedPreferences.getInstance().then((p) => mounted ? setState(() => compact = p.getBool('postsCompact') ?? false) : null);
+    if (!widget.asTab) refresh();
+  }
+
+  /// Mở thẻ Đăng bài: lần đầu thì tải, các lần sau tải lại cho thấy bài mới.
+  void opened() => refresh();
+
+  /// Mở một màn đăng bài, quay về thì tải lại danh sách (bài vừa đăng / hẹn hiện ngay).
+  Future<void> openThen(Widget screen, {bool toScheduled = false}) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+    if (!mounted) return;
+    if (toScheduled) tabs.animateTo(1);
     refresh();
+  }
+
+  Future<void> createMenu() async {
+    final pick = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const BsIcon(Icons.post_add_outlined, color: Bs.blue),
+              title: const Text('Đăng bài'),
+              subtitle: const Text('Một bài cho một hoặc nhiều Page, đăng ngay hoặc hẹn giờ'),
+              onTap: () => Navigator.pop(c, 0),
+            ),
+            ListTile(
+              leading: const BsIcon(Icons.library_add_outlined, color: Bs.blue),
+              title: const Text('Tạo nhiều bài'),
+              subtitle: const Text('Nhiều bài cho nhiều Page bằng ChatGPT, tự xếp vào giờ vàng'),
+              onTap: () => Navigator.pop(c, 1),
+            ),
+            ListTile(
+              leading: const BsIcon(Icons.alarm, color: Bs.amber),
+              title: const Text('Giờ vàng & nhắc lên bài'),
+              subtitle: const Text('Sửa giờ vàng, thông báo nhắc trước giờ đăng'),
+              onTap: () => Navigator.pop(c, 2),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || pick == null) return;
+    switch (pick) {
+      case 0:
+        await openThen(const PostScreen());
+      case 1:
+        await openThen(const BulkPostScreen(), toScheduled: true);
+      default:
+        await Navigator.push(context, MaterialPageRoute(builder: (_) => const GoldenHoursScreen()));
+    }
   }
 
   @override
@@ -311,18 +370,28 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
       danger: true,
     );
     if (!ok || !mounted) return;
-    await act(p, () async {
-      await deletePagePost(p);
-      if (p.viaServer) await serverCancel(session.token ?? '', p);
-    }, p.scheduled ? 'Đã huỷ bài hẹn.' : 'Đã xoá bài.', log: 'post_delete');
+    await act(
+      p,
+      () async {
+        await deletePagePost(p);
+        if (p.viaServer) await serverCancel(session.token ?? '', p);
+      },
+      p.scheduled ? 'Đã huỷ bài hẹn.' : 'Đã xoá bài.',
+      log: 'post_delete',
+    );
   }
 
   Future<void> publishNow(PagePost p) async {
     if (!await confirm('Đăng bài này ngay?', 'Bài sẽ lên ${p.page.name} bây giờ thay vì ${fmtWhen(p.at)}.', 'Đăng ngay') || !mounted) return;
-    await act(p, () async {
-      await publishScheduledNow(p);
-      if (p.viaServer) await serverCancel(session.token ?? '', p);
-    }, 'Đã đăng bài lên ${p.page.name}.', log: 'post_now');
+    await act(
+      p,
+      () async {
+        await publishScheduledNow(p);
+        if (p.viaServer) await serverCancel(session.token ?? '', p);
+      },
+      'Đã đăng bài lên ${p.page.name}.',
+      log: 'post_now',
+    );
   }
 
   Future<void> changeTime(PagePost p) async {
@@ -657,8 +726,14 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
     final nSched = visible(scheduled).length;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Bài viết'),
+        title: Text(widget.asTab ? 'Đăng bài' : 'Bài viết'),
         actions: [
+          if (widget.asTab)
+            IconButton(
+              tooltip: 'Giờ vàng & nhắc lên bài',
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GoldenHoursScreen())),
+              icon: const Icon(Icons.alarm),
+            ),
           IconButton(
             tooltip: compact ? 'Xem dạng thẻ' : 'Xem gọn như Business Suite',
             onPressed: () => setCompact(!compact),
@@ -678,6 +753,9 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
           ],
         ),
       ),
+      floatingActionButton: widget.asTab
+          ? FloatingActionButton.extended(onPressed: createMenu, icon: const Icon(Icons.edit_outlined), label: const Text('Tạo bài'))
+          : null,
       body: session.pages.isEmpty
           ? const EmptyState(icon: Icons.flag_outlined, text: 'Chưa có Page nào. Đăng nhập Facebook để xem bài.')
           : TabBarView(controller: tabs, children: [list(published, sched: false), list(scheduled, sched: true)]),

@@ -18,6 +18,7 @@ import 'goldtime.dart' show resyncPostReminders;
 import 'more.dart';
 import 'notify.dart' show initNotify, launchData, onPostReminderTap;
 import 'post.dart' show PostScreen;
+import 'posts.dart' show PostsScreen, postsKey;
 import 'pricelist.dart';
 import 'inbox.dart';
 import 'push.dart';
@@ -528,6 +529,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         children: [
           const InboxScreen(),
           CommentsScreen(key: commentsKey),
+          PostsScreen(key: postsKey, asTab: true),
           OrdersScreen(),
           const MoreScreen(),
         ],
@@ -545,12 +547,14 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         selectedIndex: tab,
         onDestinationSelected: (i) {
           if (i == 1 && tab != 1) commentsKey.currentState?.refresh();
+          if (i == 2 && tab != 2) postsKey.currentState?.opened();
           if (i != tab && !Motion.off(context)) fade.forward(from: 0);
           setState(() => tab = i);
         },
         destinations: const [
           NavigationDestination(icon: Icon(Icons.chat_bubble_outline_rounded), selectedIcon: Icon(Icons.chat_bubble_rounded), label: 'Hộp thư'),
           NavigationDestination(icon: Icon(Icons.mode_comment_outlined), selectedIcon: Icon(Icons.mode_comment_rounded), label: 'Bình luận'),
+          NavigationDestination(icon: Icon(Icons.edit_note_outlined), selectedIcon: Icon(Icons.edit_note_rounded), label: 'Đăng bài'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long_rounded), label: 'Đơn hàng'),
           NavigationDestination(icon: Icon(Icons.grid_view_rounded), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Menu'),
         ],
