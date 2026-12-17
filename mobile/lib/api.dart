@@ -30,6 +30,16 @@ String friendlyError(Object e) {
 /// Lỗi mạng (rớt kết nối / hết giờ chờ): không biết bên kia đã nhận yêu cầu hay chưa.
 bool isNetworkError(Object e) => e is TimeoutException || e is SocketException || e is http.ClientException;
 
+/// Rớt mạng lúc đăng ngay mà chưa thấy bài trên Page: bài có thể đã lên. Không phải [ApiError] để không bị đăng lại cách khác.
+class PostUncertain implements Exception {
+  final bool scheduled;
+  PostUncertain({this.scheduled = false});
+  @override
+  String toString() => scheduled
+      ? 'Mất kết nối mạng giữa chừng, bài có thể vẫn đã được hẹn. Mở Bài đã lên lịch kiểm tra trước khi hẹn lại.'
+      : 'Mất kết nối mạng giữa chừng, bài có thể vẫn đã lên. Mở Bài đã đăng kiểm tra trước khi đăng lại.';
+}
+
 /// Graph mã 4/17/32/613: Facebook giới hạn tần suất gọi.
 const rateLimitCodes = {4, 17, 32, 613};
 const rateLimitMessage = 'Facebook đang giới hạn tần suất, thử lại sau ít phút';

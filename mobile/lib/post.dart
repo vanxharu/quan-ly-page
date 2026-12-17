@@ -101,16 +101,6 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
   }
 }
 
-/// Rớt mạng lúc đăng ngay mà chưa thấy bài trên Page: bài có thể đã lên. Không phải [ApiError] để không bị đăng lại cách khác.
-class PostUncertain implements Exception {
-  final bool scheduled;
-  PostUncertain({this.scheduled = false});
-  @override
-  String toString() => scheduled
-      ? 'Mất kết nối mạng giữa chừng, bài có thể vẫn đã được hẹn. Mở Bài đã lên lịch kiểm tra trước khi hẹn lại.'
-      : 'Mất kết nối mạng giữa chừng, bài có thể vẫn đã lên. Mở Bài đã đăng kiểm tra trước khi đăng lại.';
-}
-
 /// Bài hẹn giờ cùng nội dung, đúng giờ [at] đã có trên lịch Facebook của Page: mã bài, hoặc null. Lỗi khi đọc → null.
 Future<String?> sameScheduledPost(FbPage p, String text, DateTime at) async {
   try {

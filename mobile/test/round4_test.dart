@@ -10,6 +10,8 @@ import 'package:quanlypage/api.dart';
 import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/inbox.dart';
 import 'package:quanlypage/main.dart';
+import 'package:quanlypage/msgbutton.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quanlypage/post.dart';
 
 void main() {
@@ -287,6 +289,49 @@ void main() {
       await expectLater(a, throwsA(isA<ApiError>()));
       await b;
       expect(((store['orders']?['value']?['items'] as List?) ?? []).length, 1);
+    });
+  });
+
+  group('R4-14 Bài có nút đăng ngay: rớt mạng ở bước bật bài', () {
+    late http.Client old;
+    setUp(() => old = client);
+    tearDown(() => client = old);
+    Future<(int, int)> run(List<bool> publishFails) async {
+      SharedPreferences.setMockInitialValues({'adAccountId': 'act_9'});
+      var creatives = 0, publishes = 0;
+      client = MockClient((r) async {
+        final u = r.url.toString();
+        http.Response j(Object o) => http.Response(jsonEncode(o), 200, headers: {'content-type': 'application/json'});
+        if (u.contains('/me/permissions')) {
+          return j({
+            'data': [
+              {'permission': 'ads_management', 'status': 'granted'},
+            ],
+          });
+        }
+        if (u.contains('/adcreatives')) {
+          creatives++;
+          return j({'id': 'cr1'});
+        }
+        if (u.contains('/cr1')) return j({'effective_object_story_id': '1_55'});
+        if (r.method == 'POST' && r.url.path.endsWith('/1_55')) {
+          final fail = publishes < publishFails.length && publishFails[publishes];
+          publishes++;
+          if (fail) throw http.ClientException('reset');
+          return j({'success': true});
+        }
+        return http.Response('{}', 404);
+      });
+      return (creatives, publishes);
+    }
+
+    test('lần bật đầu rớt mạng → bật lại đúng bài đó, không tạo bài thứ hai', () async {
+      await run([true]);
+      expect(await publishWithButton(page, 'utR4', 'Bài', poll: Duration.zero), '1_55');
+    });
+    test('rớt mạng cả 2 lần → báo "có thể vẫn đã lên"', () async {
+      await run([true, true]);
+      await expectLater(publishWithButton(page, 'utR4b', 'Bài', poll: Duration.zero), throwsA(isA<PostUncertain>()));
     });
   });
 }
