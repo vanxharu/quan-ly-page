@@ -552,6 +552,10 @@ class ChatOpen {
 
 String hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
+/// Số tin của Page (mã [pageId]) có cùng chữ với [m] trong [list]. Tin chỉ có ảnh không so được: luôn 0.
+int sameTextCount(List<Message> list, Message m, String pageId) =>
+    m.text.isEmpty ? 0 : list.where((x) => x.fromId == pageId && x.text.trim() == m.text.trim()).length;
+
 class ChatScreen extends StatefulWidget {
   final Conversation conv;
   const ChatScreen(this.conv, {super.key});
@@ -791,6 +795,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _graphApplied = gen;
       if (mounted)
         setState(() {
+          _settleUnsure(m);
           msgs = m;
           fromGraph = true;
           loaded = true;
@@ -828,12 +833,31 @@ class _ChatScreenState extends State<ChatScreen> {
       _srvApplied = _graphApplied = _loadGen + 1;
       load();
     } catch (e) {
+      // Rớt mạng / hết giờ chờ: Facebook có thể đã nhận tin. Nhớ số tin cùng chữ đang có, tải lại xem tin đã tới chưa
+      // (đã tới thì bỏ dấu lỗi, khách không bị nhận 2 lần khi chạm gửi lại).
+      if (isNetworkError(e) && shown.text.isNotEmpty) {
+        _unsure.putIfAbsent(shown, () => sameTextCount(msgs, shown, c.page.id));
+        Future.delayed(const Duration(seconds: 3), () => mounted ? load() : null);
+      }
       if (mounted) {
         setState(() {
           failed[shown] = action;
           error = 'Chưa gửi được: ${friendlyError(e)}';
         });
       }
+    }
+  }
+
+  /// Tin gửi lỗi vì rớt mạng → số tin cùng chữ của Page lúc đó (xem [sameTextCount]).
+  final _unsure = <Message, int>{};
+
+  /// Lần tải từ Facebook có thêm tin cùng chữ với tin "gửi lỗi vì rớt mạng": tin đã tới khách, bỏ dấu lỗi.
+  void _settleUnsure(List<Message> loaded) {
+    for (final e in _unsure.entries.toList()) {
+      if (sameTextCount(loaded, e.key, c.page.id) <= e.value) continue;
+      _unsure.remove(e.key);
+      failed.remove(e.key);
+      pending.remove(e.key);
     }
   }
 

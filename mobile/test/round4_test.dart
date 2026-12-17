@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
+import 'package:quanlypage/inbox.dart';
 import 'package:quanlypage/main.dart';
 import 'package:quanlypage/post.dart';
 
@@ -96,6 +97,28 @@ void main() {
     test('bài nhiều ảnh: bước cuối hết giờ chờ nhưng đã lên → dùng bài đó', () async {
       client = MockClient((r) async => http.Response.bytes(utf8.encode(feedWith('Ảnh mới\n\n💬 Nhắn tin')), 200, headers: {'content-type': 'application/json; charset=UTF-8'}));
       expect(await guardDuplicate(page, 'Ảnh mới', null, () => throw TimeoutException('x')), '111_9');
+    });
+  });
+
+  group('R4-03 Tin chat "chưa gửi được" vì rớt mạng nhưng Facebook đã nhận', () {
+    Message mine(String t, [int min = 0]) => Message(t, '111', DateTime(2026, 12, 17, 23, min), const []);
+    test('tải lại thấy thêm tin cùng chữ → coi là đã tới', () {
+      final tried = mine('Dạ shop gửi giá ạ');
+      final before = sameTextCount([mine('Dạ', 1)], tried, '111');
+      expect(before, 0);
+      expect(sameTextCount([mine('Dạ', 1), mine('Dạ shop gửi giá ạ', 2)], tried, '111') > before, isTrue);
+    });
+    test('đã có sẵn tin trùng chữ từ trước: phải có THÊM một tin mới tính là đã tới', () {
+      final tried = mine('Dạ');
+      final before = sameTextCount([mine('Dạ', 1)], tried, '111');
+      expect(before, 1);
+      expect(sameTextCount([mine('Dạ', 1)], tried, '111') > before, isFalse);
+      expect(sameTextCount([mine('Dạ', 1), mine('Dạ', 3)], tried, '111') > before, isTrue);
+    });
+    test('tin của khách cùng chữ không tính; tin chỉ ảnh không so', () {
+      final tried = mine('ok');
+      expect(sameTextCount([Message('ok', '999', DateTime(2026), const [])], tried, '111'), 0);
+      expect(sameTextCount([mine('')], mine(''), '111'), 0);
     });
   });
 }

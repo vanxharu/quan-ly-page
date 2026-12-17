@@ -27,6 +27,9 @@ String friendlyError(Object e) {
   return '$e'.replaceAll(RegExp(r'access_token=[^&\s]+'), 'access_token=***');
 }
 
+/// Lỗi mạng (rớt kết nối / hết giờ chờ): không biết bên kia đã nhận yêu cầu hay chưa.
+bool isNetworkError(Object e) => e is TimeoutException || e is SocketException || e is http.ClientException;
+
 /// Graph mã 4/17/32/613: Facebook giới hạn tần suất gọi.
 const rateLimitCodes = {4, 17, 32, 613};
 const rateLimitMessage = 'Facebook đang giới hạn tần suất, thử lại sau ít phút';

@@ -101,9 +101,6 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
   }
 }
 
-/// Lỗi mạng (rớt kết nối / hết giờ chờ): không biết Facebook đã nhận bài hay chưa.
-bool isNetworkError(Object e) => e is TimeoutException || e is SocketException || e is http.ClientException;
-
 /// Rớt mạng lúc đăng ngay mà chưa thấy bài trên Page: bài có thể đã lên. Không phải [ApiError] để không bị đăng lại cách khác.
 class PostUncertain implements Exception {
   @override
