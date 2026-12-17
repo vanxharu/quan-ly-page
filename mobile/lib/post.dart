@@ -42,7 +42,7 @@ String postLink(String id) {
   return m != null ? 'https://www.facebook.com/${m[1]}/posts/${m[2]}' : 'https://www.facebook.com/photo.php?fbid=$id';
 }
 
-/// Đăng 1 bài lên Page. Bài chữ + [button]: nút "Gửi tin nhắn" thật (call_to_action MESSAGE_PAGE).
+/// Đăng 1 bài lên Page. [button]: bài nào cũng thêm dòng link m.me; bài chữ còn có nút "Gửi tin nhắn" thật (call_to_action MESSAGE_PAGE).
 /// Bài ảnh + [button]: ảnh + dòng link m.me. [at]: hẹn giờ trên Facebook (null = đăng ngay). Trả về mã bài.
 Future<String> publishPost(FbPage p, String text, {List<int>? image, String filename = 'bai-viet.jpg', bool button = true, DateTime? at}) async {
   final sched = at == null ? <String, dynamic>{} : {'published': false, 'scheduled_publish_time': unixSeconds(at)};
@@ -60,7 +60,8 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
   try {
     final r = await fbPost('/${p.id}/feed', p.token, {
       ...sched,
-      'message': text,
+      // Có nút Gửi tin nhắn thật vẫn ghi thêm dòng link nhắn tin cho chắc.
+      'message': withMessengerLine(p.id, text),
       'link': link,
       'call_to_action': {
         'type': 'MESSAGE_PAGE',
@@ -492,6 +493,7 @@ class _PostScreenState extends State<PostScreen> {
   Future<void> openBs() async {
     final t = text.text.trim();
     if (t.isEmpty && image == null) return;
+    // Bài nào cũng ghi thêm dòng link nhắn tin; Business Suite còn bật được nút "Gửi tin nhắn" thật trong khung soạn bài.
     final page = session.pages.where((p) => chosen.contains(p.id)).firstOrNull;
     final body = button && page != null ? withMessengerLine(page.id, t) : t;
     setState(() => busy = true);
@@ -500,7 +502,11 @@ class _PostScreenState extends State<PostScreen> {
     setState(() => busy = false);
     switch (r) {
       case 'ok':
-        toast('Đã mở Business Suite. Nếu ô chữ trống: nhấn giữ › Dán (nội dung đã được chép).');
+        toast(
+          button
+              ? 'Đã mở Business Suite. Nhớ bật nút "Gửi tin nhắn" trong khung soạn bài. Nếu ô chữ trống: nhấn giữ › Dán (nội dung đã được chép).'
+              : 'Đã mở Business Suite. Nếu ô chữ trống: nhấn giữ › Dán (nội dung đã được chép).',
+        );
       case 'chooser':
         toast('Business Suite không nhận chia sẻ, chọn app để đăng. Nội dung đã được chép.');
       case 'missing':
@@ -674,6 +680,152 @@ class _PostScreenState extends State<PostScreen> {
     );
   }
 
+  Widget pageField(bool lock) {
+    final sel = session.pages.where((p) => chosen.contains(p.id)).toList();
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: lock ? null : pickPages,
+      child: InputDecorator(
+        decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8)),
+        child: Row(
+          children: [
+            if (sel.isEmpty)
+              const CircleAvatar(radius: 14, child: Icon(Icons.flag_outlined, size: 16))
+            else
+              SizedBox(
+                width: 28.0 + 14 * (sel.length.clamp(1, 3) - 1),
+                height: 28,
+                child: Stack(
+                  children: [
+                    for (var i = 0; i < sel.length && i < 3; i++)
+                      Positioned(
+                        left: 14.0 * i,
+                        child: CircleAvatar(radius: 14, backgroundColor: Colors.white, child: avatar(sel[i].picture, sel[i].name, r: 13)),
+                      ),
+                  ],
+                ),
+              ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    sel.isEmpty ? 'Chọn Page' : sel.length == 1 ? sel.first.name : '${sel.length} Page: ${sel.map((p) => p.name).join(', ')}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w600, color: sel.isEmpty ? Bs.text2 : null),
+                  ),
+                  if (sel.length == 1) Text('ID ${sel.first.id}', style: const TextStyle(color: Bs.text2, fontSize: 12)),
+                ],
+              ),
+            ),
+            const Icon(Icons.arrow_drop_down),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Bảng chọn Page (như "Chọn Fanpage" bản PC): ô tìm theo tên / ID, mỗi dòng có ảnh, tên, ID.
+  /// Business Suite: chọn một Page (bấm là xong); Đăng từ app: chọn nhiều Page.
+  Future<void> pickPages() async {
+    final q = TextEditingController();
+    final picked = {...chosen};
+    String fold(String s) => s
+        .toLowerCase()
+        .replaceAll(RegExp('[àáạảãâầấậẩẫăằắặẳẵ]'), 'a')
+        .replaceAll(RegExp('[èéẹẻẽêềếệểễ]'), 'e')
+        .replaceAll(RegExp('[ìíịỉĩ]'), 'i')
+        .replaceAll(RegExp('[òóọỏõôồốộổỗơờớợởỡ]'), 'o')
+        .replaceAll(RegExp('[ùúụủũưừứựửữ]'), 'u')
+        .replaceAll(RegExp('[ỳýỵỷỹ]'), 'y')
+        .replaceAll('đ', 'd');
+    final done = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) {
+          final list = session.pages.where((p) => fold('${p.name} ${p.id}').contains(fold(q.text.trim()))).toList();
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(c).viewInsets.bottom),
+            child: SizedBox(
+              height: MediaQuery.of(c).size.height * 0.75,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(viaBs ? 'Chọn Page đăng bài' : 'Đăng lên Page', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                        ),
+                        if (!viaBs) FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(picked.isEmpty ? 'Xong' : 'Chọn ${picked.length} Page')),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: TextField(
+                      controller: q,
+                      onChanged: (_) => set(() {}),
+                      decoration: const InputDecoration(
+                        hintText: 'Tìm tên hoặc ID Page…',
+                        prefixIcon: Icon(Icons.search),
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Expanded(
+                    child: list.isEmpty
+                        ? const Center(child: Text('Không tìm thấy Page phù hợp.', style: TextStyle(color: Bs.text2)))
+                        : ListView.builder(
+                            itemCount: list.length,
+                            itemBuilder: (_, i) {
+                              final p = list[i], on = picked.contains(p.id);
+                              return ListTile(
+                                dense: true,
+                                leading: avatar(p.picture, p.name, r: 18),
+                                title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                subtitle: Text('ID ${p.id}', style: const TextStyle(fontSize: 12)),
+                                trailing: viaBs
+                                    ? (on ? Icon(Icons.check_circle, color: Theme.of(c).colorScheme.primary) : null)
+                                    : Checkbox(value: on, onChanged: (_) => set(() => on ? picked.remove(p.id) : picked.add(p.id))),
+                                selected: on,
+                                onTap: () {
+                                  if (viaBs) {
+                                    picked
+                                      ..clear()
+                                      ..add(p.id);
+                                    Navigator.pop(c, true);
+                                  } else {
+                                    set(() => on ? picked.remove(p.id) : picked.add(p.id));
+                                  }
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    // Chọn nhiều Page: vuốt đóng bảng cũng giữ các Page đã tích.
+    if (!mounted || (viaBs && done != true)) return;
+    setState(() {
+      if (!(chosen.length == picked.length && chosen.containsAll(picked))) bsPage = '';
+      chosen
+        ..clear()
+        ..addAll(picked);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final lock = busy || gptBusy.isNotEmpty;
@@ -698,42 +850,8 @@ class _PostScreenState extends State<PostScreen> {
           const SizedBox(height: 14),
           Text(viaBs ? 'Page đăng bài' : 'Đăng lên Page', style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final p in session.pages)
-                FilterChip(
-                  // Ảnh đại diện Page: phân biệt các Page trùng tên. Page đã chọn: dấu ✓ nhỏ ở góc ảnh (vẫn thấy ảnh).
-                  avatar: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      avatar(p.picture, p.name, r: 12),
-                      if (chosen.contains(p.id))
-                        Positioned(
-                          right: -4,
-                          bottom: -4,
-                          child: CircleAvatar(
-                            radius: 7,
-                            backgroundColor: Theme.of(context).colorScheme.primary,
-                            child: const Icon(Icons.check, size: 10, color: Colors.white),
-                          ),
-                        ),
-                    ],
-                  ),
-                  showCheckmark: false,
-                  label: Text(p.name, overflow: TextOverflow.ellipsis),
-                  selected: chosen.contains(p.id),
-                  onSelected: lock
-                      ? null
-                      : (v) => setState(() {
-                          if (viaBs) chosen.clear();
-                          v ? chosen.add(p.id) : chosen.remove(p.id);
-                          bsPage = '';
-                        }),
-                ),
-            ],
-          ),
+          // Gọn như bản PC: một ô hiện Page đã chọn, bấm mở bảng chọn (tìm theo tên / ID, ảnh đại diện, ID để phân biệt Page trùng tên).
+          pageField(lock),
           const SizedBox(height: 12),
           TextField(
             controller: text,
@@ -770,13 +888,14 @@ class _PostScreenState extends State<PostScreen> {
             contentPadding: EdgeInsets.zero,
             value: button,
             onChanged: lock ? null : (v) => setState(() => button = v),
-            title: Text(viaBs ? 'Thêm dòng "Nhắn tin cho Page"' : 'Nút "Gửi tin nhắn"'),
+            title: const Text('Cho khách nhắn tin cho Page'),
             subtitle: Text(
               viaBs
-                  ? 'Thêm "💬 Nhắn tin cho Page: m.me/…" của Page đã chọn ở cuối bài.'
+                  // Chia sẻ sang Business Suite chỉ điền được chữ + ảnh, không bật hộ nút được.
+                  ? 'Thêm dòng "💬 Nhắn tin cho Page: m.me/…" ở cuối bài. Muốn có thêm nút "Gửi tin nhắn" thật: bật nút đó trong khung soạn bài của Business Suite trước khi bấm Đăng.'
                   : image == null
-                  ? 'Bài chữ: có nút Gửi tin nhắn thật, khách bấm là mở Messenger của Page.'
-                  : 'Bài có ảnh: Facebook không cho gắn nút qua app, nên thêm dòng "💬 Nhắn tin cho Page: m.me/…" ở cuối bài.',
+                  ? 'Thêm dòng "💬 Nhắn tin cho Page: m.me/…" ở cuối bài, kèm nút "Gửi tin nhắn" thật.'
+                  : 'Thêm dòng "💬 Nhắn tin cho Page: m.me/…" ở cuối bài. Facebook không cho app gắn nút vào bài ảnh; muốn có nút thật cho bài ảnh: chọn Cách đăng › Business Suite.',
               style: const TextStyle(color: Bs.text2, fontSize: 13),
             ),
           ),
@@ -817,6 +936,15 @@ class _PostScreenState extends State<PostScreen> {
               icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.open_in_new),
               label: const Text('2. Điền bài + ảnh vào Business Suite'),
             ),
+            if (!lock && !(can && chosen.isNotEmpty))
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  chosen.isEmpty ? 'Chọn một Page ở trên trước.' : 'Nhập nội dung bài viết hoặc thêm ảnh để điền vào Business Suite.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Bs.text2, fontSize: 13),
+                ),
+              ),
           ] else ...[
             const SizedBox(height: 12),
             const Text('Thời gian đăng', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -855,6 +983,20 @@ class _PostScreenState extends State<PostScreen> {
                     : '${at == null ? 'Đăng' : 'Hẹn giờ'} ${chosen.length > 1 ? 'lên ${chosen.length} Page' : 'bài'}',
               ),
             ),
+            // Nút mờ: nói rõ còn thiếu gì.
+            if (!lock && !can)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  chosen.isEmpty && !hasContent
+                      ? 'Chọn Page và nhập nội dung (hoặc thêm ảnh) để đăng.'
+                      : chosen.isEmpty
+                      ? 'Chọn ít nhất một Page ở trên để đăng.'
+                      : 'Nhập nội dung bài viết hoặc thêm ảnh để đăng.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Bs.text2, fontSize: 13),
+                ),
+              ),
           ],
         ],
       ),
