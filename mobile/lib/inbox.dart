@@ -15,6 +15,33 @@ import 'main.dart';
 import 'theme.dart';
 import 'push.dart';
 
+/// Đọc danh sách hội thoại đã lưu (convCache). Bộ nhớ đệm hỏng (JSON lỗi / sai kiểu) → null (ghi log);
+/// dòng lẻ hỏng thì bỏ qua dòng đó.
+List<Conversation>? convsFromCache(String raw, Map<String, FbPage> pages) {
+  final Object? rows;
+  try {
+    rows = jsonDecode(raw);
+  } catch (e) {
+    debugPrint('inbox: convCache hỏng: $e');
+    return null;
+  }
+  if (rows is! List) {
+    debugPrint('inbox: convCache không phải danh sách');
+    return null;
+  }
+  final out = <Conversation>[];
+  for (final r in rows.whereType<Map>()) {
+    final p = pages['${r['page_id']}'];
+    if (p == null) continue;
+    try {
+      out.add(Conversation.fromRow(p, r));
+    } catch (e) {
+      debugPrint('inbox: bỏ dòng convCache hỏng: $e');
+    }
+  }
+  return out;
+}
+
 /// Hộp thư chung mọi Page. Hiện ngay bản lưu trên máy + máy chủ bot, rồi cập nhật từ Facebook ở nền.
 class InboxScreen extends StatefulWidget {
   const InboxScreen({super.key});
@@ -36,7 +63,8 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     session.addListener(_onSession);
     Push.incoming.addListener(_onIncoming);
     WidgetsBinding.instance.addObserver(this);
-    _loadCache().then((_) => refresh());
+    // Bộ nhớ đệm hỏng / lỗi đọc vẫn phải tự tải hộp thư (trước đây lỗi làm then() không chạy).
+    _loadCache().whenComplete(refresh);
     // Đang mở app: hỏi máy chủ bot mỗi 15 giây (một lời gọi CSDL, không tốn hạn mức Facebook).
     _poll = Timer.periodic(const Duration(seconds: 15), (_) {
       if (session.token != null && !loading) serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
@@ -80,13 +108,14 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   Map<String, FbPage> get _pages => {for (final p in session.pages) p.id: p};
 
   Future<void> _loadCache() async {
-    final raw = (await SharedPreferences.getInstance()).getString('convCache');
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('convCache');
     if (raw == null) return;
-    final pages = _pages;
-    final list = [
-      for (final r in (jsonDecode(raw) as List).whereType<Map>())
-        if (pages['${r['page_id']}'] != null) Conversation.fromRow(pages['${r['page_id']}']!, r),
-    ];
+    final list = convsFromCache(raw, _pages);
+    if (list == null) {
+      await prefs.remove('convCache'); // hỏng: bỏ đi, lần tải sau ghi lại bản mới
+      return;
+    }
     if (mounted && convs.isEmpty) setState(() => convs = list);
   }
 
@@ -119,12 +148,15 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   }
 
   Future<void> refresh() async {
-    if (loading || session.token == null) return;
+    if (!mounted || loading || session.token == null) return;
     if (session.pages.isEmpty) {
       // Chưa có Page (lần đầu lỗi mạng / chưa cấp quyền): kéo xuống thì tải lại danh sách Page.
       setState(() => loading = true);
-      await session.reloadPages();
-      if (mounted) setState(() => loading = false);
+      try {
+        await session.reloadPages();
+      } finally {
+        if (mounted) setState(() => loading = false);
+      }
       if (session.pages.isNotEmpty && mounted) return refresh();
       return;
     }
@@ -937,6 +969,7 @@ class _ChatScreenState extends State<ChatScreen> {
     )) {
       return;
     }
+    if (!mounted) return;
     void say(String t) => mounted ? ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t))) : null;
     setState(() => payStep = 'Đang ghi nhận…');
     try {

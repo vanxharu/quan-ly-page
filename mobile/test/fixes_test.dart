@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/bank.dart';
 import 'package:quanlypage/bulkpost.dart';
+import 'package:quanlypage/inbox.dart';
 import 'package:quanlypage/post.dart';
 
 FbPage page(String id) => FbPage(id, 'Page $id', 'tok', '');
@@ -189,5 +190,24 @@ void main() {
         await expectLater(f, throwsA(isA<TimeoutException>()));
       });
     }
+  });
+
+  group('QA-005 convCache hỏng', () {
+    final pages = {'1': page('1')};
+    test('JSON lỗi / sai kiểu → null (không ném, hộp thư vẫn tự tải)', () {
+      expect(convsFromCache('{hỏng', pages), isNull);
+      expect(convsFromCache('{"a":1}', pages), isNull);
+    });
+    test('dòng lẻ hỏng bị bỏ, dòng tốt giữ lại', () {
+      final raw = jsonEncode([
+        {'page_id': '1', 'id': 't1', 'psid': '9', 'name': 'An', 'unread': 'x'}, // unread sai kiểu → ném khi đọc
+        {'page_id': '1', 'id': 't2', 'psid': '8', 'name': 'Bình', 'unread': 2},
+        {'page_id': '2', 'id': 't3', 'psid': '7'}, // Page không còn
+        'rác',
+      ]);
+      final l = convsFromCache(raw, pages)!;
+      expect(l.map((c) => c.customerName), ['Bình']);
+      expect(l.single.unread, 2);
+    });
   });
 }
