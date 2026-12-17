@@ -15,6 +15,19 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    private var resumed = false
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        NotificationManagerCompat.from(this).cancel(KeepAliveService.DONE_ID)
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
     // Cập nhật trong app: Dart tải APK vào filesDir/updates (giữ lại để lần sau khỏi tải), ở đây mở trình cài đặt.
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -108,6 +121,34 @@ class MainActivity : FlutterActivity() {
                         startActivity(main.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         result.success(true)
                     }
+                }
+                // Tạo bài bằng ChatGPT: giữ app chạy khi thoát ra ngoài (dịch vụ nền + thông báo "Đang tạo bài…").
+                "bgStart" -> try {
+                    val i = Intent(this, KeepAliveService::class.java).putExtra("text", call.argument<String>("text") ?: "Đang tạo bài…")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
+                "bgStop" -> {
+                    stopService(Intent(this, KeepAliveService::class.java))
+                    val done = call.argument<String>("done")
+                    // Xong lúc người dùng đang ở ngoài app: báo một thông báo, bấm vào mở lại app.
+                    if (!done.isNullOrEmpty() && !resumed) try {
+                        KeepAliveService.channel(this)
+                        NotificationManagerCompat.from(this).notify(
+                            KeepAliveService.DONE_ID,
+                            androidx.core.app.NotificationCompat.Builder(this, "messages")
+                                .setSmallIcon(R.mipmap.ic_launcher)
+                                .setContentTitle(call.argument<String>("title") ?: "Tạo bài bằng ChatGPT")
+                                .setContentText(done)
+                                .setAutoCancel(true)
+                                .setContentIntent(KeepAliveService.openApp(this))
+                                .build()
+                        )
+                    } catch (e: SecurityException) {
+                    }
+                    result.success(true)
                 }
                 else -> result.notImplemented()
             }

@@ -445,6 +445,21 @@ class GptWebScreen extends StatefulWidget {
   State<GptWebScreen> createState() => _GptWebScreenState();
 }
 
+/// Dịch vụ nền (Android): giữ app chạy khi người dùng thoát ra ngoài lúc đang tạo bài / ảnh; lỗi thì bỏ qua.
+class GptWebScreenBg {
+  static const _native = MethodChannel('quanlypage/update');
+  static Future<void> call(String method, [Map<String, String>? args]) async {
+    try {
+      await _native.invokeMethod(method, args);
+    } catch (_) {}
+  }
+
+  static Future<void> start(String text) => call('bgStart', {'text': text});
+
+  /// [done]: báo "đã xong" bằng thông báo nếu lúc đó app đang ở ngoài ('' = không báo).
+  static Future<void> stop(String done) => call('bgStop', {'done': done});
+}
+
 class _GptWebScreenState extends State<GptWebScreen> {
   final web = GptWeb();
   String step = '', error = '';
@@ -478,7 +493,13 @@ class _GptWebScreenState extends State<GptWebScreen> {
     super.dispose();
   }
 
-  void say(String s) => mounted ? setState(() => step = s) : null;
+  void say(String s) {
+    if (!mounted) return;
+    if (s != step && running) bg('bgStart', {'text': s});
+    setState(() => step = s);
+  }
+
+  static Future<void> bg(String method, [Map<String, String>? args]) => GptWebScreenBg.call(method, args);
 
   Future<void> run() async {
     if (running) return;
@@ -487,6 +508,8 @@ class _GptWebScreenState extends State<GptWebScreen> {
       login = false;
       error = '';
     });
+    await bg('bgStart', {'text': step.isEmpty ? 'Đang tạo bài…' : step});
+    var done = '';
     try {
       if (widget.postPrompt != null && text == null) {
         final t = cleanWebAnswer(await web.ask(widget.postPrompt!, say));
@@ -501,15 +524,23 @@ class _GptWebScreenState extends State<GptWebScreen> {
         img = await web.image(imageMessage(widget.settings, text ?? widget.imageFor ?? '', followUp: widget.postPrompt != null && sameChat), say);
       }
       await checkAccount().catchError((_) {});
+      done = widget.makeImage && text != null && widget.postPrompt != null
+          ? 'Đã tạo xong bài và ảnh. Bấm để mở app.'
+          : widget.makeImage
+          ? 'Đã tạo xong ảnh. Bấm để mở app.'
+          : 'Đã viết xong bài. Bấm để mở app.';
       if (mounted) Navigator.pop(context, GptWebResult(text: text, image: img));
     } on LoginNeeded {
       await saveGptAccount('');
       _watch ??= Timer.periodic(const Duration(seconds: 2), (_) => checkAccount());
       if (mounted) setState(() => login = true);
+      done = 'ChatGPT cần đăng nhập. Bấm để mở app.';
     } catch (e) {
       if (mounted && !web.cancelled) setState(() => error = '$e'.replaceFirst('Exception: ', ''));
+      if (!web.cancelled) done = 'Tạo bài bị lỗi. Bấm để mở app xem.';
     } finally {
       if (mounted) setState(() => running = false);
+      await bg('bgStop', {'done': done});
     }
   }
 
