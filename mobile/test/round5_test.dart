@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quanlypage/bank.dart';
+import 'package:quanlypage/pricelist.dart';
 
 void main() {
   group('R5-01 bankAmount: số điện thoại +84 không phải số tiền', () {
@@ -22,5 +23,13 @@ void main() {
       expect(bankAmount('+84.500.000 VND'), 84500000);
       expect(bankAmount('+84,000,000,000 VND'), 84000000000);
     });
+  });
+
+  test('R5-05 Dán bảng giá: giá có phần lẻ đọc như ô Sửa gói', () {
+    final (l, bad) = parsePriceLines('Facebook | Like | VIP | 12,5\nFacebook | Like | thường | 60.000\nTikTok | Follow | - | 1.500.000 | 1000');
+    expect(bad, isEmpty);
+    expect(l[0]['unitPrice'], closeTo(0.0125, 1e-9));
+    expect(l[1]['unitPrice'], 60);
+    expect((l[2]['kind'], l[2]['price'], l[2]['qty']), ('fixed', 1500000, 1000));
   });
 }

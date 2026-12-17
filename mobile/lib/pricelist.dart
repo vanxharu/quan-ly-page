@@ -27,7 +27,7 @@ String pkgName(String plat, String service, String tier) => [plat.trim(), servic
     final line = raw.trim();
     if (line.isEmpty) continue;
     final c = line.split('|').map((x) => x.trim()).toList();
-    final price = c.length > 3 ? parseMoney(c[3]) : 0, qty = c.length > 4 ? parseMoney(c[4]) : 0;
+    final price = c.length > 3 ? parsePrice(c[3]) : 0, qty = c.length > 4 ? parseMoney(c[4]) : 0;
     if (c.length < 4 || c[0].isEmpty || c[1].isEmpty || price <= 0) {
       bad.add(line);
       continue;
