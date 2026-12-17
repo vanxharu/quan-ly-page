@@ -172,4 +172,22 @@ void main() {
       await expectLater(fbGet('/me', 'tok'), throwsA(isA<ApiError>().having((e) => e.message, 'message', 'Khác')));
     });
   });
+
+  group('QA-007 Baostar services/refill có giới hạn giờ', () {
+    final old = client, oldTimeout = baostarSlowTimeout;
+    tearDown(() {
+      client = old;
+      baostarSlowTimeout = oldTimeout;
+    });
+    test('mặc định 30 giây', () => expect(baostarSlowTimeout, const Duration(seconds: 30)));
+    for (final name in ['services', 'refill']) {
+      test('$name treo → TimeoutException, không chờ mãi', () async {
+        baostarSlowTimeout = const Duration(milliseconds: 50);
+        client = MockClient((_) => Completer<http.Response>().future); // máy chủ không bao giờ trả lời
+        final b = Baostar('key');
+        final f = name == 'services' ? b.services() : b.refill('1');
+        await expectLater(f, throwsA(isA<TimeoutException>()));
+      });
+    }
+  });
 }

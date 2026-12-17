@@ -533,6 +533,9 @@ List<SmmService> parseServices(dynamic v, {num usdRate = 27000}) {
       .toList();
 }
 
+/// services (danh sách dài) và refill: chậm hơn lệnh thường nhưng không được treo mãi (test đổi được cho nhanh).
+Duration baostarSlowTimeout = const Duration(seconds: 30);
+
 class Baostar {
   final String url, key;
   Baostar(this.key, [this.url = baostarDefaultUrl]);
@@ -556,7 +559,7 @@ class Baostar {
   }
 
   Future<List<SmmService>> services({num usdRate = 27000}) async {
-    final list = parseServices(await call('services'), usdRate: usdRate);
+    final list = parseServices(await call('services', const {}, baostarSlowTimeout), usdRate: usdRate);
     if (list.isEmpty) throw ApiError('Baostar không trả về dịch vụ nào. Kiểm tra lại API key.');
     return list;
   }
@@ -599,7 +602,7 @@ class Baostar {
 
   /// Bảo hành (bù số lượng tụt) như requestRefill của PC: action=refill&order=ID → mã yêu cầu.
   Future<String> refill(String order) async {
-    final j = await call('refill', {'order': int.tryParse(order) ?? order});
+    final j = await call('refill', {'order': int.tryParse(order) ?? order}, baostarSlowTimeout);
     final id = j is Map ? '${j['refill'] ?? j['id'] ?? j['refill_id'] ?? ''}' : '';
     if (id.isEmpty || id == '0') throw ApiError('Web dịch vụ không nhận yêu cầu bảo hành (máy chủ có thể không hỗ trợ hoặc chưa đến lúc bảo hành).');
     return id;
