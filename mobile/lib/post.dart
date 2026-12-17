@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'api.dart';
 import 'crm.dart' show businessSuitePackage;
 import 'gpt.dart';
+import 'gptweb.dart';
 import 'main.dart';
 import 'theme.dart';
 
@@ -145,7 +146,7 @@ class _PostScreenState extends State<PostScreen> {
   /// [what]: "text" viết bài, "image" tạo ảnh cho bài đang có, "both" viết bài rồi tạo ảnh.
   Future<void> runGpt(String what) async {
     if (gptBusy.isNotEmpty || busy) return;
-    if (gpt.apiKey.trim().isEmpty) {
+    if (gpt.useApi && gpt.apiKey.trim().isEmpty) {
       await openGptSettings();
       if (!mounted || gpt.apiKey.trim().isEmpty) return;
     }
@@ -163,6 +164,29 @@ class _PostScreenState extends State<PostScreen> {
         ),
       );
       if (ok != true) return;
+    }
+    if (!gpt.useApi) {
+      if (!mounted) return;
+      final r = await Navigator.push<GptWebResult>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => GptWebScreen(
+            settings: gpt,
+            postPrompt: what == 'image' ? null : postMessages(gpt, topic.text, pageName),
+            makeImage: what != 'text',
+            imageFor: what == 'image' ? text.text.trim() : null,
+          ),
+        ),
+      );
+      if (!mounted || r == null) return;
+      setState(() {
+        if (r.text != null) text.text = r.text!;
+        if (r.image != null) {
+          image = r.image;
+          imageName = 'chatgpt.jpg';
+        }
+      });
+      return;
     }
     setState(() => gptBusy = what);
     try {
@@ -193,7 +217,7 @@ class _PostScreenState extends State<PostScreen> {
         im = TextEditingController(text: gpt.imageModel),
         pp = TextEditingController(text: gpt.postPrompt),
         ip = TextEditingController(text: gpt.imagePrompt);
-    var show = false;
+    var show = false, useApi = gpt.useApi;
     final saved = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
@@ -204,30 +228,53 @@ class _PostScreenState extends State<PostScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  'Dùng khoá API của tài khoản OpenAI (platform.openai.com › API keys, cần nạp tiền). Khoá chỉ lưu trên máy này.',
-                  style: TextStyle(color: Bs.text2, fontSize: 13),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Tài khoản ChatGPT')),
+                    ButtonSegment(value: true, label: Text('Khoá API')),
+                  ],
+                  selected: {useApi},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (v) => set(() => useApi = v.first),
                 ),
                 const SizedBox(height: 8),
-                TextField(
-                  controller: key,
-                  obscureText: !show,
-                  autocorrect: false,
-                  decoration: InputDecoration(
-                    labelText: 'Khoá API (sk-…)',
-                    suffixIcon: IconButton(icon: Icon(show ? Icons.visibility_off : Icons.visibility), onPressed: () => set(() => show = !show)),
+                if (!useApi) ...[
+                  const Text(
+                    'Dùng tài khoản ChatGPT đăng nhập ngay trong app (miễn phí hoặc Plus, không cần khoá API). '
+                    'ChatGPT mở trong app, tự dán lời nhắc và lấy bài + ảnh về. Bản miễn phí bị giới hạn số ảnh mỗi ngày.',
+                    style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),
-                ),
-                TextField(
-                  controller: tm,
-                  autocorrect: false,
-                  decoration: const InputDecoration(labelText: 'Mô hình viết bài'),
-                ),
-                TextField(
-                  controller: im,
-                  autocorrect: false,
-                  decoration: const InputDecoration(labelText: 'Mô hình tạo ảnh'),
-                ),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.push(c, MaterialPageRoute(builder: (_) => GptWebScreen(settings: gpt))),
+                    icon: const Icon(Icons.login),
+                    label: const Text('Đăng nhập / xem ChatGPT'),
+                  ),
+                ] else ...[
+                  const Text(
+                    'Dùng khoá API của tài khoản OpenAI (platform.openai.com › API keys, cần nạp tiền). Khoá chỉ lưu trên máy này.',
+                    style: TextStyle(color: Bs.text2, fontSize: 13),
+                  ),
+                  TextField(
+                    controller: key,
+                    obscureText: !show,
+                    autocorrect: false,
+                    decoration: InputDecoration(
+                      labelText: 'Khoá API (sk-…)',
+                      suffixIcon: IconButton(icon: Icon(show ? Icons.visibility_off : Icons.visibility), onPressed: () => set(() => show = !show)),
+                    ),
+                  ),
+                  TextField(
+                    controller: tm,
+                    autocorrect: false,
+                    decoration: const InputDecoration(labelText: 'Mô hình viết bài'),
+                  ),
+                  TextField(
+                    controller: im,
+                    autocorrect: false,
+                    decoration: const InputDecoration(labelText: 'Mô hình tạo ảnh'),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 TextField(
                   controller: pp,
@@ -264,7 +311,14 @@ class _PostScreenState extends State<PostScreen> {
       ),
     );
     if (saved == true) {
-      final g = GptSettings(apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
+      final g = GptSettings(
+        useApi: useApi,
+        apiKey: key.text.trim(),
+        textModel: tm.text,
+        imageModel: im.text,
+        postPrompt: pp.text,
+        imagePrompt: ip.text,
+      );
       await g.save();
       final fresh = await GptSettings.load();
       if (mounted) setState(() => gpt = fresh);

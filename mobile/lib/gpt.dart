@@ -1,4 +1,5 @@
-// Tạo bài và ảnh bằng ChatGPT (OpenAI API, khoá API của người dùng lưu trong bộ nhớ an toàn của máy).
+// Tạo bài và ảnh bằng ChatGPT: mặc định dùng tài khoản ChatGPT đăng nhập trong app (gptweb.dart);
+// tuỳ chọn dùng OpenAI API bằng khoá API của người dùng (lưu trong bộ nhớ an toàn của máy).
 // Prompt mặc định giống Studio AI bản PC (extension/chatgpt-connector/protocol.js).
 import 'dart:convert';
 import 'dart:typed_data';
@@ -19,10 +20,12 @@ const defaultImagePrompt =
     'với thông điệp bài; có số điện thoại 0899779488. Ưu tiên chất lượng cao nhất, chữ tiếng Việt rõ và đúng chính tả; '
     'tổng chữ và số dưới 25% diện tích ảnh, tuân thủ chính sách Facebook.';
 
-/// Cài đặt ChatGPT: khoá API (bộ nhớ an toàn), mô hình và prompt (SharedPreferences).
+/// Cài đặt ChatGPT: nguồn (tài khoản ChatGPT / khoá API), khoá API (bộ nhớ an toàn), mô hình và prompt (SharedPreferences).
 class GptSettings {
   String apiKey, textModel, imageModel, postPrompt, imagePrompt;
+  bool useApi; // false: tài khoản ChatGPT đăng nhập trong app (mặc định)
   GptSettings({
+    this.useApi = false,
     this.apiKey = '',
     this.textModel = 'gpt-5-mini',
     this.imageModel = 'gpt-image-2',
@@ -36,6 +39,7 @@ class GptSettings {
     final p = await SharedPreferences.getInstance();
     String s(String k, String d) => (p.getString(k) ?? '').trim().isEmpty ? d : p.getString(k)!.trim();
     return GptSettings(
+      useApi: p.getBool('gptUseApi') ?? false,
       apiKey: (await _secure.read(key: 'openaiKey')) ?? '',
       textModel: s('gptTextModel', 'gpt-5-mini'),
       imageModel: s('gptImageModel', 'gpt-image-2'),
@@ -48,6 +52,7 @@ class GptSettings {
     final p = await SharedPreferences.getInstance();
     final key = apiKey.trim();
     key.isEmpty ? await _secure.delete(key: 'openaiKey') : await _secure.write(key: 'openaiKey', value: key);
+    await p.setBool('gptUseApi', useApi);
     await p.setString('gptTextModel', textModel.trim());
     await p.setString('gptImageModel', imageModel.trim());
     await p.setString('gptPostPrompt', postPrompt.trim());

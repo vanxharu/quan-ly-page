@@ -1,0 +1,372 @@
+// Tạo bài + ảnh bằng tài khoản ChatGPT đăng nhập ngay trong app (không cần khoá API).
+// Mở chatgpt.com trong WebView (phiên đăng nhập được giữ như trình duyệt), dán lời nhắc, gửi, chờ ChatGPT viết xong rồi đọc chữ / tải ảnh.
+// Cách làm giống bản PC (desktop/gpt-ask.js): cùng bộ chọn ô soạn, nút Gửi, tin trả lời và mã đánh dấu đầu/cuối câu trả lời.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import 'gpt.dart';
+import 'theme.dart';
+
+const chatgptUrl = 'https://chatgpt.com/?temporary-chat=true';
+
+/// Trình duyệt Chrome Android thường (bỏ dấu "; wv" của WebView) để trang đăng nhập không chặn.
+const _ua = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+const _editor =
+    '''[...document.querySelectorAll('#prompt-textarea,[data-testid="prompt-textarea"],div[contenteditable="true"].ProseMirror,textarea#mobile-composer-prompt,form textarea')].find(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })''';
+const _send =
+    '''(() => { const e = $_editor, f = e && e.closest('form'); return document.querySelector('[data-testid="send-button"],[data-testid="fruitjuice-send-button"],#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="Send message"],button[aria-label="Gửi lời nhắc"],button[aria-label="Gửi tin nhắn"]') || (f && f.querySelector('button[type=submit]')); })()''';
+const _assist = '''[...document.querySelectorAll('[data-message-author-role="assistant"],li[data-message-role="assistant"]')]''';
+const _users = '''document.querySelectorAll('[data-message-author-role="user"],li[data-message-role="user"]').length''';
+const _stop =
+    '''document.querySelector('[data-testid="stop-button"],button[aria-label="Stop streaming"],button[aria-label="Stop generating"],button[aria-label="Dừng phát trực tuyến"],button[aria-label="Dừng tạo"]')''';
+const _err = '''(document.querySelector('[class*="text-token-text-error"],[data-testid="error-message"]')?.innerText || '').slice(0, 200)''';
+
+class LoginNeeded implements Exception {
+  @override
+  String toString() => 'Chưa đăng nhập ChatGPT';
+}
+
+/// Lấy câu trả lời giữa mã đầu [a] và mã cuối [b] (lần cuối xuất hiện), không có thì trả "".
+String between(String page, String a, String b) {
+  final ia = page.lastIndexOf(a), ib = page.lastIndexOf(b);
+  return ia >= 0 && ib > ia ? page.substring(ia + a.length, ib).trim() : '';
+}
+
+/// Bỏ mã đánh dấu còn sót và khối ``` khỏi bài ChatGPT trả về.
+String cleanWebAnswer(String s) => cleanPostText(s.replaceAll(RegExp(r'⟦/?GH\d+⟧'), ''));
+
+/// Điều khiển trang ChatGPT trong WebView bằng JavaScript.
+class GptWeb {
+  /// Chỉ cho kiểm thử: chạy JS giả thay WebView.
+  final Future<dynamic> Function(String expr)? runner;
+  final _pending = <int, Completer<dynamic>>{};
+  var _id = 0;
+  bool cancelled = false;
+
+  GptWeb({this.runner});
+
+  late final WebViewController c = WebViewController()
+    ..setJavaScriptMode(JavaScriptMode.unrestricted)
+    ..setUserAgent(_ua)
+    ..addJavaScriptChannel(
+      'QLP',
+      onMessageReceived: (m) {
+        try {
+          final j = jsonDecode(m.message) as Map;
+          final done = _pending.remove(j['id']);
+          if (done == null || done.isCompleted) return;
+          j['ok'] == true ? done.complete(j['v']) : done.completeError(Exception('${j['v']}'));
+        } catch (_) {}
+      },
+    );
+
+  Future<void> load() => c.loadRequest(Uri.parse(chatgptUrl));
+
+  /// Chạy một biểu thức JS (có thể async) trong trang, trả kết quả qua kênh QLP.
+  Future<dynamic> js(String expr, {Duration timeout = const Duration(seconds: 8)}) async {
+    if (runner != null) return runner!(expr);
+    final id = ++_id, done = Completer<dynamic>();
+    _pending[id] = done;
+    try {
+      await c.runJavaScript(
+        '(async () => { try { const v = await ($expr); QLP.postMessage(JSON.stringify({ id: $id, ok: true, v: v === undefined ? null : v })); } '
+        'catch (e) { QLP.postMessage(JSON.stringify({ id: $id, ok: false, v: String((e && e.message) || e) })); } })()',
+      );
+      return await done.future.timeout(timeout);
+    } finally {
+      _pending.remove(id);
+    }
+  }
+
+  Future<dynamic> _try(String expr, [dynamic fallback]) async {
+    try {
+      return await js(expr);
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  /// Thời gian chờ giữa các lần kiểm tra (kiểm thử đặt 0).
+  double pace = 1;
+
+  Future<void> _sleep(int ms) async {
+    await Future.delayed(Duration(milliseconds: (ms * pace).round()));
+    if (cancelled) throw Exception('Đã huỷ');
+  }
+
+  /// Chờ ô soạn ChatGPT sẵn sàng; chưa đăng nhập → [LoginNeeded].
+  Future<void> ready(void Function(String) step) async {
+    step('Đang mở ChatGPT…');
+    final end = DateTime.now().add(const Duration(seconds: 60));
+    while (DateTime.now().isBefore(end)) {
+      final r = await _try(
+        '''(() => ({ ed: !!($_editor), out: !!document.querySelector('[data-testid="login-button"],[data-testid="mobile-login-button"]') ||
+        [...document.querySelectorAll('header a,header button,nav a,nav button')].some(b => /^(log in|đăng nhập)\$/i.test((b.innerText || '').trim()) && b.getBoundingClientRect().width > 0),
+        auth: /\\/(auth|log-in|login)|auth\\.openai\\.com/.test(location.href) }))()''',
+      );
+      if (r is Map) {
+        if (r['out'] == true || r['auth'] == true) throw LoginNeeded();
+        if (r['ed'] == true) return;
+      }
+      await _sleep(500);
+    }
+    throw Exception('ChatGPT chưa mở được (mạng chậm hoặc ChatGPT đang bắt xác minh). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
+  }
+
+  Future<void> _clear() => _try('''(() => { const e = $_editor; if (!e || !(e.value ?? e.innerText ?? '').trim()) return;
+      if (e.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, ''); e.dispatchEvent(new Event('input', { bubbles: true })); }
+      else { e.focus(); document.execCommand('selectAll', false); document.execCommand('delete', false); } })()''');
+
+  /// Dán lời nhắc và bấm Gửi, kiểm tra đã gửi thật (trang ChatGPT có thể chưa nhận nút Gửi khi vừa tải).
+  Future<void> _submit(String prompt, void Function(String) step) async {
+    final users0 = await _try(_users, 0);
+    step('Đang gửi lời nhắc cho ChatGPT…');
+    final want = jsonEncode(prompt);
+    Future<String> state() async =>
+        '${await _try('''(() => { if ($_users > ${users0 is num ? users0 : 0} || /\\/(c|uc)\\//.test(location.pathname) || $_stop) return 'sent';
+        const e = $_editor; return e && (e.value ?? e.innerText ?? '').trim() ? 'typed' : 'empty'; })()''', 'empty')}';
+    Future<void> paste() =>
+        _try('''(() => { const e = $_editor; if (!e) return false; e.focus(); const want = $want, has = (e.value ?? e.innerText ?? '').trim();
+        if (has === want.trim()) return true;
+        if (e.tagName === 'TEXTAREA') { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, want); e.dispatchEvent(new Event('input', { bubbles: true })); }
+        else { document.execCommand('selectAll', false); document.execCommand('insertText', false, want); }
+        return true; })()''');
+    await _sleep(1500);
+    for (var i = 0; i < 6; i++) {
+      final st = await state();
+      if (st == 'sent') return;
+      if (st != 'typed') await paste();
+      await _sleep(600 + i * 400);
+      await _try('(() => { const b = $_send; if (b && !b.disabled) { b.click(); return true; } return false; })()');
+      for (var t = 0; t < 20; t++) {
+        await _sleep(400);
+        final s2 = await state();
+        if (s2 == 'sent') return;
+        if (t >= 6 && s2 == 'typed') break;
+      }
+    }
+    throw Exception('Không gửi được lời nhắc cho ChatGPT (nút Gửi không phản hồi). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
+  }
+
+  /// Hỏi chữ: trả về câu trả lời của ChatGPT.
+  Future<String> ask(String prompt, void Function(String) step, {Duration timeout = const Duration(minutes: 4)}) async {
+    await ready(step);
+    final n = 1000 + Random().nextInt(9000), a = '⟦GH$n⟧', b = '⟦/GH$n⟧';
+    final full = '$prompt\n\nQUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là $a và dòng cuối cùng phải đúng là $b.';
+    final before = await _try('$_assist.length', 0);
+    try {
+      await _submit(full, step);
+      step('ChatGPT đang viết bài…');
+      var last = '', stable = 0;
+      final end = DateTime.now().add(timeout);
+      while (DateTime.now().isBefore(end)) {
+        await _sleep(900);
+        final r = await _try('''(() => { const a = $_assist; const el = a.length > ${before is num ? before : 0} ? a[a.length - 1] : null;
+          const body = el && (el.querySelector('[data-assistant-markdown-root],.markdown,[data-message-content]') || el);
+          const done = el && el.hasAttribute('data-message-role') ? el.hasAttribute('data-message-complete') : true;
+          return { t: body ? (body.innerText || body.textContent || '').trim() : '', busy: !done || !!$_stop, err: $_err,
+            page: (document.querySelector('main') || document.body).innerText.slice(-60000) }; })()''');
+        if (r is! Map) continue;
+        final seg = between('${r['page'] ?? ''}', a, b);
+        if (seg.isNotEmpty && r['busy'] != true) return seg;
+        final t = '${r['t'] ?? ''}';
+        if ('${r['err'] ?? ''}'.isNotEmpty && t.isEmpty) throw Exception('ChatGPT báo lỗi: ${r['err']}');
+        if (t.isNotEmpty && r['busy'] != true && t == last) {
+          if (++stable >= 2) return t;
+        } else {
+          stable = 0;
+        }
+        last = t;
+      }
+      if (last.isNotEmpty) return last;
+      throw Exception('ChatGPT trả lời quá lâu, thử lại sau.');
+    } finally {
+      await _clear();
+    }
+  }
+
+  /// Tạo ảnh bằng công cụ tạo ảnh của ChatGPT: trả về JPEG (≤ ~600KB).
+  Future<Uint8List> image(String prompt, void Function(String) step, {Duration timeout = const Duration(minutes: 5)}) async {
+    await ready(step);
+    step('Đang bật công cụ tạo ảnh…');
+    await js('''(async () => { const sleep = ms => new Promise(r => setTimeout(r, ms)), vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const press = el => { for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) el.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' })); };
+      const on = () => [...document.querySelectorAll('button,[role="button"],span,div')].some(el => vis(el) && el.childElementCount <= 3 && /^(create image|tạo hình ảnh|tạo ảnh|image)\$/i.test((el.innerText || '').trim()) && el.closest('form,[data-testid*="composer"],#thread-bottom'));
+      if (on()) return true;
+      const plus = [...document.querySelectorAll('button')].find(b => vis(b) && (b.dataset.testid === 'composer-plus-btn' || /add files|thêm tệp|thêm ảnh|attach|upload|^\\+\$/i.test(b.getAttribute('aria-label') || b.innerText.trim())));
+      if (!plus) return false; press(plus);
+      for (let i = 0; i < 20; i++) { await sleep(150); const it = [...document.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="option"]')].find(el => vis(el) && /^(create image|tạo hình ảnh|tạo ảnh)/i.test((el.innerText || '').trim()));
+        if (it) { press(it); await sleep(400); return on(); } }
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return false; })()''').catchError((_) => false);
+    final base = await _try('[...document.images].map(i => i.currentSrc || i.src)', const []);
+    const ok =
+        '''(u => { try { const x = new URL(u); return (x.protocol === 'blob:' && x.origin === 'https://chatgpt.com') || (x.protocol === 'https:' && (x.hostname === 'chatgpt.com' || x.hostname.endsWith('.oaiusercontent.com'))); } catch { return false; } })''';
+    try {
+      await _submit(prompt, step);
+      step('ChatGPT đang vẽ ảnh (thường 1–2 phút)…');
+      final end = DateTime.now().add(timeout);
+      var seen = '';
+      var since = DateTime.now();
+      while (DateTime.now().isBefore(end)) {
+        await _sleep(1500);
+        final r = await _try('''(() => { const base = new Set(${jsonEncode(base)}), ok = $ok;
+          const img = [...document.images].filter(i => i.naturalWidth >= 256 && i.naturalHeight >= 256 && ok(i.currentSrc || i.src) && !base.has(i.currentSrc || i.src)
+            && !/avatar|\\/icon/i.test(i.currentSrc || i.src) && !i.closest('[data-message-author-role="user"],li[data-message-role="user"]')).pop();
+          return { src: img ? (img.currentSrc || img.src) : '', busy: !!$_stop, err: $_err }; })()''');
+        if (r is! Map) continue;
+        final src = '${r['src'] ?? ''}';
+        if ('${r['err'] ?? ''}'.isNotEmpty && src.isEmpty) throw Exception('ChatGPT báo lỗi: ${r['err']}');
+        if (src.isNotEmpty && src != seen) {
+          seen = src;
+          since = DateTime.now();
+          continue;
+        }
+        if (seen.isNotEmpty && r['busy'] != true && DateTime.now().difference(since).inSeconds > 6) {
+          step('Đang tải ảnh về…');
+          final data = await js(
+            '''(async () => { const res = await fetch(${jsonEncode(seen)}, { credentials: 'include' }); if (!res.ok) throw Error('tải ảnh lỗi ' + res.status);
+            const bmp = await createImageBitmap(await res.blob()), k = Math.min(1, 1350 / Math.max(bmp.width, bmp.height));
+            const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+            c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+            for (const q of [.9, .84, .78, .7, .6]) { const d = c.toDataURL('image/jpeg', q); if (d.length <= 600000 || q === .6) return d; } })()''',
+            timeout: const Duration(seconds: 60),
+          );
+          final m = RegExp(r'^data:image/jpeg;base64,(.+)$').firstMatch('$data');
+          if (m == null) throw Exception('Không đọc được ảnh ChatGPT vừa tạo');
+          return base64Decode(m.group(1)!);
+        }
+      }
+      throw Exception(seen.isNotEmpty ? 'Ảnh tạo chưa xong, thử lại.' : 'ChatGPT không tạo ảnh (có thể hết lượt tạo ảnh hôm nay).');
+    } finally {
+      await _clear();
+    }
+  }
+}
+
+/// Kết quả màn ChatGPT: bài viết và/hoặc ảnh.
+class GptWebResult {
+  final String? text;
+  final Uint8List? image;
+  const GptWebResult({this.text, this.image});
+}
+
+/// Màn hình ChatGPT: hiện trang chatgpt.com (đăng nhập ngay tại đây), tự viết bài [postPrompt] rồi/hoặc tạo ảnh cho bài.
+/// [imageFor]: tạo ảnh cho bài này (null + [makeImage] = tạo ảnh cho bài vừa viết). Không truyền gì = chỉ mở để đăng nhập.
+class GptWebScreen extends StatefulWidget {
+  final String? postPrompt;
+  final bool makeImage;
+  final String? imageFor;
+  final GptSettings settings;
+  const GptWebScreen({super.key, required this.settings, this.postPrompt, this.makeImage = false, this.imageFor});
+  bool get loginOnly => postPrompt == null && !makeImage;
+  @override
+  State<GptWebScreen> createState() => _GptWebScreenState();
+}
+
+class _GptWebScreenState extends State<GptWebScreen> {
+  final web = GptWeb();
+  String step = '', error = '';
+  bool login = false, running = false;
+  String? text;
+
+  @override
+  void initState() {
+    super.initState();
+    web.load().then((_) => widget.loginOnly ? null : run());
+  }
+
+  @override
+  void dispose() {
+    web.cancelled = true;
+    super.dispose();
+  }
+
+  void say(String s) => mounted ? setState(() => step = s) : null;
+
+  Future<void> run() async {
+    if (running) return;
+    setState(() {
+      running = true;
+      login = false;
+      error = '';
+    });
+    try {
+      if (widget.postPrompt != null && text == null) {
+        final t = cleanWebAnswer(await web.ask(widget.postPrompt!, say));
+        if (t.isEmpty) throw Exception('ChatGPT không trả về bài viết, thử lại.');
+        text = t;
+      }
+      Uint8List? img;
+      if (widget.makeImage) {
+        // Ảnh ở cuộc trò chuyện tạm thời mới cho sạch (không lẫn bài vừa viết).
+        if (widget.postPrompt != null) {
+          await web.load();
+          await Future.delayed(const Duration(seconds: 2));
+        }
+        img = await web.image(imageMessage(widget.settings, text ?? widget.imageFor ?? ''), say);
+      }
+      if (mounted) Navigator.pop(context, GptWebResult(text: text, image: img));
+    } on LoginNeeded {
+      if (mounted) setState(() => login = true);
+    } catch (e) {
+      if (mounted && !web.cancelled) setState(() => error = '$e'.replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => running = false);
+    }
+  }
+
+  Future<void> retry() async {
+    await web.load();
+    await Future.delayed(const Duration(seconds: 2));
+    run();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final banner = widget.loginOnly
+        ? 'Đăng nhập tài khoản ChatGPT bên dưới. Phiên đăng nhập được giữ trên máy, lần sau không cần đăng nhập lại.'
+        : login
+        ? 'Đăng nhập ChatGPT bên dưới (email/mật khẩu, Microsoft hoặc Apple; Google có thể chặn đăng nhập trong app). Xong bấm Tiếp tục.'
+        : error.isNotEmpty
+        ? error
+        : step;
+    final color = error.isNotEmpty ? Bs.redSoft : (login || widget.loginOnly ? Bs.amberSoft : Bs.blueSoft);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.loginOnly ? 'Đăng nhập ChatGPT' : 'ChatGPT'),
+        actions: [
+          if (widget.loginOnly)
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Xong'))
+          else if (login || error.isNotEmpty)
+            TextButton(onPressed: running ? null : (login ? run : retry), child: Text(login ? 'Tiếp tục' : 'Thử lại')),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (banner.isNotEmpty)
+            Container(
+              width: double.infinity,
+              color: color,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  if (running) ...[
+                    const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(child: Text(banner, style: const TextStyle(fontSize: 13))),
+                ],
+              ),
+            ),
+          Expanded(child: WebViewWidget(controller: web.c)),
+        ],
+      ),
+    );
+  }
+}
