@@ -135,6 +135,7 @@ async function runStep(ctx, flowId, stepId, data = {}, hops = 0) {
     await send(ctx, cards);
   } else if (step.text || step.buttons?.length) await send(ctx, stepMessage(flow, step, d));
   if (step.image) await sendImage(ctx, step.image);
+  if (wantsPayQr(step)) await sendPayQr(ctx).catch(e => log(ctx.pageId, 'error', { where: 'pay_qr', message: e.message }));
   if (step.ask) return setFlow(ctx, { flow_id: flow.id, step: step.id, ask: step.ask, data });
   if (step.next && !choices) return runStep(ctx, flow.id, step.next, data, hops + 1);
   return setFlow(ctx, choices ? { flow_id: flow.id, step: step.id, data } : null);
@@ -236,6 +237,21 @@ function parseQty(t) {
 const BANKS = { 970416: 'ACB', 970436: 'Vietcombank', 970422: 'MB', 970407: 'Techcombank', 970418: 'BIDV', 970415: 'VietinBank', 970423: 'TPBank',
   970432: 'VPBank', 970403: 'Sacombank', 970405: 'Agribank', 970441: 'VIB', 970437: 'HDBank', 970448: 'OCB', 970426: 'MSB' };
 const qrOf = (inv, q) => inv?.bin && inv?.acc ? `https://img.vietqr.io/image/${inv.bin}-${encodeURIComponent(inv.acc)}-compact2.png?amount=${Math.round(q.sell)}&addInfo=${encodeURIComponent(q.payCode)}&accountName=${encodeURIComponent(inv.holder || '')}` : '';
+// QR không số tiền (khách chưa có báo giá): quét là ra đúng STK + tên chủ tài khoản, khách tự nhập số tiền và mã DV.
+const accQrOf = inv => inv?.bin && inv?.acc ? `https://img.vietqr.io/image/${inv.bin}-${encodeURIComponent(inv.acc)}-compact2.png${inv.holder ? '?accountName=' + encodeURIComponent(inv.holder) : ''}` : '';
+// Bước kịch bản gửi STK (vd "Hướng dẫn chuyển khoản") kèm ảnh QR: đặt qr: true, hoặc chữ có "STK" / "số tài khoản" (qr: false để tắt).
+const wantsPayQr = step => step.qr === true || (step.qr !== false && /\bSTK\b|số tài khoản/i.test(String(step.text || '')));
+// Báo giá còn chờ chuyển khoản mới nhất của khách này (chưa hết hạn).
+const openQuoteOf = (items, psid, now = Date.now()) => (items || [])
+  .filter(q => q.state === 'quote' && String(q.psid || '') === String(psid) && Number(q.sell) > 0 && q.payCode && !(Number(q.expiresAt) < now))
+  .sort((a, b) => Number(b.at || 0) - Number(a.at || 0))[0] || null;
+async function sendPayQr(ctx) {
+  const uid = await ownerOf(ctx.pageId), v = await vaultOf(uid, ['svc', 'quotes']), inv = v.svc.invoice || {};
+  const q = openQuoteOf(v.quotes.items, ctx.psid), img = q ? qrOf(inv, q) : accQrOf(inv);
+  if (!img) return log(ctx.pageId, 'error', { where: 'pay_qr', message: 'Chưa có tài khoản ngân hàng (Dịch vụ › Hoá đơn) nên bot không gửi được mã QR.' });
+  if (q) await send(ctx, { text: `🧾 Mã QR cho báo giá ${q.payCode} · ${vnd(q.sell)}: quét là có sẵn số tiền và nội dung ${q.payCode} ạ.` });
+  return sendImage(ctx, img);
+}
 function quoteTextOf(q, inv) {
   const ls = q.lines || [];
   return [ls.length > 1 ? `🧾 Báo giá ${ls.length} dịch vụ:` : '🧾 Báo giá:',
@@ -635,4 +651,4 @@ async function serve(req) {
   return new Response('ok');
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve, handle, shownText, pushNewMessage, matchRule, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, looksLikeAnswer, validSignature, VERIFY_TOKEN };
+if (typeof module !== 'undefined') module.exports = { serve, handle, shownText, pushNewMessage, matchRule, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };

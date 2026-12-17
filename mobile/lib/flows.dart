@@ -78,6 +78,7 @@ List<Map<String, dynamic>> sampleFlows(String priceFlowId) => [
     'steps': [
       {
         'id': 's1',
+        'qr': true, // bot gửi kèm ảnh VietQR (có báo giá đang chờ thì có sẵn số tiền + mã DV)
         'text': '🏦 Thông tin chuyển khoản:\nACB · STK 83301 · NGUYEN HUU VAN\n⚠️ Nội dung chuyển khoản BẮT BUỘC ghi đúng mã báo giá (dạng DVxxxxxx, có trong tin báo giá shop gửi). Ghi đúng mã thì tiền về là đơn tự chạy, không cần chờ shop xác nhận ạ.',
         'buttons': [
           {'title': 'Chưa có mã, đặt đơn', 'order': true},
