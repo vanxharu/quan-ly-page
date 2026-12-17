@@ -53,9 +53,19 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
       ..fields['message'] = button ? withMessengerLine(p.id, text) : text
       ..fields.addAll({for (final e in sched.entries) e.key: '${e.value}'})
       ..files.add(http.MultipartFile.fromBytes('source', image, filename: filename));
-    final r = await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 90)));
-    final j = graphResult(r);
-    return '${j['post_id'] ?? j['id'] ?? ''}';
+    try {
+      final r = await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 90)));
+      final j = graphResult(r);
+      return '${j['post_id'] ?? j['id'] ?? ''}';
+    } on TimeoutException {
+      // Hết giờ chờ nhưng Facebook có thể đã nhận ảnh: bài đăng ngay mà đã lên thì dùng bài đó, tránh người dùng bấm lại ra 2 bài (QA-016).
+      // Bài hẹn giờ không hiện trong /feed nên không dò được: báo lỗi như cũ.
+      if (at == null) {
+        final dup = await recentSamePost(p, text);
+        if (dup != null) return dup;
+      }
+      rethrow;
+    }
   }
   if (!button) return '${(await fbPost('/${p.id}/feed', p.token, {'message': text, ...sched}))['id'] ?? ''}';
   final link = messengerLink(p.id);
