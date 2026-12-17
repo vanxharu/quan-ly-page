@@ -855,6 +855,8 @@ class PagePost {
   DateTime at; // giờ đăng (bài đã đăng) hoặc giờ hẹn (bài lên lịch)
   final bool scheduled;
   final int reactions, comments, shares;
+  bool viaServer = false; // bài có nút Gửi tin nhắn, máy chủ bot đăng đúng giờ
+  String serverError = ''; // máy chủ đăng lỗi (lý do)
   PagePost(this.page, this.id, this.message, this.picture, this.link, this.at, this.scheduled, {this.reactions = 0, this.comments = 0, this.shares = 0});
 
   /// Đọc một bài từ Graph (published_posts / scheduled_posts).

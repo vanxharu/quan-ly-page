@@ -374,6 +374,7 @@ class _LoginScreenState extends State<LoginScreen> {
         'pages_manage_engagement',
         'pages_read_user_content',
         'pages_manage_posts', // Đăng bài lên Page (Thêm › Đăng bài)
+        'ads_management', // Bài ảnh / hẹn giờ có nút Gửi tin nhắn thật (tạo qua tài khoản quảng cáo, như bản PC)
       ],
     );
     if (r.status == LoginStatus.success && r.accessToken != null) {
