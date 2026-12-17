@@ -1,9 +1,11 @@
 // Test cho các lỗi QA do Agent 3 sửa (QA-001, 004, 011, 013, 003, 002, 007, 021...).
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/bank.dart';
 import 'package:quanlypage/bulkpost.dart';
@@ -150,6 +152,24 @@ void main() {
       expect(e['codes'], ['DV28SGHQ']);
       expect(e['app'], 'Vietcombank');
       expect('${e['label']}', isNot(contains('SECRET')));
+    });
+  });
+
+  group('QA-013 giới hạn tần suất Graph', () {
+    final old = client;
+    tearDown(() => client = old);
+    for (final code in [4, 17, 32, 613]) {
+      test('mã $code → câu tiếng Việt', () async {
+        client = MockClient((_) async => http.Response(jsonEncode({'error': {'message': '(#$code) Application request limit reached', 'code': code}}), 400));
+        await expectLater(
+          fbGet('/me', 'tok'),
+          throwsA(isA<ApiError>().having((e) => e.message, 'message', 'Facebook đang giới hạn tần suất, thử lại sau ít phút').having((e) => e.code, 'code', code)),
+        );
+      });
+    }
+    test('mã khác giữ nguyên thông điệp', () async {
+      client = MockClient((_) async => http.Response(jsonEncode({'error': {'message': 'Khác', 'code': 100}}), 400));
+      await expectLater(fbGet('/me', 'tok'), throwsA(isA<ApiError>().having((e) => e.message, 'message', 'Khác')));
     });
   });
 }

@@ -27,6 +27,10 @@ String friendlyError(Object e) {
   return '$e'.replaceAll(RegExp(r'access_token=[^&\s]+'), 'access_token=***');
 }
 
+/// Graph mã 4/17/32/613: Facebook giới hạn tần suất gọi.
+const rateLimitCodes = {4, 17, 32, 613};
+const rateLimitMessage = 'Facebook đang giới hạn tần suất, thử lại sau ít phút';
+
 /// Token Facebook hết hạn / không hợp lệ giữa chừng (Graph mã 190): main.dart gán để đăng xuất, mời đăng nhập lại.
 void Function()? onTokenExpired;
 
@@ -60,7 +64,8 @@ Map<String, dynamic> _graphResult(http.Response r) {
   final j = _json(r.body);
   final e = j['error'];
   if (e is Map) {
-    final err = ApiError('${e['message'] ?? 'Lỗi Facebook'}', (e['code'] as num?)?.toInt());
+    final code = (e['code'] as num?)?.toInt();
+    final err = ApiError(rateLimitCodes.contains(code) ? rateLimitMessage : '${e['message'] ?? 'Lỗi Facebook'}', code);
     if (err.tokenExpired) onTokenExpired?.call();
     throw err;
   }
