@@ -73,12 +73,12 @@ Nhánh `claude/project-thread-e2jvm4`, PR 161. Một phiên Claude làm tuần t
 
 ---
 
-# Đợt ổn định 4 — 18/12/2026, 06:30–07:30 (giờ VN)
+# Đợt ổn định 4 — 18/12/2026, từ 06:30 (giờ VN)
 
 Nhánh `claude/project-thread-mshtz4`. Một phiên Claude làm tuần tự (không dùng subagent). Rollback: revert PR (mỗi lỗi một commit nhỏ).
 
 ## Kết quả
-- **7 lỗi phát hiện, 7 đã sửa** (1 HIGH, 1 MEDIUM, 5 LOW), chi tiết R5-01..R5-07 trong BUG_TRACKER.md. Tập trung vào lỗi ghi nhận chưa sửa của đợt 3 và hai tính năng mới gộp tối qua chưa được rà (#158 chọn nhiều bài để xoá, #160 Tổng quan & số liệu).
+- **8 lỗi phát hiện, 8 đã sửa** (1 HIGH, 1 MEDIUM, 6 LOW), chi tiết R5-01..R5-08 trong BUG_TRACKER.md. Tập trung vào lỗi ghi nhận chưa sửa của đợt 3 và hai tính năng mới gộp tối qua chưa được rà (#158 chọn nhiều bài để xoá, #160 Tổng quan & số liệu).
 - Nặng nhất: số điện thoại "+84…" trong thông báo ví bị đọc thành số tiền khi tự nhận chuyển khoản (R5-01), và Bảng giá bán đè mất gói PC vừa thêm (R5-02).
 - **Test:** 289 → 293, xanh hết. `flutter analyze`: 0 error, 0 warning.
 - Ghi chú cho người dùng: `mobile/whatsnew/on-dinh-dot-4.txt` (Trước/Sau).
@@ -86,7 +86,7 @@ Nhánh `claude/project-thread-mshtz4`. Một phiên Claude làm tuần tự (kh�
 
 ## KHÔNG kiểm được
 - Thông báo ví thật có số +84 (chỉ thử bằng chuỗi mẫu).
-- R5-02, R5-03, R5-04, R5-06 chỉ kiểm bằng đọc code (cần máy thật / PC sửa cùng lúc).
+- R5-02, R5-03, R5-04, R5-06, R5-08 chỉ kiểm bằng đọc code (cần máy thật / PC sửa cùng lúc).
 
 ## Đề nghị thử trên máy
 1. Đăng bài › giữ lâu 1 bài để chọn, bấm nút Quay lại: phải thôi chọn, không thoát. 2. Khung chat › Đánh dấu là khách hàng, quay ra danh sách, bấm Hoàn tác: nhãn phải mất. 3. Mở Bảng giá bán trên điện thoại, thêm gói trên PC, rồi sửa 1 gói khác trên điện thoại: gói PC vừa thêm phải còn.

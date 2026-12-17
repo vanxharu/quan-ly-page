@@ -20,3 +20,6 @@ Sau: Hoàn tác vẫn gỡ (hoặc gắn lại) nhãn kể cả khi đã rời k
 • Tổng quan & số liệu: thanh tải chạy mãi.
 Trước: danh sách Page đổi giữa hai lần tải thì thanh tải có thể chạy mãi và dòng "Page cần chú ý" không hiện.
 Sau: mỗi lần tải chỉ chờ đúng các Page đang quản lý.
+• Chi tiết đơn › Bảo hành: rớt mạng lúc gửi.
+Trước: app báo "Lỗi" dù Baostar có thể đã nhận, bấm lại là **gửi yêu cầu bảo hành lần 2**; gửi xong mà lưu lỗi vẫn báo "Đã gửi" nên PC không thấy yêu cầu.
+Sau: mất kết nối thì app báo "chưa rõ" và lần bấm sau nhắc xem Lịch sử bảo hành trên Baostar trước; lưu lỗi thì báo rõ PC chưa thấy.

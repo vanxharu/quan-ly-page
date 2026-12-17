@@ -97,7 +97,7 @@ Còn tồn: QA-601 phía PC/máy chủ, QA-603, QA-010 (giữ nguyên theo quy�
 
 Ghi nhận, chưa sửa (thấp / cần thiết bị để chắc): luồng nền nhận chuyển khoản (isolate riêng) và app đang mở vẫn có thể lưu báo giá cùng lúc (R4-11 chỉ xếp hàng trong cùng một luồng; cùng loại với PC sửa cùng lúc). `bankAmount` lấy số đầu tiên sau dấu "+", thông báo ví có số điện thoại "+84…" đứng trước số tiền có thể đọc sai số tiền (chưa có mẫu thật; báo giá sai số tiền chỉ ra "thiếu tiền", không tự tạo đơn sai). Bảng giá bán lưu danh sách gói từ bản đang mở, có thể đè thay đổi PC làm cùng lúc. Bảo hành (refill) rớt mạng rồi bấm lại có thể gửi 2 yêu cầu (miễn phí, Baostar thường từ chối trùng).
 
-## Đợt ổn định 4 — 18/12/2026, 06:30–07:30 (giờ VN), nhánh `claude/project-thread-mshtz4`
+## Đợt ổn định 4 — 18/12/2026, từ 06:30 (giờ VN), nhánh `claude/project-thread-mshtz4`
 
 | Mã | Mức | Mô tả | Trạng thái |
 |---|---|---|---|
@@ -107,6 +107,7 @@ Ghi nhận, chưa sửa (thấp / cần thiết bị để chắc): luồng nề
 | R5-04 | LOW | Đang chọn nhiều bài, nút Back của máy thoát màn / app thay vì thôi chọn | ĐÃ SỬA (`PopScope`) – kiểm bằng đọc code |
 | R5-05 | LOW | Dán bảng giá đọc giá bằng `parseMoney` ("12,5" → 125), ô Sửa gói dùng `parsePrice` (12,5) | ĐÃ SỬA (dùng `parsePrice`), test |
 | R5-06 | LOW | Khung chat › Đánh dấu khách hàng › Hoàn tác sau khi đã rời khung chat: `setState`/`context` của màn đã đóng ném lỗi → nhãn không được gỡ | ĐÃ SỬA (dùng lại ScaffoldMessenger cũ, chỉ setState khi còn mở) – kiểm bằng đọc code |
+| R5-08 | LOW | Chi tiết đơn › Bảo hành: rớt mạng sau khi gửi → báo "Lỗi", bấm lại gửi yêu cầu thứ hai; lưu `refills` lỗi bị bỏ qua im lặng (báo "Đã gửi" nhưng PC không thấy) (ghi nhận ở đợt 3) | ĐÃ SỬA (lỗi mạng: báo "chưa rõ", lần bấm sau hỏi kèm cảnh báo; lưu lỗi: báo rõ) – kiểm bằng đọc code |
 | R5-07 | LOW | Tổng quan & số liệu (#160): `loadingIds` cộng dồn, lần tải cũ bị bỏ không gỡ Page của nó → Page đã bỏ khỏi danh sách giữa hai lần tải làm thanh tải chạy mãi, ẩn dòng "Page cần chú ý" | ĐÃ SỬA (mỗi lần tải thay hẳn tập đang tải) |
 
-Tổng đợt 4: 7 lỗi phát hiện · 7 đã sửa. Ghi nhận, chưa sửa: Bảo hành (refill) rớt mạng rồi bấm lại có thể gửi 2 yêu cầu, và lưu `refills` lỗi bị bỏ qua im lặng (miễn phí, Baostar thường từ chối trùng); thông báo ví chỉ ghi "Nhận 50.000đ" không có dấu "+" vẫn coi là "không rõ số tiền" (cần gán tay).
+Tổng đợt 4: 8 lỗi phát hiện · 8 đã sửa. Ghi nhận, chưa sửa: xoá bài / bình luận rớt mạng rồi xoá lại báo lỗi "không tồn tại" dù đã xoá (Facebook dùng cùng câu lỗi cho thiếu quyền nên không tự coi là thành công); thông báo ví chỉ ghi "Nhận 50.000đ" không có dấu "+" vẫn coi là "không rõ số tiền" (cần gán tay).
