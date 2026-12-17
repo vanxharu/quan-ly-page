@@ -167,6 +167,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       if (pageFilter != null && !keep.containsKey(pageFilter)) pageFilter = null;
       setState(() => convs = convs.where((c) => keep.containsKey(c.page.id)).toList());
     }
+    if (changed && loading) _again = true; // đang tải theo danh sách Page cũ: tải xong thì tải lại cho Page mới chọn
     if ((changed || convs.isEmpty) && session.pages.isNotEmpty && !loading) refresh();
   }
 
@@ -204,7 +205,9 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   DateTime _drawn = DateTime(2000);
   void _merge(Iterable<Conversation> fresh) {
     if (!mounted) return;
-    final next = mergeConversations(convs, fresh), sig = convSignature(next);
+    // Lần tải bắt đầu trước khi đổi Page ở Cài đặt về muộn: bỏ hội thoại của Page vừa bỏ chọn.
+    final keep = _pages;
+    final next = mergeConversations(convs, fresh.where((c) => keep.containsKey(c.page.id))), sig = convSignature(next);
     // Hỏi lại 15 giây/lần mà không có gì mới: khỏi vẽ lại cả hộp thư (vẫn vẽ mỗi phút để "x phút" đúng giờ).
     if (sig == _sig && DateTime.now().difference(_drawn) < const Duration(minutes: 1)) return;
     _sig = sig;
@@ -243,8 +246,14 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       // Lỗi gì cũng phải mở khoá, không thì tự tải lại (15 giây / khi quay lại app) dừng hẳn.
       if (mounted) setState(() => loading = false);
     }
+    if (_again) {
+      _again = false;
+      return refresh();
+    }
     _fillPics();
   }
+
+  bool _again = false;
 
   // Hội thoại lấy từ Facebook không kèm ảnh khách: hỏi Graph (tối đa 4 khách cùng lúc, 100 khách một lượt),
   // nhớ kết quả trong picCache để mở lại hộp thư không hỏi lại; Facebook báo giới hạn tần suất thì ngừng 10 phút.
