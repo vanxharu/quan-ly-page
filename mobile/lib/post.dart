@@ -9,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
-import 'crm.dart' show businessSuitePackage;
+import 'crm.dart' show businessSuitePackage, openInApp;
 import 'gpt.dart';
 import 'gptweb.dart';
 import 'main.dart';
@@ -109,6 +109,7 @@ class _PostScreenState extends State<PostScreen> {
   Uint8List? image;
   String imageName = 'bai-viet.jpg';
   bool button = true, busy = false, viaBs = false;
+  String bsPage = ''; // Page đã chuyển Business Suite sang (bước 1), '' = chưa
   String gptBusy = ''; // "" | "text" | "image" | "both"
   GptSettings gpt = GptSettings();
 
@@ -333,7 +334,52 @@ class _PostScreenState extends State<PostScreen> {
     (await SharedPreferences.getInstance()).setBool('postViaBs', v);
   }
 
-  /// Mở Meta Business Suite với bài + ảnh đã điền sẵn.
+  /// Máy chưa cài Meta Business Suite: mời mở CH Play.
+  Future<void> bsMissing() async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Chưa cài Meta Business Suite'),
+        content: const Text('Cài app Meta Business Suite để đăng bài với chữ và ảnh điền sẵn.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Đóng')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Mở CH Play')),
+        ],
+      ),
+    );
+    if (go == true) {
+      final ok = await launchUrl(
+        Uri.parse('market://details?id=$businessSuitePackage'),
+        mode: LaunchMode.externalApplication,
+      ).catchError((_) => false);
+      if (!ok) {
+        await launchUrl(Uri.parse('https://play.google.com/store/apps/details?id=$businessSuitePackage'), mode: LaunchMode.externalApplication);
+      }
+    }
+  }
+
+  /// Bước 1: mở Business Suite ở đúng Page đã chọn (Business Suite đổi Page thì xoá bài đang soạn, nên chọn Page trước khi điền).
+  Future<void> switchBsPage() async {
+    final page = session.pages.where((p) => chosen.contains(p.id)).firstOrNull;
+    if (page == null) return toast('Chọn Page cần đăng trước.');
+    final id = Uri.encodeComponent(page.id);
+    var r = await openInApp('https://business.facebook.com/latest/posts/published_posts?asset_id=$id', businessSuitePackage);
+    if (r == 'nolink') r = await openInApp('https://business.facebook.com/latest/home?asset_id=$id', businessSuitePackage);
+    if (!mounted) return;
+    if (r == 'missing') return bsMissing();
+    if (r != 'ok') {
+      // Business Suite không nhận link: mở app, người dùng tự chọn Page.
+      final opened = await _native.invokeMethod('launchApp', businessSuitePackage).catchError((_) => false);
+      if (!mounted) return;
+      if (opened != true) return toast('Không mở được Business Suite.');
+      toast('Trong Business Suite, chọn Page "${page.name}" rồi quay lại app bấm bước 2.');
+    } else {
+      toast('Kiểm tra Business Suite đang ở Page "${page.name}", rồi quay lại app bấm bước 2.');
+    }
+    setState(() => bsPage = page.id);
+  }
+
+  /// Bước 2: gửi bài + ảnh sang Meta Business Suite (đã ở đúng Page) để tự điền.
   Future<void> openBs() async {
     final t = text.text.trim();
     if (t.isEmpty && image == null) return;
@@ -349,26 +395,7 @@ class _PostScreenState extends State<PostScreen> {
       case 'chooser':
         toast('Business Suite không nhận chia sẻ, chọn app để đăng. Nội dung đã được chép.');
       case 'missing':
-        final go = await showDialog<bool>(
-          context: context,
-          builder: (c) => AlertDialog(
-            title: const Text('Chưa cài Meta Business Suite'),
-            content: const Text('Cài app Meta Business Suite để đăng bài với chữ và ảnh điền sẵn. Nội dung bài đã được chép.'),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Đóng')),
-              FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Mở CH Play')),
-            ],
-          ),
-        );
-        if (go == true) {
-          final ok = await launchUrl(
-            Uri.parse('market://details?id=$businessSuitePackage'),
-            mode: LaunchMode.externalApplication,
-          ).catchError((_) => false);
-          if (!ok) {
-            await launchUrl(Uri.parse('https://play.google.com/store/apps/details?id=$businessSuitePackage'), mode: LaunchMode.externalApplication);
-          }
-        }
+        await bsMissing();
       default:
         toast('Không mở được Business Suite. Nội dung bài đã được chép.');
     }
@@ -495,7 +522,7 @@ class _PostScreenState extends State<PostScreen> {
         children: [
           gptCard(),
           const SizedBox(height: 14),
-          Text(viaBs ? 'Page (cho dòng link Messenger)' : 'Đăng lên Page', style: const TextStyle(fontWeight: FontWeight.w600)),
+          Text(viaBs ? 'Page đăng bài' : 'Đăng lên Page', style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -510,6 +537,7 @@ class _PostScreenState extends State<PostScreen> {
                       : (v) => setState(() {
                           if (viaBs) chosen.clear();
                           v ? chosen.add(p.id) : chosen.remove(p.id);
+                          bsPage = '';
                         }),
                 ),
             ],
@@ -571,28 +599,35 @@ class _PostScreenState extends State<PostScreen> {
                     setViaBs(s.first);
                   },
           ),
-          if (viaBs)
+          if (viaBs) ...[
             const Padding(
               padding: EdgeInsets.only(top: 6),
               child: Text(
-                'Mở app Meta Business Suite với chữ và ảnh đã điền sẵn; bạn chọn Page, xem lại rồi bấm Đăng (hoặc Lên lịch) trong Business Suite.',
+                'Business Suite cần chọn Page trước khi điền bài: bước 1 mở Business Suite ở đúng Page đã chọn, '
+                'quay lại app bấm bước 2 để điền chữ + ảnh, rồi bấm Đăng (hoặc Lên lịch) trong Business Suite.',
                 style: TextStyle(color: Bs.text2, fontSize: 13),
               ),
             ),
-          const SizedBox(height: 10),
-          FilledButton.icon(
-            onPressed: can ? (viaBs ? openBs : post) : null,
-            icon: busy
-                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : Icon(viaBs ? Icons.open_in_new : Icons.send_rounded),
-            label: Text(
-              viaBs
-                  ? 'Mở Business Suite để đăng'
-                  : busy
-                  ? 'Đang đăng…'
-                  : 'Đăng ${chosen.length > 1 ? 'lên ${chosen.length} Page' : 'bài'}',
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: lock || chosen.isEmpty ? null : switchBsPage,
+              icon: Icon(bsPage.isNotEmpty && chosen.contains(bsPage) ? Icons.check_circle : Icons.swap_horiz),
+              label: Text('1. Mở Business Suite ở Page ${pageName.isEmpty ? '' : '"$pageName"'}', overflow: TextOverflow.ellipsis),
             ),
-          ),
+            const SizedBox(height: 6),
+            FilledButton.icon(
+              onPressed: can && chosen.isNotEmpty ? openBs : null,
+              icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.open_in_new),
+              label: const Text('2. Điền bài + ảnh vào Business Suite'),
+            ),
+          ] else ...[
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: can ? post : null,
+              icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_rounded),
+              label: Text(busy ? 'Đang đăng…' : 'Đăng ${chosen.length > 1 ? 'lên ${chosen.length} Page' : 'bài'}'),
+            ),
+          ],
         ],
       ),
     );
