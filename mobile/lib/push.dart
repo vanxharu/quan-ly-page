@@ -30,6 +30,35 @@ class Push {
     return Conversation.fromRow(page, {'psid': d['psid'], 'name': d['name'], 'pic': d['pic'], 'last_text': d['text'], 'last_at': d['at'], 'unread': 1});
   }
 
+  static Future<void>? _setup; // đang khởi tạo: hai lần register sát nhau (đăng nhập lại) chờ chung một lần
+  static bool _listening = false;
+
+  /// Khởi tạo Firebase + nghe thông báo đúng một lần. Lỗi giữa chừng thì lần register sau làm tiếp,
+  /// không khởi tạo lại Firebase (lỗi duplicate-app) và không nghe trùng (mỗi tin hiện 2 thông báo, push_register 2 lần).
+  static Future<void> _init() async {
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp(
+        options: const FirebaseOptions(apiKey: _apiKey, appId: _appId, messagingSenderId: _sender, projectId: _project),
+      );
+    }
+    if (!_listening) {
+      _listening = true;
+      FirebaseMessaging.onMessageOpenedApp.listen(_open);
+      FirebaseMessaging.onMessage.listen(_foreground);
+      FirebaseMessaging.onBackgroundMessage(pushBackground);
+      onNotificationTap = _openData;
+      FirebaseMessaging.instance.onTokenRefresh.listen(
+        (t) => server('push_register', {'userToken': _fbToken, 'fcmToken': t, 'mode': 'data'}).catchError((_) => <String, dynamic>{}),
+      );
+    }
+    await initNotify();
+    final tapped = await launchData();
+    if (tapped != null) _openData(tapped);
+    final first = await FirebaseMessaging.instance.getInitialMessage();
+    if (first != null) _open(first);
+    _started = true;
+  }
+
   static Future<void> register(String fbToken) async {
     if (_apiKey.isEmpty) {
       status.value = 'Bản này chưa cấu hình Firebase.';
@@ -37,25 +66,7 @@ class Push {
     }
     _fbToken = fbToken;
     try {
-      if (!_started) {
-        await Firebase.initializeApp(
-          options: const FirebaseOptions(apiKey: _apiKey, appId: _appId, messagingSenderId: _sender, projectId: _project),
-        );
-        FirebaseMessaging.onMessageOpenedApp.listen(_open);
-        FirebaseMessaging.onMessage.listen(_foreground);
-        FirebaseMessaging.onBackgroundMessage(pushBackground);
-        onNotificationTap = _openData;
-        await initNotify();
-        final tapped = await launchData();
-        if (tapped != null) _openData(tapped);
-        // Đăng ký một lần (register chạy lại mỗi lần đăng nhập, nghe thêm sẽ gửi trùng push_register).
-        FirebaseMessaging.instance.onTokenRefresh.listen(
-          (t) => server('push_register', {'userToken': _fbToken, 'fcmToken': t, 'mode': 'data'}).catchError((_) => <String, dynamic>{}),
-        );
-        final first = await FirebaseMessaging.instance.getInitialMessage();
-        if (first != null) _open(first);
-        _started = true;
-      }
+      if (!_started) await (_setup ??= _init().whenComplete(() => _setup = null));
       final perm = await FirebaseMessaging.instance.requestPermission();
       if (perm.authorizationStatus == AuthorizationStatus.denied) {
         status.value = 'Bạn đã tắt quyền thông báo của app.';
