@@ -1,10 +1,28 @@
 SỬA LỖI
-• Đơn hàng / báo giá của khách trên Page đã bỏ chọn ở Cài đặt › Page đang quản lý: trước đây app không nhắn được cho khách đó. Nhận chuyển khoản xong app tạo đơn nhưng báo "chưa nhắn khách", đơn xong không báo khách, nút "Nhắn khách" trong chi tiết đơn bị mờ, thẻ đơn mất tên và ảnh Page. Nay Page bỏ chọn chỉ bị ẩn khỏi Hộp thư, Bình luận, Đăng bài; đơn và báo giá của khách trên Page đó vẫn nhắn khách bình thường.
-• Đăng bài chữ, bài ảnh có nút Gửi tin nhắn và bài nhiều ảnh: trước đây mạng rớt hoặc chờ quá lâu đúng lúc bấm Đăng thì app báo "Mất kết nối mạng, thử lại", trong khi Facebook có thể đã đăng bài, bấm lại là ra 2 bài giống nhau trên Page. Hẹn giờ đăng (một bài, nhiều ảnh, hay Tạo nhiều bài › Hẹn tất cả) cũng vậy: rớt mạng thì bấm lại ra 2 bài hẹn cùng giờ. Nay app tìm bài vừa lên (hoặc bài đã có trên lịch đúng giờ hẹn) trước: thấy rồi thì báo đã đăng / đã hẹn; chưa thấy thì báo "bài có thể vẫn đã lên" và nhắc mở Bài đã đăng hoặc Bài đã lên lịch kiểm tra, thay vì mời thử lại.
-• Khung chat: trước đây gửi tin lúc mạng chập chờn có thể hiện dấu đỏ "Chưa gửi được" dù khách đã nhận tin, chạm gửi lại thì khách nhận 2 lần. Nay app tự tải lại sau vài giây, thấy tin đã tới khách thì bỏ dấu đỏ, không cần gửi lại.
-• Bình luận › Trả lời: trước đây mạng rớt đúng lúc gửi thì bảng trả lời mở lại kèm lỗi, bấm Gửi lần nữa là ra 2 trả lời giống nhau dưới bình luận của khách. Nay app kiểm tra Page đã có trả lời đó chưa, có rồi thì báo "Đã trả lời".
-• Cài đặt › Page đang quản lý: trước đây mở Cài đặt ngay khi vừa mở app (danh sách Page chưa tải xong) hoặc khi vừa có Page mới thì các ô hiện trống dù Page đang được dùng, tick một Page rồi bấm Áp dụng là vô tình ẩn mất các Page còn lại. Nay danh sách tải xong thì các ô được tick đúng theo Page đang dùng (trừ khi bạn đang tick dở).
-• Hộp thư, Bình luận, Bài đã đăng / đã lên lịch: trước đây bấm Áp dụng ở Cài đặt › Page đang quản lý đúng lúc các màn này đang tải thì hội thoại, bình luận, bài của Page vừa bỏ chọn vẫn hiện, còn Page vừa chọn thêm chưa có dữ liệu cho tới lần tải sau. Nay Page đã bỏ chọn ẩn ngay, và app tự tải lại cho Page mới chọn khi lần tải đang chạy xong.
-• Gửi tin hàng loạt kèm ảnh: trước đây khách nào nhận được chữ nhưng gửi ảnh bị lỗi thì vẫn bị tính là lỗi và còn được chọn, bấm Gửi lại thì khách nhận chữ lần thứ hai. Nay lần gửi lại chỉ gửi phần ảnh còn thiếu cho khách đó.
-• Đơn hàng, báo giá, cài đặt dùng chung với PC: trước đây hai lần lưu cùng lúc (ví dụ đang tạo đơn thì danh sách đơn tự cập nhật trạng thái) có thể làm mất thay đổi của lần lưu trước, đơn vừa tạo biến khỏi danh sách Đơn hàng nên app, PC và máy chủ bot không theo dõi, không báo khách khi đơn xong. Kết quả tải dữ liệu chung về muộn cũng có thể đè bản vừa lưu. Nay các lần lưu chạy lần lượt, lần sau luôn gộp trên bản đã có thay đổi của lần trước, và dữ liệu cũ về muộn không đè bản mới hơn.
-• Đơn hàng › cập nhật trạng thái: trước đây app đã nhắn khách "đơn xong" mà lưu lên máy chủ bị lỗi thì vẫn báo "Đã cập nhật", lần sau khách có thể bị báo lại. Nay app báo rõ "chưa lưu được trạng thái đơn, đã báo khách" để bạn kéo xuống thử lại.
+• Đơn hàng của Page đã bỏ chọn ở Cài đặt › Page đang quản lý: nhắn khách.
+Trước: app không nhắn được khách của Page đó. Nhận chuyển khoản xong báo "chưa nhắn khách", đơn xong không báo khách, nút Nhắn khách bị mờ, thẻ đơn mất tên và ảnh Page.
+Sau: Page bỏ chọn chỉ bị ẩn khỏi Hộp thư, Bình luận, Đăng bài; đơn và báo giá của khách trên Page đó **vẫn nhắn khách bình thường**.
+• Đơn hàng, báo giá dùng chung với PC: mất đơn vừa tạo.
+Trước: hai lần lưu cùng lúc (ví dụ đang tạo đơn thì danh sách tự cập nhật trạng thái) có thể xoá mất thay đổi của lần trước, đơn vừa tạo biến khỏi danh sách nên app, PC và máy chủ bot không theo dõi, không báo khách khi đơn xong. Dữ liệu tải về muộn cũng có thể đè bản vừa lưu.
+Sau: các lần lưu chạy lần lượt, lần sau gộp trên bản đã có thay đổi của lần trước; dữ liệu cũ về muộn **không đè bản mới hơn**.
+• Đăng bài, hẹn giờ đăng, bài có nút Gửi tin nhắn, bài nhiều ảnh, Tạo nhiều bài › Hẹn tất cả: rớt mạng lúc bấm Đăng.
+Trước: app báo "Mất kết nối mạng, thử lại" trong khi Facebook có thể đã đăng hoặc đã hẹn, bấm lại là **ra 2 bài giống nhau** trên Page.
+Sau: app tìm bài vừa lên (hoặc bài đã có trên lịch đúng giờ hẹn) trước: thấy thì báo đã đăng / đã hẹn; chưa thấy thì báo "bài có thể vẫn đã lên" và nhắc mở Bài đã đăng hoặc Bài đã lên lịch kiểm tra trước khi đăng lại.
+• Khung chat: tin báo "Chưa gửi được" dù khách đã nhận.
+Trước: gửi tin lúc mạng chập chờn có thể hiện dấu đỏ dù tin đã tới, chạm gửi lại thì **khách nhận 2 lần**.
+Sau: app tự tải lại sau vài giây, thấy tin đã tới khách thì bỏ dấu đỏ.
+• Bình luận › Trả lời: rớt mạng lúc gửi.
+Trước: bảng trả lời mở lại kèm lỗi, bấm Gửi lần nữa là **ra 2 trả lời giống nhau** dưới bình luận của khách.
+Sau: app kiểm tra Page đã có trả lời đó chưa, có rồi thì báo "Đã trả lời".
+• Gửi tin hàng loạt kèm ảnh: gửi lại sau khi ảnh lỗi.
+Trước: khách đã nhận chữ nhưng ảnh lỗi vẫn còn được chọn, bấm Gửi lại thì khách nhận chữ lần thứ hai.
+Sau: lần gửi lại chỉ gửi phần ảnh còn thiếu cho khách đó.
+• Cài đặt › Page đang quản lý: ô trống khi danh sách Page chưa tải xong.
+Trước: mở Cài đặt ngay khi vừa mở app hoặc khi có Page mới thì các ô hiện trống dù Page đang dùng, tick một Page rồi bấm Áp dụng là **vô tình ẩn mất các Page còn lại**.
+Sau: danh sách tải xong thì các ô được tick đúng theo Page đang dùng (trừ khi bạn đang tick dở).
+• Hộp thư, Bình luận, Bài đã đăng / đã lên lịch: đổi Page lúc đang tải.
+Trước: bấm Áp dụng ở Cài đặt › Page đang quản lý đúng lúc các màn này đang tải thì hội thoại, bình luận, bài của Page vừa bỏ chọn vẫn hiện, Page vừa chọn thêm chưa có dữ liệu cho tới lần tải sau.
+Sau: Page đã bỏ chọn ẩn ngay, app tự tải lại cho Page mới chọn khi lần tải đang chạy xong.
+• Đơn hàng › cập nhật trạng thái: đã báo khách nhưng chưa lưu được.
+Trước: app đã nhắn khách "đơn xong" mà lưu lên máy chủ bị lỗi vẫn báo "Đã cập nhật", lần sau khách có thể bị báo lại.
+Sau: app báo rõ "chưa lưu được trạng thái đơn, đã báo khách" để bạn kéo xuống thử lại.
