@@ -324,6 +324,8 @@ class _BulkScreenState extends State<BulkScreen> {
     ..clear()
     ..addAll(_list.map((c) => c.key));
 
+  final _textSent = <String, String>{}; // khách → chữ đã gửi được trong màn này
+
   Future<void> send() async {
     final targets = _list.where((c) => picked.contains(c.key)).toList();
     final text = box.text.trim(), bytes = image?.imageBytes;
@@ -341,7 +343,11 @@ class _BulkScreenState extends State<BulkScreen> {
       if (stop || !mounted) break;
       setState(() => result[c.key] = null);
       try {
-        if (text.isNotEmpty) await sendToPsid(c.page, c.customerId, fillTemplate(text, c.customerName, session.vault?.vars ?? const {}), test: true);
+        // Chữ đã tới khách ở lần trước (lần đó ảnh lỗi): gửi lại chỉ gửi ảnh, khách không nhận chữ 2 lần.
+        if (text.isNotEmpty && _textSent[c.key] != text) {
+          await sendToPsid(c.page, c.customerId, fillTemplate(text, c.customerName, session.vault?.vars ?? const {}), test: true);
+          _textSent[c.key] = text;
+        }
         // Gắn mã bot (test: true) để máy chủ không coi là nhân viên chat tay rồi cho bot im lặng với cả danh sách.
         if (bytes != null) await sendImage(c, bytes, 'mau.jpg', test: true);
         ok++;
