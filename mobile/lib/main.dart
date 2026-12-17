@@ -1,10 +1,13 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'activity.dart' show ActivityLog;
 import 'api.dart';
 import 'baostar.dart';
 import 'bank.dart';
@@ -123,15 +126,51 @@ class Session extends ChangeNotifier {
       await storage.delete(key: k);
     }
     final prefs = await SharedPreferences.getInstance();
-    for (final k in prefs.getKeys().where((k) => k == 'convCache' || k.startsWith('msgs_') || k.startsWith('testTo_')).toList()) {
+    for (final k in prefs.getKeys().where(isAccountPrefKey).toList()) {
       await prefs.remove(k);
     }
+    await ActivityLog.clear(); // xếp sau các lần ghi nhật ký đang chờ, không bị ghi lại
+    clearPicCache();
+    await clearAccountFiles();
+    await prefs.remove(bankLogKey); // luồng nghe thông báo ngân hàng có thể vừa ghi ở isolate khác
     await FacebookAuth.instance.logOut().catchError((_) {});
     if (notify) notifyListeners();
+    // Màn Đăng bài (post.dart, ngoài phạm vi sửa) lưu nháp trong dispose(), chạy sau khi hiệu ứng đóng màn xong
+    // nên có thể ghi lại nháp vừa xoá: dọn lần nữa sau khi các màn đã đóng hẳn (nếu chưa đăng nhập lại).
+    Future.delayed(const Duration(seconds: 2), () async {
+      if (token != null) return;
+      await (await SharedPreferences.getInstance()).remove('postDraft');
+      await clearAccountFiles();
+    });
   }
 }
 
 final session = Session();
+
+/// Khoá SharedPreferences thuộc tài khoản Facebook đang đăng nhập, xoá khi đăng xuất để người sau không thấy:
+/// hộp thư (convCache, msgs_*, chatx_*), người nhận gửi thử, nháp bài đăng (postDraft), lịch sử nhận tiền
+/// (bankLog), tên tài khoản ChatGPT đang hiện, nhật ký hoạt động.
+/// GIỮ LẠI (cài đặt chung của máy, không chắc gắn với tài khoản FB): openaiKey (kho bảo mật) và cài đặt GPT,
+/// giờ vàng / nhắc lên bài, giao diện, seenNotes/skipUpdate, askedBattery, postViaBs, postsCompact.
+/// Phiên đăng nhập ChatGPT trong WebView (cookie) cũng giữ: là tài khoản riêng, không thuộc Facebook.
+bool isAccountPrefKey(String k) =>
+    const {'convCache', 'postDraft', bankLogKey, 'gptAccount', ActivityLog.prefsKey}.contains(k) ||
+    k.startsWith('msgs_') ||
+    k.startsWith('chatx_') ||
+    k.startsWith('testTo_');
+
+/// Tệp nháp trên máy của tài khoản: ảnh nháp bài đăng (post.dart) và thư mục nháp đăng hàng loạt.
+Future<void> clearAccountFiles() async {
+  try {
+    final dir = (await getApplicationSupportDirectory()).path;
+    final img = File('$dir/post-draft.img');
+    if (await img.exists()) await img.delete();
+    final bulk = Directory('$dir/bulk-draft');
+    if (await bulk.exists()) await bulk.delete(recursive: true);
+  } catch (e) {
+    debugPrint('signOut: không xoá được tệp nháp: $e');
+  }
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();

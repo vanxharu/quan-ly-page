@@ -145,7 +145,8 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     try {
       final dir = await _dir();
       if (await dir.exists()) await dir.delete(recursive: true);
-      if (snap.isEmpty) return;
+      // Đăng xuất đóng màn hình này (dispose lưu nháp) sau khi đã xoá nháp của tài khoản: không ghi lại.
+      if (snap.isEmpty || session.token == null) return;
       await dir.create(recursive: true);
       final list = [];
       for (final (n, i) in snap.indexed) {
