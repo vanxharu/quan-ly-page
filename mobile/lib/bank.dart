@@ -243,7 +243,12 @@ Future<void> _handle(Map i, bool auto) async {
       'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}${told ? ' và nhắn khách' : ' (chưa nhắn được khách)'}.',
     );
   } catch (e) {
-    await bankAlert('Đã nhận ${money(amount)} · $name', 'Tạo đơn lỗi: ${friendlyError(e)}. Mở app tạo lại.');
+    // Mất kết nối lúc tạo đơn: Baostar có thể đã tạo, không bảo "tạo lại" (tránh trừ tiền 2 lần).
+    final unsure = '$e'.contains(uncertainMsg);
+    await bankAlert(
+      'Đã nhận ${money(amount)} · $name',
+      unsure ? 'Tạo đơn chưa rõ kết quả (mất kết nối). Kiểm tra Lịch sử đơn trên Baostar trước khi tạo lại.' : 'Tạo đơn lỗi: ${friendlyError(e)}. Mở app tạo lại.',
+    );
   }
 }
 
