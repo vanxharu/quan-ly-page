@@ -654,35 +654,55 @@ class FbComment {
   bool get byPage => fromId == page.id;
 }
 
+/// Tối đa số trang bình luận (mỗi trang 25) đọc cho một bài; chỉ bài trong [commentPagingAge] mới đọc thêm trang.
+const commentPagesPerPost = 3;
+const commentPagingAge = Duration(days: 7);
+
 /// Bình luận mới trên 10 bài gần nhất của Page (không tính bình luận của chính Page).
-Future<List<FbComment>> loadComments(FbPage page) async {
+/// Bài đăng trong 7 ngày gần đây đọc thêm theo paging.next, tối đa [commentPagesPerPost] trang/bài, lần lượt
+/// từng trang; gặp lỗi giới hạn tần suất thì ngừng đọc thêm (giữ phần đã có), lỗi khác chỉ bỏ phần còn lại của bài đó.
+Future<List<FbComment>> loadComments(FbPage page, {DateTime? now}) async {
   final r = await fbGet('/${page.id}/feed', page.token, {
-    'fields': 'id,message,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count,can_reply_privately}',
+    'fields': 'id,message,created_time,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count,can_reply_privately}',
     'limit': '10',
   });
+  final since = (now ?? DateTime.now()).subtract(commentPagingAge);
   final out = <FbComment>[];
+  var limited = false;
   for (final p in (r['data'] as List? ?? []).whereType<Map>()) {
-    for (final c in (p['comments']?['data'] as List? ?? []).whereType<Map>()) {
-      out.add(
-        FbComment(
-          page,
-          '${c['id']}',
-          '${p['id']}',
-          '${p['message'] ?? ''}',
-          '${c['from']?['id'] ?? ''}',
-          '${c['from']?['name'] ?? 'Người dùng Facebook'}',
-          '${c['message'] ?? ''}',
-          DateTime.tryParse('${c['created_time']}')?.toLocal() ?? DateTime(2000),
-          c['is_hidden'] == true,
-          c['user_likes'] == true,
-          (c['comment_count'] as num?)?.toInt() ?? 0,
-          c['can_reply_privately'] != false,
-        ),
-      );
+    var block = p['comments'] is Map ? p['comments'] as Map : const {};
+    final recent = DateTime.tryParse('${p['created_time']}')?.isAfter(since) ?? false;
+    for (var pageNo = 1; ; pageNo++) {
+      for (final c in (block['data'] as List? ?? []).whereType<Map>()) {
+        out.add(_comment(page, p, c));
+      }
+      final next = block['paging'] is Map ? block['paging']['next'] : null;
+      if (limited || !recent || next is! String || next.isEmpty || pageNo >= commentPagesPerPost) break;
+      try {
+        block = await fbGet(next, page.token);
+      } on ApiError catch (e) {
+        if (rateLimitCodes.contains(e.code)) limited = true;
+        break;
+      }
     }
   }
   return out.where((c) => !c.byPage).toList();
 }
+
+FbComment _comment(FbPage page, Map p, Map c) => FbComment(
+  page,
+  '${c['id']}',
+  '${p['id']}',
+  '${p['message'] ?? ''}',
+  '${c['from']?['id'] ?? ''}',
+  '${c['from']?['name'] ?? 'Người dùng Facebook'}',
+  '${c['message'] ?? ''}',
+  DateTime.tryParse('${c['created_time']}')?.toLocal() ?? DateTime(2000),
+  c['is_hidden'] == true,
+  c['user_likes'] == true,
+  (c['comment_count'] as num?)?.toInt() ?? 0,
+  c['can_reply_privately'] != false,
+);
 
 Future<void> replyComment(FbComment c, String text) => fbPost('/${c.id}/comments', c.page.token, {'message': text});
 Future<void> likeComment(FbComment c) => fbPost('/${c.id}/likes', c.page.token, {});
