@@ -10,7 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
-import 'crm.dart' show businessSuitePackage, openInApp;
+import 'crm.dart' show businessSuitePackage, openInApp, openInFacebook;
 import 'gpt.dart';
 import 'gptweb.dart';
 import 'main.dart';
@@ -31,6 +31,13 @@ String postError(Object e) {
   return RegExp(r'pages_manage_posts|#200|permission', caseSensitive: false).hasMatch(m)
       ? 'Chưa có quyền đăng bài. Vào Cài đặt › Đăng xuất rồi đăng nhập Facebook lại, cho phép "Đăng bài" (pages_manage_posts).'
       : m;
+}
+
+/// Link bài vừa đăng: mã "PAGEID_POSTID" → /PAGEID/posts/POSTID; chỉ có mã ảnh → photo.php?fbid=.
+/// Link facebook.com/{mã} mở trong app Facebook chỉ hiện Bảng feed, nên dùng link bài đầy đủ.
+String postLink(String id) {
+  final m = RegExp(r'^(\d+)_(\d+)$').firstMatch(id);
+  return m != null ? 'https://www.facebook.com/${m[1]}/posts/${m[2]}' : 'https://www.facebook.com/photo.php?fbid=$id';
 }
 
 /// Đăng 1 bài lên Page. Bài chữ + [button]: nút "Gửi tin nhắn" thật (call_to_action MESSAGE_PAGE).
@@ -519,7 +526,7 @@ class _PostScreenState extends State<PostScreen> {
         actions: [
           if (firstId.isNotEmpty)
             TextButton(
-              onPressed: () => launchUrl(Uri.parse('https://www.facebook.com/$firstId'), mode: LaunchMode.externalApplication),
+              onPressed: () => openInFacebook(postLink(firstId)),
               child: const Text('Xem bài'),
             ),
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Đóng')),

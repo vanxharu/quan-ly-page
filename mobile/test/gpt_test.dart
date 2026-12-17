@@ -27,4 +27,8 @@ void main() {
     expect(isPng([0x89, 0x50, 0x4E, 0x47, 0x0D]), isTrue);
     expect(isPng([0xFF, 0xD8, 0xFF, 0xE0, 0x00]), isFalse);
   });
+  test('postLink: full post link, not just the id', () {
+    expect(postLink('123_456'), 'https://www.facebook.com/123/posts/456');
+    expect(postLink('789'), 'https://www.facebook.com/photo.php?fbid=789');
+  });
 }
