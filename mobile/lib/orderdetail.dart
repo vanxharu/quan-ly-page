@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
@@ -142,17 +146,38 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     if (last is Map && !RegExp(r'^(completed|rejected|canceled|cancelled|error)$', caseSensitive: false).hasMatch('${last['status'] ?? ''}')) {
       return snack('Đơn này đang có yêu cầu bảo hành chưa xong.');
     }
-    if (!await confirm(context, 'Bảo hành đơn #${o['providerOrderId']}?', 'Gửi yêu cầu Baostar bù số lượng tụt (miễn phí).\n\n${o['link'] ?? ''}')) return;
+    final again = _refillUnsure
+        ? '\n\nLần gửi trước mất kết nối: Baostar có thể đã nhận yêu cầu. Xem Lịch sử bảo hành trên Baostar trước khi gửi lại.'
+        : '';
+    if (!await confirm(context, 'Bảo hành đơn #${o['providerOrderId']}?', 'Gửi yêu cầu Baostar bù số lượng tụt (miễn phí).\n\n${o['link'] ?? ''}$again')) return;
     await run(() async {
-      final id = await (await BaostarStore.load()).refill('${o['providerOrderId']}');
+      final String id;
+      try {
+        id = await (await BaostarStore.load()).refill('${o['providerOrderId']}');
+      } catch (e) {
+        // Mất kết nối / phản hồi hỏng sau khi gửi: Baostar có thể đã nhận. Không mời gửi lại như lỗi thường.
+        if (e is http.ClientException || e is SocketException || e is TimeoutException || (e is ApiError && e.message.contains('không phải JSON'))) {
+          _refillUnsure = true;
+          return 'Chưa rõ Baostar đã nhận yêu cầu bảo hành chưa (mất kết nối). Xem Lịch sử bảo hành trên Baostar trước khi gửi lại.';
+        }
+        rethrow;
+      }
+      _refillUnsure = false;
       o['refills'] = [
         ...(o['refills'] as List? ?? []),
         {'id': id, 'at': now(), 'status': 'Pending'},
       ];
-      await Cloud.saveList('orders', upsert: [o]).catchError((_) {});
+      try {
+        await Cloud.saveList('orders', upsert: [o]);
+      } catch (e) {
+        // Yêu cầu đã gửi: báo rõ để PC / lần sau còn biết (đơn này đang có yêu cầu chưa xong ngay trên máy này).
+        return 'Đã gửi yêu cầu bảo hành (mã $id) nhưng chưa lưu được lên máy chủ (${friendlyError(e)}): PC chưa thấy yêu cầu này.';
+      }
       return 'Đã gửi yêu cầu bảo hành (mã $id).';
     });
   }
+
+  bool _refillUnsure = false; // lần gửi bảo hành trước mất kết nối, chưa rõ Baostar đã nhận
 
   @override
   Widget build(BuildContext context) {

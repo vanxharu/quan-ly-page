@@ -21,9 +21,13 @@ const bankChannel = MethodChannel('quanlypage/bank');
 List<String> payCodesIn(String text) =>
     RegExp(r'(?=(DV[A-Z2-9]{6}))').allMatches(text.toUpperCase().replaceAll(RegExp(r'\s'), '')).map((m) => m[1]!).toSet().toList();
 
+/// Số điện thoại quốc tế "+84 901 234 567" / "+84901234567" (ví hay ghi người gửi): không phải số tiền.
+/// Sau 84 là đầu số 1–9 (số tiền "+84.000.000.000" có 0 sau 84 nên không bị bỏ nhầm).
+final _intlPhone = RegExp(r'\+\s*84[\s.\-]?[1-9](?:[\s.\-]?\d){7,9}(?![\d.,]*\d)');
+
 /// Số tiền vào: "+10,000 VND", "+ 10.000đ", "PS:+10,000". Không có dấu + (tiền ra / không rõ) → null.
 num? bankAmount(String text) {
-  final m = RegExp(r'\+\s*(\d[\d.,]*)').firstMatch(text);
+  final m = RegExp(r'\+\s*(\d[\d.,]*)').firstMatch(text.replaceAll(_intlPhone, ' '));
   if (m == null) return null;
   final raw = m[1]!.replaceFirst(RegExp(r'[.,]\d{2}$'), '').replaceAll(RegExp(r'[.,]'), ''); // bỏ phần lẻ "10,000.00"
   return num.tryParse(raw);

@@ -193,6 +193,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   bool compact = false; // kiểu xem gọn (như Business Suite) thay cho thẻ lớn
   Set<String>? picked; // đang chọn nhiều bài để xoá hàng loạt (null = không chọn)
   int deleting = -1; // đang xoá hàng loạt: số bài đã xử lý
+  int deleteTotal = 0; // đang xoá hàng loạt: tổng số bài
 
   Future<void> setCompact(bool v) async {
     setState(() => compact = v);
@@ -473,6 +474,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     if (!ok || !mounted) return;
     setState(() {
       deleting = 0;
+      deleteTotal = n;
       working.addAll(l.map((p) => p.id));
     });
     final fails = <String>[];
@@ -915,7 +917,15 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     final nSched = visible(scheduled).length;
     final sel = picked, cur = sel == null ? const <PagePost>[] : current;
     final allOn = sel != null && cur.isNotEmpty && cur.every((p) => sel.contains(p.id));
-    return Scaffold(
+    // Chỉ đếm bài đang hiện (đổi lọc Page / tải lại sau khi chọn: bài đã chọn mà không còn hiện thì không bị xoá).
+    final nSel = sel == null ? 0 : cur.where((p) => sel.contains(p.id)).length;
+    // Đang chọn nhiều: nút Back của máy thôi chọn (không thoát màn / thoát app); đang xoá thì chờ xoá xong.
+    return PopScope(
+      canPop: sel == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && deleting < 0 && picked != null) setState(() => picked = null);
+      },
+      child: Scaffold(
       appBar: AppBar(
         leading: sel == null
             ? null
@@ -924,8 +934,8 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
           sel == null
               ? (widget.asTab ? 'Đăng bài' : 'Bài viết')
               : deleting >= 0
-              ? 'Đang xoá $deleting/${sel.length}…'
-              : 'Đã chọn ${sel.length}',
+              ? 'Đang xoá $deleting/$deleteTotal…'
+              : 'Đã chọn $nSel',
         ),
         actions: sel != null
             ? [
@@ -935,7 +945,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                 ),
                 IconButton(
                   tooltip: tabs.index == 1 ? 'Huỷ hẹn các bài đã chọn' : 'Xoá các bài đã chọn',
-                  onPressed: sel.isEmpty || deleting >= 0 ? null : removeMany,
+                  onPressed: nSel == 0 || deleting >= 0 ? null : removeMany,
                   icon: const Icon(Icons.delete_outline, color: Bs.red),
                 ),
               ]
@@ -978,6 +988,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                 KeepAlive(child: list(scheduled, sched: true)),
               ],
             ),
+      ),
     );
   }
 }

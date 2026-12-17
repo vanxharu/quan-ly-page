@@ -27,7 +27,7 @@ String pkgName(String plat, String service, String tier) => [plat.trim(), servic
     final line = raw.trim();
     if (line.isEmpty) continue;
     final c = line.split('|').map((x) => x.trim()).toList();
-    final price = c.length > 3 ? parseMoney(c[3]) : 0, qty = c.length > 4 ? parseMoney(c[4]) : 0;
+    final price = c.length > 3 ? parsePrice(c[3]) : 0, qty = c.length > 4 ? parseMoney(c[4]) : 0;
     if (c.length < 4 || c[0].isEmpty || c[1].isEmpty || price <= 0) {
       bad.add(line);
       continue;
@@ -126,12 +126,13 @@ class _PriceListState extends State<PriceListScreen> {
   void _say(String t) => !mounted ? null : ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
 
   /// Đọc kho mới nhất rồi chỉ thay danh sách gói (giữ hoá đơn, API key… trong svc).
-  Future<void> _save(List<Map> next, String done) async {
+  /// [change] áp lên danh sách gói vừa tải về (không phải bản đang hiện): gói PC thêm / sửa trong lúc màn này mở không bị đè mất.
+  Future<void> _save(List<Map> Function(List<Map> fresh) change, String done) async {
     if (!mounted) return;
     setState(() => busy = true);
     try {
       await Cloud.load(session.token!);
-      await Cloud.savePart('svc', {...Cloud.part('svc'), 'packages': next});
+      await Cloud.savePart('svc', {...Cloud.part('svc'), 'packages': change(_read())});
       pkgs = _read();
       _say(done);
     } catch (e) {
@@ -182,7 +183,7 @@ class _PriceListState extends State<PriceListScreen> {
     if (ok != true) return;
     final (add, bad) = parsePriceLines(box.text);
     if (add.isEmpty) return _say('Không đọc được dòng nào. Kiểm tra dấu | giữa các cột.');
-    await _save([if (!replace) ...pkgs, ...add], 'Đã lưu ${add.length} gói${bad.isEmpty ? '' : ', bỏ ${bad.length} dòng sai'}');
+    await _save((fresh) => [if (!replace) ...fresh, ...add], 'Đã lưu ${add.length} gói${bad.isEmpty ? '' : ', bỏ ${bad.length} dòng sai'}');
   }
 
   /// Sửa 1 dịch vụ (gộp gói VIP + thường cùng tên): mỗi loại có giá + máy chủ riêng. [group] rỗng = thêm mới.
@@ -333,11 +334,14 @@ class _PriceListState extends State<PriceListScreen> {
         }(),
     ];
     final gone = {for (final p in group) p['id']};
-    await _save([
-      for (final x in pkgs)
-        if (!gone.contains(x['id'])) x,
-      ...next,
-    ], 'Đã lưu');
+    await _save(
+      (fresh) => [
+        for (final x in fresh)
+          if (!gone.contains(x['id'])) x,
+        ...next,
+      ],
+      'Đã lưu',
+    );
   }
 
   /// Gói gộp theo dịch vụ (bỏ đuôi VIP / thường), giữ thứ tự tên.
@@ -371,7 +375,7 @@ class _PriceListState extends State<PriceListScreen> {
               ? null
               : () async {
                   if (await confirm(context, 'Xoá hết ${pkgs.length} gói?', 'Bot sẽ không bán gói nào cho tới khi Văn thêm gói mới.'))
-                    await _save([], 'Đã xoá hết gói');
+                    await _save((_) => [], 'Đã xoá hết gói');
                 },
         ),
       ],
@@ -404,10 +408,16 @@ class _PriceListState extends State<PriceListScreen> {
                           icon: const Icon(Icons.delete_outline),
                           onPressed: busy
                               ? null
-                              : () => _save([
-                                  for (final x in pkgs)
-                                    if (!e.value.contains(x)) x,
-                                ], 'Đã xoá ${e.key}'),
+                              : () {
+                                  final gone = {for (final p in e.value) p['id']};
+                                  _save(
+                                    (fresh) => [
+                                      for (final x in fresh)
+                                        if (!gone.contains(x['id'])) x,
+                                    ],
+                                    'Đã xoá ${e.key}',
+                                  );
+                                },
                         ),
                       ),
                   ],
