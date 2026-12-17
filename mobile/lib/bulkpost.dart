@@ -304,16 +304,20 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     if (go != true || !mounted) return;
     // Đã xác nhận: hẹn hết kể cả khi người dùng rời màn hình giữa chừng; setState chỉ khi còn mounted.
     void update(VoidCallback f) => mounted ? setState(f) : f();
+    final notes = <String>[]; // bài hẹn được nhưng chưa gắn được nút Gửi tin nhắn
     final ok = await scheduleEach(
       todo,
-      (i, text) => publishPost(
-        i.page,
-        text,
-        image: i.image,
-        filename: i.image != null && isPng(i.image!) ? 'bai-viet.png' : 'bai-viet.jpg',
-        button: button,
-        at: i.at,
-      ),
+      (i, text) async {
+        await publishPost(
+          i.page,
+          text,
+          image: i.image,
+          filename: i.image != null && isPng(i.image!) ? 'bai-viet.png' : 'bai-viet.jpg',
+          button: button,
+          at: i.at,
+        );
+        if (buttonNote.isNotEmpty) notes.add('${i.page.name}: $buttonNote');
+      },
       onStart: (k) => update(() => working = 'Đang hẹn bài ${k + 1}/${todo.length}…'),
       onDone: (i) {
         update(() => dropItem(i)); // đã hẹn: bỏ khỏi danh sách và lưu ngay, bấm lại không hẹn trùng
@@ -328,7 +332,12 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
       context: context,
       builder: (c) => AlertDialog(
         title: Text(ok == todo.length ? 'Đã hẹn $ok bài' : 'Hẹn được $ok/${todo.length} bài'),
-        content: Text(ok == todo.length ? 'Facebook sẽ tự đăng đúng giờ.' : 'Bài lỗi vẫn ở danh sách kèm lý do: sửa rồi bấm Hẹn tất cả lần nữa.'),
+        content: Text(
+          [
+            ok == todo.length ? 'Facebook sẽ tự đăng đúng giờ.' : 'Bài lỗi vẫn ở danh sách kèm lý do: sửa rồi bấm Hẹn tất cả lần nữa.',
+            if (notes.isNotEmpty) '\n⚠️ ${notes.length} bài chưa gắn được nút Gửi tin nhắn (đã thêm dòng link nhắn tin):\n${notes.toSet().take(3).join('\n')}',
+          ].join('\n'),
+        ),
         actions: [
           if (ok > 0)
             TextButton(

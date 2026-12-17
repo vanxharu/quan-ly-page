@@ -16,6 +16,7 @@ import 'crm.dart' show businessSuitePackage, openInApp, openInFacebook;
 import 'gpt.dart';
 import 'gptweb.dart';
 import 'main.dart';
+import 'msgbutton.dart';
 import 'pageapi.dart';
 import 'posts.dart';
 import 'theme.dart';
@@ -46,7 +47,19 @@ String postLink(String id) {
 
 /// Đăng 1 bài lên Page. [button]: bài nào cũng thêm dòng link m.me; bài chữ còn có nút "Gửi tin nhắn" thật (call_to_action MESSAGE_PAGE).
 /// Bài ảnh + [button]: ảnh + dòng link m.me. [at]: hẹn giờ trên Facebook (null = đăng ngay). Trả về mã bài.
+/// Ghi chú của lần [publishPost] gần nhất khi chưa gắn được nút Gửi tin nhắn thật ('' = gắn được hoặc không cần).
+String buttonNote = '';
+
 Future<String> publishPost(FbPage p, String text, {List<int>? image, String filename = 'bai-viet.jpg', bool button = true, DateTime? at}) async {
+  buttonNote = '';
+  // Bài ảnh / bài hẹn giờ + nút: Graph bỏ nút, nên tạo bài qua tài khoản quảng cáo (như bản PC). Không được thì đăng cách cũ + dòng m.me.
+  if (button && (image != null || at != null)) {
+    try {
+      return await publishWithButton(p, session.token ?? '', text, image: image, filename: filename, at: at);
+    } on ButtonUnavailable catch (e) {
+      buttonNote = 'Chưa gắn được nút Gửi tin nhắn, đã thêm dòng link nhắn tin: ${e.message}';
+    }
+  }
   final sched = at == null ? <String, dynamic>{} : {'published': false, 'scheduled_publish_time': unixSeconds(at)};
   if (image != null) {
     final req = http.MultipartRequest('POST', Uri.parse('$graph/${p.id}/photos').replace(queryParameters: {'access_token': p.token}))
@@ -584,7 +597,7 @@ class _PostScreenState extends State<PostScreen> {
         done[p.id] = images.length > 1
             ? await publishMultiPhotoPost(p, button ? withMessengerLine(p.id, body) : body, images, at: when)
             : await publishPost(p, body, image: image, filename: imageName, button: button, at: when);
-        results.add('✅ ${p.name}');
+        results.add('✅ ${p.name}${images.length <= 1 && buttonNote.isNotEmpty ? '\n   ⚠️ $buttonNote' : ''}');
         unawaited(ActivityLog.add(when == null ? 'post' : 'schedule', p.name, activityPostText(body, images.length, when)));
       } catch (e) {
         results.add('❌ ${p.name}: ${postError(e)}');

@@ -9,6 +9,7 @@ import 'activity.dart';
 import 'api.dart';
 import 'goldtime.dart';
 import 'main.dart';
+import 'msgbutton.dart';
 import 'theme.dart';
 
 const _weekdays = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -203,6 +204,8 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
         loadPagePosts(p, limit: limit).then(pub.addAll).catchError((e) => errs.add('${p.name}: ${friendlyError(e)}')),
         loadPagePosts(p, scheduled: true, limit: 100).then(sch.addAll).catchError((e) => errs.add('${p.name} (lên lịch): ${friendlyError(e)}')),
       ],
+      // Bài có nút Gửi tin nhắn do máy chủ bot đăng đúng giờ (Facebook không liệt kê ở trên).
+      loadServerScheduled(session.token ?? '', pages).then(sch.addAll).catchError((e) => errs.add('Bài có nút nhắn tin (máy chủ bot): ${friendlyError(e)}')),
     ]);
     pub.sort((a, b) => b.at.compareTo(a.at));
     sch.sort((a, b) => a.at.compareTo(b.at));
@@ -308,18 +311,24 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
       danger: true,
     );
     if (!ok || !mounted) return;
-    await act(p, () => deletePagePost(p), p.scheduled ? 'Đã huỷ bài hẹn.' : 'Đã xoá bài.', log: 'post_delete');
+    await act(p, () async {
+      await deletePagePost(p);
+      if (p.viaServer) await serverCancel(session.token ?? '', p);
+    }, p.scheduled ? 'Đã huỷ bài hẹn.' : 'Đã xoá bài.', log: 'post_delete');
   }
 
   Future<void> publishNow(PagePost p) async {
     if (!await confirm('Đăng bài này ngay?', 'Bài sẽ lên ${p.page.name} bây giờ thay vì ${fmtWhen(p.at)}.', 'Đăng ngay') || !mounted) return;
-    await act(p, () => publishScheduledNow(p), 'Đã đăng bài lên ${p.page.name}.', log: 'post_now');
+    await act(p, () async {
+      await publishScheduledNow(p);
+      if (p.viaServer) await serverCancel(session.token ?? '', p);
+    }, 'Đã đăng bài lên ${p.page.name}.', log: 'post_now');
   }
 
   Future<void> changeTime(PagePost p) async {
     final at = await pickPostTime(context, p.at.isAfter(DateTime.now()) ? p.at : null);
     if (at == null || !mounted) return;
-    await act(p, () => reschedulePost(p, at), 'Đã đổi giờ đăng: ${fmtWhen(at)}', log: 'post_time');
+    await act(p, () => p.viaServer ? serverReschedule(session.token ?? '', p, at) : reschedulePost(p, at), 'Đã đổi giờ đăng: ${fmtWhen(at)}', log: 'post_time');
   }
 
   void open(PagePost p) => launchUrl(
@@ -427,6 +436,8 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
                       Text(fmtWhen(p.at), style: small),
                       if (p.scheduled && !late) Text(untilLabel(p.at), style: small),
                       if (dupes.contains(p.id)) const BsTag('Đăng trùng?', color: Bs.amberDark, bg: Bs.amberSoft),
+                      if (p.viaServer) const BsTag('Nút nhắn tin', color: Bs.greenDark, bg: Bs.greenSoft),
+                      if (p.serverError.isNotEmpty) BsTag('Máy chủ đăng lỗi: ${p.serverError}', color: Bs.red, bg: Bs.redSoft),
                     ],
                   ),
                   if (!p.scheduled) ...[
@@ -498,6 +509,8 @@ class _PostsScreenState extends State<PostsScreen> with SingleTickerProviderStat
                             const SizedBox(width: 6),
                             late ? const BsTag('Quá giờ, Facebook chưa đăng', color: Bs.amberDark, bg: Bs.amberSoft) : BsTag(untilLabel(p.at)),
                           ],
+                          if (p.viaServer) ...[const SizedBox(width: 6), const BsTag('Nút nhắn tin', color: Bs.greenDark, bg: Bs.greenSoft)],
+                          if (p.serverError.isNotEmpty) ...[const SizedBox(width: 6), const BsTag('Máy chủ đăng lỗi', color: Bs.red, bg: Bs.redSoft)],
                           if (dupes.contains(p.id)) ...[const SizedBox(width: 6), const BsTag('Đăng trùng?', color: Bs.amberDark, bg: Bs.amberSoft)],
                         ],
                       ),

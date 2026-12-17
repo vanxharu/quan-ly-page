@@ -124,6 +124,37 @@ async function schedule_post({ pageId, postId, at }) {
   await db('scheduled_posts', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { post_id: postId, page_id: pageId, publish_at: new Date(at).toISOString(), status: 'pending', error: '' } });
   return { ok: true };
 }
+// App Android: lịch đăng bài ảnh/chữ + nút Gửi tin nhắn (bài ẩn từ mẫu quảng cáo), xác minh bằng token Facebook, chỉ Page của đúng tài khoản.
+// op add: giữ lịch (Page chưa nối máy chủ thì tự nối, bot tắt) · list: bài đang chờ / lỗi · update: đổi giờ · cancel: bỏ lịch (app tự xoá bài ẩn).
+async function post_schedule({ userToken, op, pageId, postId, at }) {
+  const ids = await userPages(userToken);
+  if (op === 'list') {
+    if (!ids.length) return { posts: [] };
+    const rows = await db(`scheduled_posts?page_id=in.(${ids.join(',')})&status=in.(pending,error)&order=publish_at.asc&limit=200&select=post_id,page_id,publish_at,status,error`);
+    return { posts: rows || [] };
+  }
+  if (!/^\d+_\d+$/.test(String(postId))) throw new Error('Thiếu mã bài.');
+  if (op === 'add') {
+    if (!/^\d+$/.test(String(pageId)) || !ids.includes(String(pageId)) || !String(postId).startsWith(pageId + '_')) throw new Error('Không có quyền hẹn bài cho Page này.');
+    if (!Date.parse(at)) throw new Error('Thiếu giờ đăng.');
+    if (!(await pageToken(pageId))) await connect({ userToken, pageIds: [String(pageId)], botOff: true });
+    if (!(await pageToken(pageId))) throw new Error('Máy chủ chưa có quyền Page này để đăng đúng giờ.');
+    await db('scheduled_posts', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { post_id: postId, page_id: String(pageId), publish_at: new Date(at).toISOString(), status: 'pending', error: '' } });
+    return { ok: true };
+  }
+  const row = (await db(`scheduled_posts?post_id=eq.${postId}&select=page_id`))?.[0];
+  if (!row || !ids.includes(String(row.page_id))) throw new Error('Không tìm thấy bài hẹn.');
+  if (op === 'update') {
+    if (!Date.parse(at)) throw new Error('Thiếu giờ đăng.');
+    await db(`scheduled_posts?post_id=eq.${postId}`, { method: 'PATCH', body: { publish_at: new Date(at).toISOString(), status: 'pending', error: '' } });
+    return { ok: true };
+  }
+  if (op === 'cancel') {
+    await db(`scheduled_posts?post_id=eq.${postId}`, { method: 'DELETE' });
+    return { ok: true };
+  }
+  throw new Error('Thiếu thao tác.');
+}
 async function publish_due() {
   const due = await db(`scheduled_posts?status=eq.pending&publish_at=lte.${new Date().toISOString()}&select=post_id,page_id&limit=20`);
   for (const p of due || []) {
@@ -714,7 +745,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    const appFn = { push_register, inbox, bot, stats, bot_settings, diag, flows, run_flow }[peek.action];
+    const appFn = { push_register, inbox, bot, stats, bot_settings, diag, flows, run_flow, post_schedule }[peek.action];
     if (appFn) { try { return json(await appFn(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
@@ -729,4 +760,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };
+if (typeof module !== 'undefined') module.exports = { post_schedule, publish_due, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };

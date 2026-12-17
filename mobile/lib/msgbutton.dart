@@ -1,0 +1,150 @@
+// Bài có nút "Gửi tin nhắn" thật qua tài khoản quảng cáo (giống bản PC, js/core.js graphMessengerPost):
+// tải ảnh lên tài khoản quảng cáo → tạo mẫu quảng cáo có nút MESSAGE_PAGE → Facebook tạo bài ẩn trên Page →
+// đăng ngay (is_published) hoặc nhờ máy chủ bot đăng đúng giờ (Facebook không cho hẹn giờ loại bài ẩn này).
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'api.dart';
+
+/// Không làm được bài có nút (thiếu quyền, chưa có tài khoản quảng cáo…): bài chưa được tạo, đăng cách cũ được.
+class ButtonUnavailable implements Exception {
+  final String message;
+  ButtonUnavailable(this.message);
+  @override
+  String toString() => message;
+}
+
+const messengerCtaLink = 'https://fb.com/messenger_doc/';
+
+/// Nội dung mẫu quảng cáo cho bài có nút Gửi tin nhắn (ảnh qua [imageHash], bài chữ thì không có ảnh).
+Map<String, dynamic> messengerCreative(String pageId, String text, {String? imageHash, DateTime? now}) => {
+  'name': 'Quan ly Page ${(now ?? DateTime.now()).toUtc().toIso8601String()}',
+  'object_story_spec': {
+    'page_id': pageId,
+    'link_data': {
+      if (imageHash != null) 'image_hash': imageHash,
+      'link': messengerCtaLink,
+      'message': text,
+      'call_to_action': {
+        'type': 'MESSAGE_PAGE',
+        'value': {'app_destination': 'MESSENGER'},
+      },
+    },
+  },
+};
+
+/// Tài khoản quảng cáo dùng tạo bài có nút: nhớ lần trước, không thì lấy tài khoản đang hoạt động đầu tiên.
+Future<String> adAccount(String userToken) async {
+  final prefs = await SharedPreferences.getInstance();
+  final saved = prefs.getString('adAccountId') ?? '';
+  if (saved.isNotEmpty) return saved;
+  final list = ((await fbGet('/me/adaccounts', userToken, {'fields': 'id,account_status', 'limit': '50'}))['data'] as List? ?? []).whereType<Map>().toList();
+  final acc = list.where((a) => a['account_status'] == 1).firstOrNull ?? list.firstOrNull;
+  if (acc == null) {
+    throw ButtonUnavailable('Tài khoản Facebook chưa có tài khoản quảng cáo. Tạo một tài khoản ở business.facebook.com (không cần nạp tiền) để gắn nút.');
+  }
+  await prefs.setString('adAccountId', '${acc['id']}');
+  return '${acc['id']}';
+}
+
+final _granted = <String, bool>{};
+
+/// Tạo bài có nút Gửi tin nhắn. [at] = null: đăng ngay; có giờ: máy chủ bot đăng đúng giờ. Trả mã bài.
+/// Lỗi trước khi bài lên ([ButtonUnavailable] hoặc lỗi Facebook ở các bước chuẩn bị) thì chưa có bài nào công khai.
+Future<String> publishWithButton(
+  FbPage p,
+  String userToken,
+  String text, {
+  List<int>? image,
+  String filename = 'bai-viet.jpg',
+  DateTime? at,
+  Duration poll = const Duration(seconds: 3),
+}) async {
+  final story = await _prepare(p, userToken, text, image, filename, poll);
+  if (at == null) {
+    // Bước cuối: lỗi ở đây có thể bài đã lên rồi, nên báo lỗi chứ không đăng lại cách khác (tránh 2 bài).
+    await fbPost('/$story', p.token, {'is_published': true});
+    return story;
+  }
+  try {
+    await server('post_schedule', {'userToken': userToken, 'op': 'add', 'pageId': p.id, 'postId': story, 'at': at.toUtc().toIso8601String()});
+  } catch (e) {
+    // Bài ẩn chưa ai thấy: báo để hẹn cách thường thay thế.
+    throw ButtonUnavailable('Máy chủ bot chưa nhận lịch đăng ($e).');
+  }
+  return story;
+}
+
+/// Các bước chuẩn bị (chưa có gì công khai): lỗi nào cũng thành [ButtonUnavailable], trừ token hết hạn.
+Future<String> _prepare(FbPage p, String userToken, String text, List<int>? image, String filename, Duration poll) async {
+  try {
+    return await _story(p, userToken, text, image, filename, poll);
+  } on ButtonUnavailable {
+    rethrow;
+  } on ApiError catch (e) {
+    if (e.tokenExpired) rethrow;
+    throw ButtonUnavailable('Facebook chưa tạo được bài có nút (${e.message}).');
+  } catch (e) {
+    throw ButtonUnavailable('Chưa tạo được bài có nút ($e).');
+  }
+}
+
+Future<String> _story(FbPage p, String userToken, String text, List<int>? image, String filename, Duration poll) async {
+  if (userToken.isEmpty) throw ButtonUnavailable('Đăng nhập Facebook lại để gắn nút Gửi tin nhắn.');
+  _granted[userToken] ??= await fbGet(
+    '/me/permissions',
+    userToken,
+  ).then((r) => (r['data'] as List? ?? []).any((x) => x is Map && x['permission'] == 'ads_management' && x['status'] == 'granted')).catchError((_) => true);
+  if (_granted[userToken] != true) {
+    throw ButtonUnavailable('Chưa cấp quyền quảng cáo (ads_management): vào Cài đặt › Đăng xuất rồi đăng nhập Facebook lại để gắn nút.');
+  }
+  final act = await adAccount(userToken);
+  String? hash;
+  if (image != null) {
+    final req = http.MultipartRequest('POST', Uri.parse('$graph/$act/adimages').replace(queryParameters: {'access_token': userToken}))
+      ..files.add(http.MultipartFile.fromBytes('filename', image, filename: filename));
+    final j = graphResult(await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 90))));
+    final imgs = j['images'];
+    hash = imgs is Map && imgs.isNotEmpty ? '${(imgs.values.first as Map)['hash'] ?? ''}' : '';
+    if (hash.isEmpty) throw ButtonUnavailable('Facebook chưa nhận ảnh cho bài có nút Gửi tin nhắn.');
+  }
+  final creative = await fbPost('/$act/adcreatives', userToken, messengerCreative(p.id, text, imageHash: hash));
+  // Facebook thường mất 10–60 giây mới tạo xong bài từ mẫu quảng cáo: chờ tối đa ~90 giây.
+  var story = '';
+  for (var i = 0; i < 30 && story.isEmpty; i++) {
+    if (i > 0) await Future.delayed(poll);
+    story = '${(await fbGet('/${creative['id']}', userToken, {'fields': 'effective_object_story_id'}))['effective_object_story_id'] ?? ''}';
+  }
+  if (story.isEmpty) throw ButtonUnavailable('Facebook chưa tạo xong bài có nút Gửi tin nhắn.');
+  return story;
+}
+
+/// Bài có nút đang chờ máy chủ bot đăng (Facebook không liệt kê loại bài này trong "Đã lên lịch").
+Future<List<PagePost>> loadServerScheduled(String userToken, List<FbPage> pages) async {
+  if (userToken.isEmpty) return [];
+  final rows = ((await server('post_schedule', {'userToken': userToken, 'op': 'list'}))['posts'] as List? ?? []).whereType<Map>();
+  final byId = {for (final p in pages) p.id: p};
+  final out = <PagePost>[];
+  await Future.wait([
+    for (final r in rows)
+      if (byId[r['page_id']] case final page?)
+        fbGet('/${r['post_id']}', page.token, {
+          'fields': 'id,message,full_picture,permalink_url',
+        }).catchError((_) => <String, dynamic>{'id': r['post_id']}).then((j) => out.add(serverPost(page, r, j))),
+  ]);
+  out.sort((a, b) => a.at.compareTo(b.at));
+  return out;
+}
+
+/// Một dòng lịch của máy chủ + nội dung bài đọc từ Facebook.
+PagePost serverPost(FbPage page, Map row, Map j) {
+  final p = PagePost.fromJson(page, {...j, 'id': row['post_id']}, scheduled: true)
+    ..viaServer = true
+    ..serverError = row['status'] == 'error' ? '${row['error'] ?? ''}' : '';
+  p.at = DateTime.tryParse('${row['publish_at']}')?.toLocal() ?? p.at;
+  return p;
+}
+
+Future<void> serverReschedule(String userToken, PagePost p, DateTime at) =>
+    server('post_schedule', {'userToken': userToken, 'op': 'update', 'postId': p.id, 'at': at.toUtc().toIso8601String()});
+Future<void> serverCancel(String userToken, PagePost p) => server('post_schedule', {'userToken': userToken, 'op': 'cancel', 'postId': p.id});
