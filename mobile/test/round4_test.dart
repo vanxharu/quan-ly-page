@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
+import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/inbox.dart';
 import 'package:quanlypage/main.dart';
 import 'package:quanlypage/post.dart';
@@ -217,6 +218,48 @@ void main() {
       session.notifyListeners();
       await t.pump();
       expect(find.text('Đã chọn 1/3'), findsOneWidget);
+    });
+  });
+
+  group('R4-11 Hai lần ghi kho cùng lúc (cùng danh sách) không làm mất dữ liệu', () {
+    late http.Client old;
+    setUp(() => old = client);
+    tearDown(() => client = old);
+    test('2 lần lưu đơn song song → cả 2 đơn còn trong kho', () async {
+      Map<String, dynamic> store = {};
+      client = MockClient((req) async {
+        final b = jsonDecode(req.body) as Map;
+        if (b['action'] == 'vault_set') {
+          await Future.delayed(const Duration(milliseconds: 20)); // máy chủ ghi chậm
+          store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+        }
+        return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+      });
+      Cloud.data = {};
+      await Cloud.load('tok-r4');
+      await Future.wait([
+        Cloud.saveList('orders', upsert: [{'id': 'o1', 'x': 1}]),
+        Cloud.saveList('orders', upsert: [{'id': 'o2', 'x': 2}]),
+      ]);
+      final ids = ((store['orders']?['value']?['items'] as List?) ?? []).map((o) => (o as Map)['id']).toSet();
+      expect(ids, {'o1', 'o2'}, reason: 'trước đây lần lưu sau gộp từ bản cũ, xoá mất đơn o1');
+    });
+    test('một lần lưu lỗi không chặn các lần sau', () async {
+      var n = 0;
+      Map<String, dynamic> store = {};
+      client = MockClient((req) async {
+        final b = jsonDecode(req.body) as Map;
+        if (b['action'] == 'vault_set' && n++ == 0) return http.Response(jsonEncode({'error': 'loi'}), 200);
+        if (b['action'] == 'vault_set') store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+        return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+      });
+      Cloud.data = {};
+      await Cloud.load('tok-r4b');
+      final a = Cloud.saveList('orders', upsert: [{'id': 'o1'}]);
+      final b = Cloud.saveList('orders', upsert: [{'id': 'o2'}]);
+      await expectLater(a, throwsA(isA<ApiError>()));
+      await b;
+      expect(((store['orders']?['value']?['items'] as List?) ?? []).length, 1);
     });
   });
 }

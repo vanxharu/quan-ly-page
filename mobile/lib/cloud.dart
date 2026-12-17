@@ -127,8 +127,21 @@ class Cloud {
   static Map part(String k) => data[k] is Map && data[k]['value'] is Map ? data[k]['value'] as Map : {};
   static List<Map> items(String k) => (part(k)['items'] as List? ?? []).whereType<Map>().toList();
 
+  // Các lần ghi kho chạy lần lượt: máy chủ thay cả phần (quotes, orders…) bằng bản gửi lên, nên hai lần ghi cùng lúc
+  // (vd tạo đơn đang lưu 'orders' trong khi cập nhật trạng thái đơn cũng lưu 'orders') đều gộp từ cùng một bản cũ
+  // và lần về sau xoá mất thay đổi của lần trước (đơn vừa tạo biến khỏi danh sách, PC / máy chủ không theo dõi được).
+  static Future<void> _saving = Future.value();
+  static Future<T> _serial<T>(Future<T> Function() f) {
+    final r = _saving.then((_) => f());
+    _saving = r.then((_) {}, onError: (_) {});
+    return r;
+  }
+
   /// Ghi danh sách: đọc bản mới nhất trên máy chủ, gộp với thay đổi của app rồi lưu (máy khác sửa cùng lúc không mất).
-  static Future<void> saveList(String k, {List<Map> upsert = const [], List<String> remove = const []}) async {
+  static Future<void> saveList(String k, {List<Map> upsert = const [], List<String> remove = const []}) =>
+      _serial(() => _saveList(k, upsert: upsert, remove: remove));
+
+  static Future<void> _saveList(String k, {List<Map> upsert = const [], List<String> remove = const []}) async {
     await load(token!);
     final t = now();
     // Bản sửa phải có mốc lớn hơn bản đang lưu: hai lần ghi cùng một mili giây (vd khoá tạo đơn rồi mở khoá ngay) thì bản sau vẫn thắng.
@@ -145,15 +158,15 @@ class Cloud {
   }
 
   /// Ghi phần dạng bảng khoá → giá trị (nhãn khách): gộp từng khoá theo mốc "at".
-  static Future<void> saveMap(String k, Map<String, Map> changes) async {
+  static Future<void> saveMap(String k, Map<String, Map> changes) => _serial(() async {
     await load(token!);
     final cur = Map<String, dynamic>.from(part(k));
     changes.forEach((key, v) => cur[key] = {...v, 'at': now()});
     await _set(k, cur);
-  }
+  });
 
   /// Ghi đè cả một phần (vd tin mẫu 'tpl', như PC: bản có mốc mới hơn thắng).
-  static Future<void> savePart(String k, Map value) => _set(k, value);
+  static Future<void> savePart(String k, Map value) => _serial(() => _set(k, value));
 
   static Future<void> _set(String k, Map value) async {
     final gen = _gen;
