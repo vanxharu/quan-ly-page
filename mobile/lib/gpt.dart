@@ -2,6 +2,7 @@
 // tuỳ chọn dùng OpenAI API bằng khoá API của người dùng (lưu trong bộ nhớ an toàn của máy).
 // Prompt mặc định giống Studio AI bản PC (extension/chatgpt-connector/protocol.js).
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -12,8 +13,15 @@ const openaiBase = 'https://api.openai.com/v1';
 
 const defaultPostPrompt =
     'Viết một bài đăng tiếng Việt cho Fanpage. Tự chọn góc nhìn, giọng văn, cấu trúc và độ dài để bài cuốn hút, tự nhiên, '
-    'có giá trị thực tế và mang góc nhìn riêng, kèm hashtag phù hợp. Rà soát chính tả và tuân thủ chính sách Facebook; '
+    'có giá trị thực tế và mang góc nhìn riêng, kèm hashtag tiếng Việt có dấu phù hợp. Rà soát chính tả và tuân thủ chính sách Facebook; '
     'không bịa số liệu hay cam kết kết quả.';
+
+/// Prompt mặc định cũ: ai chưa tự sửa prompt (vẫn lưu đúng bản cũ) thì dùng bản mới.
+const _oldPostPrompts = {
+  'Viết một bài đăng tiếng Việt cho Fanpage. Tự chọn góc nhìn, giọng văn, cấu trúc và độ dài để bài cuốn hút, tự nhiên, '
+      'có giá trị thực tế và mang góc nhìn riêng, kèm hashtag phù hợp. Rà soát chính tả và tuân thủ chính sách Facebook; '
+      'không bịa số liệu hay cam kết kết quả.',
+};
 
 const defaultImagePrompt =
     'Tự sáng tạo một ảnh ngang tỉ lệ 5:4 cho bài viết. Chủ động chọn ý tưởng thị giác, phong cách, bố cục và màu sắc phù hợp nhất '
@@ -43,7 +51,7 @@ class GptSettings {
       apiKey: (await _secure.read(key: 'openaiKey')) ?? '',
       textModel: s('gptTextModel', 'gpt-5-mini'),
       imageModel: s('gptImageModel', 'gpt-image-2'),
-      postPrompt: s('gptPostPrompt', defaultPostPrompt),
+      postPrompt: _oldPostPrompts.contains(s('gptPostPrompt', defaultPostPrompt)) ? defaultPostPrompt : s('gptPostPrompt', defaultPostPrompt),
       imagePrompt: s('gptImagePrompt', defaultImagePrompt),
     );
   }
@@ -93,14 +101,78 @@ String postMessages(GptSettings s, String topic, String pageName) =>
     '${s.postPrompt}\n'
     '${pageName.isEmpty ? '' : 'Page đăng bài: $pageName.\n'}'
     '${topic.trim().isEmpty ? 'Tự chọn một chủ đề hữu ích, mới mẻ cho Page.' : 'Chủ đề / yêu cầu thêm: ${topic.trim()}'}\n'
+    'Hashtag viết tiếng Việt CÓ DẤU, liền chữ (ví dụ #TăngTươngTác #MẹoFanpage), không viết không dấu.\n'
     'Chỉ trả về đúng nội dung bài đăng (kèm hashtag), không lời dẫn, không giải thích, không dùng Markdown như **, #tiêu đề hay khối mã.';
 
 /// Lời nhắn tạo ảnh từ bài viết. [followUp]: gửi tiếp trong đoạn chat vừa viết bài (ChatGPT đã có bài ở trên).
-String imageMessage(GptSettings s, String post, {bool followUp = false}) =>
+String imageMessage(GptSettings s, String post, {bool followUp = false, Random? rnd}) =>
     '${followUp ? 'Bây giờ hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh cho bài viết bạn vừa viết ở trên. ' : ''}${s.imagePrompt}\n'
+    '${imageConcept(rnd ?? Random())}\n'
     'Bài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n'
     'Nếu có nhân vật thì theo phong cách minh hoạ/hoạt hình/3D, không vẽ người giống thật hay giống người nổi tiếng. '
     'Không bịa logo, chứng nhận, số liệu hay nội dung gây hiểu lầm.';
+
+/// Mỗi ảnh một concept khác hẳn: bốc ngẫu nhiên chủ thể, phong cách, bố cục, bảng màu, bối cảnh (ChatGPT hay lặp một kiểu ảnh).
+const _subjects = [
+  'không có người: chỉ đồ vật / biểu tượng tượng trưng cho thông điệp',
+  'một nhân vật hoạt hình dễ thương (con vật, robot hoặc linh vật)',
+  'nhóm nhiều nhân vật minh hoạ đang tương tác với nhau',
+  'bàn tay / chi tiết cận cảnh, không thấy mặt người',
+  'ẩn dụ thị giác (ví dụ tên lửa, cây lớn lên, nam châm, cầu thang đi lên)',
+  'đồ hoạ thông tin: biểu đồ, icon, sơ đồ đơn giản',
+  'phong cảnh / không gian kiến trúc có chủ đề liên quan',
+  'sản phẩm / màn hình điện thoại đặt trong bối cảnh sáng tạo',
+];
+const _styles = [
+  '3D đất sét (clay)',
+  'isometric 3D',
+  'tranh phẳng (flat) tối giản',
+  'màu nước',
+  'cắt giấy nhiều lớp',
+  'poster retro thập niên 80',
+  'neon cyberpunk',
+  'line art nét mảnh trên nền trơn',
+  'pop art truyện tranh',
+  'ảnh tĩnh vật studio (không có người)',
+  'low-poly',
+  'phong cách sticker vui nhộn',
+];
+const _layouts = [
+  'chủ thể lớn ở giữa, nền đơn giản',
+  'chia đôi trái / phải',
+  'góc nhìn từ trên xuống',
+  'cận cảnh sát, chiều sâu mạnh',
+  'bố cục chéo năng động',
+  'nhiều ô nhỏ dạng lưới',
+  'chủ thể lệch một bên, khoảng trống lớn cho chữ',
+];
+const _palettes = [
+  'cam – tím hoàng hôn',
+  'pastel nhẹ',
+  'đen – vàng tương phản mạnh',
+  'xanh lá – kem tự nhiên',
+  'đỏ – trắng nổi bật',
+  'xanh navy – vàng đồng sang trọng',
+  'gradient hồng – xanh ngọc',
+  'đơn sắc một màu chủ đạo',
+];
+const _settings = [
+  'văn phòng sáng tạo',
+  'đường phố đô thị về đêm',
+  'thiên nhiên ngoài trời',
+  'không gian vũ trụ',
+  'quán cà phê',
+  'sân khấu có đèn rọi',
+  'nền trơn trừu tượng',
+  'chợ / cửa hàng nhộn nhịp',
+];
+
+String imageConcept(Random r) {
+  T pick<T>(List<T> l) => l[r.nextInt(l.length)];
+  return 'Concept bắt buộc cho ảnh này (mỗi ảnh phải khác hẳn ảnh trước về chủ thể, phong cách, bố cục, màu và bối cảnh): '
+      'chủ thể: ${pick(_subjects)}; phong cách: ${pick(_styles)}; bố cục: ${pick(_layouts)}; bảng màu: ${pick(_palettes)}; '
+      'bối cảnh: ${pick(_settings)}. Tránh kiểu ảnh quen thuộc như cô gái ngồi trước laptop.';
+}
 
 /// Kích thước gần 5:4 mà mô hình nhận: gpt-image-2 nhận kích thước tự do (bội số 16), mô hình cũ chỉ có 1536x1024.
 String imageSize(String model) => model.startsWith('gpt-image-1') || model.startsWith('dall-e') ? '1536x1024' : '1280x1024';
