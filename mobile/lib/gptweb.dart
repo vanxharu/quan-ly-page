@@ -47,6 +47,9 @@ String between(String page, String a, String b) {
 /// Bỏ mã đánh dấu còn sót và khối ``` khỏi bài ChatGPT trả về.
 String cleanWebAnswer(String s) => cleanPostText(s.replaceAll(RegExp(r'[⟦\[【]{1,2}\s*/?\s*GH\d+\s*[⟧\]】]{1,2}'), ''));
 
+/// Bài đọc được có phải bài thật không: đủ dài và không lẫn chữ của lời nhắc (chặn gửi bài rỗng đi tạo ảnh).
+bool looksLikePost(String t) => t.trim().length >= 40 && !t.contains(markerPhrase) && !t.contains('QUAN TRỌNG: dòng đầu tiên');
+
 /// Câu trong lời nhắc của app đứng ngay trước mã cuối: dùng để biết đâu là mã trong lời nhắc, đâu là mã trong câu trả lời.
 const markerPhrase = 'dòng cuối cùng phải đúng là';
 
@@ -348,7 +351,8 @@ class _GptWebScreenState extends State<GptWebScreen> {
     try {
       if (widget.postPrompt != null && text == null) {
         final t = cleanWebAnswer(await web.ask(widget.postPrompt!, say));
-        if (t.isEmpty) throw Exception('ChatGPT không trả về bài viết, thử lại.');
+        if (!looksLikePost(t))
+          throw Exception('Chưa đọc được bài ChatGPT viết (bài trống hoặc lẫn lời nhắc). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
         text = t;
       }
       Uint8List? img;

@@ -133,4 +133,10 @@ void main() {
     )..pace = 0;
     expect(cleanWebAnswer(await web.ask('Viết bài', (_) {})), 'Bài xong');
   });
+
+  test('looksLikePost rejects empty or prompt-like text', () {
+    expect(looksLikePost('và dòng cuối cùng phải đúng là'), isFalse);
+    expect(looksLikePost(''), isFalse);
+    expect(looksLikePost('Tăng tương tác là một mục tiêu. Xây dựng cộng đồng thực sự quan tâm #shop'), isTrue);
+  });
 }
