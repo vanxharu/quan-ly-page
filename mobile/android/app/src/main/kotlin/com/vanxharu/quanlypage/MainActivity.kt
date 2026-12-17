@@ -68,6 +68,8 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "quanlypage/update").setMethodCallHandler { call, result ->
             when (call.method) {
                 "dir" -> result.success(File(filesDir, "updates").apply { mkdirs() }.absolutePath)
+                // Tên múi giờ của máy (vd Asia/Ho_Chi_Minh) để hẹn nhắc giờ vàng theo giờ địa phương.
+                "timeZone" -> result.success(java.util.TimeZone.getDefault().id)
                 "install" -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
                         startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))

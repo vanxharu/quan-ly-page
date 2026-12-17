@@ -25,6 +25,39 @@ class BulkItem {
   BulkItem(this.page, String t, {this.image, this.at}) : text = TextEditingController(text: t);
 }
 
+/// Hẹn lần lượt [todo] lên Facebook qua [publish]. Giờ hẹn được kiểm lại ngay trước mỗi bài (hộp thoại xác nhận
+/// và các bài trước có thể làm giờ hẹn quá sát). Bài thành công gọi [onDone] ngay (bỏ khỏi danh sách + lưu nháp),
+/// nên thoát màn hình hay lỗi giữa chừng cũng không hẹn trùng khi bấm lại. Trả về số bài hẹn được.
+Future<int> scheduleEach(
+  List<BulkItem> todo,
+  Future<void> Function(BulkItem i, String text) publish, {
+  required void Function(BulkItem i) onDone,
+  required void Function(BulkItem i, String error) onError,
+  void Function(int k)? onStart,
+  DateTime Function()? now,
+}) async {
+  var ok = 0;
+  // Chụp chữ trước: màn hình đóng giữa chừng thì ô soạn bị dispose.
+  final texts = [for (final i in todo) i.text.text.trim()];
+  for (final (k, i) in todo.indexed) {
+    onStart?.call(k);
+    final err = i.at == null ? 'Chưa chọn giờ đăng.' : scheduleTimeError(i.at!, now?.call());
+    if (err != null) {
+      onError(i, err);
+      continue;
+    }
+    try {
+      await publish(i, texts[k]);
+    } catch (e) {
+      onError(i, postError(e));
+      continue;
+    }
+    ok++;
+    onDone(i);
+  }
+  return ok;
+}
+
 /// Chủ đề cho bài thứ [k] (đếm chung mọi Page): mỗi dòng một chủ đề, dùng vòng lại khi hết.
 /// Page có nhiều bài: nhắc ChatGPT viết khác các bài trước của Page đó.
 String bulkTopic(List<String> topics, int k, int nth, int perPage) {
@@ -93,12 +126,27 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
   // ── Bản nháp: bài đã tạo (chữ + ảnh + giờ) lưu trên máy, thoát màn hình không mất. ──
   Future<Directory> _dir() async => Directory('${(await getApplicationSupportDirectory()).path}/bulk-draft');
 
-  Future<void> saveDraft() async {
+  /// Bỏ một bài khỏi danh sách và giải phóng ô soạn của nó (sau khung hình này, khi TextField đã gỡ listener).
+  void dropItem(BulkItem i) {
+    if (!items.remove(i)) return;
+    if (!mounted) return; // dispose() của màn hình đã giải phóng mọi ô soạn
+    WidgetsBinding.instance.addPostFrameCallback((_) => i.text.dispose());
+  }
+
+  // Các lần lưu nối đuôi nhau: hai lần chạy chồng (xoá thư mục / ghi tệp) làm hỏng bản nháp.
+  Future<void> _saving = Future.value();
+
+  Future<void> saveDraft() {
     final snap = [for (final i in items) (page: i.page.id, text: i.text.text, image: i.image, at: i.at)];
+    return _saving = _saving.then((_) => _writeDraft(snap));
+  }
+
+  Future<void> _writeDraft(List<({String page, String text, Uint8List? image, DateTime? at})> snap) async {
     try {
       final dir = await _dir();
       if (await dir.exists()) await dir.delete(recursive: true);
-      if (snap.isEmpty) return;
+      // Đăng xuất đóng màn hình này (dispose lưu nháp) sau khi đã xoá nháp của tài khoản: không ghi lại.
+      if (snap.isEmpty || session.token == null) return;
       await dir.create(recursive: true);
       final list = [];
       for (final (n, i) in snap.indexed) {
@@ -106,7 +154,9 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         list.add({'page': i.page, 'text': i.text, 'img': i.image != null, 'at': i.at?.millisecondsSinceEpoch});
       }
       await File('${dir.path}/items.json').writeAsString(jsonEncode(list));
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('bulkpost: không lưu được bản nháp: $e');
+    }
   }
 
   Future<void> loadDraft() async {
@@ -207,7 +257,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             image = r.image;
           }
         } catch (e) {
-          if (mounted) toast('Bài ${k + 1}: $e');
+          if (mounted) toast('Bài ${k + 1}: ${friendlyError(e)}');
         }
         if (text == null || text.trim().isEmpty || !mounted) continue;
         made++;
@@ -252,25 +302,25 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
       ),
     );
     if (go != true || !mounted) return;
-    var ok = 0;
-    for (final (k, i) in todo.indexed) {
-      if (!mounted) return;
-      setState(() => working = 'Đang hẹn bài ${k + 1}/${todo.length}…');
-      try {
-        await publishPost(
-          i.page,
-          i.text.text.trim(),
-          image: i.image,
-          filename: i.image != null && isPng(i.image!) ? 'bai-viet.png' : 'bai-viet.jpg',
-          button: button,
-          at: i.at,
-        );
-        ok++;
-        setState(() => items.remove(i)); // đã hẹn: bỏ khỏi danh sách, bấm lại không hẹn trùng
-      } catch (e) {
-        setState(() => i.error = postError(e));
-      }
-    }
+    // Đã xác nhận: hẹn hết kể cả khi người dùng rời màn hình giữa chừng; setState chỉ khi còn mounted.
+    void update(VoidCallback f) => mounted ? setState(f) : f();
+    final ok = await scheduleEach(
+      todo,
+      (i, text) => publishPost(
+        i.page,
+        text,
+        image: i.image,
+        filename: i.image != null && isPng(i.image!) ? 'bai-viet.png' : 'bai-viet.jpg',
+        button: button,
+        at: i.at,
+      ),
+      onStart: (k) => update(() => working = 'Đang hẹn bài ${k + 1}/${todo.length}…'),
+      onDone: (i) {
+        update(() => dropItem(i)); // đã hẹn: bỏ khỏi danh sách và lưu ngay, bấm lại không hẹn trùng
+        saveDraft();
+      },
+      onError: (i, err) => update(() => i.error = err),
+    );
     await saveDraft();
     if (!mounted) return;
     setState(() => working = '');
@@ -357,7 +407,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                   onPressed: lock
                       ? null
                       : () {
-                          setState(() => items.remove(i));
+                          setState(() => dropItem(i));
                           saveDraft();
                         },
                   icon: const Icon(Icons.close, size: 20),

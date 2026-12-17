@@ -11,7 +11,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
-import 'api.dart' show server;
+import 'api.dart' show friendlyError, server;
 
 const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
 const _appId = String.fromEnvironment('FIREBASE_APP_ID');
@@ -231,7 +231,7 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
       id: id,
       title: 'Chưa gửi được cho ${d['name'] ?? 'khách'}',
       // Giữ tin đã gõ + nút Trả lời để gửi lại.
-      body: '${'$e'.replaceFirst('Exception: ', '')}${text.isEmpty ? '' : '\nTin của bạn: $text'}',
+      body: '${friendlyError(e).replaceFirst('Exception: ', '')}${text.isEmpty ? '' : '\nTin của bạn: $text'}',
       payload: jsonEncode(d),
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(

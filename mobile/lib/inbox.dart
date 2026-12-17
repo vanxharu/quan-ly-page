@@ -15,6 +15,87 @@ import 'main.dart';
 import 'theme.dart';
 import 'push.dart';
 
+/// Ảnh khách đã hỏi Graph trong phiên chạy app (khoá Conversation.key → link, '' = Facebook không có ảnh).
+/// Đăng xuất xoá (clearPicCache).
+final picCache = <String, String>{};
+DateTime picPausedUntil = DateTime(2000);
+void clearPicCache() {
+  picCache.clear();
+  picPausedUntil = DateTime(2000);
+}
+
+/// Điền ảnh cho [todo]: dùng picCache trước, còn lại hỏi [fetch] (mặc định profilePic) tối đa [parallel] khách
+/// cùng lúc. Gặp lỗi giới hạn tần suất thì ngừng hẳn (không mở lượt mới) và đặt picPausedUntil.
+/// Trả số khách vừa có ảnh.
+Future<int> fillPics(
+  List<Conversation> todo, {
+  int parallel = 4,
+  Future<String> Function(Conversation)? fetch,
+  void Function()? onBatch,
+  Duration pause = const Duration(minutes: 10),
+}) async {
+  var got = 0;
+  final ask = <Conversation>[];
+  for (final c in todo) {
+    final hit = picCache[c.key];
+    if (hit == null) {
+      ask.add(c);
+    } else if (hit.isNotEmpty) {
+      c.pic = hit;
+      got++;
+    }
+  }
+  if (got > 0) onBatch?.call();
+  for (var i = 0; i < ask.length; i += parallel) {
+    if (DateTime.now().isBefore(picPausedUntil)) break;
+    await Future.wait(
+      ask.skip(i).take(parallel).map((c) async {
+        try {
+          final p = await (fetch ?? profilePic)(c);
+          picCache[c.key] = p;
+          if (p.isNotEmpty) {
+            c.pic = p;
+            got++;
+          }
+        } on ApiError catch (e) {
+          if (rateLimitCodes.contains(e.code)) picPausedUntil = DateTime.now().add(pause);
+        } catch (_) {
+          // Lỗi khác (mạng…): không nhớ, lượt sau hỏi lại.
+        }
+      }),
+    );
+    onBatch?.call();
+  }
+  return got;
+}
+
+/// Đọc danh sách hội thoại đã lưu (convCache). Bộ nhớ đệm hỏng (JSON lỗi / sai kiểu) → null (ghi log);
+/// dòng lẻ hỏng thì bỏ qua dòng đó.
+List<Conversation>? convsFromCache(String raw, Map<String, FbPage> pages) {
+  final Object? rows;
+  try {
+    rows = jsonDecode(raw);
+  } catch (e) {
+    debugPrint('inbox: convCache hỏng: $e');
+    return null;
+  }
+  if (rows is! List) {
+    debugPrint('inbox: convCache không phải danh sách');
+    return null;
+  }
+  final out = <Conversation>[];
+  for (final r in rows.whereType<Map>()) {
+    final p = pages['${r['page_id']}'];
+    if (p == null) continue;
+    try {
+      out.add(Conversation.fromRow(p, r));
+    } catch (e) {
+      debugPrint('inbox: bỏ dòng convCache hỏng: $e');
+    }
+  }
+  return out;
+}
+
 /// Hộp thư chung mọi Page. Hiện ngay bản lưu trên máy + máy chủ bot, rồi cập nhật từ Facebook ở nền.
 class InboxScreen extends StatefulWidget {
   const InboxScreen({super.key});
@@ -36,7 +117,8 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     session.addListener(_onSession);
     Push.incoming.addListener(_onIncoming);
     WidgetsBinding.instance.addObserver(this);
-    _loadCache().then((_) => refresh());
+    // Bộ nhớ đệm hỏng / lỗi đọc vẫn phải tự tải hộp thư (trước đây lỗi làm then() không chạy).
+    _loadCache().whenComplete(refresh);
     // Đang mở app: hỏi máy chủ bot mỗi 15 giây (một lời gọi CSDL, không tốn hạn mức Facebook).
     _poll = Timer.periodic(const Duration(seconds: 15), (_) {
       if (session.token != null && !loading) serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
@@ -80,13 +162,14 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   Map<String, FbPage> get _pages => {for (final p in session.pages) p.id: p};
 
   Future<void> _loadCache() async {
-    final raw = (await SharedPreferences.getInstance()).getString('convCache');
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('convCache');
     if (raw == null) return;
-    final pages = _pages;
-    final list = [
-      for (final r in (jsonDecode(raw) as List).whereType<Map>())
-        if (pages['${r['page_id']}'] != null) Conversation.fromRow(pages['${r['page_id']}']!, r),
-    ];
+    final list = convsFromCache(raw, _pages);
+    if (list == null) {
+      await prefs.remove('convCache'); // hỏng: bỏ đi, lần tải sau ghi lại bản mới
+      return;
+    }
     if (mounted && convs.isEmpty) setState(() => convs = list);
   }
 
@@ -119,12 +202,15 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   }
 
   Future<void> refresh() async {
-    if (loading || session.token == null) return;
+    if (!mounted || loading || session.token == null) return;
     if (session.pages.isEmpty) {
       // Chưa có Page (lần đầu lỗi mạng / chưa cấp quyền): kéo xuống thì tải lại danh sách Page.
       setState(() => loading = true);
-      await session.reloadPages();
-      if (mounted) setState(() => loading = false);
+      try {
+        await session.reloadPages();
+      } finally {
+        if (mounted) setState(() => loading = false);
+      }
       if (session.pages.isNotEmpty && mounted) return refresh();
       return;
     }
@@ -136,7 +222,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       final fromGraph = Future.wait(
         session.pages.map(
           (p) => loadConversations(p).then(_merge).catchError((e) {
-            errors.add('${p.name}: $e');
+            errors.add('${p.name}: ${friendlyError(e)}');
           }),
         ),
       );
@@ -149,26 +235,33 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     _fillPics();
   }
 
-  // Hội thoại lấy từ Facebook không kèm ảnh khách: hỏi Graph từng khách (6 khách một lượt), mỗi khách một lần.
+  // Hội thoại lấy từ Facebook không kèm ảnh khách: hỏi Graph (tối đa 4 khách cùng lúc, 100 khách một lượt),
+  // nhớ kết quả trong picCache để mở lại hộp thư không hỏi lại; Facebook báo giới hạn tần suất thì ngừng 10 phút.
   final _picTried = <String>{}, _picRetried = <String>{};
+  bool _filling = false;
   Future<void> _fillPics() async {
-    final todo = convs.where((c) => c.pic.isEmpty && _picTried.add(c.key)).take(100).toList();
-    for (var i = 0; i < todo.length; i += 6) {
-      await Future.wait(
-        todo.skip(i).take(6).map((c) async {
-          final p = await profilePic(c);
-          if (p.isNotEmpty) c.pic = p;
-        }),
-      );
-      if (mounted) setState(() {});
+    if (_filling || DateTime.now().isBefore(picPausedUntil)) return;
+    _filling = true;
+    try {
+      final todo = convs.where((c) => c.pic.isEmpty && _picTried.add(c.key)).take(100).toList();
+      final n = await fillPics(todo, onBatch: () {
+        if (mounted) setState(() {});
+      });
+      if (n > 0) _saveCache();
+      // Bị giới hạn giữa chừng: khách chưa hỏi được để lượt sau (sau thời gian ngừng) hỏi lại.
+      for (final c in todo) {
+        if (c.pic.isEmpty && !picCache.containsKey(c.key)) _picTried.remove(c.key);
+      }
+    } finally {
+      _filling = false;
     }
-    if (todo.isNotEmpty) _saveCache();
   }
 
   // Link ảnh Facebook hết hạn sau vài ngày → lấy link mới (một lần mỗi khách).
   void _picBroken(Conversation c) {
     if (!_picRetried.add(c.key)) return;
     c.pic = '';
+    picCache.remove(c.key);
     _picTried.remove(c.key);
     _fillPics();
   }
@@ -556,7 +649,7 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => before == null ? reactions.remove(m.id) : reactions[m.id] = before);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa thả cảm xúc được: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa thả cảm xúc được: ${friendlyError(e)}')));
     }
   }
 
@@ -685,7 +778,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _saveMsgs();
       if (mounted) _syncLabels();
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = friendlyError(e));
       _settle();
     }
   }
@@ -713,7 +806,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) {
         setState(() {
           failed[shown] = action;
-          error = 'Chưa gửi được: $e';
+          error = 'Chưa gửi được: ${friendlyError(e)}';
         });
       }
     }
@@ -849,7 +942,7 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       list = await flowsCall();
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Không tải được kịch bản: $e')));
+      messenger.showSnackBar(SnackBar(content: Text('Không tải được kịch bản: ${friendlyError(e)}')));
       return;
     }
     if (!mounted) return;
@@ -904,7 +997,7 @@ class _ChatScreenState extends State<ChatScreen> {
       messenger.showSnackBar(SnackBar(content: Text(st == null ? 'Đã gửi kịch bản "${f['name']}"' : 'Đã gửi block "${stepLabel(st)}"')));
       Future.delayed(const Duration(seconds: 3), () => mounted ? load() : null);
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Chưa gửi được: $e')));
+      messenger.showSnackBar(SnackBar(content: Text('Chưa gửi được: ${friendlyError(e)}')));
     }
   }
 
@@ -937,6 +1030,7 @@ class _ChatScreenState extends State<ChatScreen> {
     )) {
       return;
     }
+    if (!mounted) return;
     void say(String t) => mounted ? ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t))) : null;
     setState(() => payStep = 'Đang ghi nhận…');
     try {
@@ -954,12 +1048,12 @@ class _ChatScreenState extends State<ChatScreen> {
         try {
           await sendTextTo(c, orderDoneText(q, ids));
         } catch (e) {
-          told = ' (nhắn khách lỗi: $e)';
+          told = ' (nhắn khách lỗi: ${friendlyError(e)})';
         }
         say('Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}$told');
       }
     } catch (e) {
-      say('Lỗi tạo đơn: $e');
+      say('Lỗi tạo đơn: ${friendlyError(e)}');
     }
     if (mounted) setState(() => payStep = '');
   }
@@ -1102,7 +1196,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
     } catch (e) {
-      m.showSnackBar(SnackBar(content: Text('Chưa lưu được: $e')));
+      m.showSnackBar(SnackBar(content: Text('Chưa lưu được: ${friendlyError(e)}')));
     } finally {
       if (mounted) setState(() => _marking = false);
     }
@@ -1173,7 +1267,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(minutes == 0 ? 'Đã bật lại bot cho khách này' : 'Đã tạm dừng bot với khách này')));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi: ${friendlyError(e)}')));
     }
   }
 

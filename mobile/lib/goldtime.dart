@@ -1,7 +1,9 @@
 // Giờ vàng đăng bài (điền sẵn, sửa được) và thông báo nhắc lên bài hằng ngày.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/data/latest_10y.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import 'notify.dart';
@@ -27,11 +29,12 @@ class GoldenHours {
     return GoldenHours(m == null || m.isEmpty ? defaultGoldenHours : m, remind: p.getBool('postRemind') ?? false);
   }
 
-  Future<void> save() async {
+  /// Lưu cài đặt và hẹn lại nhắc. false = máy không cho hẹn thông báo (cài đặt vẫn lưu).
+  Future<bool> save() async {
     final p = await SharedPreferences.getInstance();
     await p.setStringList('goldenHours', [for (final m in minutes) '$m']);
     await p.setBool('postRemind', remind);
-    await syncPostReminders(this);
+    return syncPostReminders(this);
   }
 }
 
@@ -65,23 +68,70 @@ String slotLabel(DateTime t, [DateTime? now]) {
 const _remindBase = 7100; // mã thông báo nhắc: 7100 + thứ tự giờ vàng
 const _remindMax = 24;
 
+const _channel = MethodChannel('quanlypage/update');
+bool _tzReady = false;
+
+/// Múi giờ để hẹn nhắc: theo tên múi giờ của máy (Android TimeZone.getDefault().id, qua kênh gốc) để
+/// "hằng ngày lúc 19:15" đi theo giờ máy cả khi có giờ mùa hè. Không đọc được tên → [locationForOffset] theo độ lệch
+/// hiện tại (lần mở app sau hẹn lại, nên đổi múi giờ cũng tự đúng lại).
+Future<tz.Location> deviceLocation() async {
+  if (!_tzReady) {
+    tzdata.initializeTimeZones();
+    _tzReady = true;
+  }
+  try {
+    final name = await _channel.invokeMethod<String>('timeZone');
+    if (name != null && name.isNotEmpty) return tz.getLocation(name);
+  } catch (e) {
+    debugPrint('goldtime: không đọc được múi giờ máy: $e');
+  }
+  return locationForOffset(DateTime.now().timeZoneOffset);
+}
+
+/// Múi giờ cố định theo độ lệch nguyên giờ (Etc/GMT-7 = UTC+7, dấu ngược theo chuẩn IANA); lệch lẻ phút → UTC
+/// (giờ hẹn vẫn đúng tới khi máy đổi múi giờ / giờ mùa hè, và được hẹn lại mỗi lần mở app).
+tz.Location locationForOffset(Duration offset) {
+  if (offset == Duration.zero) return tz.UTC;
+  if (offset.inMinutes % 60 == 0) {
+    final h = offset.inHours;
+    try {
+      return tz.getLocation('Etc/GMT${h > 0 ? '-' : '+'}${h.abs()}');
+    } catch (_) {}
+  }
+  return tz.UTC;
+}
+
+/// Giờ hẹn lần nhắc đầu tiên cho giờ vàng [m] (phút trong ngày) theo múi giờ [loc]: trước [remindLead] phút,
+/// đã qua thì sang ngày mai.
+tz.TZDateTime firstReminderAt(tz.Location loc, int m, tz.TZDateTime now) {
+  var at = tz.TZDateTime(loc, now.year, now.month, now.day, m ~/ 60, m % 60).subtract(const Duration(minutes: remindLead));
+  if (!at.isAfter(now)) at = tz.TZDateTime(loc, now.year, now.month, now.day + 1, m ~/ 60, m % 60).subtract(const Duration(minutes: remindLead));
+  return at;
+}
+
+/// Mở app: hẹn lại nhắc giờ vàng (nếu đang bật) theo múi giờ hiện tại của máy.
+Future<void> resyncPostReminders() async {
+  final g = await GoldenHours.load();
+  if (g.remind) await syncPostReminders(g);
+}
+
 /// Lên lịch lại thông báo nhắc hằng ngày (trước mỗi giờ vàng [remindLead] phút). Tắt nhắc thì xoá hết.
-Future<void> syncPostReminders(GoldenHours g) async {
+/// Trả false nếu máy không cho hẹn (giữ cài đặt, lần mở app sau thử lại); lỗi được ghi log.
+Future<bool> syncPostReminders(GoldenHours g) async {
   final plugin = FlutterLocalNotificationsPlugin();
   try {
     await initNotify();
     for (var i = 0; i < _remindMax; i++) {
       await plugin.cancel(id: _remindBase + i);
     }
-    if (!g.remind) return;
-    final now = DateTime.now();
+    if (!g.remind) return true;
+    final loc = await deviceLocation();
+    final now = tz.TZDateTime.now(loc);
     for (final (i, m) in g.minutes.take(_remindMax).indexed) {
-      var at = DateTime(now.year, now.month, now.day, m ~/ 60, m % 60).subtract(const Duration(minutes: remindLead));
-      if (!at.isAfter(now)) at = at.add(const Duration(days: 1));
       await plugin.zonedSchedule(
         id: _remindBase + i,
-        // Giờ UTC tương ứng: lặp hằng ngày đúng giờ máy (Việt Nam không đổi giờ mùa hè).
-        scheduledDate: tz.TZDateTime.from(at, tz.UTC),
+        // Giờ theo múi giờ máy: lặp hằng ngày đúng giờ địa phương (DateTimeComponents.time).
+        scheduledDate: firstReminderAt(loc, m, now),
         matchDateTimeComponents: DateTimeComponents.time,
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         title: '⏰ Sắp tới giờ vàng ${hhmm(m)}',
@@ -92,8 +142,10 @@ Future<void> syncPostReminders(GoldenHours g) async {
         ),
       );
     }
-  } catch (_) {
-    // Máy không cho hẹn thông báo: giữ cài đặt, lần mở sau thử lại.
+    return true;
+  } catch (e) {
+    debugPrint('goldtime: không hẹn được nhắc lên bài: $e');
+    return false;
   }
 }
 
@@ -115,7 +167,10 @@ class _GoldenHoursScreenState extends State<GoldenHoursScreen> {
 
   Future<void> save() async {
     setState(() {});
-    await g!.save();
+    final ok = await g!.save();
+    if (!ok && g!.remind && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Máy chưa cho hẹn thông báo nhắc lên bài. Đã lưu giờ vàng, lần mở app sau sẽ thử lại.')));
+    }
   }
 
   Future<int?> pickTime(int initial) async {

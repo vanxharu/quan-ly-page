@@ -1,5 +1,7 @@
 // Gọi Facebook Graph API, máy chủ bot (Supabase fb-admin) và API Baostar. Giống phần web (js/core.js, js/inbox.js, js/services.js).
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -17,6 +19,17 @@ class ApiError implements Exception {
   @override
   String toString() => message;
 }
+
+/// Câu lỗi để hiện cho người dùng: lỗi mạng (toString của ClientException chứa cả URL kèm access_token)
+/// → câu chung; chuỗi khác thì che giá trị access_token để không lộ token lên màn hình / thông báo.
+String friendlyError(Object e) {
+  if (e is SocketException || e is http.ClientException || e is TimeoutException) return 'Mất kết nối mạng, thử lại.';
+  return '$e'.replaceAll(RegExp(r'access_token=[^&\s]+'), 'access_token=***');
+}
+
+/// Graph mã 4/17/32/613: Facebook giới hạn tần suất gọi.
+const rateLimitCodes = {4, 17, 32, 613};
+const rateLimitMessage = 'Facebook đang giới hạn tần suất, thử lại sau ít phút';
 
 /// Token Facebook hết hạn / không hợp lệ giữa chừng (Graph mã 190): main.dart gán để đăng xuất, mời đăng nhập lại.
 void Function()? onTokenExpired;
@@ -51,7 +64,8 @@ Map<String, dynamic> _graphResult(http.Response r) {
   final j = _json(r.body);
   final e = j['error'];
   if (e is Map) {
-    final err = ApiError('${e['message'] ?? 'Lỗi Facebook'}', (e['code'] as num?)?.toInt());
+    final code = (e['code'] as num?)?.toInt();
+    final err = ApiError(rateLimitCodes.contains(code) ? rateLimitMessage : '${e['message'] ?? 'Lỗi Facebook'}', code);
     if (err.tokenExpired) onTokenExpired?.call();
     throw err;
   }
@@ -519,6 +533,9 @@ List<SmmService> parseServices(dynamic v, {num usdRate = 27000}) {
       .toList();
 }
 
+/// services (danh sách dài) và refill: chậm hơn lệnh thường nhưng không được treo mãi (test đổi được cho nhanh).
+Duration baostarSlowTimeout = const Duration(seconds: 30);
+
 class Baostar {
   final String url, key;
   Baostar(this.key, [this.url = baostarDefaultUrl]);
@@ -542,7 +559,7 @@ class Baostar {
   }
 
   Future<List<SmmService>> services({num usdRate = 27000}) async {
-    final list = parseServices(await call('services'), usdRate: usdRate);
+    final list = parseServices(await call('services', const {}, baostarSlowTimeout), usdRate: usdRate);
     if (list.isEmpty) throw ApiError('Baostar không trả về dịch vụ nào. Kiểm tra lại API key.');
     return list;
   }
@@ -585,7 +602,7 @@ class Baostar {
 
   /// Bảo hành (bù số lượng tụt) như requestRefill của PC: action=refill&order=ID → mã yêu cầu.
   Future<String> refill(String order) async {
-    final j = await call('refill', {'order': int.tryParse(order) ?? order});
+    final j = await call('refill', {'order': int.tryParse(order) ?? order}, baostarSlowTimeout);
     final id = j is Map ? '${j['refill'] ?? j['id'] ?? j['refill_id'] ?? ''}' : '';
     if (id.isEmpty || id == '0') throw ApiError('Web dịch vụ không nhận yêu cầu bảo hành (máy chủ có thể không hỗ trợ hoặc chưa đến lúc bảo hành).');
     return id;
@@ -637,35 +654,55 @@ class FbComment {
   bool get byPage => fromId == page.id;
 }
 
+/// Tối đa số trang bình luận (mỗi trang 25) đọc cho một bài; chỉ bài trong [commentPagingAge] mới đọc thêm trang.
+const commentPagesPerPost = 3;
+const commentPagingAge = Duration(days: 7);
+
 /// Bình luận mới trên 10 bài gần nhất của Page (không tính bình luận của chính Page).
-Future<List<FbComment>> loadComments(FbPage page) async {
+/// Bài đăng trong 7 ngày gần đây đọc thêm theo paging.next, tối đa [commentPagesPerPost] trang/bài, lần lượt
+/// từng trang; gặp lỗi giới hạn tần suất thì ngừng đọc thêm (giữ phần đã có), lỗi khác chỉ bỏ phần còn lại của bài đó.
+Future<List<FbComment>> loadComments(FbPage page, {DateTime? now}) async {
   final r = await fbGet('/${page.id}/feed', page.token, {
-    'fields': 'id,message,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count,can_reply_privately}',
+    'fields': 'id,message,created_time,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count,can_reply_privately}',
     'limit': '10',
   });
+  final since = (now ?? DateTime.now()).subtract(commentPagingAge);
   final out = <FbComment>[];
+  var limited = false;
   for (final p in (r['data'] as List? ?? []).whereType<Map>()) {
-    for (final c in (p['comments']?['data'] as List? ?? []).whereType<Map>()) {
-      out.add(
-        FbComment(
-          page,
-          '${c['id']}',
-          '${p['id']}',
-          '${p['message'] ?? ''}',
-          '${c['from']?['id'] ?? ''}',
-          '${c['from']?['name'] ?? 'Người dùng Facebook'}',
-          '${c['message'] ?? ''}',
-          DateTime.tryParse('${c['created_time']}')?.toLocal() ?? DateTime(2000),
-          c['is_hidden'] == true,
-          c['user_likes'] == true,
-          (c['comment_count'] as num?)?.toInt() ?? 0,
-          c['can_reply_privately'] != false,
-        ),
-      );
+    var block = p['comments'] is Map ? p['comments'] as Map : const {};
+    final recent = DateTime.tryParse('${p['created_time']}')?.isAfter(since) ?? false;
+    for (var pageNo = 1; ; pageNo++) {
+      for (final c in (block['data'] as List? ?? []).whereType<Map>()) {
+        out.add(_comment(page, p, c));
+      }
+      final next = block['paging'] is Map ? block['paging']['next'] : null;
+      if (limited || !recent || next is! String || next.isEmpty || pageNo >= commentPagesPerPost) break;
+      try {
+        block = await fbGet(next, page.token);
+      } on ApiError catch (e) {
+        if (rateLimitCodes.contains(e.code)) limited = true;
+        break;
+      }
     }
   }
   return out.where((c) => !c.byPage).toList();
 }
+
+FbComment _comment(FbPage page, Map p, Map c) => FbComment(
+  page,
+  '${c['id']}',
+  '${p['id']}',
+  '${p['message'] ?? ''}',
+  '${c['from']?['id'] ?? ''}',
+  '${c['from']?['name'] ?? 'Người dùng Facebook'}',
+  '${c['message'] ?? ''}',
+  DateTime.tryParse('${c['created_time']}')?.toLocal() ?? DateTime(2000),
+  c['is_hidden'] == true,
+  c['user_likes'] == true,
+  (c['comment_count'] as num?)?.toInt() ?? 0,
+  c['can_reply_privately'] != false,
+);
 
 Future<void> replyComment(FbComment c, String text) => fbPost('/${c.id}/comments', c.page.token, {'message': text});
 Future<void> likeComment(FbComment c) => fbPost('/${c.id}/likes', c.page.token, {});
@@ -696,14 +733,20 @@ Future<Conversation?> commentConversation(FbComment c) async {
 Future<int?> pageFollowers(FbPage p) async => ((await fbGet('/${p.id}', p.token, {'fields': 'followers_count,fan_count'}))['followers_count'] as num?)?.toInt();
 
 /// Ảnh đại diện khách qua Graph. Có Page không trả profile_pic → thử /{psid}/picture. Lỗi → ''.
+/// Riêng lỗi giới hạn tần suất thì ném ra (ApiError mã trong [rateLimitCodes]) để bên gọi ngừng hỏi tiếp.
 Future<String> profilePic(Conversation c) async {
   try {
     final p = '${(await fbGet('/${c.customerId}', c.page.token, {'fields': 'profile_pic'}))['profile_pic'] ?? ''}';
     if (p.isNotEmpty) return p;
+  } on ApiError catch (e) {
+    if (rateLimitCodes.contains(e.code)) rethrow;
   } catch (_) {}
   try {
     final d = (await fbGet('/${c.customerId}/picture', c.page.token, {'type': 'large', 'redirect': '0'}))['data'] as Map?;
     return d == null || d['is_silhouette'] == true ? '' : '${d['url'] ?? ''}';
+  } on ApiError catch (e) {
+    if (rateLimitCodes.contains(e.code)) rethrow;
+    return '';
   } catch (_) {
     return '';
   }

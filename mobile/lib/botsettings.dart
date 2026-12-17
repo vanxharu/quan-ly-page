@@ -160,7 +160,7 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
       rules = (r['rules'] as List? ?? []).whereType<Map>().toList();
       error = '';
     } catch (e) {
-      error = '$e';
+      error = friendlyError(e);
     }
     if (mounted) setState(() => loading = false);
   }
@@ -268,7 +268,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
     try {
       _take(await botSettings());
     } catch (e) {
-      loadError = '$e';
+      loadError = friendlyError(e);
     }
     if (mounted) setState(() => loading = false);
   }
@@ -373,7 +373,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
         }
       }
     } catch (e) {
-      failed.add('$e');
+      failed.add(friendlyError(e));
     }
     if (!mounted) return;
     setState(() => saving = false);
@@ -400,7 +400,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
         );
       }
     } catch (e) {
-      if (mounted) snack(context, 'Chưa lưu được: $e');
+      if (mounted) snack(context, 'Chưa lưu được: ${friendlyError(e)}');
     }
     if (mounted) setState(() => saving = false);
   }
@@ -1076,7 +1076,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
     try {
       await Cloud.load(session.token!);
     } catch (e) {
-      if (mounted) snack(context, 'Chưa tải được tin mẫu: $e');
+      if (mounted) snack(context, 'Chưa tải được tin mẫu: ${friendlyError(e)}');
     }
     if (mounted) setState(() => loading = false);
   }
@@ -1092,7 +1092,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
       session.vault = Vault.fromData(Cloud.data);
       if (mounted) snack(context, 'Đã lưu, PC cũng thấy');
     } catch (e) {
-      if (mounted) snack(context, 'Chưa lưu được: $e');
+      if (mounted) snack(context, 'Chưa lưu được: ${friendlyError(e)}');
     }
     if (mounted) setState(() => saving = false);
   }

@@ -1,0 +1,16 @@
+# release/
+
+APK build ngày 17/12/2026 bởi đội 3 agent (bản 1.0.900, build 900), từ commit cuối của nhánh `claude/project-thread-n7bckd`:
+
+| Tệp | Cỡ | SHA-256 (16 ký tự đầu) |
+|---|---|---|
+| QuanLyPage-1.0.900-20261217-arm64-v8a.apk | 22,5 MB | f0c9ea8abad38714 |
+| QuanLyPage-1.0.900-20261217-armeabi-v7a.apk | 20,5 MB | 4e94e5a8d942af3e |
+| QuanLyPage-1.0.900-20261217-x86_64.apk | 23,9 MB | 68625649d99911dc |
+
+Tệp APK không đưa vào Git (quá lớn); bản sao nằm trong thư mục dự án `release/`.
+
+**Lưu ý quan trọng:** máy build không có keystore phát hành, nên các APK này **ký bằng khoá debug** và không có Firebase / Client Token Facebook. Vì vậy:
+- Không cài đè được lên app đang cài từ GitHub Releases (khác chữ ký); muốn thử phải gỡ app cũ, và mất dữ liệu trên máy.
+- Đăng nhập Facebook sẽ báo sai key hash.
+Bản dùng thật: gộp PR vào main, workflow Android sẽ build bản ký đúng khoá (tag `android-1.0.<số lượt>`), app tự cập nhật như mọi lần.

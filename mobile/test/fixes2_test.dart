@@ -1,0 +1,202 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:quanlypage/api.dart';
+import 'package:quanlypage/cloud.dart';
+import 'package:quanlypage/goldtime.dart';
+import 'package:quanlypage/inbox.dart';
+import 'package:quanlypage/main.dart';
+import 'package:timezone/data/latest_10y.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
+
+http.Response _ok(Object j) => http.Response(jsonEncode(j), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+
+void main() {
+  final page = FbPage('P1', 'Shop', 'tok', '');
+
+  // ── QA-012: bình luận phân trang có giới hạn ──
+  group('loadComments paging', () {
+    final now = DateTime.utc(2026, 12, 17, 12);
+    Map cm(String id) => {'id': id, 'message': 'm$id', 'from': {'id': 'U$id', 'name': 'K'}, 'created_time': '2026-12-17T10:00:00+0000'};
+    Map feed(Map<String, String?> next) => {
+      'data': [
+        {
+          'id': 'post_new',
+          'created_time': '2026-12-16T10:00:00+0000',
+          'comments': {
+            'data': [cm('a1')],
+            'paging': {if (next['new'] != null) 'next': next['new']},
+          },
+        },
+        {
+          'id': 'post_old',
+          'created_time': '2026-11-01T10:00:00+0000',
+          'comments': {
+            'data': [cm('b1')],
+            'paging': {'next': 'https://graph.facebook.com/old2'},
+          },
+        },
+        {
+          'id': 'post_new2',
+          'created_time': '2026-12-15T10:00:00+0000',
+          'comments': {
+            'data': [cm('c1')],
+            'paging': {'next': 'https://graph.facebook.com/c2'},
+          },
+        },
+      ],
+    };
+
+    test('đọc thêm tối đa 3 trang cho bài 7 ngày gần đây, bài cũ không đọc thêm', () async {
+      final asked = <String>[];
+      client = MockClient((r) async {
+        asked.add(r.url.path);
+        if (r.url.path.endsWith('/P1/feed')) return _ok(feed({'new': 'https://graph.facebook.com/a2'}));
+        switch (r.url.path) {
+          case '/a2':
+            return _ok({
+              'data': [cm('a2')],
+              'paging': {'next': 'https://graph.facebook.com/a3'},
+            });
+          case '/a3':
+            return _ok({
+              'data': [cm('a3')],
+              'paging': {'next': 'https://graph.facebook.com/a4'},
+            });
+          case '/c2':
+            return _ok({'data': [cm('c2')]});
+        }
+        return _ok({'data': [cm('zz')]});
+      });
+      final out = await loadComments(page, now: now);
+      expect(out.map((c) => c.id), ['a1', 'a2', 'a3', 'b1', 'c1', 'c2']);
+      expect(asked.where((p) => !p.endsWith('/feed')), ['/a2', '/a3', '/c2']); // không /a4 (quá 3 trang), không /old2
+    });
+
+    test('gặp lỗi giới hạn tần suất thì ngừng đọc thêm, giữ phần đã có', () async {
+      final asked = <String>[];
+      client = MockClient((r) async {
+        asked.add(r.url.path);
+        if (r.url.path.endsWith('/feed')) return _ok(feed({'new': 'https://graph.facebook.com/a2'}));
+        return _ok({
+          'error': {'code': 4, 'message': 'Application request limit reached'},
+        });
+      });
+      final out = await loadComments(page, now: now);
+      expect(out.map((c) => c.id), ['a1', 'b1', 'c1']);
+      expect(asked.where((p) => !p.endsWith('/feed')), ['/a2']); // không hỏi /c2 sau khi bị giới hạn
+    });
+  });
+
+  // ── QA-013: ảnh khách: giới hạn song song, ngừng khi bị giới hạn, nhớ kết quả ──
+  group('fillPics', () {
+    setUp(clearPicCache);
+    List<Conversation> convs(int n) => [for (var i = 0; i < n; i++) Conversation(page, 't$i', '', 'C$i', 'K$i', DateTime(2026), 0)];
+
+    test('tối đa [parallel] lời gọi cùng lúc, nhớ kết quả cho lần sau', () async {
+      var running = 0, peak = 0, calls = 0;
+      Future<String> fetch(Conversation c) async {
+        calls++;
+        peak = (++running) > peak ? running : peak;
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+        running--;
+        return c.customerId == 'C3' ? '' : 'pic_${c.customerId}';
+      }
+
+      final a = convs(10);
+      expect(await fillPics(a, parallel: 4, fetch: fetch), 9);
+      expect(peak, 4);
+      expect(calls, 10);
+      expect(a[0].pic, 'pic_C0');
+      // Mở lại hộp thư (hội thoại mới cùng khách): không hỏi Graph lại, cả khách không có ảnh.
+      final b = convs(10);
+      expect(await fillPics(b, fetch: fetch), 9);
+      expect(calls, 10);
+      expect(b[5].pic, 'pic_C5');
+    });
+
+    test('lỗi giới hạn tần suất: ngừng lượt sau, không nhớ khách chưa hỏi được', () async {
+      var calls = 0;
+      Future<String> fetch(Conversation c) async {
+        calls++;
+        if (c.customerId == 'C1') throw ApiError(rateLimitMessage, 17);
+        return 'x';
+      }
+
+      final a = convs(12);
+      await fillPics(a, parallel: 4, fetch: fetch);
+      expect(calls, 4); // chỉ lượt đầu
+      expect(picPausedUntil.isAfter(DateTime.now()), true);
+      expect(picCache.containsKey(a[1].key), false);
+      expect(picCache.containsKey(a[8].key), false);
+      // Đang tạm ngừng: không hỏi thêm.
+      await fillPics(convs(12).sublist(4), fetch: fetch);
+      expect(calls, 4);
+    });
+  });
+
+  // ── QA-014: đăng xuất giữa lúc tải kho không ghi lại dữ liệu cũ ──
+  test('Cloud: tải kho xong sau clearCache bị bỏ', () async {
+    final gate = Completer<http.Response>();
+    client = MockClient((r) => gate.future);
+    final loading = Cloud.load('userA');
+    await Future<void>.delayed(Duration.zero);
+    final clearing = Cloud.clearCache();
+    gate.complete(_ok({
+      'data': {
+        'quotes': {'at': 1, 'value': {'items': []}},
+      },
+    }));
+    await loading;
+    await clearing;
+    expect(Cloud.data, isEmpty);
+    expect(Cloud.token, isNull);
+    // Lần tải mới (tài khoản khác) không dùng lại lần tải cũ.
+    client = MockClient((r) async => _ok({
+      'data': {
+        'orders': {'at': 2, 'value': {'items': []}},
+      },
+    }));
+    await Cloud.load('userB');
+    expect(Cloud.token, 'userB');
+    expect(Cloud.data.keys, ['orders']);
+    await Cloud.clearCache();
+  });
+
+  // ── QA-015: khoá dữ liệu tài khoản xoá khi đăng xuất ──
+  test('isAccountPrefKey: xoá dữ liệu tài khoản, giữ cài đặt chung của máy', () {
+    for (final k in ['convCache', 'msgs_P_1', 'chatx_P_1', 'testTo_P', 'postDraft', 'bankLog', 'gptAccount', 'activity_log_v1']) {
+      expect(isAccountPrefKey(k), true, reason: k);
+    }
+    for (final k in ['goldenHours', 'postRemind', 'gptUseApi', 'gptTextModel', 'seenNotes', 'skipUpdate', 'askedBattery', 'postViaBs', 'postsCompact']) {
+      expect(isAccountPrefKey(k), false, reason: k);
+    }
+  });
+
+  // ── QA-017: nhắc giờ vàng theo múi giờ máy ──
+  group('giờ vàng theo múi giờ', () {
+    setUpAll(tzdata.initializeTimeZones);
+    test('locationForOffset: độ lệch nguyên giờ → Etc/GMT∓h, lẻ phút → UTC', () {
+      expect(locationForOffset(const Duration(hours: 7)).name, 'Etc/GMT-7');
+      expect(locationForOffset(const Duration(hours: -5)).name, 'Etc/GMT+5');
+      expect(locationForOffset(Duration.zero), same(tz.UTC));
+      expect(locationForOffset(const Duration(hours: 5, minutes: 30)), same(tz.UTC));
+    });
+    test('firstReminderAt: giờ địa phương trước 15 phút, đã qua thì sang mai', () {
+      final hcm = tz.getLocation('Asia/Ho_Chi_Minh');
+      final now = tz.TZDateTime(hcm, 2026, 12, 17, 18);
+      final a = firstReminderAt(hcm, 19 * 60 + 30, now);
+      expect([a.day, a.hour, a.minute], [17, 19, 15]);
+      expect(a.location.name, 'Asia/Ho_Chi_Minh');
+      final b = firstReminderAt(hcm, 7 * 60, now);
+      expect([b.day, b.hour, b.minute], [18, 6, 45]);
+      // Nơi có giờ mùa hè: 08:00 giờ địa phương cả trước và sau ngày đổi giờ.
+      final ny = tz.getLocation('America/New_York');
+      final c = firstReminderAt(ny, 8 * 60 + 15, tz.TZDateTime(ny, 2026, 3, 7, 12));
+      expect([c.day, c.hour, c.minute], [8, 8, 0]);
+    });
+  });
+}

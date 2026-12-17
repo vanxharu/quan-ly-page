@@ -83,7 +83,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     try {
       snack(await f());
     } catch (e) {
-      snack('Lỗi: $e');
+      snack('Lỗi: ${friendlyError(e)}');
     }
     if (mounted) setState(() => busy = false);
   }
@@ -236,7 +236,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
       if (qr.isNotEmpty) await sendImageUrl(c, qr);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã gửi lại báo giá cho khách.')));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gửi lỗi: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gửi lỗi: ${friendlyError(e)}')));
     }
     if (mounted) setState(() => busy = false);
   }

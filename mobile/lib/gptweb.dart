@@ -11,6 +11,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import 'api.dart' show friendlyError;
 import 'gpt.dart';
 import 'theme.dart';
 
@@ -560,7 +561,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
 
 
   Future<void> run() async {
-    if (running) return;
+    if (running || !mounted) return; // web.load() xong sau khi đã đóng màn hình
     setState(() {
       running = true;
       login = false;
@@ -590,11 +591,14 @@ class _GptWebScreenState extends State<GptWebScreen> {
       if (mounted) Navigator.pop(context, GptWebResult(text: text, image: img));
     } on LoginNeeded {
       await saveGptAccount('');
-      _watch ??= Timer.periodic(const Duration(seconds: 2), (_) => checkAccount());
-      if (mounted) setState(() => login = true);
+      // Màn hình đã đóng (dispose đã huỷ _watch): không tạo Timer mới chạy mãi sau khi đóng.
+      if (mounted) {
+        _watch ??= Timer.periodic(const Duration(seconds: 2), (_) => checkAccount());
+        setState(() => login = true);
+      }
       done = 'ChatGPT cần đăng nhập. Bấm để mở app.';
     } catch (e) {
-      if (mounted && !web.cancelled) setState(() => error = '$e'.replaceFirst('Exception: ', ''));
+      if (mounted && !web.cancelled) setState(() => error = friendlyError(e).replaceFirst('Exception: ', ''));
       if (!web.cancelled) done = 'Tạo bài bị lỗi. Bấm để mở app xem.';
     } finally {
       if (mounted) setState(() => running = false);
@@ -606,6 +610,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
   Future<void> useCopied() async {
     final m = ScaffoldMessenger.of(context);
     final t = cleanWebAnswer((await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '');
+    if (!mounted) return; // đã đóng màn hình trong lúc đọc bộ nhớ tạm
     if (!looksLikePost(t)) {
       m.showSnackBar(const SnackBar(content: Text('Chưa có bài trong bộ nhớ tạm: bấm nút Sao chép (2 ô vuông) ngay dưới bài của ChatGPT trước.')));
       return;

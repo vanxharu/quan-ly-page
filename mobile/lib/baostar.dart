@@ -191,8 +191,8 @@ Future<List<String>> placeQuote(
       try {
         id = _placed[key] = await place(q, l);
       } catch (e) {
-        l['error'] = '$e';
-        errors.add('$e');
+        l['error'] = friendlyError(e);
+        errors.add(friendlyError(e));
         continue;
       }
     }
@@ -839,13 +839,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
       await Cloud.load(session.token!);
       error = '';
     } catch (e) {
-      error = 'Không đọc được dữ liệu chung: $e';
+      error = 'Không đọc được dữ liệu chung: ${friendlyError(e)}';
     }
     if (mounted) setState(() => loading = false);
     try {
       balance = await (await BaostarStore.load()).balance();
     } catch (e) {
-      balance = '$e';
+      balance = friendlyError(e);
     }
     if (mounted) setState(() {});
   }
@@ -865,7 +865,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         ..['paidAmount'] = q['sell']
         ..['paidAt'] = now()
         ..['updatedAt'] = now();
-      await Cloud.saveList('quotes', upsert: [q]).then((_) => snack('Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}')).catchError((e) => snack('$e'));
+      await Cloud.saveList('quotes', upsert: [q]).then((_) => snack('Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}')).catchError((e) => snack(friendlyError(e)));
       return reload();
     }
     final ok = await confirm(
@@ -885,11 +885,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
         final psid = '${q['psid'] ?? ''}'.isNotEmpty ? '${q['psid']}' : psids['${q['customerKey'] ?? ''}'] ?? '';
         if (!await tellQuoteCustomer({...q, 'psid': psid}, orderDoneText(q, ids))) told = ' (chưa nhắn khách: không tìm thấy hội thoại)';
       } catch (e) {
-        told = ' (nhắn khách lỗi: $e)';
+        told = ' (nhắn khách lỗi: ${friendlyError(e)})';
       }
       snack('Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}$told');
     } catch (e) {
-      snack('Lỗi tạo đơn: $e');
+      snack('Lỗi tạo đơn: ${friendlyError(e)}');
     }
     busy.remove('${q['id']}');
     prog.remove('${q['id']}');
@@ -899,13 +899,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
   /// Như PC: báo giá hết hạn mà khách vẫn chuyển → gia hạn thêm 24h.
   Future<void> extend(Map q) async {
     q['expiresAt'] = now() + 24 * 3600000;
-    await Cloud.saveList('quotes', upsert: [q]).catchError((e) => snack('$e'));
+    await Cloud.saveList('quotes', upsert: [q]).catchError((e) => snack(friendlyError(e)));
     reload();
   }
 
   Future<void> cancel(Map q) async {
     if (!await confirm(context, 'Huỷ báo giá ${q['payCode']}?', 'Báo giá bị xoá ở cả app và PC.')) return;
-    await Cloud.saveList('quotes', remove: ['${q['id']}']).catchError((e) => snack('$e'));
+    await Cloud.saveList('quotes', remove: ['${q['id']}']).catchError((e) => snack(friendlyError(e)));
     reload();
   }
 
@@ -1637,7 +1637,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 })
               : null,
         )
-        .catchError((e) => mounted ? setState(() => msg = '$e') : null);
+        .catchError((e) => mounted ? setState(() => msg = friendlyError(e)) : null);
   }
 
   String filled = ''; // mô tả phần đã điền sẵn từ tin khách
@@ -2040,9 +2040,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       await _finish(failed: true);
       // Đã lưu báo giá mà gửi lỗi: đóng màn để không tạo trùng báo giá khi bấm lại.
       if (!mounted) return;
-      if (saved) return Navigator.pop(context, OrderResult(quote: quote, error: 'Đã lưu báo giá nhưng gửi khách lỗi: $e'));
+      if (saved) return Navigator.pop(context, OrderResult(quote: quote, error: 'Đã lưu báo giá nhưng gửi khách lỗi: ${friendlyError(e)}'));
       _resetSteps();
-      setState(() => msg = 'Chưa lưu được báo giá: $e');
+      setState(() => msg = 'Chưa lưu được báo giá: ${friendlyError(e)}');
     }
   }
 
@@ -2071,7 +2071,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     } catch (e) {
       await _finish(failed: true);
       _resetSteps();
-      if (mounted) setState(() => msg = 'Chưa lưu được: $e');
+      if (mounted) setState(() => msg = 'Chưa lưu được: ${friendlyError(e)}');
       return;
     }
     var told = '';
@@ -2079,7 +2079,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       if (cust != null) await sendTextTo(cust!, 'Dạ shop đã nhận ạ, đơn của mình sẽ lên lúc $when, chạy xong shop báo mình nhé ❤️');
       await _finish();
     } catch (e) {
-      told = ' (nhắn khách lỗi: $e)';
+      told = ' (nhắn khách lỗi: ${friendlyError(e)})';
       await _finish(failed: true);
     }
     if (mounted) Navigator.pop(context, OrderResult(note: 'Đã hẹn lên đơn lúc $when$told'));
@@ -2125,7 +2125,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         if (cust != null) await sendTextTo(cust!, orderDoneText(quote, ids));
         await _finish();
       } catch (e) {
-        told = ' (nhắn khách lỗi: $e)';
+        told = ' (nhắn khách lỗi: ${friendlyError(e)})';
         await _finish(failed: true);
       }
       if (mounted)
@@ -2136,7 +2136,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     } catch (e) {
       // Có thể đã lưu báo giá / đã có đơn chạy (tiền thật): đóng màn để bấm lại không tạo trùng; thử lại ở tab Đơn hàng.
       await _finish(failed: true);
-      if (mounted) Navigator.pop(context, OrderResult(error: 'Lỗi tạo đơn: $e. Xem báo giá ${quote['payCode']} ở tab Đơn hàng trước khi tạo lại.'));
+      if (mounted) Navigator.pop(context, OrderResult(error: 'Lỗi tạo đơn: ${friendlyError(e)}. Xem báo giá ${quote['payCode']} ở tab Đơn hàng trước khi tạo lại.'));
     }
     if (mounted) setState(() => busy = false);
   }

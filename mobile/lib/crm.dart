@@ -69,7 +69,7 @@ class Crm {
         synced = x.labels;
         MetaLabels.error = null;
       } catch (e) {
-        MetaLabels.error = '$e';
+        MetaLabels.error = friendlyError(e);
       }
     }
     await Cloud.saveList(
@@ -191,7 +191,7 @@ Future<bool> syncLabels(Conversation c, {Iterable<String> customerTexts = const 
       meta = await MetaLabels.of(c);
       MetaLabels.error = null;
     } catch (e) {
-      MetaLabels.error = '$e';
+      MetaLabels.error = friendlyError(e);
     }
   }
   var fromMeta = <String>{};
@@ -388,7 +388,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       await syncLabels(c).catchError((_) => false);
       if (mounted) setState(() => crm = Crm.of(c));
     } catch (e) {
-      if (mounted) setState(() => error = 'Chưa tải được nhãn & ghi chú: $e');
+      if (mounted) setState(() => error = 'Chưa tải được nhãn & ghi chú: ${friendlyError(e)}');
     }
   }
 
@@ -400,7 +400,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       await Crm.save(c, Crm(labels, notes, cur.raw));
       if (mounted) setState(() => crm = Crm.of(c));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa lưu được: $e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa lưu được: ${friendlyError(e)}')));
       rethrow;
     } finally {
       if (mounted) setState(() => saving = false);

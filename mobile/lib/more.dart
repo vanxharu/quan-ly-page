@@ -2,11 +2,13 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import 'activity.dart';
 import 'api.dart';
 import 'baostar.dart';
 import 'botsettings.dart';
 import 'flows.dart';
 import 'crm.dart';
+import 'dashboard.dart';
 import 'inbox.dart';
 import 'main.dart';
 import 'bulkpost.dart';
@@ -88,6 +90,7 @@ class MoreScreen extends StatelessWidget {
             index: 1,
             child: BsGroup(
               children: [
+                item(Icons.dashboard_outlined, Bs.blue, 'Tổng quan các Page', 'Lịch đăng, bài gần nhất, bình luận 24h, cảnh báo', const DashboardScreen()),
                 item(Icons.insights_outlined, Bs.blue, 'Số liệu Page', 'Tin khách, khách mới, giờ đông khách (7 ngày)', const StatsScreen()),
                 item(
                   Icons.post_add_outlined,
@@ -101,6 +104,7 @@ class MoreScreen extends StatelessWidget {
                 item(Icons.alarm, Bs.amber, 'Giờ vàng & nhắc lên bài', 'Sửa giờ vàng, thông báo nhắc trước giờ đăng', const GoldenHoursScreen()),
                 item(Icons.campaign_outlined, Bs.cyan, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
                 item(Icons.bolt, Bs.cyan, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
+                item(Icons.history, Bs.text2, 'Nhật ký hoạt động', 'Trả lời, ẩn, thích, nhắn riêng, xoá bình luận đã làm', const ActivityScreen()),
               ],
             ),
           ),
@@ -158,7 +162,7 @@ class _StatsScreenState extends State<StatsScreen> {
       hours = hs is List && hs.length == 24 ? [for (final h in hs) (h as num? ?? 0).toInt()] : List.filled(24, 0);
       error = '';
     } catch (e) {
-      error = '$e';
+      error = friendlyError(e);
     }
     if (mounted) setState(() => loading = false);
   }
@@ -313,7 +317,7 @@ class _BulkScreenState extends State<BulkScreen> {
       all = (await serverConversations(session.token!, session.pages)).where(_open).toList();
       status = '';
     } catch (e) {
-      status = 'Không tải được khách: $e';
+      status = 'Không tải được khách: ${friendlyError(e)}';
     }
     if (mounted) {
       setState(() {

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import 'activity.dart';
 import 'api.dart';
 import 'inbox.dart';
 import 'main.dart';
+import 'pageapi.dart';
 import 'theme.dart';
 
 /// Bình luận mới trên các bài gần đây của mọi Page: trả lời, thích, ẩn, nhắn riêng.
@@ -26,7 +28,7 @@ class CommentsScreenState extends State<CommentsScreen> {
     setState(() => loading = true);
     errors.clear();
     final all = <FbComment>[];
-    await Future.wait(session.pages.map((p) => loadComments(p).then(all.addAll).catchError((e) => errors.add('${p.name}: $e'))));
+    await Future.wait(session.pages.map((p) => loadComments(p).then(all.addAll).catchError((e) => errors.add('${p.name}: ${cleanErr(e)}'))));
     all.sort((a, b) => b.at.compareTo(a.at));
     if (mounted) {
       setState(() {
@@ -39,16 +41,18 @@ class CommentsScreenState extends State<CommentsScreen> {
 
   String lastError = ''; // lỗi lần gửi trước, hiện trong bảng trả lời mở lại (bảng che mất snack)
 
-  Future<bool> act(FbComment c, Future<void> Function() f, String done) async {
+  /// log: (loại, nội dung) ghi vào Nhật ký hoạt động khi thao tác thành công.
+  Future<bool> act(FbComment c, Future<void> Function() f, String done, {(String, String)? log}) async {
     try {
       await f();
+      if (log != null) ActivityLog.add(log.$1, c.page.name, log.$2);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
       if (mounted) setState(() {});
       return true;
     } catch (e) {
       // (#200) thiếu quyền: tài khoản đăng nhập từ bản cũ chưa cấp quyền bình luận.
       final hint = '$e'.contains('(#200)') ? '\nĐăng xuất rồi đăng nhập lại để cấp quyền bình luận.' : '';
-      lastError = 'Lỗi: $e$hint';
+      lastError = 'Lỗi: ${cleanErr(e)}$hint';
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(lastError)));
       return false;
     }
@@ -66,7 +70,7 @@ class CommentsScreenState extends State<CommentsScreen> {
     try {
       conv = await commentConversation(c);
     } catch (e) {
-      lookupError = '$e';
+      lookupError = cleanErr(e);
     }
     if (!mounted) return;
     setState(() => opening.remove(c.id));
@@ -118,6 +122,30 @@ class CommentsScreenState extends State<CommentsScreen> {
     openChat(conv ?? Conversation(c.page, '', '', psid, c.fromName, DateTime.now(), 0));
   }
 
+  /// Xoá hẳn bình luận trên Facebook (hỏi lại trước).
+  Future<void> remove(FbComment c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xoá bình luận?'),
+        content: Text('Xoá bình luận của ${c.fromName} khỏi Facebook. Không khôi phục được (muốn giữ lại thì dùng Ẩn).\n\n"${short(c.message)}"'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Huỷ')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: Bs.red),
+            child: const Text('Xoá'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final done = await act(c, () => deleteComment(c), 'Đã xoá bình luận', log: ('delete', 'Xoá bình luận của ${c.fromName}: ${short(c.message)}'));
+    if (done && mounted) setState(() => list.remove(c));
+  }
+
+  static String short(String s) => cutText(s, 80);
+
   void openChat(Conversation conv) => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(conv)));
 
   /// initial: chữ đã gõ khi gửi lỗi (mở lại để gửi tiếp, không phải gõ lại).
@@ -152,21 +180,31 @@ class CommentsScreenState extends State<CommentsScreen> {
     if (text == null || text.isEmpty) return null;
     String? psid;
     final ok = private
-        ? await act(c, () async {
-            try {
-              psid = await privateReply(c, text);
-            } on ApiError catch (e) {
-              // Facebook chỉ cho nhắn riêng 1 lần mỗi bình luận.
-              if (e.code != 10900 && !e.message.contains('already')) rethrow;
+        ? await act(
+            c,
+            () async {
+              try {
+                psid = await privateReply(c, text);
+              } on ApiError catch (e) {
+                // Facebook chỉ cho nhắn riêng 1 lần mỗi bình luận.
+                if (e.code != 10900 && !e.message.contains('already')) rethrow;
+                c.privateSent = true;
+                throw ApiError('Mỗi bình luận chỉ nhắn riêng được 1 lần', e.code);
+              }
               c.privateSent = true;
-              throw ApiError('Mỗi bình luận chỉ nhắn riêng được 1 lần', e.code);
-            }
-            c.privateSent = true;
-          }, 'Đã nhắn riêng cho ${c.fromName}')
-        : await act(c, () async {
-            await replyComment(c, text);
-            c.replies++; // lỗi thì không tăng số trả lời
-          }, 'Đã trả lời');
+            },
+            'Đã nhắn riêng cho ${c.fromName}',
+            log: ('private', 'Nhắn riêng ${c.fromName}: $text'),
+          )
+        : await act(
+            c,
+            () async {
+              await replyComment(c, text);
+              c.replies++; // lỗi thì không tăng số trả lời
+            },
+            'Đã trả lời',
+            log: ('reply', 'Trả lời ${c.fromName}: $text'),
+          );
     if (ok) return psid;
     if (!mounted) return null;
     if (private && c.privateSent) {
@@ -245,7 +283,7 @@ class CommentsScreenState extends State<CommentsScreen> {
                         const SizedBox(height: 4),
                         Row(
                           children: [
-                            avatar(c.fromId.isEmpty ? '' : '$graph/${c.fromId}/picture?type=small&access_token=${c.page.token}', c.fromName, r: 18),
+                            CommenterAvatar(c),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Column(
@@ -272,17 +310,31 @@ class CommentsScreenState extends State<CommentsScreen> {
                         const Divider(endIndent: 8),
                         Row(
                           children: [
-                            if (c.replies > 0) Text('${c.replies} trả lời', style: const TextStyle(fontSize: 12, color: Bs.text2)),
+                            // Thêm nút Xoá: hàng nút chật trên máy hẹp, chữ số trả lời co lại thay vì tràn.
+                            if (c.replies > 0)
+                              Flexible(
+                                child: Text(
+                                  '${c.replies} trả lời',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12, color: Bs.text2),
+                                ),
+                              ),
                             const Spacer(),
                             IconButton(
                               tooltip: 'Thích',
                               icon: Icon(c.liked ? Icons.thumb_up : Icons.thumb_up_outlined, size: 20, color: Bs.blue),
                               onPressed: c.liked
                                   ? null
-                                  : () => act(c, () async {
-                                      await likeComment(c);
-                                      c.liked = true;
-                                    }, 'Đã thích'),
+                                  : () => act(
+                                      c,
+                                      () async {
+                                        await likeComment(c);
+                                        c.liked = true;
+                                      },
+                                      'Đã thích',
+                                      log: ('like', 'Thích bình luận của ${c.fromName}: ${short(c.message)}'),
+                                    ),
                             ),
                             IconButton(
                               tooltip: 'Trả lời',
@@ -299,10 +351,20 @@ class CommentsScreenState extends State<CommentsScreen> {
                             IconButton(
                               tooltip: c.hidden ? 'Hiện lại' : 'Ẩn',
                               icon: Icon(c.hidden ? Icons.visibility : Icons.visibility_off_outlined, size: 20, color: Bs.amber),
-                              onPressed: () => act(c, () async {
-                                await hideComment(c, !c.hidden);
-                                c.hidden = !c.hidden;
-                              }, c.hidden ? 'Đã hiện lại' : 'Đã ẩn'),
+                              onPressed: () => act(
+                                c,
+                                () async {
+                                  await hideComment(c, !c.hidden);
+                                  c.hidden = !c.hidden;
+                                },
+                                c.hidden ? 'Đã hiện lại' : 'Đã ẩn',
+                                log: ('hide', '${c.hidden ? 'Hiện lại' : 'Ẩn'} bình luận của ${c.fromName}: ${short(c.message)}'),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Xoá',
+                              icon: const Icon(Icons.delete_outline, size: 20, color: Bs.red),
+                              onPressed: () => remove(c),
                             ),
                           ],
                         ),
@@ -316,4 +378,41 @@ class CommentsScreenState extends State<CommentsScreen> {
       ),
     );
   }
+}
+
+/// Ảnh người bình luận: URL ảnh thật lấy qua Graph (không gắn access_token vào URL ảnh).
+class CommenterAvatar extends StatefulWidget {
+  const CommenterAvatar(this.c, {super.key});
+  final FbComment c;
+  @override
+  State<CommenterAvatar> createState() => _CommenterAvatarState();
+}
+
+class _CommenterAvatarState extends State<CommenterAvatar> {
+  String url = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(CommenterAvatar old) {
+    super.didUpdateWidget(old);
+    if (old.c.fromId != widget.c.fromId || old.c.page.id != widget.c.page.id) {
+      url = '';
+      _load();
+    }
+  }
+
+  void _load() {
+    final c = widget.c;
+    commenterPicture(c).then((u) {
+      if (mounted && widget.c == c && u != url) setState(() => url = u);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => avatar(url, widget.c.fromName, r: 18);
 }

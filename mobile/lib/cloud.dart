@@ -14,14 +14,19 @@ Future<dynamic> _decodeOff(String s) => Isolate.run(() => jsonDecode(s));
 Future<String> _encodeOff(Object d) => Isolate.run(() => jsonEncode(d));
 
 int now() => DateTime.now().millisecondsSinceEpoch;
-num _stamp(Map x) => (x['updatedAt'] ?? x['at'] ?? 0) as num;
+/// Số trong dữ liệu đồng bộ (bản PC / bản cũ có thể ghi dạng chuỗi "1700…" hoặc rác): không ép kiểu `as num`.
+num _num(Object? v) => v is num ? v : num.tryParse('${v ?? ''}') ?? 0;
+num _stamp(Map x) => _num(x['updatedAt'] ?? x['at']);
 
 /// Gộp hai bản danh sách như web (js/vault.js mergeList): theo id, bản sửa sau thắng; id trong "gone" (đã xoá) bị bỏ.
 Map<String, dynamic> mergeList(Map? a, Map? b) {
-  final gone = <String, num>{...?(a?['gone'] as Map?)?.cast<String, num>()};
-  (b?['gone'] as Map? ?? {}).forEach((k, v) => gone['$k'] = max(gone['$k'] ?? 0, v as num));
+  final gone = <String, num>{};
+  for (final g in [a?['gone'], b?['gone']]) {
+    if (g is Map) g.forEach((k, v) => gone['$k'] = max(gone['$k'] ?? 0, _num(v)));
+  }
   final by = <String, Map>{};
-  for (final x in [...(a?['items'] as List? ?? []), ...(b?['items'] as List? ?? [])].whereType<Map>()) {
+  List items(Map? m) => m?['items'] is List ? m!['items'] as List : const [];
+  for (final x in [...items(a), ...items(b)].whereType<Map>()) {
     final id = '${x['id'] ?? ''}';
     if (id.isEmpty || gone.containsKey(id)) continue;
     final c = by[id];
@@ -38,15 +43,30 @@ class Cloud {
 
   static Future<void>? _loading;
 
-  /// Tải kho: giữ bản sao trên máy, chỉ hỏi máy chủ phần nào đổi (kho có ảnh tin mẫu vài MB). Gọi trùng lúc thì dùng chung một lần tải.
-  static Future<void> load(String userToken) => _loading ??= _load(userToken).whenComplete(() => _loading = null);
+  /// Thế hệ phiên: tăng mỗi lần đăng xuất (clearCache). Lần tải / ghi bắt đầu ở thế hệ cũ mà xong sau đăng xuất
+  /// thì bỏ kết quả, không ghi lại kho (dữ liệu khách) của tài khoản cũ vào bộ nhớ hay file.
+  static int _gen = 0;
 
-  static Future<void> _load(String userToken) async {
+  /// Tải kho: giữ bản sao trên máy, chỉ hỏi máy chủ phần nào đổi (kho có ảnh tin mẫu vài MB). Gọi trùng lúc thì dùng chung một lần tải.
+  static Future<void> load(String userToken) {
+    if (_loading != null) return _loading!;
+    late final Future<void> f;
+    f = _load(userToken, _gen).whenComplete(() {
+      if (identical(_loading, f)) _loading = null;
+    });
+    return _loading = f;
+  }
+
+  static Future<void> _load(String userToken, int gen) async {
     if (token != userToken) data = {};
     token = userToken;
-    if (data.isEmpty) data = await _readCache(userToken);
+    if (data.isEmpty) {
+      final cached = await _readCache(userToken);
+      if (gen != _gen) return;
+      data = cached;
+    }
     final r = await server('vault_get', {'userToken': userToken, 'have': _have()}, timeout: vaultTimeout);
-    _merge(r['data'] as Map? ?? {}, userToken);
+    _merge(r['data'] as Map? ?? {}, userToken, gen);
   }
 
   static Map<String, dynamic> _have() => {
@@ -54,10 +74,10 @@ class Cloud {
       if (e.value is Map) '${e.key}': (e.value as Map)['at'],
   };
 
-  static void _merge(Map changed, String userToken) {
-    if (changed.isEmpty) return;
+  static void _merge(Map changed, String userToken, int gen) {
+    if (changed.isEmpty || gen != _gen) return;
     data = {...data, ...changed};
-    _writeCache(userToken);
+    _writeCache(userToken, gen);
   }
 
   static Future<File> _cacheFile(String userToken) async =>
@@ -75,9 +95,10 @@ class Cloud {
 
   // Ghi lần lượt: mã hoá ở luồng phụ có thể xong lệch thứ tự, bản cũ không được đè bản mới.
   static Future<void> _writing = Future.value();
-  static Future<void> _writeCache(String userToken) {
+  static Future<void> _writeCache(String userToken, int gen) {
     final d = data;
     return _writing = _writing.then((_) async {
+      if (gen != _gen) return; // đã đăng xuất trong lúc chờ lượt ghi
       try {
         // Ghi file tạm rồi đổi tên: app bị tắt giữa chừng không để lại kho hỏng (đọc lỗi → mất bản sao trên máy).
         final f = await _cacheFile(userToken), tmp = File('${f.path}.tmp');
@@ -89,6 +110,11 @@ class Cloud {
 
   /// Đăng xuất: xoá bản sao kho trên máy.
   static Future<void> clearCache() async {
+    // Đồng bộ, trước mọi await: lần tải / ghi đang chạy của phiên cũ thấy ngay thế hệ đã đổi.
+    _gen++;
+    _loading = null;
+    data = {};
+    token = null;
     await _writing; // lần ghi đang chờ không được tạo lại file sau khi đã xoá (dữ liệu khách còn trên máy sau đăng xuất)
     try {
       final dir = await getApplicationSupportDirectory();
@@ -128,6 +154,7 @@ class Cloud {
   static Future<void> savePart(String k, Map value) => _set(k, value);
 
   static Future<void> _set(String k, Map value) async {
+    final gen = _gen;
     final r = await server('vault_set', {
       'userToken': token,
       'parts': {
@@ -135,7 +162,8 @@ class Cloud {
       },
       'have': _have(),
     }, timeout: vaultTimeout);
-    _merge(r['data'] as Map? ?? {}, token!);
+    if (gen != _gen) return; // đăng xuất trong lúc lưu: không gộp vào phiên mới
+    _merge(r['data'] as Map? ?? {}, token!, gen);
   }
 }
 

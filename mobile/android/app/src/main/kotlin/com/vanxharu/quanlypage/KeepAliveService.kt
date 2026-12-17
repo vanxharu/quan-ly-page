@@ -63,6 +63,12 @@ class KeepAliveService : Service() {
         super.onDestroy()
     }
 
+    // Android 15+: dịch vụ dataSync chạy quá hạn mức (6 giờ/ngày) → hệ thống gọi hàm này; phải dừng trong vài giây,
+    // không thì app bị coi là lỗi (ANR / RemoteServiceException).
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         channel(this)
         val n = NotificationCompat.Builder(this, CHANNEL)

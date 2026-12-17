@@ -1,16 +1,20 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'activity.dart' show ActivityLog;
 import 'api.dart';
 import 'baostar.dart';
 import 'bank.dart';
 import 'botsettings.dart';
 import 'cloud.dart';
 import 'comments.dart';
+import 'goldtime.dart' show resyncPostReminders;
 import 'more.dart';
 import 'notify.dart' show initNotify, launchData, onPostReminderTap;
 import 'post.dart' show PostScreen;
@@ -99,7 +103,7 @@ class Session extends ChangeNotifier {
       error = e.tokenExpired ? 'Phiên đăng nhập hết hạn, đăng nhập lại.' : e.message;
       if (e.tokenExpired) await signOut(notify: false, keepBaostar: true);
     } catch (e) {
-      error = 'Không tải được Page: $e';
+      error = 'Không tải được Page: ${friendlyError(e)}';
     }
   }
 
@@ -123,15 +127,65 @@ class Session extends ChangeNotifier {
       await storage.delete(key: k);
     }
     final prefs = await SharedPreferences.getInstance();
-    for (final k in prefs.getKeys().where((k) => k == 'convCache' || k.startsWith('msgs_') || k.startsWith('testTo_')).toList()) {
+    // Phiên hết hạn (keepBaostar: true, tự đăng xuất) chỉ xoá bộ nhớ đệm hộp thư như trước: người dùng thường đăng nhập
+    // lại đúng tài khoản cũ, không được mất nháp bài, nháp đăng hàng loạt, lịch sử nhận tiền, nhật ký.
+    // Chỉ khi người dùng tự bấm Đăng xuất mới xoá hết dữ liệu của tài khoản trên máy.
+    final wipe = !keepBaostar;
+    for (final k in prefs.getKeys().where((k) => wipe ? isAccountPrefKey(k) : isCachePrefKey(k)).toList()) {
       await prefs.remove(k);
+    }
+    clearPicCache();
+    if (wipe) {
+      await ActivityLog.clear(); // xếp sau các lần ghi nhật ký đang chờ, không bị ghi lại
+      await clearAccountFiles();
+      await prefs.remove(bankLogKey); // luồng nghe thông báo ngân hàng có thể vừa ghi ở isolate khác
     }
     await FacebookAuth.instance.logOut().catchError((_) {});
     if (notify) notifyListeners();
+    // Màn Đăng bài (post.dart, ngoài phạm vi sửa) lưu nháp trong dispose(), chạy sau khi hiệu ứng đóng màn xong
+    // nên có thể ghi lại nháp vừa xoá: dọn lần nữa sau khi các màn đã đóng hẳn (nếu chưa đăng nhập lại).
+    if (wipe) {
+      Future.delayed(const Duration(seconds: 2), () async {
+        if (token != null) return;
+        await (await SharedPreferences.getInstance()).remove('postDraft');
+        await clearAccountFiles();
+      });
+    }
   }
 }
 
 final session = Session();
+
+/// Khoá SharedPreferences thuộc tài khoản Facebook đang đăng nhập, xoá khi đăng xuất để người sau không thấy:
+/// hộp thư (convCache, msgs_*, chatx_*), người nhận gửi thử, nháp bài đăng (postDraft), lịch sử nhận tiền
+/// (bankLog), tên tài khoản ChatGPT đang hiện, nhật ký hoạt động.
+/// GIỮ LẠI (cài đặt chung của máy, không chắc gắn với tài khoản FB): openaiKey (kho bảo mật) và cài đặt GPT,
+/// giờ vàng / nhắc lên bài, giao diện, seenNotes/skipUpdate, askedBattery, postViaBs, postsCompact.
+/// Phiên đăng nhập ChatGPT trong WebView (cookie) cũng giữ: là tài khoản riêng, không thuộc Facebook.
+/// Bộ nhớ đệm hộp thư (tải lại được từ Facebook): xoá cả khi phiên hết hạn.
+bool isCachePrefKey(String k) => k == 'convCache' || k.startsWith('msgs_') || k.startsWith('testTo_');
+
+bool isAccountPrefKey(String k) =>
+    const {'convCache', 'postDraft', bankLogKey, 'gptAccount', ActivityLog.prefsKey}.contains(k) ||
+    k.startsWith('msgs_') ||
+    k.startsWith('chatx_') ||
+    k.startsWith('testTo_');
+
+/// Tệp nháp trên máy của tài khoản: ảnh nháp bài đăng (post.dart) và thư mục nháp đăng hàng loạt.
+Future<void> clearAccountFiles() async {
+  try {
+    final dir = (await getApplicationSupportDirectory()).path;
+    // post-draft.img (ảnh đầu) và post-draft-2.img … post-draft-10.img (đăng nhiều ảnh).
+    for (final n in ['post-draft.img', for (var i = 2; i <= 10; i++) 'post-draft-$i.img']) {
+      final img = File('$dir/$n');
+      if (await img.exists()) await img.delete();
+    }
+    final bulk = Directory('$dir/bulk-draft');
+    if (await bulk.exists()) await bulk.delete(recursive: true);
+  } catch (e) {
+    debugPrint('signOut: không xoá được tệp nháp: $e');
+  }
+}
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -149,6 +203,8 @@ void main() {
       await initNotify();
       if ((await launchData())?['type'] == 'postReminder' && session.token != null) onPostReminderTap?.call();
     } catch (_) {}
+    // Hẹn lại nhắc giờ vàng theo múi giờ hiện tại của máy (đổi múi giờ / giờ mùa hè từ lần hẹn trước).
+    await resyncPostReminders().catchError((e) => debugPrint('main: hẹn lại nhắc giờ vàng lỗi: $e'));
     Updater.whatsNew().whenComplete(() => Updater.check(silent: true));
   });
   runApp(const App());
@@ -322,7 +378,7 @@ class _LoginScreenState extends State<LoginScreen> {
     );
     if (r.status == LoginStatus.success && r.accessToken != null) {
       await session.signIn(r.accessToken!.tokenString);
-    } else {
+    } else if (mounted) {
       setState(() => msg = r.status == LoginStatus.cancelled ? 'Đã huỷ đăng nhập.' : 'Đăng nhập lỗi: ${r.message ?? r.status.name}');
     }
   }
@@ -559,7 +615,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         if ('${svc['apiKey'] ?? ''}'.isEmpty) await Cloud.savePart('svc', {...svc, 'apiKey': store.key, 'apiUrl': store.url});
       }
     } catch (e) {
-      if (mounted) setState(() => msg = '$e');
+      if (mounted) setState(() => msg = friendlyError(e));
     }
   }
 
@@ -754,7 +810,7 @@ class _DiagScreenState extends State<DiagScreen> {
       final x = await server('diag', {'userToken': session.token});
       if (mounted) setState(() => r = x);
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = friendlyError(e));
     }
   }
 
@@ -885,7 +941,7 @@ class _FollowupScreenState extends State<FollowupScreen> {
       await Cloud.savePart('followup', {'enabled': enabled, 'hours': hours, 'text': text.text.trim()});
       if (mounted) snack(context, enabled ? 'Đã bật nhắc khách sau $hours giờ' : 'Đã tắt nhắc khách');
     } catch (e) {
-      if (mounted) snack(context, 'Chưa lưu được: $e');
+      if (mounted) snack(context, 'Chưa lưu được: ${friendlyError(e)}');
     }
     if (mounted) setState(() => saving = false);
   }
@@ -979,7 +1035,7 @@ class _DoneNotifyScreenState extends State<DoneNotifyScreen> {
       await Cloud.savePart('donenotify', {'enabled': enabled, 'text': text.text.trim()});
       if (mounted) snack(context, enabled ? 'Đã bật báo khách khi đơn hoàn thành' : 'Đã tắt báo khách khi đơn hoàn thành');
     } catch (e) {
-      if (mounted) snack(context, 'Chưa lưu được: $e');
+      if (mounted) snack(context, 'Chưa lưu được: ${friendlyError(e)}');
     }
     if (mounted) setState(() => saving = false);
   }
