@@ -594,6 +594,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
   Future<void> useCopied() async {
     final m = ScaffoldMessenger.of(context);
     final t = cleanWebAnswer((await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '');
+    if (!mounted) return; // đã đóng màn hình trong lúc đọc bộ nhớ tạm
     if (!looksLikePost(t)) {
       m.showSnackBar(const SnackBar(content: Text('Chưa có bài trong bộ nhớ tạm: bấm nút Sao chép (2 ô vuông) ngay dưới bài của ChatGPT trước.')));
       return;

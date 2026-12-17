@@ -263,7 +263,7 @@ class Updater {
       if (now != null && now.build > r.build) r = available = now;
     } catch (_) {} // không hỏi được GitHub: tải bản đã biết
     final ctx = navKey.currentContext;
-    if (ctx != null) {
+    if (ctx != null && ctx.mounted) {
       showDialog(
         context: ctx,
         builder: (c) => AlertDialog(

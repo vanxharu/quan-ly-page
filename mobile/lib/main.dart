@@ -364,7 +364,7 @@ class _LoginScreenState extends State<LoginScreen> {
     );
     if (r.status == LoginStatus.success && r.accessToken != null) {
       await session.signIn(r.accessToken!.tokenString);
-    } else {
+    } else if (mounted) {
       setState(() => msg = r.status == LoginStatus.cancelled ? 'Đã huỷ đăng nhập.' : 'Đăng nhập lỗi: ${r.message ?? r.status.name}');
     }
   }
