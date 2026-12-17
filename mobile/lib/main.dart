@@ -127,22 +127,30 @@ class Session extends ChangeNotifier {
       await storage.delete(key: k);
     }
     final prefs = await SharedPreferences.getInstance();
-    for (final k in prefs.getKeys().where(isAccountPrefKey).toList()) {
+    // Phiên hết hạn (keepBaostar: true, tự đăng xuất) chỉ xoá bộ nhớ đệm hộp thư như trước: người dùng thường đăng nhập
+    // lại đúng tài khoản cũ, không được mất nháp bài, nháp đăng hàng loạt, lịch sử nhận tiền, nhật ký.
+    // Chỉ khi người dùng tự bấm Đăng xuất mới xoá hết dữ liệu của tài khoản trên máy.
+    final wipe = !keepBaostar;
+    for (final k in prefs.getKeys().where((k) => wipe ? isAccountPrefKey(k) : isCachePrefKey(k)).toList()) {
       await prefs.remove(k);
     }
-    await ActivityLog.clear(); // xếp sau các lần ghi nhật ký đang chờ, không bị ghi lại
     clearPicCache();
-    await clearAccountFiles();
-    await prefs.remove(bankLogKey); // luồng nghe thông báo ngân hàng có thể vừa ghi ở isolate khác
+    if (wipe) {
+      await ActivityLog.clear(); // xếp sau các lần ghi nhật ký đang chờ, không bị ghi lại
+      await clearAccountFiles();
+      await prefs.remove(bankLogKey); // luồng nghe thông báo ngân hàng có thể vừa ghi ở isolate khác
+    }
     await FacebookAuth.instance.logOut().catchError((_) {});
     if (notify) notifyListeners();
     // Màn Đăng bài (post.dart, ngoài phạm vi sửa) lưu nháp trong dispose(), chạy sau khi hiệu ứng đóng màn xong
     // nên có thể ghi lại nháp vừa xoá: dọn lần nữa sau khi các màn đã đóng hẳn (nếu chưa đăng nhập lại).
-    Future.delayed(const Duration(seconds: 2), () async {
-      if (token != null) return;
-      await (await SharedPreferences.getInstance()).remove('postDraft');
-      await clearAccountFiles();
-    });
+    if (wipe) {
+      Future.delayed(const Duration(seconds: 2), () async {
+        if (token != null) return;
+        await (await SharedPreferences.getInstance()).remove('postDraft');
+        await clearAccountFiles();
+      });
+    }
   }
 }
 
@@ -154,6 +162,9 @@ final session = Session();
 /// GIỮ LẠI (cài đặt chung của máy, không chắc gắn với tài khoản FB): openaiKey (kho bảo mật) và cài đặt GPT,
 /// giờ vàng / nhắc lên bài, giao diện, seenNotes/skipUpdate, askedBattery, postViaBs, postsCompact.
 /// Phiên đăng nhập ChatGPT trong WebView (cookie) cũng giữ: là tài khoản riêng, không thuộc Facebook.
+/// Bộ nhớ đệm hộp thư (tải lại được từ Facebook): xoá cả khi phiên hết hạn.
+bool isCachePrefKey(String k) => k == 'convCache' || k.startsWith('msgs_') || k.startsWith('testTo_');
+
 bool isAccountPrefKey(String k) =>
     const {'convCache', 'postDraft', bankLogKey, 'gptAccount', ActivityLog.prefsKey}.contains(k) ||
     k.startsWith('msgs_') ||
@@ -164,8 +175,11 @@ bool isAccountPrefKey(String k) =>
 Future<void> clearAccountFiles() async {
   try {
     final dir = (await getApplicationSupportDirectory()).path;
-    final img = File('$dir/post-draft.img');
-    if (await img.exists()) await img.delete();
+    // post-draft.img (ảnh đầu) và post-draft-2.img … post-draft-10.img (đăng nhiều ảnh).
+    for (final n in ['post-draft.img', for (var i = 2; i <= 10; i++) 'post-draft-$i.img']) {
+      final img = File('$dir/$n');
+      if (await img.exists()) await img.delete();
+    }
     final bulk = Directory('$dir/bulk-draft');
     if (await bulk.exists()) await bulk.delete(recursive: true);
   } catch (e) {
