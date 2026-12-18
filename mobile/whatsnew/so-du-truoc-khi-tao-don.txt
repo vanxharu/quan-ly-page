@@ -1,0 +1,6 @@
+TÍNH NĂNG MỚI
+• Tạo đơn: thấy **số dư Baostar** ngay trên nút tạo đơn, trước khi bấm. Không đủ tiền thì hiện cảnh báo đỏ (thiếu bao nhiêu) nhưng **vẫn cho đặt**. Chạm dòng số dư để tải lại sau khi nạp tiền.
+• Tab Đơn hàng: nút **Chạy lại báo giá lỗi** chạy lại một lượt mọi đơn đã thu tiền mà tạo lỗi (vd thiếu số dư), xong tự nhắn khách.
+
+CẢI TIẾN
+• Hộp xác nhận tạo đơn (một hay nhiều đơn cùng lúc) báo trước nếu số dư Baostar không đủ; đơn nào lỗi vẫn nằm ở "Đã thu, chưa tạo đơn" để chạy sau.
