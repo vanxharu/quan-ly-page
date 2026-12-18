@@ -66,6 +66,9 @@ String pageLabel(FbPage p, List<FbPage> all) {
   return same.length > 1 ? '${p.name} · …${p.id.substring(p.id.length > 5 ? p.id.length - 5 : 0)}' : p.name;
 }
 
+/// Lịch nội dung Business Suite của một Page (chỗ thấy cả bài hẹn đặt trong Business Suite, app không đọc được).
+String businessSuiteCalendar(String pageId) => 'https://business.facebook.com/latest/content_calendar?asset_id=${Uri.encodeComponent(pageId)}';
+
 /// Đếm bài hẹn theo Page và theo nơi giữ lịch: trên lịch Facebook (Business Suite thấy) / máy chủ bot giữ (bài có nút nhắn tin).
 /// Có đủ mọi Page; Page chưa có bài hẹn lên đầu để dễ thấy Page nào thiếu bài.
 List<({FbPage page, int facebook, int server})> scheduleBreakdown(List<PagePost> l, List<FbPage> pages) {
@@ -810,46 +813,51 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '${shown.length} bài hẹn${rows.any((r) => r.facebook + r.server == 0) ? ' · ${rows.where((r) => r.facebook + r.server == 0).length} Page chưa có bài' : ''}',
+            '${shown.length} bài hẹn app đọc được${rows.any((r) => r.facebook + r.server == 0) ? ' · ${rows.where((r) => r.facebook + r.server == 0).length} Page app chưa thấy bài' : ''}',
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 4),
           for (final r in rows)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  avatar(r.page.picture, r.page.name, r: 9),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: '${pageLabel(r.page, pages)}: ',
-                            style: const TextStyle(fontWeight: FontWeight.w600, color: Bs.text),
-                          ),
-                          if (r.facebook + r.server == 0)
-                            const TextSpan(
-                              text: 'CHƯA CÓ BÀI HẸN',
-                              style: TextStyle(color: Bs.amberDark, fontWeight: FontWeight.w700),
-                            )
-                          else
-                            TextSpan(text: '${r.facebook} trên lịch Facebook'),
-                          if (r.server > 0) TextSpan(text: ' · ${r.server} có nút nhắn tin (máy chủ bot đăng)'),
-                        ],
+            InkWell(
+              // Chạm Page → mở lịch Business Suite của Page để đối chiếu (bài hẹn tạo trong Business Suite app không đọc được).
+              onTap: () => launchUrl(Uri.parse(businessSuiteCalendar(r.page.id)), mode: LaunchMode.externalApplication),
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    avatar(r.page.picture, r.page.name, r: 9),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: '${pageLabel(r.page, pages)}: ',
+                              style: const TextStyle(fontWeight: FontWeight.w600, color: Bs.text),
+                            ),
+                            if (r.facebook + r.server == 0)
+                              const TextSpan(
+                                text: 'APP CHƯA THẤY BÀI HẸN',
+                                style: TextStyle(color: Bs.amberDark, fontWeight: FontWeight.w700),
+                              )
+                            else
+                              TextSpan(text: '${r.facebook} trên lịch Facebook'),
+                            if (r.server > 0) TextSpan(text: ' · ${r.server} có nút nhắn tin (máy chủ bot đăng)'),
+                          ],
+                        ),
+                        style: small,
                       ),
-                      style: small,
                     ),
-                  ),
-                ],
+                    const Icon(Icons.open_in_new, size: 14, color: Bs.text3),
+                  ],
+                ),
               ),
             ),
           const SizedBox(height: 6),
           const Text(
-            'Business Suite chỉ hiện bài "trên lịch Facebook" của Page đang chọn. Bài có nút nhắn tin do máy chủ bot giữ, '
-            'tới giờ mới đăng lên Facebook, nên Business Suite chưa thấy.',
+            'Bài hẹn đặt thẳng trong Business Suite: Facebook không cho app đọc, nên app có thể báo 0 dù lịch Business Suite có bài. '
+            'Chạm tên Page để mở lịch Business Suite kiểm tra. Bài có nút nhắn tin do máy chủ bot giữ, tới giờ mới đăng nên Business Suite chưa thấy.',
             style: TextStyle(color: Bs.text3, fontSize: 12),
           ),
         ],

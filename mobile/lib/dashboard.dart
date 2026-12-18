@@ -330,7 +330,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     Icons.schedule,
                     Bs.blue,
                     s.scheduledCount == 0
-                        ? 'Chưa có bài lên lịch'
+                        ? 'App chưa thấy bài lên lịch (bài hẹn đặt trong Business Suite không hiện ở đây)'
                         : '${s.scheduledCount} bài đã lên lịch'
                               '${s.nextScheduled == null ? '' : ' · kế tiếp ${fmtWhen(s.nextScheduled!, now)} (${untilLabel(s.nextScheduled!, now)})'}',
                     onTap: () => open(const PostsScreen(scheduled: true)),
