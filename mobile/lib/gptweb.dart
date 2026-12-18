@@ -520,7 +520,7 @@ class GptWebScreenBg {
   }
 }
 
-class _GptWebScreenState extends State<GptWebScreen> {
+class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver {
   final web = GptWeb();
   String step = '', error = '';
   bool login = false, running = false;
@@ -529,9 +529,26 @@ class _GptWebScreenState extends State<GptWebScreen> {
   bool sameChat = true; // còn ở đoạn chat vừa viết bài (Thử lại mở chat mới thì không)
   String version = ''; // phiên bản app, hiện trên thanh tiêu đề để dễ kiểm tra đã cập nhật chưa
 
+  // Tắt màn hình (nút nguồn) / ra ngoài app giữa chừng: máy có thể cho trang ChatGPT ngủ, lần tạo bị lỗi.
+  // Lỗi xảy ra sau khi đã rời app thì tự thử lại một lần khi người dùng mở lại app (không bắt bấm Thử lại).
+  bool _wentAway = false, _retryOnBack = false;
+  int _autoRetries = 0;
+  bool get _foreground => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      if (running) _wentAway = true;
+    } else if (_retryOnBack && !running && mounted) {
+      _retryOnBack = false;
+      retry();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     PackageInfo.fromPlatform().then((i) => mounted ? setState(() => version = i.version) : null).catchError((_) => null);
     // Bài + ảnh làm trong CÙNG một đoạn chat thường: viết bài xong mới gửi lệnh tạo ảnh ngay trong đoạn chat đó.
     web.load(image: widget.makeImage).then((_) => widget.loginOnly ? null : run());
@@ -548,6 +565,7 @@ class _GptWebScreenState extends State<GptWebScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _watch?.cancel();
     web.cancelled = true;
     super.dispose();
@@ -567,6 +585,8 @@ class _GptWebScreenState extends State<GptWebScreen> {
       login = false;
       error = '';
     });
+    _wentAway = !_foreground;
+    _retryOnBack = false;
     await GptWebScreenBg.start(step.isEmpty ? 'Đang tạo bài…' : step);
     var done = '';
     try {
@@ -598,11 +618,27 @@ class _GptWebScreenState extends State<GptWebScreen> {
       }
       done = 'ChatGPT cần đăng nhập. Bấm để mở app.';
     } catch (e) {
-      if (mounted && !web.cancelled) setState(() => error = friendlyError(e).replaceFirst('Exception: ', ''));
-      if (!web.cancelled) done = 'Tạo bài bị lỗi. Bấm để mở app xem.';
+      final auto = _wentAway && _autoRetries < 1 && !web.cancelled;
+      if (mounted && !web.cancelled) {
+        setState(
+          () => error = auto
+              ? 'Màn hình tắt / app ra nền nên lần tạo bị gián đoạn. App sẽ tự thử lại khi bạn mở lại app…'
+              : friendlyError(e).replaceFirst('Exception: ', ''),
+        );
+      }
+      if (!web.cancelled) done = auto ? 'Tạo bài bị gián đoạn khi tắt màn hình. Bấm để mở app, app sẽ tự thử lại.' : 'Tạo bài bị lỗi. Bấm để mở app xem.';
+      if (auto) {
+        _autoRetries++;
+        _retryOnBack = true;
+      }
     } finally {
       if (mounted) setState(() => running = false);
       await GptWebScreenBg.stop(done);
+    }
+    // Lỗi do rời app nhưng người dùng đã quay lại rồi: thử lại ngay.
+    if (_retryOnBack && _foreground && mounted) {
+      _retryOnBack = false;
+      retry();
     }
   }
 

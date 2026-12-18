@@ -1,0 +1,7 @@
+SỬA LỖI
+• Tạo bài bằng ChatGPT: không còn lỗi vì màn hình tự tắt
+Trước: Đang tạo bài / ảnh mà để máy yên, màn hình tự tắt thì lần tạo bị lỗi, phải bấm Thử lại từ đầu.
+Sau: Trong lúc tạo bài, tạo ảnh hay Tạo nhiều bài, **màn hình được giữ sáng**, không tự tắt; xong thì màn hình lại tự tắt như bình thường.
+
+CẢI TIẾN
+• Lỡ bấm nút nguồn tắt màn hình giữa chừng mà lần tạo bị gián đoạn: khi mở lại app, app **tự thử lại một lần**, không cần bấm Thử lại.
