@@ -152,5 +152,6 @@ Rà phần mới gộp PR 169 (điền đơn tự động: lần mua trước, l
 | R5-21 | LOW | Lưu kịch bản bot mới rớt mạng (máy chủ đã ghi), bấm Lưu lại ra 2 kịch bản trùng | ĐÃ SỬA (`savedFlowId` dò bản giống hệt trên máy chủ), test |
 | R5-22 | LOW | Bài hẹn qua máy chủ › Đăng ngay: bài đã lên Facebook nhưng bỏ lịch máy chủ lỗi thì app báo "Lỗi", không tải lại | ĐÃ SỬA (bỏ lịch lỗi chỉ ghi log; máy chủ tới giờ chỉ đặt lại is_published, không ra bài mới) |
 | R5-23 | MEDIUM | Hộp thư lọc theo nhãn, gỡ nhãn đó khỏi khách cuối cùng: chip biến mất, bộ lọc kẹt, hộp thư trống tới khi mở lại app | ĐÃ SỬA (nhãn không còn thì tự bỏ lọc) |
+| R5-24 | MEDIUM | Bình luận / Bài viết lọc theo Page, bỏ Page đó ở Cài đặt còn 1 Page: nút lọc ẩn, danh sách trống, không bỏ lọc được | ĐÃ SỬA (Page không còn quản lý thì tự bỏ lọc; Hộp thư đã làm vậy từ trước) |
 
 Ghi nhận, chưa sửa (cần máy chủ / không thuộc app): bảng `flows` trên máy chủ chưa tách theo tài khoản; APK dựng tay 1.0.90x có số bản lớn hơn bản CI nên máy cài bản đó sẽ không được nhắc cập nhật tự động (cài lại APK mới một lần).

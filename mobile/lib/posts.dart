@@ -521,6 +521,8 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   // Chỉ Page đang quản lý: Page vừa bỏ chọn ở Cài đặt không còn hiện, kể cả khi danh sách chưa tải lại xong.
   List<PagePost> visible(List<PagePost> l) {
     final ids = {for (final p in session.pages) p.id};
+    // Page đang lọc vừa bỏ ở Cài đặt (còn 1 Page thì hàng chip ẩn): bỏ lọc, không kẹt danh sách trống.
+    if (pageFilter != null && !ids.contains(pageFilter)) pageFilter = null;
     return l.where((p) => ids.contains(p.page.id) && (pageFilter == null || p.page.id == pageFilter)).toList();
   }
 

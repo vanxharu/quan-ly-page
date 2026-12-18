@@ -33,6 +33,9 @@ Sau: bài lên là báo "Đã đăng", lịch trên máy chủ tự hết.
 • Hộp thư › lọc theo nhãn.
 Trước: đang lọc nhãn mà gỡ nhãn đó khỏi khách cuối cùng thì chip nhãn biến mất, **hộp thư trống** và không bỏ lọc được.
 Sau: nhãn không còn thì app tự bỏ lọc, hiện lại mọi hội thoại.
+• Bình luận, Bài viết › lọc theo Page.
+Trước: đang lọc một Page rồi bỏ Page đó ở Cài đặt (còn 1 Page) thì nút lọc ẩn đi, danh sách **trống** và không bỏ lọc được.
+Sau: app tự bỏ lọc Page không còn quản lý.
 
 CẢI TIẾN
 • Huỷ báo giá: báo giá khách đã trả tiền hoặc đã tạo đơn một phần thì hộp xác nhận nói rõ, tránh xoá mất dấu tiền đã thu.

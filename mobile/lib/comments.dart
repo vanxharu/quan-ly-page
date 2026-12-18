@@ -257,6 +257,8 @@ class CommentsScreenState extends State<CommentsScreen> {
     if (!loaded && !loading && session.pages.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => refresh());
     // Chỉ Page đang quản lý (Page vừa bỏ chọn ở Cài đặt không còn hiện, kể cả khi danh sách chưa tải lại xong).
     final visible = {for (final p in session.pages) p.id};
+    // Page đang lọc vừa bỏ khỏi Page đang quản lý (còn 1 Page thì nút lọc ẩn): bỏ lọc, không kẹt danh sách trống.
+    if (pageFilter != null && !visible.contains(pageFilter)) pageFilter = null;
     final inPages = list.where((c) => visible.contains(c.page.id) && (pageFilter == null || c.page.id == pageFilter)).toList();
     final waiting = inPages.where(needsReply).length;
     final shown = onlyUnanswered ? inPages.where(needsReply).toList() : inPages;
