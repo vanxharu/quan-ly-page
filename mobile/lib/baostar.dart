@@ -570,8 +570,10 @@ String foldVi(String s) {
 /// Tìm theo tên khách / mã chuyển khoản / mã đơn / link (bỏ dấu #, không cần gõ dấu), mọi từ phải khớp.
 bool orderMatches(Map o, String q) {
   final links = {'${o['link'] ?? ''}', for (final l in (o['lines'] as List? ?? const []).whereType<Map>()) '${l['link'] ?? ''}'};
-  final hay = foldVi('${o['customer']?['name'] ?? ''} ${o['payCode'] ?? ''} ${o['providerOrderId'] ?? ''} ${links.join(' ')}');
-  return foldVi(q).replaceAll('#', ' ').split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every(hay.contains);
+  final hay = foldVi('${o['customer']?['name'] ?? ''} ${o['payCode'] ?? ''} ${o['providerOrderId'] ?? ''} ${links.join(' ')} ${links.map(normLink).join(' ')}');
+  // Dán nguyên link (m./www., mã chia sẻ khác) vẫn khớp: so cả dạng link đã chuẩn hoá.
+  bool has(String w) => hay.contains(w) || (w.contains('/') && hay.contains(normLink(w)));
+  return foldVi(q).replaceAll('#', ' ').split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every(has);
 }
 
 final _platPrefix = RegExp(

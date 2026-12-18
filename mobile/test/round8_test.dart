@@ -119,5 +119,6 @@ void main() {
     expect(orderMatches(o, 'lan posts/123'), isTrue);
     expect(orderMatches(q, '987'), isTrue);
     expect(orderMatches(q, 'shopabc'), isFalse);
+    expect(orderMatches(o, 'https://m.facebook.com/shopabc/posts/123?mibextid=xyz'), isTrue);
   });
 }
