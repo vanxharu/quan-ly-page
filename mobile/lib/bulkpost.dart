@@ -10,6 +10,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
+import 'assets.dart' show autoOrderNewPost;
+import 'baostar.dart' show BaostarStore, usdRate;
 import 'goldtime.dart';
 import 'gpt.dart';
 import 'gptweb.dart';
@@ -444,6 +446,8 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     // Đã xác nhận: hẹn hết kể cả khi người dùng rời màn hình giữa chừng; setState chỉ khi còn mounted.
     void update(VoidCallback f) => mounted ? setState(f) : f();
     final notes = <String>[]; // bài hẹn được nhưng chưa gắn được nút Gửi tin nhắn
+    final autoNotes = <String>[]; // tự lên đơn Baostar cho bài mới (Page bật ở Tài sản của tôi)
+    Future<List<SmmService>>? svcs;
     // Bảng tiến trình chi tiết (logo Page, giờ, trạng thái từng bài); Ẩn thì vẫn hẹn tiếp.
     final rows = [for (final i in todo) SchedRow(i.page, i.at)];
     final tick = ValueNotifier(0);
@@ -464,7 +468,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     final ok = await scheduleEach(
       todo,
       (i, text) async {
-        await publishPost(
+        final id = await publishPost(
           i.page,
           text,
           image: i.image,
@@ -473,6 +477,9 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
           at: i.at,
         );
         if (buttonNote.isNotEmpty) notes.add('${i.page.name}: $buttonNote');
+        // Page bật tự lên đơn: máy chủ tạo đơn Baostar sau giờ đăng của bài (danh sách dịch vụ chỉ tải 1 lần cho cả loạt).
+        final auto = await autoOrderNewPost(i.page, id, i.at, services: () => svcs ??= BaostarStore.load().then((b) => b.services(usdRate: usdRate)));
+        if (auto.isNotEmpty) autoNotes.add('${i.page.name}: $auto');
       },
       onStart: (k) {
         mark(todo[k], 'run');
@@ -507,6 +514,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
           [
             ok == todo.length ? 'Facebook sẽ tự đăng đúng giờ.' : 'Bài lỗi vẫn ở danh sách kèm lý do: sửa rồi bấm Hẹn tất cả lần nữa.',
             if (notes.isNotEmpty) '\n⚠️ ${notes.length} bài chưa gắn được nút Gửi tin nhắn (đã thêm dòng link nhắn tin):\n${notes.toSet().take(3).join('\n')}',
+            if (autoNotes.isNotEmpty) '\n${autoNotes.take(5).join('\n')}${autoNotes.length > 5 ? '\n… và ${autoNotes.length - 5} bài nữa' : ''}',
           ].join('\n'),
         ),
         actions: [

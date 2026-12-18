@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'assets.dart' show isOwnOrder;
 import 'baostar.dart';
 import 'cloud.dart';
 import 'main.dart';
@@ -211,8 +212,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           const SizedBox(height: 8),
           if ('${o['link'] ?? ''}'.isNotEmpty) _linkRow(context, '${o['link']}'),
           _row('Số lượng', count(orderQty(o))),
-          _row('Bán / gốc', '${money(sell)} / ${money(cost)}'),
-          _row('Lãi', money(sell - cost)),
+          if (isOwnOrder(o))
+            _row('Tiền gốc', '${money(cost)} · tài sản của tôi')
+          else ...[
+            _row('Bán / gốc', '${money(sell)} / ${money(cost)}'),
+            _row('Lãi', money(sell - cost)),
+          ],
           if (hasId)
             _row(
               'Mã Baostar',

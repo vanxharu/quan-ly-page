@@ -371,6 +371,7 @@ function orderRec(providerOrderId, provider, l, q, now) {
     customer: { name: q.customer?.name || '', phone: '', address: '' },
     items: [{ name: l.displayName || l.serviceName, qty, price: qty > 0 ? sell / qty : 0, cost: qty > 0 ? cost / qty : 0 }],
     discount: 0, shipFee: 0, shipCost: 0, status: 'new', svcStatus: 'Pending', scheduled: true,
+    ...(q.own || q.customerKey === 'own' ? { own: true } : {}), // đơn cho tài sản của mình (app Android): không tính doanh thu / lãi
     note: `Đơn dịch vụ #${providerOrderId} · ${q.payCode || ''} · lên theo giờ hẹn` };
 }
 // Ghi đơn mới + báo giá (sửa hoặc bỏ) vào kho, đọc lại bản mới nhất ngay trước khi ghi.

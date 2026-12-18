@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'activity.dart';
 import 'api.dart';
+import 'assets.dart' show autoOrderNewPost;
 import 'bulkpost.dart';
 import 'crm.dart' show businessSuitePackage, openInApp, openInFacebook;
 import 'gpt.dart';
@@ -637,7 +638,10 @@ class _PostScreenState extends State<PostScreen> {
         done[p.id] = images.length > 1
             ? await guardDuplicate(p, body, when, () => publishMultiPhotoPost(p, button ? withMessengerLine(p.id, body) : body, images, at: when))
             : await publishPost(p, body, image: image, filename: imageName, button: button, at: when);
-        results.add('✅ ${p.name}${images.length <= 1 && buttonNote.isNotEmpty ? '\n   ⚠️ $buttonNote' : ''}');
+        final note = images.length <= 1 ? buttonNote : '';
+        // Page bật tự lên đơn (Menu › Tài sản của tôi): tạo / hẹn đơn Baostar cho bài vừa đăng.
+        final auto = await autoOrderNewPost(p, done[p.id]!, when);
+        results.add('✅ ${p.name}${note.isNotEmpty ? '\n   ⚠️ $note' : ''}${auto.isNotEmpty ? '\n   $auto' : ''}');
         unawaited(ActivityLog.add(when == null ? 'post' : 'schedule', p.name, activityPostText(body, images.length, when)));
       } catch (e) {
         results.add('❌ ${p.name}: ${postError(e)}');

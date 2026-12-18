@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'activity.dart';
 import 'api.dart';
+import 'assets.dart';
 import 'bulkpost.dart';
 import 'goldtime.dart';
 import 'main.dart';
@@ -462,6 +463,15 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
 
   void togglePick(PagePost p) => setState(() => picked!.contains(p.id) ? picked!.remove(p.id) : picked!.add(p.id));
 
+  /// Lên đơn Baostar cho các bài đã chọn (tài sản của tôi), xong thì thôi chọn.
+  Future<void> orderMany() async {
+    final l = current.where((p) => picked?.contains(p.id) ?? false).toList();
+    if (l.isEmpty) return;
+    final pages = l.map((p) => p.page.id).toSet();
+    await openOwnOrder(context, page: pages.length == 1 ? l.first.page : null, links: l.map(postUrl).toList());
+    if (mounted) setState(() => picked = null);
+  }
+
   /// Xoá / huỷ hẹn hàng loạt các bài đã chọn (hỏi lại một lần, xoá lần lượt, báo bài lỗi).
   Future<void> removeMany() async {
     final l = current.where((p) => picked?.contains(p.id) ?? false).toList();
@@ -537,6 +547,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       'copy' => Clipboard.setData(ClipboardData(text: p.message)).then((_) => toast('Đã chép nội dung bài.')),
       'open' => open(p),
       'pick' => startPicking(p),
+      'order' => openOwnOrder(context, page: p.page, links: [postUrl(p)]),
       _ => remove(p),
     },
     itemBuilder: (_) => [
@@ -544,8 +555,9 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       if (p.scheduled) const PopupMenuItem(value: 'time', child: Text('Đổi giờ đăng')),
       const PopupMenuItem(value: 'edit', child: Text('Sửa nội dung')),
       const PopupMenuItem(value: 'copy', child: Text('Chép nội dung')),
+      if (!p.scheduled) const PopupMenuItem(value: 'order', child: Text('Lên đơn Baostar')),
       PopupMenuItem(value: 'open', child: Text(p.scheduled ? 'Mở Business Suite' : 'Xem trên Facebook')),
-      const PopupMenuItem(value: 'pick', child: Text('Chọn nhiều để xoá')),
+      const PopupMenuItem(value: 'pick', child: Text('Chọn nhiều bài')),
       PopupMenuItem(
         value: 'delete',
         child: Text(p.scheduled ? 'Huỷ hẹn (xoá bài)' : 'Xoá bài', style: const TextStyle(color: Bs.red)),
@@ -967,6 +979,13 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                   onPressed: deleting >= 0 ? null : () => setState(() => picked = allOn ? {} : {for (final p in cur) p.id}),
                   child: Text(allOn ? 'Bỏ chọn hết' : 'Chọn hết'),
                 ),
+                // Bài đã đăng: lên đơn Baostar cho các bài đã chọn (mỗi bài 1 đơn, ghi là tài sản của tôi).
+                if (tabs.index == 0)
+                  IconButton(
+                    tooltip: 'Lên đơn Baostar cho các bài đã chọn',
+                    onPressed: nSel == 0 || deleting >= 0 ? null : orderMany,
+                    icon: const Icon(Icons.rocket_launch_outlined),
+                  ),
                 IconButton(
                   tooltip: tabs.index == 1 ? 'Huỷ hẹn các bài đã chọn' : 'Xoá các bài đã chọn',
                   onPressed: nSel == 0 || deleting >= 0 ? null : removeMany,
@@ -974,7 +993,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                 ),
               ]
             : [
-                IconButton(tooltip: 'Chọn nhiều để xoá', onPressed: loaded ? () => startPicking() : null, icon: const Icon(Icons.checklist)),
+                IconButton(tooltip: 'Chọn nhiều bài', onPressed: loaded ? () => startPicking() : null, icon: const Icon(Icons.checklist)),
                 if (widget.asTab)
                   IconButton(
                     tooltip: 'Giờ vàng & nhắc lên bài',
