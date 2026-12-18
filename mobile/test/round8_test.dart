@@ -1,4 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
 
@@ -40,5 +45,33 @@ void main() {
     final e = splitMessage(emoji);
     expect(e.every((p) => p.length <= 2000 && !p.codeUnitAt(p.length - 1).toRadixString(16).startsWith('d8')), isTrue);
     expect(e.join(), emoji);
+  });
+
+  test('R5-18 cập nhật trạng thái dùng bản đơn mới nhất: máy chủ đã báo khách thì không báo lại', () async {
+    final old = client;
+    addTearDown(() => client = old);
+    final store = {
+      'orders': {
+        'at': 5,
+        'value': {
+          'items': [
+            {'id': 'o1', 'status': 'done', 'doneSentAt': 123, 'psid': 'p', 'pageKey': '1', 'updatedAt': 5},
+          ],
+        },
+      },
+    };
+    client = MockClient((req) async => http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'}));
+    Cloud.data = {};
+    await Cloud.load('tok-r518');
+    final stale = <Map>[
+      {'id': 'o1', 'status': 'done', 'doneSentAt': 0, 'psid': 'p', 'pageKey': '1'},
+      {'id': 'o2', 'status': 'done', 'doneSentAt': 0, 'psid': 'q', 'pageKey': '1'},
+    ];
+    final fresh = await freshOrders(stale);
+    expect(fresh.first['doneSentAt'], 123);
+    expect(identical(fresh[1], stale[1]), isTrue);
+    var sent = 0;
+    await tellDoneOrders([fresh.first], send: (o, t) async => ++sent > 0);
+    expect(sent, 0);
   });
 }

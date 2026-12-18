@@ -1041,6 +1041,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   Future<void> _refreshStatus(List<Map> orders) async {
     final b = await BaostarStore.load();
+    // Danh sách trên màn có thể đã cũ (mở lâu): máy chủ bot có thể đã báo khách đơn xong (ghi doneSentAt) trong lúc đó.
+    // Dùng bản mới tải để không nhắn khách "đơn xong" lần 2 và không ghi đè doneSentAt của máy chủ bằng bản cũ.
+    orders = await freshOrders(orders);
     final changed = <Map>[];
     for (final o in orders.where((o) => o['providerOrderId'] != null && !_final.hasMatch('${o['svcStatus']}')).take(20)) {
       try {
@@ -1056,6 +1059,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final missed = orders
         .where((o) => !changed.contains(o) && o['status'] == 'done' && ((o['doneSentAt'] ?? 0) as num) == 0 && ((o['completedAt'] ?? 0) as num) > day)
         .toList();
+    // Hỏi trạng thái 20 đơn mất một lúc: xem lại lần nữa ngay trước khi nhắn khách.
+    final sentNow = {for (final o in await freshOrders(missed)) if (((o['doneSentAt'] ?? 0) as num) > 0) '${o['id']}'};
+    missed.removeWhere((o) => sentNow.contains('${o['id']}'));
     final told = await tellDoneOrders([...changed, ...missed], psids: psids);
     for (final o in missed.where((o) => ((o['doneSentAt'] ?? 0) as num) > 0)) {
       changed.add(o);
@@ -1566,6 +1572,18 @@ String doneGroupText(List<Map> g) {
 
 /// Cập nhật trạng thái tay mà đơn vừa xong: nhắn khách ngay (gộp theo khách) và ghi doneSentAt để máy chủ không báo lại.
 /// send: gửi tin (mặc định tellQuoteCustomer), tách ra để test. Trả số đơn đã báo.
+/// Bản mới nhất trong kho của các đơn [orders] (theo id); tải kho lỗi thì giữ bản đang có.
+Future<List<Map>> freshOrders(List<Map> orders) async {
+  if (Cloud.token == null || orders.isEmpty) return orders;
+  try {
+    await Cloud.load(Cloud.token!);
+  } catch (_) {
+    return orders;
+  }
+  final byId = {for (final o in Cloud.items('orders')) '${o['id']}': o};
+  return [for (final o in orders) byId['${o['id']}'] ?? o];
+}
+
 Future<int> tellDoneOrders(List<Map> orders, {Map<String, String> psids = const {}, Future<bool> Function(Map o, String text)? send}) async {
   final groups = <String, List<Map>>{};
   for (final o in orders) {
