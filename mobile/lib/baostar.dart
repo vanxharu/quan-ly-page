@@ -1535,25 +1535,172 @@ Map? orderOfLink(String link, String ref, {List<Map>? orders}) {
   return ((qty - rem).clamp(0, qty).toInt(), qty);
 }
 
-/// Nhãn ngắn trạng thái + tiến độ đơn trong khung chat: "🚀 Đang chạy 340/1.000", "✓ Xong 1.000/1.000"…
-String orderProgressLabel(Map o) {
-  final st = '${o['svcStatus'] ?? o['status'] ?? ''}', p = orderProgress(o);
-  final icon = switch (o['status']) {
-    'done' => st.toLowerCase() == 'partial' ? '◐' : '✓',
-    'cancelled' => '⛔',
-    'shipping' => '🚀',
-    _ => '⏳',
+/// Tên trạng thái đơn ngắn gọn cho khung chat: Chờ chạy / Đang chạy / Xong / Chạy một phần / Đã huỷ / Hoàn tiền.
+String orderStatusName(Map o) {
+  final st = '${o['svcStatus'] ?? ''}'.toLowerCase();
+  return switch (o['status']) {
+    'done' => st == 'partial' ? 'Chạy một phần' : 'Xong',
+    'cancelled' => st == 'refunded' ? 'Hoàn tiền' : 'Đã huỷ',
+    'shipping' => 'Đang chạy',
+    _ => 'Chờ chạy',
   };
-  final name = o['status'] == 'done' && st.toLowerCase() != 'partial' ? 'Xong' : statusVi(st.isEmpty ? 'new' : st);
-  return '$icon $name${p == null ? '' : ' ${count(p.$1)}/${count(p.$2)}'}';
 }
 
+/// Phần trăm đã lên (0–100), null khi chưa biết.
+int? orderPercent(Map o) {
+  final p = orderProgress(o);
+  return p == null || p.$2 == 0 ? null : (p.$1 * 100 / p.$2).floor();
+}
+
+/// Nhãn ngắn trạng thái + tiến độ đơn: "Đang chạy · 23%", "Xong", "Chờ chạy"…
+String orderProgressLabel(Map o) {
+  final pct = orderPercent(o);
+  return o['status'] == 'shipping' && pct != null ? '${orderStatusName(o)} · $pct%' : orderStatusName(o);
+}
+
+/// Màu chữ trạng thái (đậm, đọc rõ trên nền nhạt orderProgressSoft).
 Color orderProgressColor(Map o) => switch (o['status']) {
   'done' => '${o['svcStatus'] ?? ''}'.toLowerCase() == 'partial' ? Bs.amberDark : Bs.greenDark,
   'cancelled' => Bs.red,
-  'shipping' => Bs.blue,
+  'shipping' => Bs.blueDark,
   _ => Bs.amberDark,
 };
+
+/// Nền nhạt của nhãn trạng thái.
+Color orderProgressSoft(Map o) => switch (o['status']) {
+  'done' => '${o['svcStatus'] ?? ''}'.toLowerCase() == 'partial' ? Bs.amberSoft : Bs.greenSoft,
+  'cancelled' => Bs.redSoft,
+  'shipping' => Bs.blueSoft,
+  _ => Bs.amberSoft,
+};
+
+/// Màu thanh tiến độ (tươi hơn màu chữ).
+Color orderBarColor(Map o) => switch (o['status']) {
+  'done' => '${o['svcStatus'] ?? ''}'.toLowerCase() == 'partial' ? Bs.amber : Bs.green,
+  'cancelled' => Bs.red,
+  'shipping' => Bs.blue,
+  _ => Bs.amber,
+};
+
+/// Nhãn trạng thái đơn: chấm màu + chữ trên nền nhạt cùng màu.
+Widget orderStatusPill(Map o, {String? text, double fontSize = 12}) => Container(
+  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+  decoration: BoxDecoration(color: orderProgressSoft(o), borderRadius: BorderRadius.circular(20)),
+  child: Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(color: orderBarColor(o), shape: BoxShape.circle),
+      ),
+      const SizedBox(width: 5),
+      Text(
+        text ?? orderStatusName(o),
+        style: TextStyle(fontSize: fontSize, fontWeight: FontWeight.w700, color: orderProgressColor(o)),
+      ),
+    ],
+  ),
+);
+
+/// Thẻ tiến độ một đơn trong khung chat: logo nền tảng, tên dịch vụ, mã đơn, trạng thái, thanh tiến độ + số đã lên.
+class OrderProgressCard extends StatelessWidget {
+  final Map o;
+  final VoidCallback? onTap;
+  const OrderProgressCard(this.o, {super.key, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = orderProgress(o), pct = orderPercent(o), qty = orderQty(o);
+    final service = '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
+    final plat = platformOf('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}')?.$1;
+    final sub = [if (o['providerOrderId'] != null) '#${o['providerOrderId']}', ?plat].join(' · ');
+    final done = o['status'] == 'done' && p != null && p.$1 >= p.$2;
+    final left = done
+        ? 'Đã lên đủ ${count(qty)}'
+        : p != null
+        ? 'Đã lên ${count(p.$1)}/${count(p.$2)}'
+        : o['status'] == 'cancelled'
+        ? 'Đơn ${count(qty)} đã dừng'
+        : o['status'] == 'shipping'
+        ? 'Đang chạy ${count(qty)}, chờ số liệu'
+        : 'Chờ chạy ${count(qty)}';
+    return Material(
+      color: Bs.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: Bs.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 9, 12, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              platformLogo('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}', size: 36),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            service,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Bs.text),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        orderStatusPill(o, fontSize: 11),
+                      ],
+                    ),
+                    if (sub.isNotEmpty)
+                      Text(
+                        sub,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: Bs.text3),
+                      ),
+                    const SizedBox(height: 7),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        minHeight: 6,
+                        // Chưa biết đã lên bao nhiêu: chờ chạy để trống, đang chạy chạy vạch động.
+                        value: p != null ? (p.$2 == 0 ? 0 : p.$1 / p.$2) : (o['status'] == 'shipping' ? null : 0),
+                        color: orderBarColor(o),
+                        backgroundColor: Bs.divider,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(left, style: const TextStyle(fontSize: 12, color: Bs.text2)),
+                        ),
+                        if (pct != null)
+                          Text(
+                            '$pct%',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: orderProgressColor(o)),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// Đơn của khách nên hiện tiến độ trong khung chat: đang chờ / đang chạy (tạo trong 7 ngày), hoặc vừa xong / huỷ trong 24 giờ.
 List<Map> trackedOrders(Conversation c, {List<Map>? orders, int? at}) {

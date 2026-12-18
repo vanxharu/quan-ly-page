@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
@@ -21,10 +22,14 @@ void main() {
   test('orderProgress + nhãn: đang chạy có số đã lên, xong trọn, chờ chạy chưa có số', () {
     final run = order('shipping', svc: 'In progress', remains: 660);
     expect(orderProgress(run), (340, 1000));
-    expect(orderProgressLabel(run), '🚀 Đang chạy 340/1.000');
-    expect(orderProgressLabel(order('done', svc: 'Completed', remains: 0)), '✓ Xong 1.000/1.000');
-    expect(orderProgressLabel(order('new', svc: 'Pending')), '⏳ Chờ chạy');
-    expect(orderProgressLabel(order('done', svc: 'Partial', remains: 200)), '◐ Chạy một phần 800/1.000');
+    expect(orderProgressLabel(run), 'Đang chạy · 34%');
+    expect(orderPercent(run), 34);
+    expect(orderProgressLabel(order('done', svc: 'Completed', remains: 0)), 'Xong');
+    expect(orderProgressLabel(order('new', svc: 'Pending')), 'Chờ chạy');
+    expect(orderProgressLabel(order('done', svc: 'Partial', remains: 200)), 'Chạy một phần');
+    expect(orderStatusName(order('cancelled', svc: 'Refunded')), 'Hoàn tiền');
+    // Chưa biết số đã lên: không ghi %.
+    expect(orderProgressLabel(order('shipping', svc: 'In progress')), 'Đang chạy');
     expect(orderProgress(order('cancelled', svc: 'Canceled', remains: 1000)), isNull);
     // Baostar trả "còn" lớn hơn số lượng (đếm lại): không âm.
     expect(orderProgress(order('shipping', remains: 1200)), (0, 1000));
@@ -48,5 +53,15 @@ void main() {
     final warranty = {...order('shipping', at: t - h, id: '6'), 'warrantyFor': 'o1'};
     final got = trackedOrders(c, orders: [running, doneNow, doneOld, stuck, other, warranty], at: t);
     expect(got.map((o) => o['providerOrderId']), ['1', '2']);
+  });
+
+  testWidgets('OrderProgressCard: tên dịch vụ, mã đơn + nền tảng, trạng thái, số đã lên, %', (t) async {
+    final o = {...order('shipping', svc: 'In progress', remains: 768), 'displayName': 'Tăng theo dõi'};
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: OrderProgressCard(o))));
+    expect(find.text('Tăng theo dõi'), findsOneWidget);
+    expect(find.text('#19139771 · Instagram'), findsOneWidget);
+    expect(find.text('Đang chạy'), findsOneWidget);
+    expect(find.text('Đã lên 232/1.000'), findsOneWidget);
+    expect(find.text('23%'), findsOneWidget);
   });
 }
