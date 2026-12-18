@@ -692,7 +692,7 @@ String? lastServerFor(List<Map> rows, {String? kind, String? platform, String ps
   return r == null ? null : '${r['serviceId']}';
 }
 
-/// Ô số lượng: bàn phím quay số có thêm * # +, chỉ nhận chữ số (và dấu chấm phẩy ngăn nghìn).
+/// Ô số lượng / tiền: bàn phím quay số 3×4 có thêm * # +, chỉ nhận chữ số (và dấu chấm phẩy ngăn nghìn).
 final qtyInput = [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))];
 
 /// Link trang cá nhân / kênh (không phải bài viết) → khách cần theo dõi, không phải like. null = không rõ (bài viết, Facebook…).
@@ -2161,7 +2161,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         content: TextField(
           controller: c,
           autofocus: true,
-          decoration: const InputDecoration(hintText: 'vd 20k', helperText: 'Chia lại giá từng dòng cho khớp tổng. Để trống = tự cộng.'),
+          keyboardType: TextInputType.phone, // bàn phím số 3×4
+          inputFormatters: qtyInput,
+          decoration: const InputDecoration(hintText: 'vd 20000', helperText: 'Chia lại giá từng dòng cho khớp tổng. Để trống = tự cộng.'),
           onSubmitted: (t) => Navigator.pop(d, t),
         ),
         actions: [
@@ -3024,10 +3026,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 _step(++step, 'Giá bán cho khách'),
                 TextField(
                   controller: price,
-                  keyboardType: TextInputType.text,
+                  keyboardType: TextInputType.phone, // bàn phím số 3×4
+                  inputFormatters: qtyInput,
                   onChanged: (_) => setState(() => priceTouched = price.text.trim().isNotEmpty),
                   decoration: InputDecoration(
-                    hintText: 'vd 70k',
+                    hintText: 'vd 70000',
                     helperText: priceTouched
                         ? null
                         : _memoHit

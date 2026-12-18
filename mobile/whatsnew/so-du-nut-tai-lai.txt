@@ -2,3 +2,6 @@ SỬA LỖI
 • Tab Đơn hàng: nút tải lại số dư Baostar
 Trước: bấm nút ↻ cạnh số dư thì **không thấy quay**, không biết app có đang tải lại không; số dư hiện kiểu "11340.4 VND".
 Sau: bấm là nút thành vòng quay tới khi có số dư mới; số dư hiện **11.340đ** như các số tiền khác.
+• Ô nhập tiền / số: bàn phím chữ thay vì bàn phím số
+Trước: hộp **Giá bán cuối cho khách**, ô giá bán, ô giá trong Bảng giá bán và vài ô số khác mở bàn phím chữ đầy đủ.
+Sau: mọi ô tiền và số lượng mở **bàn phím số 3×4**; gõ số đầy đủ (vd 70000) thay cho "70k".

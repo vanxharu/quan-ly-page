@@ -2,6 +2,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'api.dart' show SmmService, friendlyError;
 import 'baostar.dart';
@@ -226,7 +227,8 @@ class _PriceListState extends State<PriceListScreen> {
                 ),
               TextField(
                 controller: r.price,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: TextInputType.phone, // bàn phím số 3×4
+                inputFormatters: qtyInput,
                 decoration: InputDecoration(labelText: fixed ? 'Giá cả gói (đ)' : 'Giá cho 1.000 (đ)'),
               ),
               TextField(
@@ -293,7 +295,8 @@ class _PriceListState extends State<PriceListScreen> {
                 if (fixed)
                   TextField(
                     controller: qty,
-                    keyboardType: TextInputType.number,
+                    keyboardType: TextInputType.phone, // bàn phím số 3×4
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     decoration: const InputDecoration(labelText: 'Số lượng'),
                   ),
                 for (final t in split ? ['VIP', 'thường'] : ['']) tierBox(c, set, t),
