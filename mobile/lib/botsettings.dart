@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'api.dart';
@@ -430,7 +431,8 @@ class _PageBotScreenState extends State<PageBotScreen> {
           children: [
             TextField(
               controller: pause,
-              keyboardType: TextInputType.number,
+              keyboardType: TextInputType.phone, // bàn phím số 3×4
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               decoration: const InputDecoration(labelText: 'Bot im lặng khi bạn trả lời tay hoặc khách bấm Gặp nhân viên (phút)'),
             ),
             const SizedBox(height: 8),
