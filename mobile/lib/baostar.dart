@@ -1333,7 +1333,29 @@ String shortDate(dynamic ms) {
   return '${d.day}/${d.month} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 }
 
-String normLink(String l) => l.trim().replaceFirst(RegExp(r'[?#].*$'), '').replaceFirst(RegExp(r'/+$'), '').toLowerCase();
+/// Tham số trong link quyết định link trỏ tới đâu (giữ lại khi so trùng); tham số khác (mibextid, igsh, si, utm_…) là
+/// mã theo dõi của app chia sẻ, bỏ đi.
+const _keyParams = {'v', 'id', 'story_fbid', 'fbid', 'list'};
+
+/// Khoá so trùng một link: bỏ http(s)://, www./m./web./mbasic., mã theo dõi, #…, dấu / cuối; giữ tham số định danh
+/// (youtube.com/watch?v=…, facebook.com/profile.php?id=…). Trước đây dupOf bỏ hết phần ?… (mọi video YouTube
+/// thành "cùng link") còn không bỏ www./m. (link m.facebook.com không thấy trùng với www.facebook.com).
+String normLink(String l) {
+  var t = l.trim().replaceFirst(RegExp(r'#.*$'), '').replaceFirst(RegExp(r'^https?://', caseSensitive: false), '');
+  t = t.replaceFirst(RegExp(r'^(www|m|web|mbasic)\.', caseSensitive: false), '');
+  final q = t.indexOf('?');
+  var path = q < 0 ? t : t.substring(0, q);
+  final keep = <String>[];
+  if (q >= 0) {
+    for (final kv in t.substring(q + 1).split('&')) {
+      final k = kv.split('=').first.toLowerCase();
+      if (_keyParams.contains(k)) keep.add(kv);
+    }
+    keep.sort();
+  }
+  path = path.replaceFirst(RegExp(r'/+$'), '');
+  return (keep.isEmpty ? path : '$path?${keep.join('&')}').toLowerCase();
+}
 
 /// Như dupOf của PC: cùng link + máy chủ đã có trong báo giá đang làm, hoặc có đơn / báo giá trong 24 giờ. '' = không trùng.
 String dupOf(Map l, {List<Map> cart = const [], required List<Map> orders, required List<Map> quotes}) {
@@ -1357,22 +1379,16 @@ final _paidHint = RegExp(
   caseSensitive: false,
 );
 
-String _normLink(String l) => l
-    .trim()
-    .toLowerCase()
-    .replaceFirst(RegExp(r'^https?://'), '')
-    .replaceFirst(RegExp(r'^(www|m|web|mbasic)\.'), '')
-    .replaceFirst(RegExp(r'/+$'), '');
 
 /// Link khách gửi đã làm chưa: ('done', mã đơn) đã chạy Baostar, ('quote', mã TT) đang trong báo giá chưa chạy, ('', '') chưa làm.
 (String, String) linkState(String link, {List<Map>? orders, List<Map>? quotes}) {
-  final k = _normLink(link);
+  final k = normLink(link);
   for (final o in orders ?? Cloud.items('orders')) {
-    if (_normLink('${o['link'] ?? ''}') == k) return ('done', '${o['providerOrderId'] ?? ''}');
+    if (normLink('${o['link'] ?? ''}') == k) return ('done', '${o['providerOrderId'] ?? ''}');
   }
   for (final q in quotes ?? Cloud.items('quotes')) {
     for (final l in linesOf(q)) {
-      if (_normLink('${l['link'] ?? ''}') != k) continue;
+      if (normLink('${l['link'] ?? ''}') != k) continue;
       final id = '${l['providerOrderId'] ?? ''}';
       return id.isNotEmpty ? ('done', id) : ('quote', '${q['payCode'] ?? ''}');
     }

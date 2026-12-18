@@ -11,4 +11,18 @@ void main() {
     expect(parseAsk(['1,5k follow']).$2, 1500);
     expect(parseAsk(['10k like']).$2, 10000);
   });
+
+  test('R5-14 so trùng link: bỏ www./m./mã theo dõi, giữ v= / id=', () {
+    expect(normLink('https://m.facebook.com/abc/posts/1?mibextid=xyz'), normLink('https://www.facebook.com/abc/posts/1/'));
+    expect(normLink('http://facebook.com/abc/posts/1'), normLink('https://www.facebook.com/abc/posts/1'));
+    expect(normLink('https://www.youtube.com/watch?v=AAA&si=1'), isNot(normLink('https://www.youtube.com/watch?v=BBB')));
+    expect(normLink('https://www.youtube.com/watch?si=2&v=AAA'), normLink('https://youtube.com/watch?v=AAA'));
+    expect(normLink('https://facebook.com/profile.php?id=1'), isNot(normLink('https://facebook.com/profile.php?id=2')));
+    final orders = <Map>[
+      {'link': 'https://www.youtube.com/watch?v=AAA', 'serviceId': '9', 'at': DateTime.now().millisecondsSinceEpoch, 'providerOrderId': 1},
+    ];
+    expect(dupOf({'link': 'https://youtube.com/watch?v=BBB', 'serviceId': '9'}, orders: orders, quotes: const []), isEmpty);
+    expect(dupOf({'link': 'https://m.youtube.com/watch?v=AAA&si=x', 'serviceId': '9'}, orders: orders, quotes: const []), isNotEmpty);
+    expect(linkState('https://www.youtube.com/watch?v=AAA&feature=share', orders: orders, quotes: const []).$1, 'done');
+  });
 }
