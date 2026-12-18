@@ -429,7 +429,9 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       p,
       () async {
         await publishScheduledNow(p);
-        if (p.viaServer) await serverCancel(session.token ?? '', p);
+        // Bài đã lên Facebook: bỏ lịch trên máy chủ lỗi thì không báo "Lỗi" (bấm lại sẽ đăng lần 2 → Facebook báo lỗi);
+        // tới giờ máy chủ chỉ đặt lại is_published cho bài đã đăng, không ra bài mới.
+        if (p.viaServer) await serverCancel(session.token ?? '', p).catchError((Object e) => debugPrint('posts: bỏ lịch máy chủ lỗi: $e'));
       },
       'Đã đăng bài lên ${p.page.name}.',
       log: 'post_now',

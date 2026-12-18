@@ -150,5 +150,6 @@ Rà phần mới gộp PR 169 (điền đơn tự động: lần mua trước, l
 | R5-19 | LOW | Giờ hẹn bài Graph trả dạng chuỗi thì đọc sai (phòng ngừa) | ĐÃ SỬA (`graphTime` đọc số / chuỗi số / chuỗi giờ), test |
 | R5-20 | MEDIUM | Gửi tin hàng loạt: mất mạng giữa chừng, bấm Gửi lại thì khách đã nhận có thể nhận 2 lần | ĐÃ SỬA (khách lỗi mạng được bỏ chọn, nhắc xem hội thoại trước) |
 | R5-21 | LOW | Lưu kịch bản bot mới rớt mạng (máy chủ đã ghi), bấm Lưu lại ra 2 kịch bản trùng | ĐÃ SỬA (`savedFlowId` dò bản giống hệt trên máy chủ), test |
+| R5-22 | LOW | Bài hẹn qua máy chủ › Đăng ngay: bài đã lên Facebook nhưng bỏ lịch máy chủ lỗi thì app báo "Lỗi", không tải lại | ĐÃ SỬA (bỏ lịch lỗi chỉ ghi log; máy chủ tới giờ chỉ đặt lại is_published, không ra bài mới) |
 
 Ghi nhận, chưa sửa (cần máy chủ / không thuộc app): bảng `flows` trên máy chủ chưa tách theo tài khoản; APK dựng tay 1.0.90x có số bản lớn hơn bản CI nên máy cài bản đó sẽ không được nhắc cập nhật tự động (cài lại APK mới một lần).
