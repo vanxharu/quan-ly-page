@@ -18,6 +18,10 @@ Sau: app tự chia thành nhiều tin liên tiếp.
 Trước: bấm Đã đọc lúc mất mạng thì bật lên thông báo reo to "Chưa gửi được cho …" dù không gửi gì.
 Sau: lỗi Đã đọc được bỏ qua im lặng.
 
+• Gửi tin hàng loạt cho khách.
+Trước: mất mạng giữa chừng rồi bấm Gửi lại thì khách đã nhận tin có thể **nhận lần 2**.
+Sau: khách bị mất mạng lúc gửi được bỏ chọn và app nhắc xem hội thoại trước khi gửi lại.
+
 CẢI TIẾN
 • Huỷ báo giá: báo giá khách đã trả tiền hoặc đã tạo đơn một phần thì hộp xác nhận nói rõ, tránh xoá mất dấu tiền đã thu.
 • Bài đã lên lịch, Tổng quan: đọc được giờ hẹn Facebook trả về ở mọi dạng (phòng giờ hẹn hiện sai).
