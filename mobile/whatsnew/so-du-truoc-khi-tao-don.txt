@@ -4,3 +4,4 @@ TÍNH NĂNG MỚI
 
 CẢI TIẾN
 • Hộp xác nhận tạo đơn (một hay nhiều đơn cùng lúc) báo trước nếu số dư Baostar không đủ; đơn nào lỗi vẫn nằm ở "Đã thu, chưa tạo đơn" để chạy sau.
+• **Nạp tiền Baostar ngay trong app**: tab Đơn hàng có nút thẻ cạnh "Số dư Baostar", mở trang Baostar trong app (đăng nhập 1 lần, app nhớ) để vào Nạp tiền. Ở màn tạo đơn, nút **nạp thêm** chỉ hiện khi số dư không đủ. Đóng trang nạp là số dư tự tải lại.

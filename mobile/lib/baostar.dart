@@ -14,6 +14,7 @@ import 'main.dart';
 import 'theme.dart';
 import 'notify.dart' show bankAlert;
 import 'orderdetail.dart';
+import 'topup.dart';
 
 /// API key Baostar lưu mã hoá trên máy (tự lấy từ web nếu đã nhập ở PC).
 class BaostarStore {
@@ -91,7 +92,7 @@ num balanceVnd(num bal, String cur) => cur.toUpperCase() == 'USD' ? bal * usdRat
 String? shortBalanceNote(num? balVnd, num cost) => balVnd == null || cost <= 0 || balVnd >= cost
     ? null
     : 'Số dư Baostar ${money(balVnd)}, đơn cần ~${money(cost)} (thiếu ${money(cost - balVnd)}). '
-          'Vẫn đặt được: đơn nào lỗi vì thiếu tiền sẽ nằm ở "Đã thu, chưa tạo đơn", nạp tiền rồi bấm chạy lại.';
+          'Vẫn đặt được: đơn nào lỗi vì thiếu tiền sẽ nằm ở "Đã thu, chưa tạo đơn", nạp thêm (nút thẻ cạnh số dư) rồi bấm chạy lại.';
 
 /// Tạo đơn Baostar cho một dòng báo giá và lưu đơn vào dữ liệu chung với PC. Trả mã đơn Baostar.
 Future<String> placeLine(Map quote, Map line) async {
@@ -1239,6 +1240,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                   balance,
                                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Bs.green),
                                 ),
+                              IconButton(
+                                tooltip: 'Nạp tiền Baostar',
+                                icon: const Icon(Icons.add_card),
+                                onPressed: () => openBaostarTopup(context).then((_) => reload()),
+                              ),
                               IconButton(tooltip: 'Tải lại số dư', icon: const Icon(Icons.refresh), onPressed: loading ? null : reload),
                             ],
                           ),
@@ -2241,6 +2247,15 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           Expanded(
             child: Text(text, style: TextStyle(fontSize: 12, color: color)),
           ),
+          // Nạp tiền Baostar ngay trong app; đóng trang nạp thì tự tải lại số dư.
+          // Chỉ hiện khi số dư không đủ cho đơn này.
+          if (warn != null)
+            IconButton(
+              tooltip: 'Nạp thêm tiền Baostar',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => openBaostarTopup(context).then((_) => _loadBalance()),
+              icon: const Icon(Icons.add_card, size: 20, color: Bs.red),
+            ),
           // Nút tải lại số dư (vd vừa nạp tiền xong).
           IconButton(
             tooltip: 'Tải lại số dư',
