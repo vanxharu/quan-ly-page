@@ -1214,14 +1214,57 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   /// Thanh tiến độ đơn của khách (đang chạy / vừa xong): mỗi đơn một thẻ có thanh tiến độ, chạm mở chi tiết đơn.
+  bool _ordersOpen = false; // thanh tiến độ: đang xổ hết các đơn của khách
+
   Widget _orderBar() {
-    final os = trackedOrders(c);
+    final os = leadFirst(trackedOrders(c));
     if (os.isEmpty) return const SizedBox.shrink();
     Future<void> open(Map o) async {
       await Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(o, c.pic)));
       if (mounted) setState(() {});
     }
 
+    final many = os.length > 1, showAll = many && _ordersOpen;
+    // Nhiều đơn: nút "N đơn ▾" cạnh thẻ đại diện (đơn đang chạy), chạm xổ / thu danh sách.
+    final toggle = !many
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: Material(
+              color: showAll ? Bs.blueSoft : Bs.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(color: showAll ? Bs.blue : Bs.border),
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => setState(() => _ordersOpen = !_ordersOpen),
+                child: Tooltip(
+                  message: showAll ? 'Thu gọn' : 'Xem cả ${os.length} đơn',
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.layers_outlined, size: 16, color: showAll ? Bs.blue : Bs.text2),
+                            const SizedBox(width: 3),
+                            Text(
+                              '${os.length}',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: showAll ? Bs.blue : Bs.text),
+                            ),
+                          ],
+                        ),
+                        Icon(showAll ? Icons.expand_less : Icons.expand_more, size: 18, color: showAll ? Bs.blue : Bs.text2),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
     return Material(
       color: Bs.surface,
       child: Container(
@@ -1230,33 +1273,40 @@ class _ChatScreenState extends State<ChatScreen> {
           border: Border(bottom: BorderSide(color: Bs.divider)),
         ),
         padding: const EdgeInsets.fromLTRB(10, 5, 0, 5),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            // Một đơn: thẻ trải hết chiều ngang; nhiều đơn: các thẻ cuộn ngang.
-            Expanded(
-              child: os.length == 1
-                  ? OrderProgressCard(os.first, onTap: () => open(os.first))
-                  : SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final o in os)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: SizedBox(width: 290, child: OrderProgressCard(o, onTap: () => open(o))),
-                            ),
-                        ],
-                      ),
-                    ),
+            Row(
+              children: [
+                Expanded(child: OrderProgressCard(os.first, onTap: () => open(os.first))),
+                ?toggle,
+                IconButton(
+                  tooltip: 'Cập nhật tiến độ đơn',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _syncingOrders ? null : () => _syncOrders(manual: true),
+                  icon: _syncingOrders
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.sync, size: 20),
+                ),
+              ],
             ),
-            IconButton(
-              tooltip: 'Cập nhật tiến độ đơn',
-              visualDensity: VisualDensity.compact,
-              onPressed: _syncingOrders ? null : () => _syncOrders(manual: true),
-              icon: _syncingOrders
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.sync, size: 20),
-            ),
+            // Xổ xuống: các đơn còn lại, dài quá thì cuộn trong khung (không đẩy mất khung chat).
+            if (showAll)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .3),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: Column(
+                    children: [
+                      for (final o in os.skip(1))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: OrderProgressCard(o, onTap: () => open(o)),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
           ],
         ),
       ),

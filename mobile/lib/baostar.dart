@@ -1706,6 +1706,21 @@ List<Map> trackedOrders(Conversation c, {List<Map>? orders, int? at}) {
       .toList();
 }
 
+/// Thứ tự đơn trong khung chat: đang chạy trước, rồi chờ chạy, rồi đơn đã xong / huỷ (giữ thứ tự mới nhất trước trong mỗi nhóm).
+/// Đơn đầu là đơn đại diện hiện khi thu gọn.
+List<Map> leadFirst(List<Map> os) {
+  int rank(Map o) => switch (o['status'] ?? 'new') {
+    'shipping' => 0,
+    'new' => 1,
+    _ => 2,
+  };
+  final idx = {for (final (i, o) in os.indexed) identityHashCode(o): i};
+  return [...os]..sort((a, b) {
+    final r = rank(a).compareTo(rank(b));
+    return r != 0 ? r : idx[identityHashCode(a)]!.compareTo(idx[identityHashCode(b)]!);
+  });
+}
+
 /// Hỏi Baostar trạng thái các đơn chưa xong (như nút cập nhật ở tab Đơn hàng): đơn vừa xong thì báo khách, rồi lưu lên máy chủ.
 /// Trả số đơn đã đổi.
 Future<int> syncOrderStatus(List<Map> orders) async {
