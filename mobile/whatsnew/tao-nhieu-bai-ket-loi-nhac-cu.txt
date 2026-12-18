@@ -1,0 +1,4 @@
+SỬA LỖI
+• Tạo bài bằng ChatGPT: bài thứ 2 trở đi không còn kẹt lời nhắc cũ
+Trước: Tạo nhiều bài (hoặc tạo bài lần 2), ô soạn ChatGPT còn giữ lời nhắc của bài trước, app báo **"Không gửi được lời nhắc cho ChatGPT"** và dừng.
+Sau: App xoá bản nháp lời nhắc cũ trước khi mở đoạn chat mới; nếu ô soạn vẫn giữ lời nhắc giống hệt thì app gửi luôn lời nhắc đó, **tạo bài tiếp bình thường**.

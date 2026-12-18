@@ -291,4 +291,22 @@ void main() {
     expect(answerFromPage('$prompt\n⟦GH9030⟧\nBài thật #shop\n⟦/GH9030⟧\n$prompt', 9030), 'Bài thật #shop');
     expect(answerFromPage('$prompt\n$prompt', 9030), '');
   });
+
+  test('ask: ô soạn kẹt bản nháp lời nhắc bài trước (giống hệt, khác mã) thì gửi luôn với mã cũ', () async {
+    var sent = false;
+    const draft = 'QUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là ⟦GH2669⟧ và $markerPhrase ⟦/GH2669⟧.\n\nViết bài\n\n\n';
+    final web = GptWeb(
+      runner: (e) async {
+        if (e.contains("normalize('NFC') : ''")) return draft;
+        if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+        if (e.contains('b.click()')) return sent = true;
+        if (e.contains("return 'sent'")) return sent ? 'sent' : 'typed';
+        if (e.contains('data-message-complete')) return {'t': '⟦GH2669⟧\nBài viết hay #shop\n⟦/GH2669⟧', 'busy': false, 'err': ''};
+        if (e.endsWith('.length')) return 0;
+        return null;
+      },
+    )..pace = 0;
+    expect(await web.ask('Viết bài', (_) {}), 'Bài viết hay #shop');
+    expect(web.diag.any((l) => l.contains('dùng mã cũ GH2669')), isTrue);
+  });
 }
