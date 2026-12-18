@@ -157,6 +157,9 @@ class MainActivity : FlutterActivity() {
                     val i = Intent(this, KeepAliveService::class.java).putExtra("text", call.argument<String>("text") ?: "Đang tạo bài…")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
                     bgActive = true
+                    // Không để màn hình tự tắt trong lúc tạo: tắt màn hình thì máy dễ cho trang ChatGPT / mạng ngủ, tạo bài lỗi.
+                    // Chỉ chặn tự tắt theo thời gian chờ; bấm nút nguồn vẫn tắt được (khi đó dịch vụ nền vẫn cố chạy tiếp).
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     keepWebViewsRunning()
                     result.success(true)
                 } catch (e: Exception) {
@@ -165,6 +168,7 @@ class MainActivity : FlutterActivity() {
                 "bgStop" -> {
                     stopService(Intent(this, KeepAliveService::class.java))
                     bgActive = false
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     val done = call.argument<String>("done")
                     // Xong lúc người dùng đang ở ngoài app: báo một thông báo, bấm vào mở lại app.
                     if (!done.isNullOrEmpty() && !resumed) try {
