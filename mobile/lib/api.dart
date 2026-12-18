@@ -1022,10 +1022,8 @@ class PagePost {
 
   /// Đọc một bài từ Graph (published_posts / scheduled_posts).
   static PagePost fromJson(FbPage page, Map j, {required bool scheduled}) {
-    final sec = (j['scheduled_publish_time'] as num?)?.toInt();
-    final at = scheduled && sec != null
-        ? DateTime.fromMillisecondsSinceEpoch(sec * 1000)
-        : DateTime.tryParse('${j['created_time'] ?? ''}')?.toLocal() ?? DateTime(2000);
+    final sched = graphTime(j['scheduled_publish_time']);
+    final at = scheduled && sched != null ? sched : DateTime.tryParse('${j['created_time'] ?? ''}')?.toLocal() ?? DateTime(2000);
     int total(dynamic v) => ((v is Map ? (v['summary'] is Map ? v['summary']['total_count'] : v['count']) : null) as num?)?.toInt() ?? 0;
     final id = '${j['id'] ?? ''}';
     int insight(String name) {
@@ -1088,6 +1086,16 @@ String? scheduleTimeError(DateTime at, [DateTime? now]) {
 }
 
 int unixSeconds(DateTime t) => t.millisecondsSinceEpoch ~/ 1000;
+
+/// Giờ Graph trả về dạng số giây (1766030400), chuỗi số ("1766030400") hoặc chuỗi giờ ("2026-12-18T03:00:00+0000").
+/// Trước đây chỉ đọc dạng số: dạng chuỗi làm bài hẹn hiện sai giờ / Tổng quan báo nhầm "không có bài lên lịch".
+DateTime? graphTime(Object? v) {
+  if (v is num) return DateTime.fromMillisecondsSinceEpoch(v.toInt() * 1000);
+  final s = '${v ?? ''}'.trim();
+  if (s.isEmpty) return null;
+  final n = int.tryParse(s);
+  return n != null ? DateTime.fromMillisecondsSinceEpoch(n * 1000) : DateTime.tryParse(s)?.toLocal();
+}
 
 Future<void> editPostText(PagePost p, String text) => fbPost('/${p.id}', p.page.token, {'message': text});
 Future<void> deletePagePost(PagePost p) => fbDelete('/${p.id}', p.page.token);

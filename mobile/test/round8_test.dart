@@ -74,4 +74,15 @@ void main() {
     await tellDoneOrders([fresh.first], send: (o, t) async => ++sent > 0);
     expect(sent, 0);
   });
+
+  test('R5-19 giờ hẹn Graph dạng số / chuỗi số / chuỗi giờ đều đọc được', () {
+    final t = DateTime.utc(2026, 12, 20, 3);
+    final sec = t.millisecondsSinceEpoch ~/ 1000;
+    expect(graphTime(sec), t.toLocal());
+    expect(graphTime('$sec'), t.toLocal());
+    expect(graphTime('2026-12-20T03:00:00+0000'), t.toLocal());
+    expect(graphTime(null), isNull);
+    final page = FbPage('1', 'P', 't', '');
+    expect(PagePost.fromJson(page, {'id': '1_2', 'scheduled_publish_time': '2026-12-20T03:00:00+0000', 'created_time': '2026-12-01T00:00:00+0000'}, scheduled: true).at, t.toLocal());
+  });
 }

@@ -212,7 +212,7 @@ PageStats parseCombinedStats(Map r, DateTime now) {
   Map edge(String k) => r[k] is Map ? r[k] as Map : const {};
   final sched = <DateTime>[
     for (final j in (edge('scheduled_posts')['data'] as List? ?? []).whereType<Map>())
-      if ((j['scheduled_publish_time'] as num?)?.toInt() case final sec?) DateTime.fromMillisecondsSinceEpoch(sec * 1000),
+      if (graphTime(j['scheduled_publish_time']) case final t?) t,
   ];
   return buildStats(scheduledAt: sched, recent: parseRecentPosts(edge('published_posts')), followers: (r['followers_count'] as num?)?.toInt(), now: now);
 }
