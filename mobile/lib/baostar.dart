@@ -567,10 +567,13 @@ String foldVi(String s) {
   return t;
 }
 
-/// Tìm theo tên khách / mã chuyển khoản / mã đơn (bỏ dấu #, không cần gõ dấu), mọi từ phải khớp.
+/// Tìm theo tên khách / mã chuyển khoản / mã đơn / link (bỏ dấu #, không cần gõ dấu), mọi từ phải khớp.
 bool orderMatches(Map o, String q) {
-  final hay = foldVi('${o['customer']?['name'] ?? ''} ${o['payCode'] ?? ''} ${o['providerOrderId'] ?? ''}');
-  return foldVi(q).replaceAll('#', ' ').split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every(hay.contains);
+  final links = {'${o['link'] ?? ''}', for (final l in (o['lines'] as List? ?? const []).whereType<Map>()) '${l['link'] ?? ''}'};
+  final hay = foldVi('${o['customer']?['name'] ?? ''} ${o['payCode'] ?? ''} ${o['providerOrderId'] ?? ''} ${links.join(' ')} ${links.map(normLink).join(' ')}');
+  // Dán nguyên link (m./www., mã chia sẻ khác) vẫn khớp: so cả dạng link đã chuẩn hoá.
+  bool has(String w) => hay.contains(w) || (w.contains('/') && hay.contains(normLink(w)));
+  return foldVi(q).replaceAll('#', ' ').split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every(has);
 }
 
 final _platPrefix = RegExp(
@@ -618,7 +621,8 @@ bool looksLikePriceList(String t) =>
 
 (String?, int?) parseAsk(List<String> texts) {
   const word = r'(like|lai|tim|cảm xúc|follow|fl|theo dõi|sub|đăng ký|view|lượt xem|mắt|cmt|comment|bình luận|share|chia sẻ|thành viên|mem)';
-  const n = r'(\d+(?:[.,]\d+)?\s*(?:k|n|nghìn|ngàn|tr)?)';
+  // Số có nhiều nhóm nghìn ("2.500.000") đọc trọn; không bắt đầu giữa một số (trước đây "2.500.000 view" ra 500.000).
+  const n = r'(?<![\d.,])((?:\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(?:k|n|nghìn|ngàn|tr)?)';
   final a = RegExp('$n\\s*$word', caseSensitive: false), b = RegExp('$word\\s*$n(?![\\w/])', caseSensitive: false);
   String? kind;
   int? qty;
@@ -1017,7 +1021,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Future<void> cancel(Map q) async {
-    if (!await confirm(context, 'Huỷ báo giá ${q['payCode']}?', 'Báo giá bị xoá ở cả app và PC.')) return;
+    // Khách đã trả / đã có đơn chạy một phần: nói rõ trước khi xoá (xoá rồi không còn dấu vết tiền đã thu, dòng đơn chưa chạy).
+    final placed = linesOf(q).where((l) => '${l['providerOrderId'] ?? ''}'.isNotEmpty).length;
+    final warn = [
+      if (q['state'] == 'paid') 'Khách ĐÃ TRẢ ${money(num.tryParse('${q['paidAmount'] ?? q['sell'] ?? 0}') ?? 0)} cho báo giá này: huỷ thì nhớ hoàn tiền hoặc tạo đơn tay.',
+      if (placed > 0) 'Đã tạo $placed/${linesOf(q).length} đơn; các dòng còn lại sẽ không được tạo.',
+    ].join('\n');
+    if (!await confirm(context, 'Huỷ báo giá ${q['payCode']}?', 'Báo giá bị xoá ở cả app và PC.${warn.isEmpty ? '' : '\n\n$warn'}')) return;
     await Cloud.saveList('quotes', remove: ['${q['id']}']).catchError((e) => snack(friendlyError(e)));
     reload();
   }
@@ -1034,6 +1044,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   Future<void> _refreshStatus(List<Map> orders) async {
     final b = await BaostarStore.load();
+    // Danh sách trên màn có thể đã cũ (mở lâu): máy chủ bot có thể đã báo khách đơn xong (ghi doneSentAt) trong lúc đó.
+    // Dùng bản mới tải để không nhắn khách "đơn xong" lần 2 và không ghi đè doneSentAt của máy chủ bằng bản cũ.
+    orders = await freshOrders(orders);
     final changed = <Map>[];
     for (final o in orders.where((o) => o['providerOrderId'] != null && !_final.hasMatch('${o['svcStatus']}')).take(20)) {
       try {
@@ -1049,6 +1062,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final missed = orders
         .where((o) => !changed.contains(o) && o['status'] == 'done' && ((o['doneSentAt'] ?? 0) as num) == 0 && ((o['completedAt'] ?? 0) as num) > day)
         .toList();
+    // Hỏi trạng thái 20 đơn mất một lúc: xem lại lần nữa ngay trước khi nhắn khách.
+    final sentNow = {for (final o in await freshOrders(missed)) if (((o['doneSentAt'] ?? 0) as num) > 0) '${o['id']}'};
+    missed.removeWhere((o) => sentNow.contains('${o['id']}'));
     final told = await tellDoneOrders([...changed, ...missed], psids: psids);
     for (final o in missed.where((o) => ((o['doneSentAt'] ?? 0) as num) > 0)) {
       changed.add(o);
@@ -1190,7 +1206,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         leading: const Icon(Icons.search, color: Bs.text2, size: 20),
                         backgroundColor: const WidgetStatePropertyAll(Bs.surface),
                         side: const WidgetStatePropertyAll(BorderSide(color: Bs.divider)),
-                        hintText: 'Tìm tên khách, mã chuyển khoản, mã đơn',
+                        hintText: 'Tìm tên khách, mã chuyển khoản, mã đơn, link',
                         onChanged: (v) => setState(() => search = v),
                       ),
                     ),
@@ -1332,7 +1348,29 @@ String shortDate(dynamic ms) {
   return '${d.day}/${d.month} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 }
 
-String normLink(String l) => l.trim().replaceFirst(RegExp(r'[?#].*$'), '').replaceFirst(RegExp(r'/+$'), '').toLowerCase();
+/// Tham số trong link quyết định link trỏ tới đâu (giữ lại khi so trùng); tham số khác (mibextid, igsh, si, utm_…) là
+/// mã theo dõi của app chia sẻ, bỏ đi.
+const _keyParams = {'v', 'id', 'story_fbid', 'fbid', 'list'};
+
+/// Khoá so trùng một link: bỏ http(s)://, www./m./web./mbasic., mã theo dõi, #…, dấu / cuối; giữ tham số định danh
+/// (youtube.com/watch?v=…, facebook.com/profile.php?id=…). Trước đây dupOf bỏ hết phần ?… (mọi video YouTube
+/// thành "cùng link") còn không bỏ www./m. (link m.facebook.com không thấy trùng với www.facebook.com).
+String normLink(String l) {
+  var t = l.trim().replaceFirst(RegExp(r'#.*$'), '').replaceFirst(RegExp(r'^https?://', caseSensitive: false), '');
+  t = t.replaceFirst(RegExp(r'^(www|m|web|mbasic)\.', caseSensitive: false), '');
+  final q = t.indexOf('?');
+  var path = q < 0 ? t : t.substring(0, q);
+  final keep = <String>[];
+  if (q >= 0) {
+    for (final kv in t.substring(q + 1).split('&')) {
+      final k = kv.split('=').first.toLowerCase();
+      if (_keyParams.contains(k)) keep.add(kv);
+    }
+    keep.sort();
+  }
+  path = path.replaceFirst(RegExp(r'/+$'), '');
+  return (keep.isEmpty ? path : '$path?${keep.join('&')}').toLowerCase();
+}
 
 /// Như dupOf của PC: cùng link + máy chủ đã có trong báo giá đang làm, hoặc có đơn / báo giá trong 24 giờ. '' = không trùng.
 String dupOf(Map l, {List<Map> cart = const [], required List<Map> orders, required List<Map> quotes}) {
@@ -1356,22 +1394,16 @@ final _paidHint = RegExp(
   caseSensitive: false,
 );
 
-String _normLink(String l) => l
-    .trim()
-    .toLowerCase()
-    .replaceFirst(RegExp(r'^https?://'), '')
-    .replaceFirst(RegExp(r'^(www|m|web|mbasic)\.'), '')
-    .replaceFirst(RegExp(r'/+$'), '');
 
 /// Link khách gửi đã làm chưa: ('done', mã đơn) đã chạy Baostar, ('quote', mã TT) đang trong báo giá chưa chạy, ('', '') chưa làm.
 (String, String) linkState(String link, {List<Map>? orders, List<Map>? quotes}) {
-  final k = _normLink(link);
+  final k = normLink(link);
   for (final o in orders ?? Cloud.items('orders')) {
-    if (_normLink('${o['link'] ?? ''}') == k) return ('done', '${o['providerOrderId'] ?? ''}');
+    if (normLink('${o['link'] ?? ''}') == k) return ('done', '${o['providerOrderId'] ?? ''}');
   }
   for (final q in quotes ?? Cloud.items('quotes')) {
     for (final l in linesOf(q)) {
-      if (_normLink('${l['link'] ?? ''}') != k) continue;
+      if (normLink('${l['link'] ?? ''}') != k) continue;
       final id = '${l['providerOrderId'] ?? ''}';
       return id.isNotEmpty ? ('done', id) : ('quote', '${q['payCode'] ?? ''}');
     }
@@ -1543,6 +1575,18 @@ String doneGroupText(List<Map> g) {
 
 /// Cập nhật trạng thái tay mà đơn vừa xong: nhắn khách ngay (gộp theo khách) và ghi doneSentAt để máy chủ không báo lại.
 /// send: gửi tin (mặc định tellQuoteCustomer), tách ra để test. Trả số đơn đã báo.
+/// Bản mới nhất trong kho của các đơn [orders] (theo id); tải kho lỗi thì giữ bản đang có.
+Future<List<Map>> freshOrders(List<Map> orders) async {
+  if (Cloud.token == null || orders.isEmpty) return orders;
+  try {
+    await Cloud.load(Cloud.token!);
+  } catch (_) {
+    return orders;
+  }
+  final byId = {for (final o in Cloud.items('orders')) '${o['id']}': o};
+  return [for (final o in orders) byId['${o['id']}'] ?? o];
+}
+
 Future<int> tellDoneOrders(List<Map> orders, {Map<String, String> psids = const {}, Future<bool> Function(Map o, String text)? send}) async {
   final groups = <String, List<Map>>{};
   for (final o in orders) {

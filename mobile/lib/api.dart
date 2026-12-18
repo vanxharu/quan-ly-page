@@ -377,13 +377,39 @@ Future<List<Message>> loadMessages(Conversation c) async {
 /// [replyTo]: mid của tin cần trả lời (khách thấy tin trích như bấm Trả lời trên Messenger).
 /// Trả về mid của tin vừa gửi.
 Future<String> sendTextTo(Conversation c, String text, {String? replyTo}) async {
-  final r = await fbPost('/${c.page.id}/messages', c.page.token, {
-    'recipient': {'id': c.customerId},
-    'messaging_type': 'RESPONSE',
-    'message': {'text': text},
-    if (replyTo != null && replyTo.isNotEmpty) 'reply_to': {'mid': replyTo},
-  });
-  return '${r['message_id'] ?? ''}';
+  // Messenger nhận tối đa 2000 ký tự mỗi tin: tin dài hơn (báo giá / đơn nhiều link, mẫu dài) chia thành nhiều tin.
+  var first = '';
+  for (final (i, part) in splitMessage(text).indexed) {
+    final r = await fbPost('/${c.page.id}/messages', c.page.token, {
+      'recipient': {'id': c.customerId},
+      'messaging_type': 'RESPONSE',
+      'message': {'text': part},
+      if (i == 0 && replyTo != null && replyTo.isNotEmpty) 'reply_to': {'mid': replyTo},
+    });
+    if (i == 0) first = '${r['message_id'] ?? ''}';
+  }
+  return first;
+}
+
+/// Chia tin dài thành các phần ≤ [max] ký tự (Messenger từ chối cả tin dài hơn 2000): cắt ở cuối dòng, không có thì ở
+/// dấu cách, không cắt đôi emoji. Tin ngắn trả nguyên một phần.
+List<String> splitMessage(String text, [int max = 2000]) {
+  final out = <String>[];
+  var rest = text;
+  while (rest.length > max) {
+    var cut = rest.lastIndexOf('\n', max);
+    if (cut < max ~/ 2) cut = rest.lastIndexOf(' ', max);
+    if (cut < max ~/ 2) {
+      cut = max;
+      final u = rest.codeUnitAt(cut - 1);
+      if (u >= 0xD800 && u <= 0xDBFF) cut--; // nửa đầu của emoji: để cả emoji sang phần sau
+    }
+    final head = rest.substring(0, cut).trimRight();
+    if (head.isNotEmpty) out.add(head);
+    rest = rest.substring(cut).replaceFirst(RegExp(r'^[ \n]+'), '');
+  }
+  if (rest.trim().isNotEmpty || out.isEmpty) out.add(rest);
+  return out;
 }
 
 /// Thả cảm xúc vào một tin (Send API, sender_action react); [emoji] null = gỡ cảm xúc đã thả.
@@ -996,10 +1022,8 @@ class PagePost {
 
   /// Đọc một bài từ Graph (published_posts / scheduled_posts).
   static PagePost fromJson(FbPage page, Map j, {required bool scheduled}) {
-    final sec = (j['scheduled_publish_time'] as num?)?.toInt();
-    final at = scheduled && sec != null
-        ? DateTime.fromMillisecondsSinceEpoch(sec * 1000)
-        : DateTime.tryParse('${j['created_time'] ?? ''}')?.toLocal() ?? DateTime(2000);
+    final sched = graphTime(j['scheduled_publish_time']);
+    final at = scheduled && sched != null ? sched : DateTime.tryParse('${j['created_time'] ?? ''}')?.toLocal() ?? DateTime(2000);
     int total(dynamic v) => ((v is Map ? (v['summary'] is Map ? v['summary']['total_count'] : v['count']) : null) as num?)?.toInt() ?? 0;
     final id = '${j['id'] ?? ''}';
     int insight(String name) {
@@ -1062,6 +1086,16 @@ String? scheduleTimeError(DateTime at, [DateTime? now]) {
 }
 
 int unixSeconds(DateTime t) => t.millisecondsSinceEpoch ~/ 1000;
+
+/// Giờ Graph trả về dạng số giây (1766030400), chuỗi số ("1766030400") hoặc chuỗi giờ ("2026-12-18T03:00:00+0000").
+/// Trước đây chỉ đọc dạng số: dạng chuỗi làm bài hẹn hiện sai giờ / Tổng quan báo nhầm "không có bài lên lịch".
+DateTime? graphTime(Object? v) {
+  if (v is num) return DateTime.fromMillisecondsSinceEpoch(v.toInt() * 1000);
+  final s = '${v ?? ''}'.trim();
+  if (s.isEmpty) return null;
+  final n = int.tryParse(s);
+  return n != null ? DateTime.fromMillisecondsSinceEpoch(n * 1000) : DateTime.tryParse(s)?.toLocal();
+}
 
 Future<void> editPostText(PagePost p, String text) => fbPost('/${p.id}', p.page.token, {'message': text});
 Future<void> deletePagePost(PagePost p) => fbDelete('/${p.id}', p.page.token);

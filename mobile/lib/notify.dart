@@ -14,7 +14,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'api.dart' show friendlyError, server;
+import 'api.dart' show friendlyError, server, splitMessage;
 
 const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
 const _appId = String.fromEnvironment('FIREBASE_APP_ID');
@@ -236,6 +236,16 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
       }
     }
   } catch (e) {
+    // "Đã đọc" lỗi (mất mạng, Page chưa đăng nhập…): thông báo đã tự đóng theo ý người dùng. Không bật lại một thông báo
+    // reo to "Chưa gửi được" (không có tin nào để gửi); vẫn thử bỏ "chưa đọc" ở máy chủ để app không tô đậm hội thoại.
+    if (r.actionId != 'reply') {
+      debugPrint('notify: Đã đọc lỗi: $e');
+      final user = await const FlutterSecureStorage().read(key: 'fbToken').catchError((_) => null) ?? '';
+      if (user.isNotEmpty) {
+        await server('inbox', {'userToken': user, 'pageId': '${d['pageId']}', 'psid': '${d['psid']}'}).catchError((_) => <String, dynamic>{});
+      }
+      return;
+    }
     // Hết giờ chờ / rớt mạng khi trả lời: Facebook có thể đã nhận tin. Không mời gửi lại 1 chạm (khách nhận 2 lần),
     // bấm thông báo mở hội thoại để xem tin đã tới chưa.
     if (r.actionId == 'reply' && (e is TimeoutException || e is SocketException || e is http.ClientException)) {
@@ -287,18 +297,21 @@ Future<bool> sendAsPage(String pageId, String psid, String text) async {
   final token = await _pageToken(pageId);
   if (token.isEmpty || psid.isEmpty) return false;
   try {
-    final res = await http
-        .post(
-          Uri.parse('$_graph/me/messages?access_token=$token'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({
-            'recipient': {'id': psid},
-            'messaging_type': 'RESPONSE',
-            'message': {'text': text},
-          }),
-        )
-        .timeout(const Duration(seconds: 20));
-    return (jsonDecode(res.body) as Map)['error'] == null;
+    for (final part in splitMessage(text)) {
+      final res = await http
+          .post(
+            Uri.parse('$_graph/me/messages?access_token=$token'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'recipient': {'id': psid},
+              'messaging_type': 'RESPONSE',
+              'message': {'text': part},
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if ((jsonDecode(res.body) as Map)['error'] != null) return false;
+    }
+    return true;
   } catch (_) {
     return false;
   }

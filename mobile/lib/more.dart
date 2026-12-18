@@ -189,7 +189,7 @@ class _BulkScreenState extends State<BulkScreen> {
       result.clear();
       showList = true;
     });
-    var ok = 0, fail = 0;
+    var ok = 0, fail = 0, unsure = 0;
     for (final c in targets) {
       if (stop || !mounted) break;
       setState(() => result[c.key] = null);
@@ -212,14 +212,22 @@ class _BulkScreenState extends State<BulkScreen> {
           if (mounted) setState(() => status = 'Dừng vì Meta giới hạn: ${e.message}');
           break;
         }
-      } catch (_) {
+      } catch (e) {
         fail++;
         result[c.key] = false;
+        // Rớt mạng / hết giờ chờ: Facebook có thể đã nhận tin. Bỏ chọn khách này để bấm Gửi lại không nhắn trùng;
+        // muốn gửi lại thì mở hội thoại xem tin đã tới chưa rồi tick lại.
+        if (isNetworkError(e)) {
+          unsure++;
+          picked.remove(c.key);
+        }
       }
       if (mounted) {
         setState(() {
           done++;
-          status = 'Đã gửi $ok / ${targets.length}${fail > 0 ? ' · lỗi $fail' : ''}';
+          status =
+              'Đã gửi $ok / ${targets.length}${fail > 0 ? ' · lỗi $fail' : ''}'
+              '${unsure > 0 ? ' ($unsure khách mất mạng lúc gửi, có thể đã nhận: đã bỏ chọn, xem hội thoại trước khi gửi lại)' : ''}';
         });
       }
       await Future.delayed(Duration(milliseconds: 1500 + Random().nextInt(1000)));
