@@ -618,7 +618,8 @@ bool looksLikePriceList(String t) =>
 
 (String?, int?) parseAsk(List<String> texts) {
   const word = r'(like|lai|tim|cảm xúc|follow|fl|theo dõi|sub|đăng ký|view|lượt xem|mắt|cmt|comment|bình luận|share|chia sẻ|thành viên|mem)';
-  const n = r'(\d+(?:[.,]\d+)?\s*(?:k|n|nghìn|ngàn|tr)?)';
+  // Số có nhiều nhóm nghìn ("2.500.000") đọc trọn; không bắt đầu giữa một số (trước đây "2.500.000 view" ra 500.000).
+  const n = r'(?<![\d.,])((?:\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(?:k|n|nghìn|ngàn|tr)?)';
   final a = RegExp('$n\\s*$word', caseSensitive: false), b = RegExp('$word\\s*$n(?![\\w/])', caseSensitive: false);
   String? kind;
   int? qty;
