@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
 
 void main() {
@@ -24,5 +25,20 @@ void main() {
     expect(dupOf({'link': 'https://youtube.com/watch?v=BBB', 'serviceId': '9'}, orders: orders, quotes: const []), isEmpty);
     expect(dupOf({'link': 'https://m.youtube.com/watch?v=AAA&si=x', 'serviceId': '9'}, orders: orders, quotes: const []), isNotEmpty);
     expect(linkState('https://www.youtube.com/watch?v=AAA&feature=share', orders: orders, quotes: const []).$1, 'done');
+  });
+
+  test('R5-17 tin dài hơn 2000 ký tự chia ở cuối dòng, không mất chữ', () {
+    expect(splitMessage('ngắn'), ['ngắn']);
+    final lines = [for (var i = 0; i < 60; i++) '• Dòng $i https://facebook.com/abc/posts/${'9' * 20} · SL 1.000'];
+    final text = lines.join('\n');
+    expect(text.length, greaterThan(2000));
+    final parts = splitMessage(text);
+    expect(parts.length, greaterThan(1));
+    expect(parts.every((p) => p.length <= 2000), isTrue);
+    expect(parts.join('\n'), text);
+    final emoji = '😀' * 1500; // 3000 đơn vị UTF-16, không có chỗ xuống dòng
+    final e = splitMessage(emoji);
+    expect(e.every((p) => p.length <= 2000 && !p.codeUnitAt(p.length - 1).toRadixString(16).startsWith('d8')), isTrue);
+    expect(e.join(), emoji);
   });
 }

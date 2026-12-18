@@ -377,13 +377,39 @@ Future<List<Message>> loadMessages(Conversation c) async {
 /// [replyTo]: mid của tin cần trả lời (khách thấy tin trích như bấm Trả lời trên Messenger).
 /// Trả về mid của tin vừa gửi.
 Future<String> sendTextTo(Conversation c, String text, {String? replyTo}) async {
-  final r = await fbPost('/${c.page.id}/messages', c.page.token, {
-    'recipient': {'id': c.customerId},
-    'messaging_type': 'RESPONSE',
-    'message': {'text': text},
-    if (replyTo != null && replyTo.isNotEmpty) 'reply_to': {'mid': replyTo},
-  });
-  return '${r['message_id'] ?? ''}';
+  // Messenger nhận tối đa 2000 ký tự mỗi tin: tin dài hơn (báo giá / đơn nhiều link, mẫu dài) chia thành nhiều tin.
+  var first = '';
+  for (final (i, part) in splitMessage(text).indexed) {
+    final r = await fbPost('/${c.page.id}/messages', c.page.token, {
+      'recipient': {'id': c.customerId},
+      'messaging_type': 'RESPONSE',
+      'message': {'text': part},
+      if (i == 0 && replyTo != null && replyTo.isNotEmpty) 'reply_to': {'mid': replyTo},
+    });
+    if (i == 0) first = '${r['message_id'] ?? ''}';
+  }
+  return first;
+}
+
+/// Chia tin dài thành các phần ≤ [max] ký tự (Messenger từ chối cả tin dài hơn 2000): cắt ở cuối dòng, không có thì ở
+/// dấu cách, không cắt đôi emoji. Tin ngắn trả nguyên một phần.
+List<String> splitMessage(String text, [int max = 2000]) {
+  final out = <String>[];
+  var rest = text;
+  while (rest.length > max) {
+    var cut = rest.lastIndexOf('\n', max);
+    if (cut < max ~/ 2) cut = rest.lastIndexOf(' ', max);
+    if (cut < max ~/ 2) {
+      cut = max;
+      final u = rest.codeUnitAt(cut - 1);
+      if (u >= 0xD800 && u <= 0xDBFF) cut--; // nửa đầu của emoji: để cả emoji sang phần sau
+    }
+    final head = rest.substring(0, cut).trimRight();
+    if (head.isNotEmpty) out.add(head);
+    rest = rest.substring(cut).replaceFirst(RegExp(r'^[ \n]+'), '');
+  }
+  if (rest.trim().isNotEmpty || out.isEmpty) out.add(rest);
+  return out;
 }
 
 /// Thả cảm xúc vào một tin (Send API, sender_action react); [emoji] null = gỡ cảm xúc đã thả.

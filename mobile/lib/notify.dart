@@ -14,7 +14,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'api.dart' show friendlyError, server;
+import 'api.dart' show friendlyError, server, splitMessage;
 
 const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
 const _appId = String.fromEnvironment('FIREBASE_APP_ID');
@@ -297,18 +297,21 @@ Future<bool> sendAsPage(String pageId, String psid, String text) async {
   final token = await _pageToken(pageId);
   if (token.isEmpty || psid.isEmpty) return false;
   try {
-    final res = await http
-        .post(
-          Uri.parse('$_graph/me/messages?access_token=$token'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({
-            'recipient': {'id': psid},
-            'messaging_type': 'RESPONSE',
-            'message': {'text': text},
-          }),
-        )
-        .timeout(const Duration(seconds: 20));
-    return (jsonDecode(res.body) as Map)['error'] == null;
+    for (final part in splitMessage(text)) {
+      final res = await http
+          .post(
+            Uri.parse('$_graph/me/messages?access_token=$token'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'recipient': {'id': psid},
+              'messaging_type': 'RESPONSE',
+              'message': {'text': part},
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if ((jsonDecode(res.body) as Map)['error'] != null) return false;
+    }
+    return true;
   } catch (_) {
     return false;
   }
