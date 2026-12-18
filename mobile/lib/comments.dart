@@ -40,7 +40,12 @@ class CommentsScreenState extends State<CommentsScreen> {
     setState(() => loading = true);
     errors.clear();
     final all = <FbComment>[];
+    // Bình luận máy chủ bot lưu qua webhook: thấy cả bình luận ở bài cũ mà app không đọc tới. Máy chủ lỗi / chưa kết nối thì bỏ qua.
+    final tok = session.token;
+    final saved = tok == null ? Future.value(<FbComment>[]) : serverComments(tok, session.pages).catchError((_) => <FbComment>[]);
     await Future.wait(session.pages.map((p) => loadComments(p).then(all.addAll).catchError((e) => errors.add('${p.name}: ${cleanErr(e)}'))));
+    final have = {for (final c in all) c.id};
+    all.addAll(await withPostTexts([for (final c in await saved) if (!have.contains(c.id)) c]));
     all.sort((a, b) => b.at.compareTo(a.at));
     if (mounted) {
       setState(() {

@@ -162,6 +162,53 @@ void main() {
     });
   });
 
+  // ── Bình luận ở mọi bài: lấy thêm từ máy chủ bot (webhook đã lưu) ──
+  group('serverComments', () {
+    final now = DateTime.utc(2026, 12, 18, 12);
+    final other = FbPage('P2', 'Shop 2', 'tok2', '');
+
+    test('chỉ Page của mình, bỏ bình luận của chính Page, nhắn riêng được trong 7 ngày', () async {
+      Map<String, dynamic>? sent;
+      client = MockClient((r) async {
+        sent = jsonDecode(r.body) as Map<String, dynamic>;
+        return _ok({
+          'comments': [
+            {'page_id': 'P1', 'id': 'c1', 'post': 'P1_9', 'from_id': 'U1', 'name': 'An', 'text': 'còn hàng?', 'at': '2026-12-18T10:00:00Z', 'hidden': false},
+            {'page_id': 'P1', 'id': 'c2', 'post': 'P1_9', 'from_id': 'U2', 'name': '', 'text': 'cũ', 'at': '2026-11-01T10:00:00Z', 'hidden': true},
+            {'page_id': 'P1', 'id': 'c3', 'post': 'P1_9', 'from_id': 'P1', 'name': 'Shop', 'text': 'của Page', 'at': '2026-12-18T10:00:00Z'},
+            {'page_id': 'P9', 'id': 'c4', 'post': 'P9_1', 'from_id': 'U4', 'name': 'X', 'text': 'Page khác', 'at': '2026-12-18T10:00:00Z'},
+          ],
+        });
+      });
+      final out = await serverComments('utok', [page, other], now: now);
+      expect(sent?['action'], 'comments');
+      expect(sent?['userToken'], 'utok');
+      expect(out.map((c) => c.id), ['c1', 'c2']);
+      expect(out[0].canPrivate, isTrue);
+      expect(out[1].canPrivate, isFalse);
+      expect(out[1].hidden, isTrue);
+      expect(out[1].fromName, 'Người dùng Facebook');
+      expect(out[0].postText, '');
+    });
+
+    test('điền nội dung bài theo lô, lỗi thì giữ trống', () async {
+      final asked = <String>[];
+      client = MockClient((r) async {
+        asked.add(r.url.queryParameters['ids'] ?? '');
+        if (r.url.queryParameters['access_token'] == 'tok2') return http.Response('{"error":{"code":100,"message":"x"}}', 400);
+        return _ok({'P1_9': {'id': 'P1_9', 'message': 'Tăng like giá rẻ'}});
+      });
+      final list = [
+        FbComment(page, 'c1', 'P1_9', '', 'U1', 'An', 'hi', DateTime(2026), false, false, 0),
+        FbComment(page, 'c2', 'P1_9', '', 'U2', 'Bình', 'hi', DateTime(2026), false, false, 0),
+        FbComment(other, 'c3', 'P2_1', '', 'U3', 'C', 'hi', DateTime(2026), false, false, 0),
+      ];
+      final out = await withPostTexts(list);
+      expect(out.map((c) => c.postText), ['Tăng like giá rẻ', 'Tăng like giá rẻ', '']);
+      expect(asked, unorderedEquals(['P1_9', 'P2_1'])); // một lần mỗi Page, không hỏi trùng bài
+    });
+  });
+
   // ── QA-013: ảnh khách: giới hạn song song, ngừng khi bị giới hạn, nhớ kết quả ──
   group('fillPics', () {
     setUp(clearPicCache);

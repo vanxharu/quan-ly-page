@@ -451,7 +451,7 @@ class Vault {
 }
 
 // ── Máy chủ bot ──
-const _readOnlyActions = {'inbox', 'vault_get', 'stats', 'diag', 'long_token', 'push_register'};
+const _readOnlyActions = {'inbox', 'comments', 'vault_get', 'stats', 'diag', 'long_token', 'push_register'};
 
 /// Thao tác gửi lại an toàn khi kết nối rớt giữa chừng (chỉ đọc, hoặc ghi đè cùng một giá trị).
 bool serverRetryable(String action, Map<String, dynamic> body) =>
@@ -748,6 +748,63 @@ FbComment _comment(FbPage page, Map p, Map c) => FbComment(
   (c['comment_count'] as num?)?.toInt() ?? 0,
   c['can_reply_privately'] != false,
 );
+
+/// Bình luận khách mà máy chủ bot lưu qua webhook trong 30 ngày, ở mọi bài (kể cả bài cũ ngoài [commentFeedPosts] bài
+/// app đọc từ Facebook). Chỉ Page trong [pages]; chưa có nội dung bài (máy chủ chỉ biết mã bài), xem [withPostTexts].
+Future<List<FbComment>> serverComments(String userToken, List<FbPage> pages, {DateTime? now}) async {
+  final byId = {for (final p in pages) p.id: p};
+  final rows = (await server('comments', {'userToken': userToken}))['comments'] as List? ?? const [];
+  final privateUntil = (now ?? DateTime.now()).subtract(const Duration(days: 7)); // Facebook cho nhắn riêng trong 7 ngày
+  return [
+    for (final r in rows.whereType<Map>())
+      if (byId['${r['page_id']}'] case final page? when '${r['id'] ?? ''}'.isNotEmpty && '${r['from_id']}' != page.id)
+        () {
+          final at = DateTime.tryParse('${r['at']}')?.toLocal() ?? DateTime(2000);
+          final name = '${r['name'] ?? ''}';
+          return FbComment(
+            page,
+            '${r['id']}',
+            '${r['post'] ?? ''}',
+            '',
+            '${r['from_id'] ?? ''}',
+            name.isEmpty ? 'Người dùng Facebook' : name,
+            '${r['text'] ?? ''}',
+            at,
+            r['hidden'] == true,
+            false,
+            0,
+            at.isAfter(privateUntil),
+          );
+        }(),
+  ];
+}
+
+/// Điền nội dung bài cho các bình luận chưa có (đọc theo lô `?ids=`, 50 bài/lần). Lỗi thì giữ "bài viết".
+Future<List<FbComment>> withPostTexts(List<FbComment> list) async {
+  final texts = <String, String>{};
+  final byPage = <String, (FbPage, Set<String>)>{};
+  for (final c in list) {
+    if (c.postText.isEmpty && c.postId.isNotEmpty) (byPage[c.page.id] ??= (c.page, <String>{})).$2.add(c.postId);
+  }
+  for (final (page, ids) in byPage.values) {
+    final all = ids.toList();
+    for (var i = 0; i < all.length; i += 50) {
+      try {
+        final r = await fbGet('/', page.token, {'ids': all.skip(i).take(50).join(','), 'fields': 'message'});
+        r.forEach((k, v) {
+          if (v is Map && '${v['message'] ?? ''}'.isNotEmpty) texts[k] = '${v['message']}';
+        });
+      } catch (_) {}
+    }
+  }
+  return [
+    for (final c in list)
+      texts[c.postId] == null || c.postText.isNotEmpty
+          ? c
+          : (FbComment(c.page, c.id, c.postId, texts[c.postId]!, c.fromId, c.fromName, c.message, c.at, c.hidden, c.liked, c.replies, c.canPrivate)
+              ..privateSent = c.privateSent),
+  ];
+}
 
 /// Trả lời bình luận. Rớt mạng / hết giờ chờ mà Facebook thật ra đã nhận (Page đã có trả lời cùng chữ) thì coi là xong,
 /// không báo lỗi để người dùng bấm gửi lại ra 2 trả lời giống nhau.

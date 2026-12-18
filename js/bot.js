@@ -354,7 +354,7 @@
     const [orders, logs] = await Promise.all([
       q(sb().from('bot_orders').select('*').in('page_id', ids).order('created_at', { ascending: false }).limit(100)),
       // Lọc theo Page ngay trên máy chủ: lấy 150 dòng chung rồi mới lọc thì Page ít việc bị Page nhiều việc che mất.
-      q(sb().from('logs').select('*').or(ids.length ? `page_id.is.null,page_id.in.(${ids.map(id => `"${id}"`).join(',')})` : 'page_id.is.null').order('created_at', { ascending: false }).limit(150))]);
+      q(sb().from('logs').select('*').neq('kind', 'comment_in').or(ids.length ? `page_id.is.null,page_id.in.(${ids.map(id => `"${id}"`).join(',')})` : 'page_id.is.null').order('created_at', { ascending: false }).limit(150))]);
     const KIND = { keyword: ['Từ khoá', 'blue'], order: ['Đơn', 'green'], comment: ['Bình luận', 'purple'], comment_reply: ['Trả lời bình luận', 'teal'], error: ['Lỗi', 'red'] };
     const detail = d => [d.name, d.rule, d.text, (d.done || []).join(', '), d.message, d.phone].filter(Boolean).join(' · ');
     el.replaceChildren(
