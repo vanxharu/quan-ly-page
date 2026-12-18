@@ -1,0 +1,7 @@
+TÍNH NĂNG MỚI
+• Tạo đơn: thấy **số dư Baostar** ngay trên nút tạo đơn, trước khi bấm. Không đủ tiền thì hiện cảnh báo đỏ (thiếu bao nhiêu) nhưng **vẫn cho đặt**. Có nút tải lại (biểu tượng ↻) cạnh số dư, bấm sau khi nạp tiền; tab Đơn hàng cũng có nút này.
+• Tab Đơn hàng: nút **Chạy lại báo giá lỗi** chạy lại một lượt mọi đơn đã thu tiền mà tạo lỗi (vd thiếu số dư), xong tự nhắn khách.
+
+CẢI TIẾN
+• Hộp xác nhận tạo đơn (một hay nhiều đơn cùng lúc) báo trước nếu số dư Baostar không đủ; đơn nào lỗi vẫn nằm ở "Đã thu, chưa tạo đơn" để chạy sau.
+• **Nạp tiền Baostar ngay trong app**: tab Đơn hàng có nút thẻ cạnh "Số dư Baostar", mở trang Baostar trong app (đăng nhập 1 lần, app nhớ) để vào Nạp tiền. Ở màn tạo đơn, nút **nạp thêm** chỉ hiện khi số dư không đủ. Đóng trang nạp là số dư tự tải lại.

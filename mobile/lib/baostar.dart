@@ -14,6 +14,7 @@ import 'main.dart';
 import 'theme.dart';
 import 'notify.dart' show bankAlert;
 import 'orderdetail.dart';
+import 'topup.dart';
 
 /// API key Baostar lưu mã hoá trên máy (tự lấy từ web nếu đã nhập ở PC).
 class BaostarStore {
@@ -83,6 +84,15 @@ num get usdRate {
   final r = num.tryParse('${Cloud.part('svc')['usdRate']}') ?? 0;
   return r > 0 ? r : 27000;
 }
+
+/// Số dư Baostar quy ra đồng (tài khoản USD nhân tỉ giá PC), để so với tiền gốc đơn.
+num balanceVnd(num bal, String cur) => cur.toUpperCase() == 'USD' ? bal * usdRate : bal;
+
+/// Câu cảnh báo khi số dư Baostar không đủ tiền gốc [cost]; đủ / chưa biết số dư → null. Vẫn cho đặt: đơn lỗi chờ chạy lại sau.
+String? shortBalanceNote(num? balVnd, num cost) => balVnd == null || cost <= 0 || balVnd >= cost
+    ? null
+    : 'Số dư Baostar ${money(balVnd)}, đơn cần ~${money(cost)} (thiếu ${money(cost - balVnd)}). '
+          'Vẫn đặt được: đơn nào lỗi vì thiếu tiền sẽ nằm ở "Đã thu, chưa tạo đơn", nạp thêm (nút thẻ cạnh số dư) rồi bấm chạy lại.';
 
 /// Tạo đơn Baostar cho một dòng báo giá và lưu đơn vào dữ liệu chung với PC. Trả mã đơn Baostar.
 Future<String> placeLine(Map quote, Map line) async {
@@ -249,7 +259,7 @@ Future<List<String>> placeQuote(
   throw PlaceError(
     ids,
     '${ids.isEmpty ? '' : 'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}. '}Còn ${errors.length} dòng lỗi: ${errors.toSet().join('; ')}. '
-    'Báo giá ở "Đã thu, chưa tạo đơn" để thử lại.',
+    'Báo giá ở "Đã thu, chưa tạo đơn": nạp tiền / sửa xong vào tab Đơn hàng bấm "Chạy lại báo giá lỗi".',
   );
 }
 
@@ -1086,6 +1096,54 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
   }
 
+  /// Báo giá đã thu nhưng tạo đơn bị lỗi (vd thiếu số dư), chưa hẹn giờ, không đang tạo: chạy lại được.
+  List<Map> get failedQuotes => [
+    for (final q in Cloud.items('quotes'))
+      if (q['state'] == 'paid' && !scheduledLater(q) && !busy.contains('${q['id']}') && '${q['lastError'] ?? ''}'.isNotEmpty) q,
+  ];
+
+  /// Nạp tiền xong: chạy lại mọi đơn lỗi một lượt. Dòng "chưa rõ" (mất mạng lúc tạo) không tự tạo lại, mở từng báo giá để xử lý.
+  Future<void> retryFailed() async {
+    final qs = failedQuotes;
+    if (qs.isEmpty) return;
+    final cost = qs.fold<num>(
+      0,
+      (t, q) => t + linesOf(q).where((l) => '${l['providerOrderId'] ?? ''}'.isEmpty).fold<num>(0, (a, l) => a + ((l['cost'] ?? 0) as num)),
+    );
+    num? bal;
+    try {
+      final (b, cur) = await (await BaostarStore.load()).balanceInfo();
+      bal = balanceVnd(b, cur);
+    } catch (_) {}
+    if (!mounted) return;
+    final warn = shortBalanceNote(bal, cost);
+    if (!await confirm(
+      context,
+      'Chạy lại ${qs.length} báo giá lỗi?',
+      '${qs.map((q) => '• ${q['customer']?['name'] ?? 'Khách'} · ${q['payCode']}').join('\n')}'
+          '${warn != null ? '\n\n⚠️ $warn' : ''}',
+    )) {
+      return;
+    }
+    var ok = 0, fail = 0;
+    for (final q in qs) {
+      setState(() => busy.add('${q['id']}'));
+      try {
+        final ids = await placeQuote(q, onProgress: (d, n) => mounted ? setState(() => prog['${q['id']}'] = (d, n)) : null);
+        ok++;
+        final psid = '${q['psid'] ?? ''}'.isNotEmpty ? '${q['psid']}' : psids['${q['customerKey'] ?? ''}'] ?? '';
+        await tellQuoteCustomer({...q, 'psid': psid}, orderDoneText(q, ids)).catchError((_) => false);
+      } catch (_) {
+        fail++;
+      }
+      busy.remove('${q['id']}');
+      prog.remove('${q['id']}');
+      if (mounted) setState(() {});
+    }
+    snack(fail == 0 ? 'Đã chạy lại xong $ok báo giá' : 'Chạy lại: $ok xong, $fail vẫn lỗi (mở báo giá xem lý do)');
+    reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     _cardIndex = 0;
@@ -1190,12 +1248,22 @@ class _OrdersScreenState extends State<OrdersScreen> {
                           title: const Text('Số dư Baostar'),
                           // Lỗi (chưa nhập API key…) dài: xuống dòng dưới tiêu đề, không ép tiêu đề thành cột chữ dọc.
                           subtitle: balance.length > 24 ? Text(balance, style: const TextStyle(color: Bs.amber)) : null,
-                          trailing: balance.length > 24
-                              ? null
-                              : Text(
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (balance.length <= 24)
+                                Text(
                                   balance,
                                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Bs.green),
                                 ),
+                              IconButton(
+                                tooltip: 'Nạp tiền Baostar',
+                                icon: const Icon(Icons.add_card),
+                                onPressed: () => openBaostarTopup(context).then((_) => reload()),
+                              ),
+                              IconButton(tooltip: 'Tải lại số dư', icon: const Icon(Icons.refresh), onPressed: loading ? null : reload),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -1231,6 +1299,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
               padding: const EdgeInsets.fromLTRB(8, 0, 8, 88),
               sliver: _lazy([
                 if (quotes.isNotEmpty) () => _header('Chờ thanh toán (${quotes.length})', Bs.amber),
+                if (failedQuotes.isNotEmpty)
+                  () => Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+                    child: FilledButton.tonalIcon(
+                      onPressed: retryFailed,
+                      icon: const Icon(Icons.replay),
+                      label: Text('Chạy lại ${failedQuotes.length} báo giá lỗi'),
+                    ),
+                  ),
                 for (final q in quotes)
                   () => _card(
                     q,
@@ -1828,6 +1905,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     link.text = widget.link;
     platform = platformOf(widget.platform ?? widget.link)?.$1; // nền tảng Baostar không có: vẫn hiện chip để bấm bỏ lọc (xem _picker)
     _setCustomer(widget.conv);
+    if (!widget.pickOnly) _loadBalance();
     // Mỗi lần mở: tải lại kho chung (giá, nhóm cảm xúc từ PC) và danh sách dịch vụ Baostar; lỗi mạng kho thì dùng bản trên máy.
     Future.wait([Cloud.load(session.token!).catchError((_) {}), BaostarStore.load()])
         .then((r) => (r[1] as Baostar).services(usdRate: usdRate))
@@ -1844,6 +1922,27 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   }
 
   String filled = ''; // mô tả phần đã điền sẵn từ tin khách
+  num? balVnd; // số dư Baostar quy ra đồng; null = đang tải / lỗi
+  String balErr = '';
+  bool balLoading = false;
+
+  /// Số dư Baostar hiện ở thanh dưới, trước khi bấm tạo đơn.
+  Future<void> _loadBalance() async {
+    if (balLoading) return;
+    setState(() => balLoading = true);
+    try {
+      final (b, cur) = await (await BaostarStore.load()).balanceInfo();
+      if (mounted) {
+        setState(() {
+          balVnd = balanceVnd(b, cur);
+          balErr = '';
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => balErr = friendlyError(e));
+    }
+    if (mounted) setState(() => balLoading = false);
+  }
 
   /// Mở từ hội thoại: đoán dịch vụ + số lượng khách nhắn, chọn sẵn máy chủ dùng lần trước (cùng loại + nền tảng),
   /// khách gửi nhiều link thì mỗi link 1 dòng trong báo giá. Không đoán được máy chủ thì chỉ lọc nền tảng như cũ.
@@ -2174,6 +2273,47 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     }
   }
 
+  /// Số dư Baostar ngay trên nút tạo đơn: đủ thì xanh, thiếu thì cảnh báo đỏ (vẫn bấm đặt được).
+  Widget _balanceRow(num need) {
+    final warn = shortBalanceNote(balVnd, need);
+    final text = balErr.isNotEmpty
+        ? 'Số dư Baostar: chưa xem được ($balErr)'
+        : balVnd == null
+        ? 'Số dư Baostar: đang tải…'
+        : warn ?? 'Số dư Baostar ${money(balVnd!)} · đủ cho đơn này';
+    final color = warn != null ? Bs.red : (balVnd == null ? Bs.text2 : Bs.green);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        children: [
+          Icon(warn != null ? Icons.warning_amber_rounded : Icons.account_balance_wallet_outlined, size: 16, color: color),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(text, style: TextStyle(fontSize: 12, color: color)),
+          ),
+          // Nạp tiền Baostar ngay trong app; đóng trang nạp thì tự tải lại số dư.
+          // Chỉ hiện khi số dư không đủ cho đơn này.
+          if (warn != null)
+            IconButton(
+              tooltip: 'Nạp thêm tiền Baostar',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => openBaostarTopup(context).then((_) => _loadBalance()),
+              icon: const Icon(Icons.add_card, size: 20, color: Bs.red),
+            ),
+          // Nút tải lại số dư (vd vừa nạp tiền xong).
+          IconButton(
+            tooltip: 'Tải lại số dư',
+            visualDensity: VisualDensity.compact,
+            onPressed: balLoading ? null : _loadBalance,
+            icon: balLoading
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.refresh, size: 20),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _progressView() => Column(
     key: const ValueKey('steps'),
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2347,7 +2487,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           lines.length > 1 ? 'Tạo ${lines.length} đơn Baostar?' : 'Tạo đơn Baostar?',
           '${lines.map((l) => '${l['displayName']}\n${l['link']}\nSL ${count(l['qty'] as num)}').join('\n\n')}'
           '\n\nTiền gốc ${money(quote['cost'] as num)}${(quote['sell'] as num) > 0 ? ' · bán ${money(quote['sell'] as num)}' : ''}'
-          '${cust != null ? '\nApp sẽ nhắn ${cust!.customerName} là đơn đã chạy.' : ''}',
+          '${cust != null ? '\nApp sẽ nhắn ${cust!.customerName} là đơn đã chạy.' : ''}'
+          '${shortBalanceNote(balVnd, quote['cost'] as num) == null ? '' : '\n\n⚠️ ${shortBalanceNote(balVnd, quote['cost'] as num)}'}',
         )) {
       return;
     }
@@ -2995,6 +3136,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                       if (total > 0) ...[const SizedBox(width: 8), _pill('lãi ${money(total - totalCost)}', total >= totalCost ? Bs.green : Bs.red)],
                     ],
                   ),
+                  if (stepNames.isEmpty) _balanceRow(totalCost),
                   const SizedBox(height: 8),
                   // Đang làm: thay 2 nút bằng các bước (xong ✓ / đang chạy / chờ), để biết app đang làm gì.
                   AnimatedSize(
