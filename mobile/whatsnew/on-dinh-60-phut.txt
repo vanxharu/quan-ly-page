@@ -30,6 +30,9 @@ Sau: app kiểm lại, kịch bản đã lên máy chủ thì coi như lưu xong
 • Bài đã lên lịch (có nút Gửi tin nhắn) › Đăng ngay.
 Trước: bài đã lên Facebook nhưng app vẫn báo **Lỗi** nếu máy chủ bot chậm, dễ bấm lại.
 Sau: bài lên là báo "Đã đăng", lịch trên máy chủ tự hết.
+• Hộp thư › lọc theo nhãn.
+Trước: đang lọc nhãn mà gỡ nhãn đó khỏi khách cuối cùng thì chip nhãn biến mất, **hộp thư trống** và không bỏ lọc được.
+Sau: nhãn không còn thì app tự bỏ lọc, hiện lại mọi hội thoại.
 
 CẢI TIẾN
 • Huỷ báo giá: báo giá khách đã trả tiền hoặc đã tạo đơn một phần thì hộp xác nhận nói rõ, tránh xoá mất dấu tiền đã thu.

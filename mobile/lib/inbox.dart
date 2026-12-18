@@ -298,7 +298,9 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final q = search.toLowerCase();
+    final q = search.toLowerCase(), labels = Crm.all();
+    // Nhãn đang lọc vừa bị gỡ khỏi khách cuối cùng: không còn chip để bỏ chọn, bỏ lọc luôn (không kẹt danh sách trống).
+    if (labelFilter != null && !labels.contains(labelFilter)) labelFilter = null;
     final shown = convs
         .where(
           (c) =>
@@ -308,7 +310,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
               (q.isEmpty || '${c.customerName} ${c.snippet}'.toLowerCase().contains(q)),
         )
         .toList();
-    final unread = convs.where((c) => c.unread > 0).length, labels = Crm.all();
+    final unread = convs.where((c) => c.unread > 0).length;
     return Scaffold(
       backgroundColor: Bs.surface,
       appBar: AppBar(
