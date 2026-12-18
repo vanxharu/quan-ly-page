@@ -437,3 +437,16 @@ Widget colorChip(String label, Color color, bool selected, VoidCallback onTap) =
     ),
   ),
 );
+
+/// Danh sách cuộn dựng từng hàng khi sắp cuộn tới (ListView.builder), thay cho ListView(children: …) dựng hết một lượt.
+/// Mỗi hàng là một hàm dựng: danh sách dài (bài, bình luận, đơn) mở nhanh, đỡ tốn bộ nhớ, ảnh chỉ tải khi hiện ra.
+class LazyListView extends StatelessWidget {
+  const LazyListView(this.rows, {super.key, this.padding, this.physics});
+  final List<Widget Function()> rows;
+  final EdgeInsetsGeometry? padding;
+  final ScrollPhysics? physics;
+
+  @override
+  Widget build(BuildContext context) =>
+      ListView.builder(padding: padding, physics: physics, itemCount: rows.length, itemBuilder: (_, i) => rows[i]());
+}

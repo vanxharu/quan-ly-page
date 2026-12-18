@@ -535,6 +535,7 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   int tab = 0;
+  final opened = <int>{0}; // thẻ đã mở ít nhất một lần
   // Đổi tab: tab mới hiện dần + trượt lên rất nhẹ (vẫn giữ trạng thái từng tab nhờ IndexedStack).
   late final fade = AnimationController(vsync: this, duration: Motion.normal, value: 1);
 
@@ -555,14 +556,16 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
           child: Transform.translate(offset: Offset(0, 10 * (1 - v)), child: child),
         );
       },
+      // Thẻ chưa mở lần nào thì chưa dựng (mở app chỉ dựng Hộp thư, không tải Đơn hàng / số dư Baostar ngầm);
+      // mở rồi thì IndexedStack giữ nguyên trạng thái như trước.
       child: IndexedStack(
         index: tab,
         children: [
           const InboxScreen(),
-          CommentsScreen(key: commentsKey),
-          PostsScreen(key: postsKey, asTab: true),
-          OrdersScreen(),
-          const MoreScreen(),
+          opened.contains(1) ? CommentsScreen(key: commentsKey) : const SizedBox.shrink(),
+          opened.contains(2) ? PostsScreen(key: postsKey, asTab: true) : const SizedBox.shrink(),
+          opened.contains(3) ? OrdersScreen() : const SizedBox.shrink(),
+          opened.contains(4) ? const MoreScreen() : const SizedBox.shrink(),
         ],
       ),
     ), // OrdersScreen không const: đổi tab là vẽ lại từ Cloud.items
@@ -577,10 +580,21 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       child: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (i) {
-          if (i == 1 && tab != 1) commentsKey.currentState?.opened();
-          if (i == 2 && tab != 2) postsKey.currentState?.opened();
-          if (i != tab && !Motion.off(context)) fade.forward(from: 0);
+          if (i == tab) return;
+          if (!Motion.off(context)) fade.forward(from: 0);
+          final first = opened.add(i);
           setState(() => tab = i);
+          void open() {
+            if (i == 1) commentsKey.currentState?.opened();
+            if (i == 2) postsKey.currentState?.opened();
+          }
+
+          // Thẻ vừa dựng lần đầu: Bình luận tự tải khi dựng; Đăng bài đợi khung hình này dựng xong mới có State để gọi opened().
+          if (!first) {
+            open();
+          } else if (i == 2) {
+            WidgetsBinding.instance.addPostFrameCallback((_) => open());
+          }
         },
         destinations: const [
           NavigationDestination(icon: Icon(Icons.chat_bubble_outline_rounded), selectedIcon: Icon(Icons.chat_bubble_rounded), label: 'Hộp thư'),

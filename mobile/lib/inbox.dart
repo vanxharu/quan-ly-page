@@ -69,6 +69,13 @@ Future<int> fillPics(
   return got;
 }
 
+/// App đang hiện trên màn hình. Ở nền (tắt màn hình / sang app khác) thì thôi hỏi máy chủ định kỳ cho đỡ tốn pin, 4G:
+/// tin mới vẫn báo qua thông báo đẩy, quay lại app thì hộp thư tải lại ngay.
+bool get appVisible => switch (WidgetsBinding.instance.lifecycleState) {
+  AppLifecycleState.paused || AppLifecycleState.hidden || AppLifecycleState.detached => false,
+  _ => true,
+};
+
 /// Đọc danh sách hội thoại đã lưu (convCache). Bộ nhớ đệm hỏng (JSON lỗi / sai kiểu) → null (ghi log);
 /// dòng lẻ hỏng thì bỏ qua dòng đó.
 List<Conversation>? convsFromCache(String raw, Map<String, FbPage> pages) {
@@ -122,7 +129,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     _loadCache().whenComplete(refresh);
     // Đang mở app: hỏi máy chủ bot mỗi 15 giây (một lời gọi CSDL, không tốn hạn mức Facebook).
     _poll = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (session.token != null && !loading) serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
+      if (appVisible && session.token != null && !loading) serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
     });
   }
 
@@ -626,7 +633,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // Phòng khi thông báo không tới: 10 giây hỏi máy chủ bot một lần, có tin mới hơn thì tải lại.
     _poll = Timer.periodic(const Duration(seconds: 10), (_) async {
       // Chỉ chờ khi đang gửi; tin gửi lỗi (vẫn nằm trong pending để chạm gửi lại) không được chặn việc tải tin mới.
-      if (session.token == null || pending.any((m) => !failed.containsKey(m))) return;
+      if (!appVisible || session.token == null || pending.any((m) => !failed.containsKey(m))) return;
       try {
         final r = await serverMessages(session.token!, c);
         // So với lần hỏi máy chủ trước (giờ máy chủ lưu luôn trễ hơn giờ Facebook nên không so giờ được).
