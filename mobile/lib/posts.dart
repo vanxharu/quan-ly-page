@@ -429,7 +429,9 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       p,
       () async {
         await publishScheduledNow(p);
-        if (p.viaServer) await serverCancel(session.token ?? '', p);
+        // Bài đã lên Facebook: bỏ lịch trên máy chủ lỗi thì không báo "Lỗi" (bấm lại sẽ đăng lần 2 → Facebook báo lỗi);
+        // tới giờ máy chủ chỉ đặt lại is_published cho bài đã đăng, không ra bài mới.
+        if (p.viaServer) await serverCancel(session.token ?? '', p).catchError((Object e) => debugPrint('posts: bỏ lịch máy chủ lỗi: $e'));
       },
       'Đã đăng bài lên ${p.page.name}.',
       log: 'post_now',
@@ -519,6 +521,8 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   // Chỉ Page đang quản lý: Page vừa bỏ chọn ở Cài đặt không còn hiện, kể cả khi danh sách chưa tải lại xong.
   List<PagePost> visible(List<PagePost> l) {
     final ids = {for (final p in session.pages) p.id};
+    // Page đang lọc vừa bỏ ở Cài đặt (còn 1 Page thì hàng chip ẩn): bỏ lọc, không kẹt danh sách trống.
+    if (pageFilter != null && !ids.contains(pageFilter)) pageFilter = null;
     return l.where((p) => ids.contains(p.page.id) && (pageFilter == null || p.page.id == pageFilter)).toList();
   }
 

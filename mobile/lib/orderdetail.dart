@@ -97,6 +97,15 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
   Future<String> updateStatus() async {
     final b = await BaostarStore.load();
+    // Màn mở lâu: máy chủ bot có thể đã cập nhật và báo khách đơn xong. Lấy bản mới nhất trước (không nhắn khách lần 2).
+    if (!unsaved) {
+      final f = (await freshOrders([o])).first;
+      if (!identical(f, o)) {
+        o
+          ..clear()
+          ..addAll(f);
+      }
+    }
     var told = 0;
     if (applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) {
       told = await tellDoneOrders([o]);
