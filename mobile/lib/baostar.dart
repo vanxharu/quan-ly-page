@@ -1021,7 +1021,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     // Khách đã trả / đã có đơn chạy một phần: nói rõ trước khi xoá (xoá rồi không còn dấu vết tiền đã thu, dòng đơn chưa chạy).
     final placed = linesOf(q).where((l) => '${l['providerOrderId'] ?? ''}'.isNotEmpty).length;
     final warn = [
-      if (q['state'] == 'paid') 'Khách ĐÃ TRẢ ${money(((q['paidAmount'] ?? q['sell'] ?? 0) as num))} cho báo giá này: huỷ thì nhớ hoàn tiền hoặc tạo đơn tay.',
+      if (q['state'] == 'paid') 'Khách ĐÃ TRẢ ${money(num.tryParse('${q['paidAmount'] ?? q['sell'] ?? 0}') ?? 0)} cho báo giá này: huỷ thì nhớ hoàn tiền hoặc tạo đơn tay.',
       if (placed > 0) 'Đã tạo $placed/${linesOf(q).length} đơn; các dòng còn lại sẽ không được tạo.',
     ].join('\n');
     if (!await confirm(context, 'Huỷ báo giá ${q['payCode']}?', 'Báo giá bị xoá ở cả app và PC.${warn.isEmpty ? '' : '\n\n$warn'}')) return;
