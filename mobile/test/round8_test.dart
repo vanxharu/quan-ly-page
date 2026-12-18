@@ -7,6 +7,7 @@ import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/flows.dart';
+import 'package:quanlypage/comments.dart';
 
 void main() {
   test('R5-12 parseAsk đọc trọn số có nhiều nhóm nghìn', () {
@@ -100,5 +101,14 @@ void main() {
     expect(savedFlowId(server, f), 'f9');
     expect(savedFlowId([{'id': 'f1', 'name': 'Chào', 'steps': [{'id': 's1', 'text': 'Khác'}]}], f), isNull);
     expect(savedFlowId(const [], f), isNull);
+  });
+
+  test('Cải tiến: lọc bình luận chưa trả lời', () {
+    final page = FbPage('9', 'Shop', 't', '');
+    FbComment cm(String from, int replies) => FbComment(page, 'c', 'p', '', from, 'Lan', 'giá?', DateTime(2026), false, false, replies);
+    expect(needsReply(cm('u1', 0)), isTrue);
+    expect(needsReply(cm('u1', 2)), isFalse);
+    expect(needsReply(cm('9', 0)), isFalse); // bình luận của chính Page
+    expect(needsReply(cm('u1', 0)..privateSent = true), isFalse);
   });
 }

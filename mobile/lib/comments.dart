@@ -22,6 +22,7 @@ class CommentsScreenState extends State<CommentsScreen> {
   final errors = <String>[];
   bool loading = false, loaded = false;
   String? pageFilter;
+  bool onlyUnanswered = false; // chỉ hiện bình luận chưa ai trả lời / chưa nhắn riêng
   DateTime? loadedAt;
 
   /// Chọn thẻ Bình luận: giữ danh sách cũ, chỉ tải lại khi đã quá 2 phút (trước đây lần nào chuyển thẻ cũng tải lại).
@@ -256,7 +257,9 @@ class CommentsScreenState extends State<CommentsScreen> {
     if (!loaded && !loading && session.pages.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => refresh());
     // Chỉ Page đang quản lý (Page vừa bỏ chọn ở Cài đặt không còn hiện, kể cả khi danh sách chưa tải lại xong).
     final visible = {for (final p in session.pages) p.id};
-    final shown = list.where((c) => visible.contains(c.page.id) && (pageFilter == null || c.page.id == pageFilter)).toList();
+    final inPages = list.where((c) => visible.contains(c.page.id) && (pageFilter == null || c.page.id == pageFilter)).toList();
+    final waiting = inPages.where(needsReply).length;
+    final shown = onlyUnanswered ? inPages.where(needsReply).toList() : inPages;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Bình luận'),
@@ -289,10 +292,25 @@ class CommentsScreenState extends State<CommentsScreen> {
         // Dựng dần theo chỗ đang cuộn tới: hàng trăm bình luận không dựng (và không hỏi ảnh người bình luận) cùng lúc.
         child: LazyListView([
           for (final e in errors) () => errorBanner(e),
-          if (loaded && shown.isEmpty && session.pages.isNotEmpty && errors.length >= session.pages.length)
+          if (loaded && inPages.isEmpty && session.pages.isNotEmpty && errors.length >= session.pages.length)
             () => const EmptyState(icon: Icons.cloud_off_outlined, text: 'Không tải được bình luận. Kéo xuống để thử lại.')
-          else if (loaded && shown.isEmpty)
+          else if (loaded && inPages.isEmpty)
             () => const EmptyState(icon: Icons.mode_comment_outlined, text: 'Chưa có bình luận mới.'),
+          if (loaded && inPages.isNotEmpty)
+            () => Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FilterChip(
+                  avatar: const Icon(Icons.mark_chat_unread_outlined, size: 18),
+                  label: Text('Chưa trả lời ($waiting)'),
+                  selected: onlyUnanswered,
+                  onSelected: (v) => setState(() => onlyUnanswered = v),
+                ),
+              ),
+            ),
+          if (loaded && onlyUnanswered && shown.isEmpty && inPages.isNotEmpty)
+            () => const EmptyState(icon: Icons.done_all, text: 'Đã trả lời hết bình luận.'),
           () => const SizedBox(height: 6),
           // Lần đầu tải: khung xương thẻ bình luận.
           if (!loaded && list.isEmpty && session.pages.isNotEmpty) () => const SkeletonList(count: 5, card: true),
@@ -461,3 +479,6 @@ class _CommenterAvatarState extends State<CommenterAvatar> {
   @override
   Widget build(BuildContext context) => avatar(url, widget.c.fromName, r: 18);
 }
+
+/// Bình luận còn chờ Page: chưa có ai trả lời dưới bình luận và chưa nhắn riêng.
+bool needsReply(FbComment c) => !c.byPage && c.replies == 0 && !c.privateSent;

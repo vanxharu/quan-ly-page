@@ -1,3 +1,6 @@
+TÍNH NĂNG MỚI
+• Bình luận › nút **Chưa trả lời (số)**: bấm để chỉ xem bình luận chưa ai trả lời và chưa nhắn riêng. Trả lời xong bình luận tự rời danh sách, hết thì báo "Đã trả lời hết bình luận".
+
 SỬA LỖI
 • Tạo đơn trong hội thoại: khách hỏi số lượng hàng triệu.
 Trước: khách nhắn "2.500.000 view" thì app điền **500.000** (mất số triệu đầu); "1.000.000 view" thì không điền số lượng.
