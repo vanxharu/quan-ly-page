@@ -1,0 +1,4 @@
+TÍNH NĂNG MỚI
+• Tạo nhiều bài: **giờ vàng ngẫu nhiên**. Mỗi bài rơi vào một phút ngẫu nhiên trong 45 phút đầu khung giờ vàng (vd 19:30 → khoảng 19:30–20:14), không đăng đúng phút tròn như máy. Bấm "Xếp giờ vàng" lần nữa là ra giờ khác.
+• Chống bị coi là spam: các bài (kể cả khác Page) **cách nhau ít nhất 7 phút**, thứ tự các Page trong mỗi khung giờ cũng đảo ngẫu nhiên; mỗi Page vẫn chỉ một bài mỗi khung giờ vàng.
+• Hẹn tất cả: hiện **bảng tiến trình chi tiết** gồm thanh tiến trình, logo và tên Page đang đăng hẹn kèm giờ hẹn, và danh sách từng bài (chờ, đang hẹn, đã hẹn, lỗi kèm lý do). Bấm Ẩn thì app vẫn hẹn tiếp.
