@@ -91,6 +91,77 @@ void main() {
     });
   });
 
+  // ── Bình luận ở bài cũ hơn 10 bài gần nhất không còn biến mất ──
+  group('loadComments nhiều bài', () {
+    final now = DateTime.utc(2026, 12, 18, 12);
+    Map cm(String id) => {'id': id, 'message': 'm$id', 'from': {'id': 'U$id', 'name': 'K'}, 'created_time': '2026-12-18T10:00:00+0000'};
+
+    test('đọc 50 bài gần nhất', () async {
+      final limits = <String?>[];
+      client = MockClient((r) async {
+        limits.add(r.url.queryParameters['limit']);
+        return _ok({'data': []});
+      });
+      await loadComments(page, now: now);
+      expect(limits, ['$commentFeedPosts']);
+      expect(commentFeedPosts, greaterThanOrEqualTo(50));
+    });
+
+    test('Facebook chê lời gọi nặng thì thử lại với ít bài hơn', () async {
+      final limits = <String?>[];
+      client = MockClient((r) async {
+        limits.add(r.url.queryParameters['limit']);
+        if (r.url.queryParameters['limit'] == '$commentFeedPosts') {
+          return http.Response(jsonEncode({'error': {'code': 1, 'message': 'Please reduce the amount of data'}}), 500);
+        }
+        return _ok({
+          'data': [
+            {'id': 'p', 'created_time': '2026-12-18T10:00:00+0000', 'comments': {'data': [cm('x')]}},
+          ],
+        });
+      });
+      final out = await loadComments(page, now: now);
+      expect(out.map((c) => c.id), ['x']);
+      expect(limits, ['$commentFeedPosts', '$commentFeedFallback']);
+    });
+
+    test('giới hạn tần suất thì không thử lại', () async {
+      var calls = 0;
+      client = MockClient((r) async {
+        calls++;
+        return http.Response(jsonEncode({'error': {'code': 4, 'message': 'limit'}}), 400);
+      });
+      await expectLater(loadComments(page, now: now), throwsA(isA<ApiError>()));
+      expect(calls, 1);
+    });
+
+    test('bài đăng lâu nhưng mới có bình luận (updated_time gần) vẫn đọc thêm trang', () async {
+      final asked = <String>[];
+      client = MockClient((r) async {
+        asked.add(r.url.path);
+        if (r.url.path.endsWith('/feed')) {
+          return _ok({
+            'data': [
+              {
+                'id': 'old',
+                'created_time': '2026-09-30T10:00:00+0000',
+                'updated_time': '2026-12-18T09:00:00+0000',
+                'comments': {
+                  'data': [cm('o1')],
+                  'paging': {'next': 'https://graph.facebook.com/o2'},
+                },
+              },
+            ],
+          });
+        }
+        return _ok({'data': [cm('o2')]});
+      });
+      final out = await loadComments(page, now: now);
+      expect(out.map((c) => c.id), ['o1', 'o2']);
+      expect(asked.where((p) => !p.endsWith('/feed')), ['/o2']);
+    });
+  });
+
   // ── QA-013: ảnh khách: giới hạn song song, ngừng khi bị giới hạn, nhớ kết quả ──
   group('fillPics', () {
     setUp(clearPicCache);

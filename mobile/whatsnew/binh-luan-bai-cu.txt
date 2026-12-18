@@ -1,0 +1,4 @@
+SỬA LỖI
+• Bình luận: không còn mất bình luận ở các bài đăng trước
+Trước: màn Bình luận chỉ xem **10 bài mới nhất** của mỗi Page. Page đăng nhiều bài một ngày thì bình luận của khách ở bài cũ hơn một chút biến mất, có lúc cả màn chỉ còn một bình luận từ mấy tháng trước.
+Sau: app đọc bình luận trên **50 bài gần nhất** của mỗi Page, bài cũ mà khách vừa bình luận vẫn tải đủ các bình luận mới.

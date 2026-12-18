@@ -679,24 +679,41 @@ class FbComment {
   bool get byPage => fromId == page.id;
 }
 
-/// Tối đa số trang bình luận (mỗi trang 25) đọc cho một bài; chỉ bài trong [commentPagingAge] mới đọc thêm trang.
+/// Tối đa số trang bình luận (mỗi trang 25) đọc cho một bài; chỉ bài có bình luận trong [commentPagingAge] mới đọc thêm trang.
 const commentPagesPerPost = 3;
 const commentPagingAge = Duration(days: 7);
 
-/// Bình luận mới trên 10 bài gần nhất của Page (không tính bình luận của chính Page).
-/// Bài đăng trong 7 ngày gần đây đọc thêm theo paging.next, tối đa [commentPagesPerPost] trang/bài, lần lượt
-/// từng trang; gặp lỗi giới hạn tần suất thì ngừng đọc thêm (giữ phần đã có), lỗi khác chỉ bỏ phần còn lại của bài đó.
+/// Số bài gần nhất đọc bình luận mỗi Page. Page đăng nhiều bài/ngày: 10 bài chỉ phủ vài giờ,
+/// bình luận ở bài cũ hơn một chút là biến mất khỏi màn Bình luận.
+const commentFeedPosts = 50;
+
+/// Facebook đôi khi từ chối lời gọi quá nặng ("reduce the amount of data"): thử lại với số bài này.
+const commentFeedFallback = 15;
+
+/// Bình luận mới trên [commentFeedPosts] bài gần nhất của Page (không tính bình luận của chính Page).
+/// Bài có tương tác trong 7 ngày gần đây (updated_time, Facebook đổi mốc này khi có bình luận mới) đọc thêm theo
+/// paging.next, tối đa [commentPagesPerPost] trang/bài, lần lượt từng trang; gặp lỗi giới hạn tần suất thì ngừng đọc thêm
+/// (giữ phần đã có), lỗi khác chỉ bỏ phần còn lại của bài đó.
 Future<List<FbComment>> loadComments(FbPage page, {DateTime? now}) async {
-  final r = await fbGet('/${page.id}/feed', page.token, {
-    'fields': 'id,message,created_time,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count,can_reply_privately}',
-    'limit': '10',
+  Future<Map<String, dynamic>> feed(int n) => fbGet('/${page.id}/feed', page.token, {
+    'fields':
+        'id,message,created_time,updated_time,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count,can_reply_privately}',
+    'limit': '$n',
   });
+  Map<String, dynamic> r;
+  try {
+    r = await feed(commentFeedPosts);
+  } on ApiError catch (e) {
+    if (rateLimitCodes.contains(e.code) || e.tokenExpired) rethrow;
+    r = await feed(commentFeedFallback);
+  }
   final since = (now ?? DateTime.now()).subtract(commentPagingAge);
   final out = <FbComment>[];
   var limited = false;
   for (final p in (r['data'] as List? ?? []).whereType<Map>()) {
     var block = p['comments'] is Map ? p['comments'] as Map : const {};
-    final recent = DateTime.tryParse('${p['created_time']}')?.isAfter(since) ?? false;
+    final active = DateTime.tryParse('${p['updated_time'] ?? p['created_time']}');
+    final recent = active?.isAfter(since) ?? false;
     for (var pageNo = 1; ; pageNo++) {
       for (final c in (block['data'] as List? ?? []).whereType<Map>()) {
         out.add(_comment(page, p, c));
