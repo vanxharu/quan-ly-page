@@ -1,0 +1,10 @@
+SỬA LỖI
+• Tạo đơn Baostar có hẹn giờ: giờ hẹn đã qua vẫn được lưu
+Trước: chọn giờ hẹn rồi để lâu mới bấm, **giờ hẹn đã qua** mà app vẫn lưu và nhắn khách "đơn sẽ lên lúc" giờ cũ, trong khi máy chủ lên đơn ngay.
+Sau: app báo giờ hẹn đã qua, cần chọn lại giờ hoặc chọn "Ngay khi khách trả".
+• Bot Messenger: khách tự đặt đơn sau khi bấm "Gặp nhân viên" bị kẹt
+Trước: khách bấm Gặp nhân viên, rồi bấm Tự đặt đơn và chọn dịch vụ, nhưng khi **gõ link** thì bot không trả lời vì đang tạm im chờ nhân viên.
+Sau: bot vẫn nhận link và số lượng khách gõ để báo giá. Nhân viên đã trả lời tay thì bot vẫn im như cũ.
+• Bot Messenger: kịch bản hỏi khách (ví dụ Bảo hành) đứng lại khi khách gửi ảnh
+Trước: bot hỏi link đơn bị tụt, khách gửi **ảnh chụp** thay vì gõ chữ thì bot không đi tiếp.
+Sau: ảnh cũng được tính là câu trả lời, bot chuyển sang bước tiếp theo.

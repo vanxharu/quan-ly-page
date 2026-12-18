@@ -480,7 +480,9 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
 
   if (noBot || !settings.bot_enabled) return;
   // Nhân viên vừa trả lời tay → bot im lặng; riêng nút bấm (menu, câu hỏi gợi ý, Bắt đầu, nút trả lời nhanh) là khách tự yêu cầu nên vẫn trả lời.
-  if (!ev.postback && !ev.message?.quick_reply && conv.bot_paused_until && new Date(conv.bot_paused_until) > new Date()) return;
+  // Trừ khi khách đang trả lời câu hỏi của bot (link / số lượng khi tự đặt đơn, câu hỏi kịch bản): khách bấm "Gặp nhân viên" rồi bấm
+  // "Tự đặt đơn" thì bot đang tạm im, khách gõ link mà bot không nhận là kẹt. Nhân viên trả lời tay thì flow đã bị xoá nên vẫn im.
+  if (!ev.postback && !ev.message?.quick_reply && !conv.flow?.ask && conv.bot_paused_until && new Date(conv.bot_paused_until) > new Date()) return;
   const ctx = { pageId, psid, token, name: conv.name };
   // Khách bấm nút "Gặp nhân viên" (menu, kịch bản, câu hỏi gợi ý): bot tạm im với khách này (số phút "tạm dừng" trong Cài đặt bot,
   // như khi nhân viên trả lời tay) để nhân viên nói chuyện; nút bấm khác vẫn chạy. Báo điện thoại để nhân viên vào trả lời.
@@ -515,9 +517,11 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
     await setFlow(ctx, null);
     conv.flow = null;
   }
-  if (conv.flow?.ask && text) {
+  // Khách trả lời bằng ảnh (vd ảnh chụp đơn bị tụt ở kịch bản Bảo hành) cũng là câu trả lời, trừ câu hỏi số điện thoại và lúc đang tự đặt đơn (chờ link).
+  const answer = text || (conv.flow?.ask && !['phone', 'order'].includes(conv.flow.ask) && ev.message?.attachments?.length ? shown : '');
+  if (conv.flow?.ask && answer) {
     if (conv.flow.ask === 'phone' && !PHONE.test(text)) return send(ctx, { text: 'Số điện thoại chưa đúng, bạn nhập lại giúp shop nhé (VD: 0912345678).' });
-    const data = { ...(conv.flow.data || {}), [conv.flow.ask]: conv.flow.ask === 'phone' ? text.match(PHONE)[0].replace(/[\s.-]/g, '') : text.trim() };
+    const data = { ...(conv.flow.data || {}), [conv.flow.ask]: conv.flow.ask === 'phone' ? text.match(PHONE)[0].replace(/[\s.-]/g, '') : answer.trim() };
     const flow = await one(`flows?id=eq.${conv.flow.flow_id}&select=*`);
     const step = flow?.steps?.find(s => s.id === conv.flow.step);
     // hops 1: bước "next" đã bị xoá thì kết thúc, không quay lại bước đầu ngay sau khi khách trả lời.
