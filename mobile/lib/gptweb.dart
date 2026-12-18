@@ -502,6 +502,71 @@ class GptWeb {
   }
 }
 
+/// Ước lượng tiến độ một bước chờ ChatGPT theo thời gian (0 → gần 1): tăng nhanh lúc đầu, chậm dần, không bao giờ tới 1.
+/// [typical]: thời gian bước đó thường mất (vd viết bài ~30 giây, vẽ ảnh ~1 phút).
+double easeWait(Duration t, Duration typical) => 1 - exp(-t.inMilliseconds / max(1, typical.inMilliseconds));
+
+/// Thanh tiến trình tạo bài: chữ bước đang làm, phần trăm và thanh ngang.
+class GenProgress extends StatelessWidget {
+  final double value;
+  final String label;
+  const GenProgress({super.key, required this.value, this.label = ''});
+
+  @override
+  Widget build(BuildContext context) {
+    final v = value.clamp(0.0, 1.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text(label, style: const TextStyle(color: Bs.text2, fontSize: 13))),
+            const SizedBox(width: 8),
+            Text('${(v * 100).floor()}%', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: v, minHeight: 6)),
+      ],
+    );
+  }
+}
+
+/// Thanh tiến trình chạy theo thời gian (tạo bài bằng khoá API: không biết ChatGPT đã làm tới đâu): từ [from] tiến dần tới gần [to].
+/// Đổi [key] mỗi bước để bắt đầu lại.
+class TimedProgress extends StatefulWidget {
+  final double from, to;
+  final Duration typical;
+  final String label;
+  const TimedProgress({super.key, this.from = 0, this.to = 1, required this.typical, this.label = ''});
+  @override
+  State<TimedProgress> createState() => _TimedProgressState();
+}
+
+class _TimedProgressState extends State<TimedProgress> {
+  final start = DateTime.now();
+  Timer? tick;
+
+  @override
+  void initState() {
+    super.initState();
+    tick = Timer.periodic(const Duration(milliseconds: 400), (_) => mounted ? setState(() {}) : null);
+  }
+
+  @override
+  void dispose() {
+    tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => GenProgress(
+    value: widget.from + (widget.to - widget.from) * 0.95 * easeWait(DateTime.now().difference(start), widget.typical),
+    label: widget.label,
+  );
+}
+
 /// Kết quả màn ChatGPT: bài viết và/hoặc ảnh.
 class GptWebResult {
   final String? text;
@@ -516,7 +581,18 @@ class GptWebScreen extends StatefulWidget {
   final bool makeImage;
   final String? imageFor;
   final GptSettings settings;
-  const GptWebScreen({super.key, required this.settings, this.postPrompt, this.makeImage = false, this.imageFor});
+
+  /// Tạo nhiều bài: bài thứ [batchIndex] (từ 0) trong [batchCount] bài, để hiện thêm thanh tiến trình tổng.
+  final int batchIndex, batchCount;
+  const GptWebScreen({
+    super.key,
+    required this.settings,
+    this.postPrompt,
+    this.makeImage = false,
+    this.imageFor,
+    this.batchIndex = 0,
+    this.batchCount = 0,
+  });
   bool get loginOnly => postPrompt == null && !makeImage;
   @override
   State<GptWebScreen> createState() => _GptWebScreenState();
@@ -599,6 +675,7 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _watch?.cancel();
+    _tick?.cancel();
     web.cancelled = true;
     super.dispose();
   }
@@ -606,7 +683,39 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
   void say(String s) {
     if (!mounted) return;
     if (running) GptWebScreenBg.update(s);
+    if (s != step) _stepAt = DateTime.now();
     setState(() => step = s);
+  }
+
+  // Thanh tiến trình: ước lượng theo bước đang làm và thời gian đã chờ ở bước đó (ChatGPT không cho biết đã viết tới đâu).
+  String _phase = 'text'; // "text" đang viết bài | "image" đang tạo ảnh
+  DateTime _stepAt = DateTime.now();
+  double _shown = 0; // không cho thanh chạy lùi
+  Timer? _tick;
+
+  double progress() {
+    final t = DateTime.now().difference(_stepAt), s = step.toLowerCase();
+    final double inPhase;
+    if (_phase == 'image') {
+      inPhase = s.contains('tải ảnh')
+          ? 0.95
+          : s.contains('vẽ ảnh')
+          ? 0.15 + 0.78 * easeWait(t, const Duration(seconds: 60))
+          : s.contains('gửi')
+          ? 0.1
+          : 0.05;
+    } else {
+      inPhase = s.contains('đang viết')
+          ? 0.2 + 0.75 * easeWait(t, const Duration(seconds: 30))
+          : s.contains('gửi')
+          ? 0.15
+          : s.contains('chat mới')
+          ? 0.08
+          : 0.03;
+    }
+    final both = widget.postPrompt != null && widget.makeImage;
+    final v = !both ? inPhase : (_phase == 'image' ? 0.5 + inPhase / 2 : inPhase / 2);
+    return _shown = max(_shown, v);
   }
 
 
@@ -619,6 +728,11 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
     });
     _wentAway = !_foreground;
     _retryOnBack = false;
+    _phase = widget.postPrompt != null && text == null ? 'text' : 'image';
+    _shown = 0;
+    _stepAt = DateTime.now();
+    _tick?.cancel();
+    _tick = Timer.periodic(const Duration(milliseconds: 500), (_) => mounted && running ? setState(() {}) : null);
     await GptWebScreenBg.start(step.isEmpty ? 'Đang tạo bài…' : step);
     var done = '';
     try {
@@ -631,6 +745,8 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
       }
       Uint8List? img;
       if (widget.makeImage) {
+        _phase = 'image';
+        _stepAt = DateTime.now();
         // Cùng đoạn chat với bài vừa viết (không mở chat mới).
         img = await web.image(imageMessage(widget.settings, text ?? widget.imageFor ?? '', followUp: widget.postPrompt != null && sameChat), say);
       }
@@ -664,6 +780,7 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
         _retryOnBack = true;
       }
     } finally {
+      _tick?.cancel();
       if (mounted) setState(() => running = false);
       await GptWebScreenBg.stop(done);
     }
@@ -766,6 +883,25 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
                     Expanded(child: Text(banner, style: const TextStyle(fontSize: 13))),
                   ],
                 ),
+              ),
+            if (running && !widget.loginOnly && !login)
+              Builder(
+                builder: (_) {
+                  final p = progress(), n = widget.batchCount;
+                  return Container(
+                    color: Bs.surface,
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+                    child: Column(
+                      children: [
+                        GenProgress(value: p, label: n > 1 ? 'Bài ${widget.batchIndex + 1}/$n' : 'Tiến trình'),
+                        if (n > 1) ...[
+                          const SizedBox(height: 8),
+                          GenProgress(value: (widget.batchIndex + p) / n, label: 'Tổng $n bài'),
+                        ],
+                      ],
+                    ),
+                  );
+                },
               ),
             if (!widget.loginOnly && (running || error.isNotEmpty))
               Container(

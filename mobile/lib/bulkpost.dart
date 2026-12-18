@@ -1,8 +1,10 @@
 // Tạo nhiều bài cho nhiều Page một lần (ChatGPT hoặc soạn tay), tự xếp vào giờ vàng rồi hẹn tất cả lên Facebook.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -79,6 +81,134 @@ List<DateTime> goldenTimesFor(List<String> pageIds, List<int> golden, {DateTime?
   return [for (final id in pageIds) slots[seen[id] = (seen[id] ?? -1) + 1]];
 }
 
+/// Giờ ngẫu nhiên trong khung giờ vàng: bài rơi vào một phút bất kỳ trong [goldenWindow] phút kể từ giờ vàng
+/// (19:30 → 19:30–20:14), không đăng đúng phút tròn giống nhau mỗi ngày như máy.
+const goldenWindow = 45;
+
+/// Hai bài bất kỳ (kể cả khác Page, cùng tài khoản) cách nhau ít nhất chừng này phút: nhiều Page đăng cùng một phút
+/// dễ bị Facebook coi là spam / tự động.
+const postGap = 7;
+
+/// Chọn một phút ngẫu nhiên trong khung giờ vàng bắt đầu lúc [slot], cách mọi giờ trong [others] ít nhất [postGap] phút.
+/// Khung đã kín thì lấy ngay sau bài muộn nhất cuối khung (vẫn giữ khoảng cách).
+DateTime randomInWindow(DateTime slot, Iterable<DateTime> others, Random rng) {
+  bool free(DateTime t) => others.every((o) => t.difference(o).inMinutes.abs() >= postGap);
+  final ok = [
+    for (var m = 0; m < goldenWindow; m++)
+      if (free(slot.add(Duration(minutes: m)))) slot.add(Duration(minutes: m)),
+  ];
+  if (ok.isNotEmpty) return ok[rng.nextInt(ok.length)];
+  var t = slot.add(const Duration(minutes: goldenWindow));
+  while (!free(t)) {
+    t = t.add(const Duration(minutes: 1));
+  }
+  return t.add(Duration(minutes: rng.nextInt(4)));
+}
+
+/// Như [goldenTimesFor] (bài thứ n của mỗi Page vào giờ vàng thứ n) nhưng mỗi bài một phút ngẫu nhiên trong khung giờ vàng,
+/// các bài cách nhau ít nhất [postGap] phút, thứ tự các Page trong mỗi khung cũng ngẫu nhiên. Bấm lại là ra giờ khác.
+List<DateTime> randomGoldenTimesFor(List<String> pageIds, List<int> golden, {DateTime? now, Random? rng}) {
+  final r = rng ?? Random();
+  final base = goldenTimesFor(pageIds, golden, now: now);
+  final out = List<DateTime?>.filled(pageIds.length, null), placed = <DateTime>[];
+  // Xếp theo khung giờ, trong mỗi khung đảo thứ tự Page.
+  final order = [for (var i = 0; i < base.length; i++) i]..shuffle(r);
+  order.sort((a, b) => base[a].compareTo(base[b]));
+  for (final i in order) {
+    placed.add(out[i] = randomInWindow(base[i], placed, r));
+  }
+  return out.cast<DateTime>();
+}
+
+/// Một bài trong bảng tiến trình "Hẹn tất cả": wait chờ | run đang hẹn | ok đã hẹn | err lỗi.
+class SchedRow {
+  final FbPage page;
+  final DateTime? at;
+  String state = 'wait', error = '';
+  SchedRow(this.page, this.at);
+}
+
+/// Bảng tiến trình chi tiết khi bấm "Hẹn tất cả": thanh tiến trình, Page đang hẹn (logo + tên + giờ) và trạng thái từng bài.
+/// Bấm Ẩn vẫn hẹn tiếp ở nền.
+class SchedProgressDialog extends StatelessWidget {
+  final List<SchedRow> rows;
+  final ValueListenable<int> tick;
+  const SchedProgressDialog({super.key, required this.rows, required this.tick});
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: tick,
+    builder: (c, _, _) {
+      final n = rows.length, done = rows.where((r) => r.state == 'ok' || r.state == 'err').length;
+      final cur = rows.where((r) => r.state == 'run').firstOrNull;
+      Widget mark(SchedRow r) => switch (r.state) {
+        'run' => const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+        'ok' => const Icon(Icons.check_circle, color: Bs.green, size: 20),
+        'err' => const Icon(Icons.error, color: Bs.red, size: 20),
+        _ => const Icon(Icons.schedule, color: Bs.text2, size: 20),
+      };
+      return AlertDialog(
+        title: Text('Đang hẹn $n bài'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (cur != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(
+                    children: [
+                      avatar(cur.page.picture, cur.page.name, r: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(cur.page.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                            Text(
+                              'Đang đăng hẹn${cur.at == null ? '' : ' lúc ${slotLabel(cur.at!)}'}…',
+                              style: const TextStyle(color: Bs.text2, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              GenProgress(value: n == 0 ? 1 : done / n, label: cur == null ? 'Xong $done/$n bài' : 'Bài ${rows.indexOf(cur) + 1}/$n'),
+              const SizedBox(height: 8),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final r in rows)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: avatar(r.page.picture, r.page.name, r: 14),
+                        title: Text(r.page.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(
+                          r.state == 'err' ? r.error : (r.at == null ? '' : slotLabel(r.at!)),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: r.state == 'err' ? Bs.red : Bs.text2, fontSize: 12),
+                        ),
+                        trailing: mark(r),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Ẩn (vẫn hẹn tiếp)'))],
+      );
+    },
+  );
+}
+
 class BulkPostScreen extends StatefulWidget {
   const BulkPostScreen({super.key});
   @override
@@ -92,6 +222,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
   int perPage = 2;
   bool withImage = true, button = true;
   String working = ''; // việc đang chạy (hiện dưới nút), '' = rảnh
+  double prog = 0; // tiến độ việc đang chạy (0–1), hiện thành thanh tiến trình
   bool stop = false;
   GptSettings gpt = GptSettings();
   GoldenHours golden = GoldenHours(defaultGoldenHours);
@@ -175,18 +306,25 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         if (i.page.id == pageId && i.at != null) i.at!.millisecondsSinceEpoch,
     };
     final slots = nextGoldenSlots(golden.minutes, used.length + 1 + 50);
-    return slots.firstWhere((t) => !used.contains(t.millisecondsSinceEpoch), orElse: () => slots.last);
+    // Khung giờ vàng đã có bài của Page này (giờ ngẫu nhiên nằm từ giờ vàng tới trước giờ vàng kế tiếp) thì sang khung sau.
+    bool taken(int k) => used.any((u) => u >= slots[k].millisecondsSinceEpoch && (k + 1 >= slots.length || u < slots[k + 1].millisecondsSinceEpoch));
+    var k = 0;
+    while (k < slots.length - 1 && taken(k)) {
+      k++;
+    }
+    return randomInWindow(slots[k], [for (final i in items) if (i.at != null) i.at!], Random());
   }
 
   /// Xếp lại giờ vàng cho mọi bài trong danh sách.
   void arrangeGolden() {
-    final times = goldenTimesFor([for (final i in items) i.page.id], golden.minutes);
+    final times = randomGoldenTimesFor([for (final i in items) i.page.id], golden.minutes);
     setState(() {
       for (final (n, i) in items.indexed) {
         i.at = times[n];
       }
     });
     saveDraft();
+    toast('Đã xếp lại giờ ngẫu nhiên trong khung giờ vàng, các bài cách nhau ít nhất $postGap phút. Bấm lại để ra giờ khác.');
   }
 
   Future<void> generate() async {
@@ -205,7 +343,10 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     try {
       for (final (k, job) in jobs.indexed) {
         if (stop || !mounted) break;
-        setState(() => working = 'Đang tạo bài ${k + 1}/${jobs.length} cho ${job.page.name}…');
+        setState(() {
+          working = 'Đang tạo bài ${k + 1}/${jobs.length} cho ${job.page.name}…';
+          prog = k / jobs.length;
+        });
         await GptWebScreenBg.update(working);
         final topic = bulkTopic(list, k, job.nth, perPage);
         String? text;
@@ -214,7 +355,10 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
           if (gpt.useApi) {
             text = await gptWritePost(gpt, topic: topic, pageName: job.page.name);
             if (withImage && mounted && !stop) {
-              setState(() => working = 'Đang vẽ ảnh bài ${k + 1}/${jobs.length}…');
+              setState(() {
+                working = 'Đang vẽ ảnh bài ${k + 1}/${jobs.length}…';
+                prog = (k + 0.5) / jobs.length;
+              });
               image = await gptMakeImage(gpt, text);
             }
           } else {
@@ -222,7 +366,13 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             final r = await Navigator.push<GptWebResult>(
               context,
               MaterialPageRoute(
-                builder: (_) => GptWebScreen(settings: gpt, postPrompt: postMessages(gpt, topic, job.page.name), makeImage: withImage),
+                builder: (_) => GptWebScreen(
+                  settings: gpt,
+                  postPrompt: postMessages(gpt, topic, job.page.name),
+                  makeImage: withImage,
+                  batchIndex: k,
+                  batchCount: jobs.length,
+                ),
               ),
             );
             if (r?.text == null) {
@@ -294,6 +444,23 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     // Đã xác nhận: hẹn hết kể cả khi người dùng rời màn hình giữa chừng; setState chỉ khi còn mounted.
     void update(VoidCallback f) => mounted ? setState(f) : f();
     final notes = <String>[]; // bài hẹn được nhưng chưa gắn được nút Gửi tin nhắn
+    // Bảng tiến trình chi tiết (logo Page, giờ, trạng thái từng bài); Ẩn thì vẫn hẹn tiếp.
+    final rows = [for (final i in todo) SchedRow(i.page, i.at)];
+    final tick = ValueNotifier(0);
+    void mark(BulkItem i, String state, [String error = '']) {
+      final r = rows[todo.indexOf(i)];
+      r
+        ..state = state
+        ..error = error;
+      tick.value++;
+    }
+
+    var shown = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => SchedProgressDialog(rows: rows, tick: tick),
+    ).whenComplete(() => shown = false);
     final ok = await scheduleEach(
       todo,
       (i, text) async {
@@ -307,14 +474,29 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         );
         if (buttonNote.isNotEmpty) notes.add('${i.page.name}: $buttonNote');
       },
-      onStart: (k) => update(() => working = 'Đang hẹn bài ${k + 1}/${todo.length}…'),
+      onStart: (k) {
+        mark(todo[k], 'run');
+        update(() {
+          working = 'Đang hẹn bài ${k + 1}/${todo.length}…';
+          prog = k / todo.length;
+        });
+      },
       onDone: (i) {
+        mark(i, 'ok');
         update(() => dropItem(i)); // đã hẹn: bỏ khỏi danh sách và lưu ngay, bấm lại không hẹn trùng
         saveDraft();
       },
-      onError: (i, err) => update(() => i.error = err),
+      onError: (i, err) {
+        mark(i, 'err', err);
+        update(() => i.error = err);
+      },
     );
     await saveDraft();
+    // Xong: đóng bảng tiến trình (nếu chưa Ẩn) rồi hiện kết quả.
+    if (shown && mounted) {
+      await Future.delayed(const Duration(milliseconds: 600));
+      if (shown && mounted) Navigator.of(context, rootNavigator: true).pop();
+    }
     if (!mounted) return;
     setState(() => working = '');
     await showDialog(
@@ -552,7 +734,8 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             subtitle: const Text('Tắt để tạo nhanh hơn (chỉ chữ), thêm ảnh sau.', style: TextStyle(color: Bs.text2, fontSize: 13)),
           ),
           Text(
-            'Giờ vàng: ${golden.minutes.map(hhmm).join(', ')}. Bài thứ nhất của mỗi Page vào giờ vàng gần nhất, bài thứ hai vào giờ vàng kế tiếp…',
+            'Giờ vàng: ${golden.minutes.map(hhmm).join(', ')}. Bài thứ nhất của mỗi Page vào giờ vàng gần nhất, bài thứ hai vào giờ vàng kế tiếp… '
+            'Mỗi bài một phút ngẫu nhiên trong $goldenWindow phút đầu khung giờ, các bài cách nhau ít nhất $postGap phút để Facebook không coi là spam.',
             style: const TextStyle(color: Bs.text2, fontSize: 13),
           ),
           const SizedBox(height: 10),
@@ -566,11 +749,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
               padding: const EdgeInsets.only(top: 8),
               child: Row(
                 children: [
-                  const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(working, style: const TextStyle(color: Bs.text2, fontSize: 13)),
-                  ),
+                  Expanded(child: GenProgress(value: prog, label: working)),
                   if (working.startsWith('Đang tạo') || working.startsWith('Đang vẽ'))
                     TextButton(onPressed: () => setState(() => stop = true), child: Text(stop ? 'Đang dừng…' : 'Dừng')),
                 ],
