@@ -117,3 +117,11 @@ Tổng đợt 4: 8 lỗi phát hiện · 8 đã sửa. Ghi nhận, chưa sửa: 
 | Mã | Mức | Mô tả | Trạng thái |
 |---|---|---|---|
 | R5-09 | MEDIUM | Huỷ bài có nút (lịch trên máy chủ bot): app xoá bài trên Facebook trước rồi mới bỏ lịch. Bài đã mất trên Facebook (xoá ở Business Suite, hoặc lần trước xoá xong mà bỏ lịch lỗi) → mọi lần huỷ sau báo lỗi, lịch máy chủ không bao giờ bị bỏ, bài nằm mãi trong "Đã lên lịch" (cả huỷ 1 bài và huỷ hàng loạt) | ĐÃ SỬA (`deleteOrCancelPost`: bỏ lịch trước; Facebook báo mã 100 sau khi đã bỏ lịch = đã xoá), test |
+
+### Đợt 4 – thêm 15 phút lần 2 (18/12/2026, từ 08:08 giờ VN)
+
+| Mã | Mức | Mô tả | Trạng thái |
+|---|---|---|---|
+| R5-10 | MEDIUM | Chi tiết khách: thêm / gỡ nhãn, thêm / xoá ghi chú dựng danh sách từ bản đang hiện rồi mới tải kho → nhãn / ghi chú PC hoặc tự gắn nhãn vừa thêm trong lúc mở màn bị đè mất (cùng loại R5-02) | ĐÃ SỬA (`_save` áp thay đổi lên bản vừa tải; `applyLabelEdit`, `withoutNote`), test |
+
+Không đụng phần bình luận (PR 164 đang mở ở thread khác).

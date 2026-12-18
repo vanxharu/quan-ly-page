@@ -275,6 +275,29 @@ Future<void> toggleLabel(Conversation c, String label, bool on) async {
   await Crm.save(c, Crm(labels, cur.notes, cur.raw));
 }
 
+/// Áp lần sửa nhãn trên bảng chọn (từ [before] thành [after]) lên danh sách nhãn mới nhất [fresh]:
+/// chỉ thêm nhãn bạn tick thêm, gỡ nhãn bạn bỏ tick; nhãn PC / máy khác vừa gắn trong lúc mở bảng được giữ.
+List<String> applyLabelEdit(List<String> fresh, List<String> before, List<String> after) {
+  final removed = before.where((l) => !after.contains(l)).toSet();
+  final out = [...fresh.where((l) => !removed.contains(l))];
+  for (final l in after) {
+    if (!before.contains(l) && !out.contains(l)) out.add(l);
+  }
+  return out;
+}
+
+/// Bỏ một ghi chú khỏi bản mới tải (so theo chữ + mốc giờ, vì bản mới tải là đối tượng khác bản đang hiện).
+List<Map> withoutNote(List<Map> notes, Map n) {
+  var done = false;
+  return [
+    for (final x in notes)
+      if (!done && '${x['text']}' == '${n['text']}' && '${x['at']}' == '${n['at']}') ...(() {
+        done = true;
+        return const <Map>[];
+      })() else x,
+  ];
+}
+
 /// Bảng chọn nhãn (nút "Áp dụng nhãn"). Trả về danh sách nhãn mới, null khi bỏ.
 Future<List<String>?> pickLabels(BuildContext context, List<String> current) {
   final labels = [...current];
@@ -414,12 +437,12 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     }
   }
 
-  Future<void> _save(List<String> labels, List<Map> notes) async {
+  /// [change] áp lên bản vừa tải về (không phải bản đang hiện): nhãn / ghi chú PC hay máy khác vừa thêm không bị đè mất.
+  Future<void> _save(Crm Function(Crm fresh) change) async {
     setState(() => saving = true);
     try {
       await Cloud.load(session.token!);
-      final cur = Crm.of(c);
-      await Crm.save(c, Crm(labels, notes, cur.raw));
+      await Crm.save(c, change(Crm.of(c)));
       if (mounted) setState(() => crm = Crm.of(c));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa lưu được: ${friendlyError(e)}')));
@@ -430,8 +453,8 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   }
 
   Future<void> _labels() async {
-    final v = await pickLabels(context, crm.labels);
-    if (v != null) await _save(v, crm.notes).catchError((_) {});
+    final before = crm.labels, v = await pickLabels(context, before);
+    if (v != null) await _save((f) => Crm(applyLabelEdit(f.labels, before, v), f.notes, f.raw)).catchError((_) {});
   }
 
   Future<void> _addNote() async {
@@ -439,15 +462,13 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     if (t.isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
     try {
-      await _save(crm.labels, [
-        ...crm.notes,
-        {'text': t, 'at': now()},
-      ]);
+      final n = {'text': t, 'at': now()};
+      await _save((f) => Crm(f.labels, [...f.notes, n], f.raw));
       note.clear();
     } catch (_) {}
   }
 
-  Future<void> _removeNote(Map n) => _save(crm.labels, [...crm.notes.where((x) => !identical(x, n))]).catchError((_) {});
+  Future<void> _removeNote(Map n) => _save((f) => Crm(f.labels, withoutNote(f.notes, n), f.raw)).catchError((_) {});
 
   Widget _section(String title, {Widget? action, required List<Widget> children}) => Container(
     width: double.infinity,
@@ -597,7 +618,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                           backgroundColor: Bs.blueSoft,
                           side: BorderSide.none,
                           labelStyle: const TextStyle(color: Bs.blue, fontWeight: FontWeight.w600),
-                          onDeleted: edit ? () => _save([...crm.labels.where((x) => x != l)], crm.notes).catchError((_) {}) : null,
+                          onDeleted: edit ? () => _save((f) => Crm([...f.labels.where((x) => x != l)], f.notes, f.raw)).catchError((_) {}) : null,
                           deleteIconColor: Bs.blue,
                         ),
                     ],
