@@ -1084,122 +1084,140 @@ class _OrdersScreenState extends State<OrdersScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: reload,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 88),
-          children: [
-            Row(children: [stat(Icons.today_outlined, 'Hôm nay', day, Bs.gradGreen), stat(Icons.calendar_month_outlined, 'Tháng này', month, Bs.gradMoney)]),
-            BsGroup(
-              margin: const EdgeInsets.all(4),
-              children: [
-                ListTile(
-                  dense: true,
-                  leading: const BsIcon(Icons.account_balance_wallet_outlined, color: Bs.green, size: 32),
-                  title: const Text('Số dư Baostar'),
-                  // Lỗi (chưa nhập API key…) dài: xuống dòng dưới tiêu đề, không ép tiêu đề thành cột chữ dọc.
-                  subtitle: balance.length > 24 ? Text(balance, style: const TextStyle(color: Bs.amber)) : null,
-                  trailing: balance.length > 24
-                      ? null
-                      : Text(
-                          balance,
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Bs.green),
+        // Phần đầu (số liệu, ô tìm, bộ lọc) dựng luôn; thẻ báo giá / đơn dựng dần theo chỗ cuộn tới,
+        // mở thẻ Đơn hàng không phải dựng cả trăm thẻ một lượt.
+        child: CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [stat(Icons.today_outlined, 'Hôm nay', day, Bs.gradGreen), stat(Icons.calendar_month_outlined, 'Tháng này', month, Bs.gradMoney)]),
+                    BsGroup(
+                      margin: const EdgeInsets.all(4),
+                      children: [
+                        ListTile(
+                          dense: true,
+                          leading: const BsIcon(Icons.account_balance_wallet_outlined, color: Bs.green, size: 32),
+                          title: const Text('Số dư Baostar'),
+                          // Lỗi (chưa nhập API key…) dài: xuống dòng dưới tiêu đề, không ép tiêu đề thành cột chữ dọc.
+                          subtitle: balance.length > 24 ? Text(balance, style: const TextStyle(color: Bs.amber)) : null,
+                          trailing: balance.length > 24
+                              ? null
+                              : Text(
+                                  balance,
+                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Bs.green),
+                                ),
                         ),
-                ),
-              ],
-            ),
-            if (error.isNotEmpty) errorBanner(error, margin: const EdgeInsets.all(4)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-              child: SearchBar(
-                leading: const Icon(Icons.search, color: Bs.text2, size: 20),
-                backgroundColor: const WidgetStatePropertyAll(Bs.surface),
-                side: const WidgetStatePropertyAll(BorderSide(color: Bs.divider)),
-                hintText: 'Tìm tên khách, mã chuyển khoản, mã đơn',
-                onChanged: (v) => setState(() => search = v),
-              ),
-            ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-              child: Row(
-                children: [
-                  for (final e in orderFilters.entries)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: colorChip(e.value, filterColors[e.key] ?? Bs.blue, filter == e.key, () => setState(() => filter = e.key)),
+                      ],
                     ),
-                ],
-              ),
-            ),
-            if (quotes.isNotEmpty) _header('Chờ thanh toán (${quotes.length})', Bs.amber),
-            for (final q in quotes)
-              _card(
-                q,
-                amount: money(quoteDue(q) > 0 ? quoteDue(q) : (q['sell'] ?? 0) as num),
-                status: q['state'] == 'paid'
-                    ? (scheduledLater(q) ? '⏰ Lên đơn ${whenText(scheduleOf(q))}' : 'Đã thu, chưa tạo đơn')
-                    : (quoteExpired(q) ? 'Hết hạn' : 'Chờ chuyển khoản${scheduleOf(q) > 0 ? ' · hẹn ${whenText(scheduleOf(q))}' : ''}'),
-                color: q['state'] == 'paid' ? Bs.blue : (quoteExpired(q) ? Bs.text3 : Bs.amber),
-                extra: '${linesOf(q).length > 1 ? '${linesOf(q).length} dịch vụ' : 'SL ${count((q['qty'] ?? 0) as num)}'} · ${q['payCode']}',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => QuoteDetailScreen(q, _pic(q), onPaid: paid, onExtend: extend, onCancel: cancel),
-                  ),
-                ),
-                trailing: busy.contains('${q['id']}')
-                    ? Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SizedBox(
-                              width: 22,
-                              height: 22,
-                              // Vòng chạy mượt tới số đơn đã tạo (không nhảy cục).
-                              child: prog['${q['id']}'] == null
-                                  ? const CircularProgressIndicator(strokeWidth: 2.4, strokeCap: StrokeCap.round)
-                                  : TweenAnimationBuilder<double>(
-                                      tween: Tween(end: prog['${q['id']}']!.$1 / prog['${q['id']}']!.$2),
-                                      duration: Motion.slow,
-                                      curve: Motion.curve,
-                                      builder: (_, v, _) => CircularProgressIndicator(strokeWidth: 2.4, strokeCap: StrokeCap.round, value: v),
-                                    ),
+                    if (error.isNotEmpty) errorBanner(error, margin: const EdgeInsets.all(4)),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                      child: SearchBar(
+                        leading: const Icon(Icons.search, color: Bs.text2, size: 20),
+                        backgroundColor: const WidgetStatePropertyAll(Bs.surface),
+                        side: const WidgetStatePropertyAll(BorderSide(color: Bs.divider)),
+                        hintText: 'Tìm tên khách, mã chuyển khoản, mã đơn',
+                        onChanged: (v) => setState(() => search = v),
+                      ),
+                    ),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                      child: Row(
+                        children: [
+                          for (final e in orderFilters.entries)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: colorChip(e.value, filterColors[e.key] ?? Bs.blue, filter == e.key, () => setState(() => filter = e.key)),
                             ),
-                            if (prog['${q['id']}'] != null)
-                              Text('${prog['${q['id']}']!.$1}/${prog['${q['id']}']!.$2} đơn', style: const TextStyle(fontSize: 11)),
-                          ],
-                        ),
-                      )
-                    : PopupMenuButton<String>(
-                        onSelected: (v) => v == 'paid' ? paid(q) : (v == 'extend' ? extend(q) : cancel(q)),
-                        itemBuilder: (_) => [
-                          const PopupMenuItem(value: 'paid', child: Text('Đã nhận tiền → tạo đơn')),
-                          if (quoteExpired(q)) const PopupMenuItem(value: 'extend', child: Text('Gia hạn 24h')),
-                          const PopupMenuItem(value: 'cancel', child: Text('Huỷ báo giá')),
                         ],
                       ),
+                    ),
+                  ],
+                ),
               ),
-            if (filter != 'quote') _header('Đơn gần đây', Bs.blue),
-            if (filter != 'quote' && shown.isEmpty)
-              loading && orders.isEmpty ? const SkeletonList(count: 4, card: true) : const EmptyState(icon: Icons.receipt_long_outlined, text: 'Không có đơn.'),
-            for (final o in shown.take(100))
-              _card(
-                o,
-                amount: money(orderSell(o)),
-                status: statusVi('${o['svcStatus'] ?? o['status'] ?? ''}'),
-                color: statusColor('${o['svcStatus'] ?? o['status'] ?? ''}'),
-                profit: orderSell(o) - orderCost(o),
-                extra: '${o['providerOrderId'] != null ? '#${o['providerOrderId']} · ' : ''}${shortDate(o['at'])}',
-                onTap: () async {
-                  await Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(o, _pic(o))));
-                  if (mounted) setState(() {});
-                },
-              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 88),
+              sliver: _lazy([
+                if (quotes.isNotEmpty) () => _header('Chờ thanh toán (${quotes.length})', Bs.amber),
+                for (final q in quotes)
+                  () => _card(
+                    q,
+                    amount: money(quoteDue(q) > 0 ? quoteDue(q) : (q['sell'] ?? 0) as num),
+                    status: q['state'] == 'paid'
+                        ? (scheduledLater(q) ? '⏰ Lên đơn ${whenText(scheduleOf(q))}' : 'Đã thu, chưa tạo đơn')
+                        : (quoteExpired(q) ? 'Hết hạn' : 'Chờ chuyển khoản${scheduleOf(q) > 0 ? ' · hẹn ${whenText(scheduleOf(q))}' : ''}'),
+                    color: q['state'] == 'paid' ? Bs.blue : (quoteExpired(q) ? Bs.text3 : Bs.amber),
+                    extra: '${linesOf(q).length > 1 ? '${linesOf(q).length} dịch vụ' : 'SL ${count((q['qty'] ?? 0) as num)}'} · ${q['payCode']}',
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => QuoteDetailScreen(q, _pic(q), onPaid: paid, onExtend: extend, onCancel: cancel),
+                      ),
+                    ),
+                    trailing: busy.contains('${q['id']}')
+                        ? Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  // Vòng chạy mượt tới số đơn đã tạo (không nhảy cục).
+                                  child: prog['${q['id']}'] == null
+                                      ? const CircularProgressIndicator(strokeWidth: 2.4, strokeCap: StrokeCap.round)
+                                      : TweenAnimationBuilder<double>(
+                                          tween: Tween(end: prog['${q['id']}']!.$1 / prog['${q['id']}']!.$2),
+                                          duration: Motion.slow,
+                                          curve: Motion.curve,
+                                          builder: (_, v, _) => CircularProgressIndicator(strokeWidth: 2.4, strokeCap: StrokeCap.round, value: v),
+                                        ),
+                                ),
+                                if (prog['${q['id']}'] != null)
+                                  Text('${prog['${q['id']}']!.$1}/${prog['${q['id']}']!.$2} đơn', style: const TextStyle(fontSize: 11)),
+                              ],
+                            ),
+                          )
+                        : PopupMenuButton<String>(
+                            onSelected: (v) => v == 'paid' ? paid(q) : (v == 'extend' ? extend(q) : cancel(q)),
+                            itemBuilder: (_) => [
+                              const PopupMenuItem(value: 'paid', child: Text('Đã nhận tiền → tạo đơn')),
+                              if (quoteExpired(q)) const PopupMenuItem(value: 'extend', child: Text('Gia hạn 24h')),
+                              const PopupMenuItem(value: 'cancel', child: Text('Huỷ báo giá')),
+                            ],
+                          ),
+                  ),
+                if (filter != 'quote') () => _header('Đơn gần đây', Bs.blue),
+                if (filter != 'quote' && shown.isEmpty)
+                  () => loading && orders.isEmpty ? const SkeletonList(count: 4, card: true) : const EmptyState(icon: Icons.receipt_long_outlined, text: 'Không có đơn.'),
+                for (final o in shown.take(100))
+                  () => _card(
+                    o,
+                    amount: money(orderSell(o)),
+                    status: statusVi('${o['svcStatus'] ?? o['status'] ?? ''}'),
+                    color: statusColor('${o['svcStatus'] ?? o['status'] ?? ''}'),
+                    profit: orderSell(o) - orderCost(o),
+                    extra: '${o['providerOrderId'] != null ? '#${o['providerOrderId']} · ' : ''}${shortDate(o['at'])}',
+                    onTap: () async {
+                      await Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(o, _pic(o))));
+                      if (mounted) setState(() {});
+                    },
+                  ),
+              ]),
+            ),
           ],
         ),
       ),
     );
   }
+
+  static Widget _lazy(List<Widget Function()> rows) => SliverList.builder(itemCount: rows.length, itemBuilder: (_, i) => rows[i]());
 
   Widget _header(String s, Color c) => Padding(
     padding: const EdgeInsets.fromLTRB(8, 16, 8, 4),

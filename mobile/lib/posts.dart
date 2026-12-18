@@ -585,6 +585,8 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                         width: 64,
                         height: 64,
                         fit: BoxFit.cover,
+                        // Giải mã ở cỡ gần cỡ hiện (rộng gấp đôi ô để ảnh ngang vẫn phủ kín, không mờ), không phải ảnh gốc vài nghìn px.
+                        cacheWidth: (128 * MediaQuery.devicePixelRatioOf(context)).round(),
                         errorBuilder: (_, _, _) => const Icon(Icons.image_outlined, color: Bs.text3),
                       ),
               ),
@@ -726,7 +728,14 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
           if (p.picture.isNotEmpty)
             GestureDetector(
               onTap: p.scheduled ? null : () => open(p),
-              child: Image.network(p.picture, height: 180, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink()),
+              child: Image.network(
+                p.picture,
+                height: 180,
+                fit: BoxFit.cover,
+                // Giải mã theo bề ngang màn hình, không phải ảnh gốc: cuộn danh sách bài mượt, đỡ tốn bộ nhớ.
+                cacheWidth: (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round(),
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
             ),
           if (!p.scheduled)
             Padding(
@@ -849,13 +858,14 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     final more = !sched && limit < 100 && pages.any((pg) => all.where((p) => p.page.id == pg.id).length >= limit);
     return RefreshIndicator(
       onRefresh: refresh,
-      child: ListView(
+      // Dựng dần theo chỗ cuộn tới: vài trăm bài không dựng (và không tải ảnh) cùng lúc khi mở thẻ.
+      child: LazyListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.only(top: 8, bottom: widget.asTab ? 96 : 24), // chừa chỗ nút Tạo bài
-        children: [
-          for (final e in errors) errorBanner(postsError(e), margin: const EdgeInsets.fromLTRB(12, 0, 12, 8)),
+        [
+          for (final e in errors) () => errorBanner(postsError(e), margin: const EdgeInsets.fromLTRB(12, 0, 12, 8)),
           if (pages.length > 1)
-            SizedBox(
+            () => SizedBox(
               height: 44,
               child: ListView(
                 scrollDirection: Axis.horizontal,
@@ -873,28 +883,32 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                 ],
               ),
             ),
-          if (sched && loaded && pages.isNotEmpty) scheduleSummary(shown),
-          if (!loaded) const SkeletonList(count: 4, card: true),
+          if (sched && loaded && pages.isNotEmpty) () => scheduleSummary(shown),
+          if (!loaded) () => const SkeletonList(count: 4, card: true),
           if (loaded && shown.isEmpty)
-            EmptyState(
+            () => EmptyState(
               icon: sched ? Icons.event_available_outlined : Icons.article_outlined,
               text: sched ? 'Chưa có bài nào đang hẹn giờ.\nHẹn giờ ở màn Đăng bài hoặc Business Suite.' : 'Chưa có bài đã đăng.',
             ),
-          if (compact && shown.isNotEmpty)
-            Container(
-              margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-              decoration: BoxDecoration(color: Bs.surface, borderRadius: BorderRadius.circular(12)),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: [
-                  for (final (i, p) in shown.indexed) ...[if (i > 0) const Divider(height: 1, indent: 86), selectable(p, row(p))],
-                ],
-              ),
-            )
+          // Dạng gọn: mỗi hàng một mục riêng (vẫn liền một khối bo góc), dựng dần như dạng thẻ.
+          if (compact)
+            for (final (i, p) in shown.indexed)
+              () => Container(
+                margin: EdgeInsets.fromLTRB(12, 0, 12, i == shown.length - 1 ? 10 : 0),
+                decoration: BoxDecoration(
+                  color: Bs.surface,
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.circular(i == 0 ? 12 : 0),
+                    bottom: Radius.circular(i == shown.length - 1 ? 12 : 0),
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(children: [if (i > 0) const Divider(height: 1, indent: 86), selectable(p, row(p))]),
+              )
           else
-            for (final p in shown) selectable(p, card(p), right: 20),
+            for (final p in shown) () => selectable(p, card(p), right: 20),
           if (loaded && more)
-            Center(
+            () => Center(
               child: TextButton(
                 onPressed: loading
                     ? null

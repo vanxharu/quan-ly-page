@@ -1,0 +1,5 @@
+CẢI TIẾN
+• Mở app nhanh hơn: lúc mở chỉ dựng **Hộp thư**; các thẻ Bình luận, Đăng bài, Đơn hàng, Menu chỉ dựng khi bạn chạm vào lần đầu (thẻ Đơn hàng không còn tải số dư Baostar ngầm mỗi lần mở app).
+• Danh sách dài cuộn mượt hơn: Bình luận, Bài đã đăng / đã lên lịch và Đơn hàng **dựng dần theo chỗ bạn cuộn tới** thay vì dựng cả trăm thẻ một lượt; ảnh người bình luận chỉ tải khi hiện ra.
+• Ảnh bài viết trong Đăng bài được giải mã đúng cỡ màn hình thay vì ảnh gốc, đỡ tốn bộ nhớ, bớt giật khi cuộn.
+• **Đỡ tốn pin và 4G**: khi app ở nền (tắt màn hình, sang app khác), hộp thư và khung chat thôi hỏi máy chủ mỗi 10–15 giây. Tin mới vẫn báo qua thông báo; quay lại app thì tải lại ngay.

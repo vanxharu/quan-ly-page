@@ -286,20 +286,20 @@ class CommentsScreenState extends State<CommentsScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: refresh,
-        child: ListView(
-          children: [
-            for (final e in errors) errorBanner(e),
-            if (loaded && shown.isEmpty && session.pages.isNotEmpty && errors.length >= session.pages.length)
-              const EmptyState(icon: Icons.cloud_off_outlined, text: 'Không tải được bình luận. Kéo xuống để thử lại.')
-            else if (loaded && shown.isEmpty)
-              const EmptyState(icon: Icons.mode_comment_outlined, text: 'Chưa có bình luận mới.'),
-            const SizedBox(height: 6),
-            // Lần đầu tải: khung xương thẻ bình luận.
-            if (!loaded && list.isEmpty && session.pages.isNotEmpty) const SkeletonList(count: 5, card: true),
-            for (final (i, c) in shown.indexed)
-              FadeSlideIn(
+        // Dựng dần theo chỗ đang cuộn tới: hàng trăm bình luận không dựng (và không hỏi ảnh người bình luận) cùng lúc.
+        child: LazyListView([
+          for (final e in errors) () => errorBanner(e),
+          if (loaded && shown.isEmpty && session.pages.isNotEmpty && errors.length >= session.pages.length)
+            () => const EmptyState(icon: Icons.cloud_off_outlined, text: 'Không tải được bình luận. Kéo xuống để thử lại.')
+          else if (loaded && shown.isEmpty)
+            () => const EmptyState(icon: Icons.mode_comment_outlined, text: 'Chưa có bình luận mới.'),
+          () => const SizedBox(height: 6),
+          // Lần đầu tải: khung xương thẻ bình luận.
+          if (!loaded && list.isEmpty && session.pages.isNotEmpty) () => const SkeletonList(count: 5, card: true),
+          for (final (i, c) in shown.indexed)
+            () => FadeSlideIn(
                 id: 'cmt${c.id}',
-                index: i,
+                index: i < 10 ? i : 0,
                 child: Card(
                   margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                   child: Padding(
@@ -419,8 +419,7 @@ class CommentsScreenState extends State<CommentsScreen> {
                   ),
                 ),
               ),
-          ],
-        ),
+        ]),
       ),
     );
   }
