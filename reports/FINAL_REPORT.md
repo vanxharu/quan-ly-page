@@ -90,3 +90,7 @@ Nhánh `claude/project-thread-mshtz4`. Một phiên Claude làm tuần tự (kh�
 
 ## Đề nghị thử trên máy
 1. Đăng bài › giữ lâu 1 bài để chọn, bấm nút Quay lại: phải thôi chọn, không thoát. 2. Khung chat › Đánh dấu là khách hàng, quay ra danh sách, bấm Hoàn tác: nhãn phải mất. 3. Mở Bảng giá bán trên điện thoại, thêm gói trên PC, rồi sửa 1 gói khác trên điện thoại: gói PC vừa thêm phải còn.
+
+## Đợt 4 – thêm 15 phút (18/12/2026, từ 07:06 giờ VN)
+- 1 lỗi phát hiện, 1 đã sửa: R5-09 (MEDIUM) bài có nút đã lên lịch bị xoá trên Facebook thì không huỷ được, nằm mãi trong "Đã lên lịch".
+- Test 293 → 295, xanh hết. `flutter analyze`: 0 error, 0 warning. Ghi chú: `mobile/whatsnew/huy-bai-co-nut.txt`.

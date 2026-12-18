@@ -416,8 +416,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     await act(
       p,
       () async {
-        await deletePagePost(p);
-        if (p.viaServer) await serverCancel(session.token ?? '', p);
+        await deleteOrCancelPost(session.token ?? '', p);
       },
       p.scheduled ? 'Đã huỷ bài hẹn.' : 'Đã xoá bài.',
       log: 'post_delete',
@@ -480,8 +479,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     final fails = <String>[];
     for (final p in l) {
       try {
-        await deletePagePost(p);
-        if (p.viaServer) await serverCancel(session.token ?? '', p);
+        await deleteOrCancelPost(session.token ?? '', p);
         unawaited(ActivityLog.add('post_delete', p.page.name, '${sched ? 'Đã huỷ bài hẹn' : 'Đã xoá bài'} ${activityPostText(p.message, 0, null)}'.trim()));
       } catch (e) {
         fails.add('${p.page.name}: ${postsError(e)}');

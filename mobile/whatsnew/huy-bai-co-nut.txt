@@ -1,0 +1,4 @@
+SỬA LỖI
+• Đăng bài › Đã lên lịch: huỷ bài có nút Gửi tin nhắn.
+Trước: nếu bài đã bị xoá trên Facebook (ví dụ xoá ở Business Suite, hoặc lần huỷ trước xoá xong mà rớt mạng), mỗi lần bấm Huỷ hẹn đều báo lỗi và bài **nằm mãi trong Đã lên lịch**.
+Sau: app bỏ lịch đăng trước rồi mới xoá bài trên Facebook; bài đã không còn trên Facebook vẫn huỷ được.
