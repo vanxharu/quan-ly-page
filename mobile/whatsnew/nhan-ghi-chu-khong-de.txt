@@ -1,0 +1,4 @@
+SỬA LỖI
+• Chi tiết khách (nhãn & ghi chú): sửa cùng lúc với PC.
+Trước: thêm / gỡ nhãn hoặc thêm / xoá ghi chú trên điện thoại dùng bản đang hiện trên màn, nên nhãn hay ghi chú mà PC (hoặc tự gắn nhãn) vừa thêm trong lúc đó **bị xoá mất**.
+Sau: app tải bản mới nhất rồi chỉ thêm / gỡ đúng nhãn, ghi chú bạn vừa đổi; phần khác giữ nguyên.

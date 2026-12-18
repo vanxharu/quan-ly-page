@@ -94,3 +94,7 @@ Nhánh `claude/project-thread-mshtz4`. Một phiên Claude làm tuần tự (kh�
 ## Đợt 4 – thêm 15 phút (18/12/2026, từ 07:06 giờ VN)
 - 1 lỗi phát hiện, 1 đã sửa: R5-09 (MEDIUM) bài có nút đã lên lịch bị xoá trên Facebook thì không huỷ được, nằm mãi trong "Đã lên lịch".
 - Test 293 → 295, xanh hết. `flutter analyze`: 0 error, 0 warning. Ghi chú: `mobile/whatsnew/huy-bai-co-nut.txt`.
+
+## Đợt 4 – thêm 15 phút lần 2 (18/12/2026, từ 08:08 giờ VN)
+- 1 lỗi phát hiện, 1 đã sửa: R5-10 (MEDIUM) nhãn / ghi chú khách sửa trên điện thoại đè mất phần PC vừa thêm.
+- Test 295 → 297, xanh hết. `flutter analyze`: 0 error, 0 warning. Ghi chú: `mobile/whatsnew/nhan-ghi-chu-khong-de.txt`.
