@@ -324,20 +324,51 @@ class GptWeb {
     throw Exception('Không gửi được lời nhắc cho ChatGPT (nút Gửi không phản hồi). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
   }
 
+  /// Xoá bản nháp lời nhắc cũ ChatGPT lưu trong bộ nhớ trang (localStorage / sessionStorage): ChatGPT khôi phục bản nháp đó vào ô soạn
+  /// khi mở trang, đè lên lời nhắc mới (Tạo nhiều bài: bài 2 kẹt lời nhắc bài 1 mà app không xoá được ô soạn). Chỉ xoá mục chứa lời nhắc của app.
+  Future<void> _forgetDrafts() async {
+    final k = await _try(r'''(() => { if (location.hostname !== 'chatgpt.com') return 0; let k = 0;
+      for (const st of [localStorage, sessionStorage]) for (const key of Object.keys(st)) { try { const v = String(st.getItem(key) || '');
+        if (/GH\d{3,}/.test(v) && v.includes('QUAN TR')) { st.removeItem(key); k++; } } catch (_) {} }
+      return k; })()''', 0);
+    if (k is num && k > 0) _log('xoá $k bản nháp lời nhắc cũ');
+  }
+
+  /// Ô soạn đang giữ bản nháp lời nhắc cũ GIỐNG HỆT lời nhắc lần này, chỉ khác mã GHn (Tạo nhiều bài cùng một kiểu lời nhắc):
+  /// trả về mã cũ để dùng luôn bản nháp đó (gửi được ngay, không phải xoá ô soạn). Khác nội dung thì null.
+  Future<int?> _draftCode(String prompt) async {
+    final has = await _try('''(() => { const e = $_editor; return e ? String(e.value ?? e.innerText ?? '').normalize('NFC') : ''; })()''', '');
+    if (has is! String || has.trim().isEmpty) return null;
+    String norm(String t) => t.toLowerCase().replaceAll(RegExp(r'gh\d{3,}'), 'gh').replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), '');
+    final codes = RegExp(r'GH(\d{3,})', caseSensitive: false).allMatches(has).map((m) => m.group(1)!).toSet();
+    if (codes.length != 1 || norm(has) != norm(prompt)) return null;
+    return int.tryParse(codes.first);
+  }
+
   /// Hỏi chữ: trả về câu trả lời của ChatGPT.
   /// Chỉ xong khi thấy mã cuối (dòng cuối câu trả lời): chưa thấy thì chưa làm bước tiếp (tạo ảnh).
   Future<String> ask(String prompt, void Function(String) step, {Duration timeout = const Duration(minutes: 6)}) async {
     await ready(step);
-    final n = 1000 + Random.secure().nextInt(9000), a = '⟦GH$n⟧', b = '⟦/GH$n⟧';
+    var n = 1000 + Random.secure().nextInt(9000);
     manual = null;
     // Dòng mã đặt ĐẦU lời nhắc: ChatGPT điện thoại thu gọn lời nhắc dài ("Xem thêm"), mã ở cuối có thể không hiện để nhận ra đã gửi.
-    final full = 'QUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là $a và $markerPhrase $b.\n\n$prompt';
+    String fullFor(int n) => 'QUAN TRỌNG: dòng đầu tiên của câu trả lời phải đúng là ⟦GH$n⟧ và $markerPhrase ⟦/GH$n⟧.\n\n$prompt';
+    var full = fullFor(n);
     if (runner == null) {
       step('Đang mở đoạn chat mới…');
+      await _forgetDrafts();
       await c.loadRequest(promptUrl(full));
       await _sleep(2500);
       await ready(step);
     }
+    // Không xoá được bản nháp cũ (ô soạn giữ lời nhắc bài trước): giống hệt lời nhắc lần này thì gửi luôn với mã cũ.
+    final old = await _draftCode(full);
+    if (old != null && old != n) {
+      _log('ô soạn giữ bản nháp giống lời nhắc, dùng mã cũ GH$old thay GH$n');
+      n = old;
+      full = fullFor(n);
+    }
+    final a = '⟦GH$n⟧', b = '⟦/GH$n⟧';
     final before = await _try('$_assist.length', 0);
     try {
       await _submit(full, step, token: 'GH$n');
@@ -408,6 +439,7 @@ class GptWeb {
       throw Exception('Chưa thấy ChatGPT viết xong bài (thiếu mã kết thúc). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
     } finally {
       await _clear();
+      await _forgetDrafts();
     }
   }
 
