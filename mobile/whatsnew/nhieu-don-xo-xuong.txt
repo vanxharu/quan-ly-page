@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Khung chat: khách có **nhiều đơn** thì thanh tiến độ chỉ hiện 1 thẻ, ưu tiên đơn đang chạy (không có thì đơn chờ chạy). Bên cạnh có nút số đơn (biểu tượng chồng thẻ, ví dụ **3 ▾**); bấm vào thì xổ xuống đủ các đơn, bấm lại để thu gọn. Danh sách dài thì cuộn trong khung, không che hết tin nhắn.

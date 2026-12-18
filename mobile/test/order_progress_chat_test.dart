@@ -64,4 +64,10 @@ void main() {
     // Gọn 2 dòng: thẻ thấp (logo 30 + 2 dòng chữ).
     expect(t.getSize(find.byType(OrderProgressCard)).height, lessThan(60));
   });
+
+  test('leadFirst: đơn đang chạy lên đầu (đại diện khi thu gọn), rồi chờ chạy, rồi xong', () {
+    final done = order('done', id: '1'), wait = order('new', id: '2'), run1 = order('shipping', id: '3'), run2 = order('shipping', id: '4');
+    expect(leadFirst([done, wait, run1, run2]).map((o) => o['providerOrderId']), ['3', '4', '2', '1']);
+    expect(leadFirst([done]).single, same(done));
+  });
 }
