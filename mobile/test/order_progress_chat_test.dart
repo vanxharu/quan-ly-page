@@ -55,13 +55,13 @@ void main() {
     expect(got.map((o) => o['providerOrderId']), ['1', '2']);
   });
 
-  testWidgets('OrderProgressCard: tên dịch vụ, mã đơn + nền tảng, trạng thái, số đã lên, %', (t) async {
+  testWidgets('OrderProgressCard: gọn 2 dòng, tên dịch vụ, mã đơn, trạng thái, số đã lên + %', (t) async {
     final o = {...order('shipping', svc: 'In progress', remains: 768), 'displayName': 'Tăng theo dõi'};
     await t.pumpWidget(MaterialApp(home: Scaffold(body: OrderProgressCard(o))));
-    expect(find.text('Tăng theo dõi'), findsOneWidget);
-    expect(find.text('#19139771 · Instagram'), findsOneWidget);
+    expect(find.textContaining('Tăng theo dõi  #19139771', findRichText: true), findsOneWidget);
     expect(find.text('Đang chạy'), findsOneWidget);
-    expect(find.text('Đã lên 232/1.000'), findsOneWidget);
-    expect(find.text('23%'), findsOneWidget);
+    expect(find.text('232/1.000 · 23%'), findsOneWidget);
+    // Gọn 2 dòng: thẻ thấp (logo 30 + 2 dòng chữ).
+    expect(t.getSize(find.byType(OrderProgressCard)).height, lessThan(60));
   });
 }
