@@ -1,0 +1,6 @@
+TÍNH NĂNG MỚI
+• Cài đặt bot của từng Page có thẻ mới **Bình luận**: khách bình luận dưới bài thì bot tự trả lời ngay dưới bình luận và **nhắn tin riêng** cho khách qua Messenger (gửi chữ hoặc bước đầu của một kịch bản). Mỗi khách chỉ được trả lời 1 lần trên mỗi bài nên không bị spam.
+• Nút **Điền mẫu trả lời bình luận** tạo sẵn 2 mẫu: khách hỏi giá (gửi bảng giá vào tin nhắn) và mọi bình luận khác (chào, mời nhắn tin). Sửa được từ khoá, câu trả lời, tin nhắn riêng; bật tắt từng mẫu.
+• Câu trả lời công khai viết được nhiều câu, mỗi dòng một câu, bot chọn ngẫu nhiên để Facebook không coi là spam. {tên} thay bằng tên khách.
+• Ô **Thử bình luận**: gõ thử một bình luận để xem bot sẽ trả lời gì dưới bài và nhắn gì cho khách.
+• Nút "Áp dụng cho Page khác" chép được cả mẫu trả lời bình luận.

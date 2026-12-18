@@ -578,13 +578,16 @@ async function onComment(pageId, token, settings, v) {
   }
   if (settings.like_comments) await fb(`/${cid}/likes`, token, {}).then(() => done.push('thích')).catch(() => {});
   if (settings.bot_enabled) {
-    const rules = await db(`rules?kind=eq.comment&enabled=eq.true&select=*&order=created_at.asc`);
+    const rules = await db(`rules?kind=eq.comment&enabled=eq.true&or=(page_id.is.null,page_id.eq.${pageId})&select=*&order=created_at.asc`);
     const rule = matchRule(rules, text, { pageId, postId: v.post_id });
     // Mỗi người chỉ được bot trả lời 1 lần trên mỗi bài (khách bình luận nhiều lần không bị spam).
     const already = rule && await one(`logs?kind=eq.comment_reply&page_id=eq.${pageId}&detail->>post=eq.${v.post_id}&detail->>user=eq.${v.from?.id}&select=id&limit=1`);
     if (rule && !already) {
       await db('rpc/rule_hit', { method: 'POST', body: { rid: rule.id } }).catch(() => {});
-      if (rule.public_reply) await fb(`/${cid}/comments`, token, { message: fill(rule.public_reply, { name: v.from?.name, first: (v.from?.name || '').split(' ').at(-1) }) }).then(() => done.push('trả lời')).catch(e => done.push('trả lời lỗi: ' + e.message));
+      // Nhiều câu trả lời công khai (mỗi dòng một câu): chọn ngẫu nhiên, Facebook ít coi là spam hơn khi bot lặp y một câu.
+      const variants = String(rule.public_reply || '').split('\n').map(x => x.trim()).filter(Boolean);
+      const pub = variants[Math.floor(Math.random() * variants.length)];
+      if (pub) await fb(`/${cid}/comments`, token, { message: fill(pub, { name: v.from?.name, first: (v.from?.name || '').split(' ').at(-1) }) }).then(() => done.push('trả lời')).catch(e => done.push('trả lời lỗi: ' + e.message));
       // Nhắn riêng: Facebook cho 1 tin trong 7 ngày kể từ bình luận; khách trả lời thì mở khung 24 giờ bình thường.
       let msg = rule.reply ? { ...ruleMessage(rule), text: fill(rule.reply, { name: v.from?.name, first: (v.from?.name || '').split(' ').at(-1) }) } : null;
       if (rule.flow_id) { const flow = await one(`flows?id=eq.${rule.flow_id}&select=*`); if (flow?.steps?.[0]) msg = stepMessage(flow, flow.steps[0], { name: v.from?.name }); }
