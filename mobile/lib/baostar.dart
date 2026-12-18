@@ -2124,6 +2124,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   /// Khách đã trả, hẹn giờ lên đơn: lưu báo giá đã thu kèm giờ hẹn (máy chủ tạo đơn đúng giờ, kể cả khi tắt app), báo khách giờ lên đơn.
   Future<void> scheduleNow(List<Map> lines) async {
+    // Chọn giờ xong để lâu mới bấm: giờ hẹn đã qua thì máy chủ lên đơn ngay mà vẫn nhắn khách "lên lúc …" (giờ cũ).
+    if (!mounted) return;
+    if (schedAt!.isBefore(DateTime.now().add(const Duration(minutes: 1)))) {
+      return setState(() => msg = 'Giờ hẹn ${whenText(schedAt!.millisecondsSinceEpoch)} đã qua. Chọn lại giờ, hoặc chọn "Ngay khi khách trả" để tạo đơn ngay.');
+    }
     final quote = _quote(lines), when = whenText(schedAt!.millisecondsSinceEpoch);
     if (!mounted ||
         !await confirm(
