@@ -580,7 +580,9 @@ String foldVi(String s) {
 /// Tìm theo tên khách / mã chuyển khoản / mã đơn / link (bỏ dấu #, không cần gõ dấu), mọi từ phải khớp.
 bool orderMatches(Map o, String q) {
   final links = {'${o['link'] ?? ''}', for (final l in (o['lines'] as List? ?? const []).whereType<Map>()) '${l['link'] ?? ''}'};
-  final hay = foldVi('${o['customer']?['name'] ?? ''} ${o['payCode'] ?? ''} ${o['providerOrderId'] ?? ''} ${links.join(' ')} ${links.map(normLink).join(' ')}');
+  final hay = foldVi(
+    '${o['customer']?['name'] ?? ''} ${o['payCode'] ?? ''} ${o['providerOrderId'] ?? ''} ${links.join(' ')} ${links.map(normLink).join(' ')}',
+  );
   // Dán nguyên link (m./www., mã chia sẻ khác) vẫn khớp: so cả dạng link đã chuẩn hoá.
   bool has(String w) => hay.contains(w) || (w.contains('/') && hay.contains(normLink(w)));
   return foldVi(q).replaceAll('#', ' ').split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every(has);
@@ -806,6 +808,7 @@ class OrdersScreen extends StatefulWidget {
 
 class _OrdersScreenState extends State<OrdersScreen> {
   String balance = '', error = '';
+  bool balLoading = false; // đang tải số dư: nút ↻ thành vòng quay
   bool loading = false, syncing = false;
   int _cardIndex = 0; // thứ tự thẻ trong lần vẽ này (hiện lần lượt)
   final busy = <String>{};
@@ -966,12 +969,22 @@ class _OrdersScreenState extends State<OrdersScreen> {
       error = 'Không đọc được dữ liệu chung: ${friendlyError(e)}';
     }
     if (mounted) setState(() => loading = false);
+    await loadBalance();
+  }
+
+  /// Số dư Baostar dạng tiền như mọi chỗ khác (11340.4 VND → 11.340đ; USD quy ra đồng theo tỉ giá PC).
+  Future<void> loadBalance() async {
+    if (mounted) setState(() => balLoading = true);
+    final spin = Future.delayed(const Duration(milliseconds: 600)); // mạng nhanh vẫn thấy vòng quay, biết là đã bấm
     try {
-      balance = await (await BaostarStore.load()).balance();
+      final (b, cur) = await (await BaostarStore.load()).balanceInfo();
+      final c = cur.toUpperCase();
+      balance = c.isEmpty || c == 'VND' || c == 'USD' ? money(balanceVnd(b, cur)) : '$b $cur';
     } catch (e) {
       balance = friendlyError(e);
     }
-    if (mounted) setState(() {});
+    await spin;
+    if (mounted) setState(() => balLoading = false);
   }
 
   Future<void> paid(Map q) async {
@@ -1034,7 +1047,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
     // Khách đã trả / đã có đơn chạy một phần: nói rõ trước khi xoá (xoá rồi không còn dấu vết tiền đã thu, dòng đơn chưa chạy).
     final placed = linesOf(q).where((l) => '${l['providerOrderId'] ?? ''}'.isNotEmpty).length;
     final warn = [
-      if (q['state'] == 'paid') 'Khách ĐÃ TRẢ ${money(num.tryParse('${q['paidAmount'] ?? q['sell'] ?? 0}') ?? 0)} cho báo giá này: huỷ thì nhớ hoàn tiền hoặc tạo đơn tay.',
+      if (q['state'] == 'paid')
+        'Khách ĐÃ TRẢ ${money(num.tryParse('${q['paidAmount'] ?? q['sell'] ?? 0}') ?? 0)} cho báo giá này: huỷ thì nhớ hoàn tiền hoặc tạo đơn tay.',
       if (placed > 0) 'Đã tạo $placed/${linesOf(q).length} đơn; các dòng còn lại sẽ không được tạo.',
     ].join('\n');
     if (!await confirm(context, 'Huỷ báo giá ${q['payCode']}?', 'Báo giá bị xoá ở cả app và PC.${warn.isEmpty ? '' : '\n\n$warn'}')) return;
@@ -1073,7 +1087,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
         .where((o) => !changed.contains(o) && o['status'] == 'done' && ((o['doneSentAt'] ?? 0) as num) == 0 && ((o['completedAt'] ?? 0) as num) > day)
         .toList();
     // Hỏi trạng thái 20 đơn mất một lúc: xem lại lần nữa ngay trước khi nhắn khách.
-    final sentNow = {for (final o in await freshOrders(missed)) if (((o['doneSentAt'] ?? 0) as num) > 0) '${o['id']}'};
+    final sentNow = {
+      for (final o in await freshOrders(missed))
+        if (((o['doneSentAt'] ?? 0) as num) > 0) '${o['id']}',
+    };
     missed.removeWhere((o) => sentNow.contains('${o['id']}'));
     final told = await tellDoneOrders([...changed, ...missed], psids: psids);
     for (final o in missed.where((o) => ((o['doneSentAt'] ?? 0) as num) > 0)) {
@@ -1259,9 +1276,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
                               IconButton(
                                 tooltip: 'Nạp tiền Baostar',
                                 icon: const Icon(Icons.add_card),
-                                onPressed: () => openBaostarTopup(context).then((_) => reload()),
+                                onPressed: () => openBaostarTopup(context).then((_) => loadBalance()),
                               ),
-                              IconButton(tooltip: 'Tải lại số dư', icon: const Icon(Icons.refresh), onPressed: loading ? null : reload),
+                              IconButton(
+                                tooltip: 'Tải lại số dư',
+                                onPressed: balLoading ? null : loadBalance,
+                                icon: balLoading
+                                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                                    : const Icon(Icons.refresh),
+                              ),
                             ],
                           ),
                         ),
@@ -1470,7 +1493,6 @@ final _paidHint = RegExp(
   r'(^|[\s,.!])(đã |da |e |em )?(ck|chuyển khoản|chuyen khoan|chuyển rồi|chuyển r|chuyen roi|bank|gửi tiền|thanh toán)',
   caseSensitive: false,
 );
-
 
 /// Link khách gửi đã làm chưa: ('done', mã đơn) đã chạy Baostar, ('quote', mã TT) đang trong báo giá chưa chạy, ('', '') chưa làm.
 (String, String) linkState(String link, {List<Map>? orders, List<Map>? quotes}) {
