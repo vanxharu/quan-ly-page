@@ -1231,12 +1231,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
                           title: const Text('Số dư Baostar'),
                           // Lỗi (chưa nhập API key…) dài: xuống dòng dưới tiêu đề, không ép tiêu đề thành cột chữ dọc.
                           subtitle: balance.length > 24 ? Text(balance, style: const TextStyle(color: Bs.amber)) : null,
-                          trailing: balance.length > 24
-                              ? null
-                              : Text(
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (balance.length <= 24)
+                                Text(
                                   balance,
                                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Bs.green),
                                 ),
+                              IconButton(tooltip: 'Tải lại số dư', icon: const Icon(Icons.refresh), onPressed: loading ? null : reload),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -1869,9 +1874,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   String filled = ''; // mô tả phần đã điền sẵn từ tin khách
   num? balVnd; // số dư Baostar quy ra đồng; null = đang tải / lỗi
   String balErr = '';
+  bool balLoading = false;
 
   /// Số dư Baostar hiện ở thanh dưới, trước khi bấm tạo đơn.
   Future<void> _loadBalance() async {
+    if (balLoading) return;
+    setState(() => balLoading = true);
     try {
       final (b, cur) = await (await BaostarStore.load()).balanceInfo();
       if (mounted) {
@@ -1883,6 +1891,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     } catch (e) {
       if (mounted) setState(() => balErr = friendlyError(e));
     }
+    if (mounted) setState(() => balLoading = false);
   }
 
   /// Mở từ hội thoại: đoán dịch vụ + số lượng khách nhắn, chọn sẵn máy chủ dùng lần trước (cùng loại + nền tảng),
@@ -2225,19 +2234,24 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final color = warn != null ? Bs.red : (balVnd == null ? Bs.text2 : Bs.green);
     return Padding(
       padding: const EdgeInsets.only(top: 6),
-      child: InkWell(
-        onTap: _loadBalance, // chạm để tải lại sau khi nạp tiền
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(warn != null ? Icons.warning_amber_rounded : Icons.account_balance_wallet_outlined, size: 16, color: color),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(text, style: TextStyle(fontSize: 12, color: color)),
-            ),
-            Icon(Icons.refresh, size: 16, color: Bs.text3),
-          ],
-        ),
+      child: Row(
+        children: [
+          Icon(warn != null ? Icons.warning_amber_rounded : Icons.account_balance_wallet_outlined, size: 16, color: color),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(text, style: TextStyle(fontSize: 12, color: color)),
+          ),
+          // Nút tải lại số dư (vd vừa nạp tiền xong).
+          IconButton(
+            tooltip: 'Tải lại số dư',
+            visualDensity: VisualDensity.compact,
+            onPressed: balLoading ? null : _loadBalance,
+            icon: balLoading
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.refresh, size: 20),
+          ),
+          ),
+        ],
       ),
     );
   }
