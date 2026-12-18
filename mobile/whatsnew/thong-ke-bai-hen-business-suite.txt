@@ -1,0 +1,4 @@
+SỬA LỖI
+• Đăng bài › Đã lên lịch: báo nhầm "chưa có bài hẹn"
+Trước: Page có bài hẹn đặt trong Business Suite vẫn bị báo **CHƯA CÓ BÀI HẸN**, Tổng quan báo "không có bài lên lịch", dễ tưởng Page bị trống lịch.
+Sau: App ghi rõ là **app chưa thấy bài hẹn** (Facebook không cho app đọc bài hẹn đặt trong Business Suite). Chạm tên Page để mở ngay lịch Business Suite của Page đó kiểm tra.
