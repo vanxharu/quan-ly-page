@@ -218,6 +218,7 @@ class _PostScreenState extends State<PostScreen> {
   DateTime? at; // hẹn giờ đăng (Đăng từ app), null = đăng ngay
   String bsPage = ''; // Page đã chuyển Business Suite sang (bước 1), '' = chưa
   String gptBusy = ''; // "" | "text" | "image" | "both"
+  String gptWhat = ''; // việc đã bấm (gptBusy đổi sang "image" khi tới bước vẽ ảnh)
   GptSettings gpt = GptSettings();
   String gptAccount = ''; // tài khoản ChatGPT đã đăng nhập trong app ('' = chưa)
 
@@ -364,7 +365,7 @@ class _PostScreenState extends State<PostScreen> {
       );
       return;
     }
-    setState(() => gptBusy = what);
+    setState(() => gptBusy = gptWhat = what);
     // Thoát app khi đang tạo vẫn chạy tiếp (thông báo "Đang tạo bài…").
     await GptWebScreenBg.start(what == 'image' ? 'Đang tạo ảnh…' : 'Đang viết bài…');
     var done = '';
@@ -751,10 +752,14 @@ class _PostScreenState extends State<PostScreen> {
             ),
             if (working)
               Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  gptBusy == 'image' ? 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…' : 'ChatGPT đang viết bài…',
-                  style: const TextStyle(color: Bs.text2, fontSize: 13),
+                padding: const EdgeInsets.only(top: 8),
+                // Thanh tiến trình: "Bài + ảnh" chia đôi (viết bài nửa đầu, vẽ ảnh nửa sau).
+                child: TimedProgress(
+                  key: ValueKey(gptBusy),
+                  from: gptBusy == 'image' && gptWhat == 'both' ? 0.5 : 0,
+                  to: gptWhat == 'both' && gptBusy != 'image' ? 0.5 : 1,
+                  typical: gptBusy == 'image' ? const Duration(seconds: 60) : const Duration(seconds: 20),
+                  label: gptBusy == 'image' ? 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…' : 'ChatGPT đang viết bài…',
                 ),
               ),
           ],

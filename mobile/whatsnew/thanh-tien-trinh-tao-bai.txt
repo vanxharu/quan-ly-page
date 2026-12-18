@@ -1,0 +1,3 @@
+TÍNH NĂNG MỚI
+• Tạo bài bằng ChatGPT có **thanh tiến trình**: thanh ngang kèm phần trăm, cho biết đang ở bước nào (mở ChatGPT, gửi lời nhắc, viết bài, vẽ ảnh, tải ảnh). Bấm "Bài + ảnh" thì nửa đầu là viết bài, nửa sau là vẽ ảnh.
+• Tạo nhiều bài: màn ChatGPT hiện 2 thanh, một thanh cho bài đang tạo (Bài 2/6) và một thanh **tổng cả lượt**. Ở màn Tạo nhiều bài và lúc Hẹn tất cả cũng có thanh tiến trình thay cho vòng xoay.

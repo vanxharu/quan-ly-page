@@ -92,6 +92,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
   int perPage = 2;
   bool withImage = true, button = true;
   String working = ''; // việc đang chạy (hiện dưới nút), '' = rảnh
+  double prog = 0; // tiến độ việc đang chạy (0–1), hiện thành thanh tiến trình
   bool stop = false;
   GptSettings gpt = GptSettings();
   GoldenHours golden = GoldenHours(defaultGoldenHours);
@@ -205,7 +206,10 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     try {
       for (final (k, job) in jobs.indexed) {
         if (stop || !mounted) break;
-        setState(() => working = 'Đang tạo bài ${k + 1}/${jobs.length} cho ${job.page.name}…');
+        setState(() {
+          working = 'Đang tạo bài ${k + 1}/${jobs.length} cho ${job.page.name}…';
+          prog = k / jobs.length;
+        });
         await GptWebScreenBg.update(working);
         final topic = bulkTopic(list, k, job.nth, perPage);
         String? text;
@@ -214,7 +218,10 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
           if (gpt.useApi) {
             text = await gptWritePost(gpt, topic: topic, pageName: job.page.name);
             if (withImage && mounted && !stop) {
-              setState(() => working = 'Đang vẽ ảnh bài ${k + 1}/${jobs.length}…');
+              setState(() {
+                working = 'Đang vẽ ảnh bài ${k + 1}/${jobs.length}…';
+                prog = (k + 0.5) / jobs.length;
+              });
               image = await gptMakeImage(gpt, text);
             }
           } else {
@@ -222,7 +229,13 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             final r = await Navigator.push<GptWebResult>(
               context,
               MaterialPageRoute(
-                builder: (_) => GptWebScreen(settings: gpt, postPrompt: postMessages(gpt, topic, job.page.name), makeImage: withImage),
+                builder: (_) => GptWebScreen(
+                  settings: gpt,
+                  postPrompt: postMessages(gpt, topic, job.page.name),
+                  makeImage: withImage,
+                  batchIndex: k,
+                  batchCount: jobs.length,
+                ),
               ),
             );
             if (r?.text == null) {
@@ -307,7 +320,10 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         );
         if (buttonNote.isNotEmpty) notes.add('${i.page.name}: $buttonNote');
       },
-      onStart: (k) => update(() => working = 'Đang hẹn bài ${k + 1}/${todo.length}…'),
+      onStart: (k) => update(() {
+        working = 'Đang hẹn bài ${k + 1}/${todo.length}…';
+        prog = k / todo.length;
+      }),
       onDone: (i) {
         update(() => dropItem(i)); // đã hẹn: bỏ khỏi danh sách và lưu ngay, bấm lại không hẹn trùng
         saveDraft();
@@ -566,11 +582,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
               padding: const EdgeInsets.only(top: 8),
               child: Row(
                 children: [
-                  const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(working, style: const TextStyle(color: Bs.text2, fontSize: 13)),
-                  ),
+                  Expanded(child: GenProgress(value: prog, label: working)),
                   if (working.startsWith('Đang tạo') || working.startsWith('Đang vẽ'))
                     TextButton(onPressed: () => setState(() => stop = true), child: Text(stop ? 'Đang dừng…' : 'Dừng')),
                 ],
