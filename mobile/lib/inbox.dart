@@ -1220,7 +1220,24 @@ class _ChatScreenState extends State<ChatScreen> {
     bool fromCust(Message m) => m.fromId == c.customerId || (m.fromId.isNotEmpty && m.fromId != c.page.id && !looksLikePriceList(m.text));
     final mineAt = msgs.where(fromCust).map((m) => m.at).fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
     final recent = mineAt == null ? <Message>[] : msgs.where((m) => fromCust(m) && mineAt.difference(m.at).inHours < 6).toList();
-    final asks = [for (final m in recent.reversed) m.text].where((t) => t.trim().isNotEmpty).take(20).toList();
+    // Tin cũ hơn (khách hỏi giá hôm trước, hôm sau mới gửi link): thêm sau tin gần nhất để vẫn đoán được dịch vụ + số lượng,
+    // nhưng chỉ trong 3 ngày và sau đơn gần nhất của khách (tin trước đó thuộc đơn cũ).
+    final lastOrder = Cloud.items('orders')
+        .where((o) => '${o['psid'] ?? ''}' == c.customerId)
+        .fold<num>(0, (a, o) => ((o['at'] ?? 0) as num) > a ? (o['at'] as num) : a);
+    final older = mineAt == null
+        ? <Message>[]
+        : msgs.where(
+            (m) =>
+                fromCust(m) &&
+                !recent.contains(m) &&
+                mineAt.difference(m.at).inDays < 3 &&
+                m.at.millisecondsSinceEpoch > lastOrder,
+          );
+    final asks = [
+      ...[for (final m in recent.reversed) m.text].where((t) => t.trim().isNotEmpty).take(20),
+      ...[for (final m in older.toList().reversed) m.text].where((t) => t.trim().isNotEmpty).take(20),
+    ];
     final batch = picks ?? (pick != null ? [pick] : [for (final m in recent) ...orderLinksIn(m.text).take(1)].toSet().toList());
     FocusManager.instance.primaryFocus?.unfocus(); // đóng bàn phím của ô nhắn trước khi mở tấm trượt
     // Báo giá ngay trong hội thoại: mở dạng tấm trượt lên, khung chat vẫn ở phía sau.

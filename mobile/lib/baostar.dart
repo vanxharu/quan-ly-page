@@ -17,7 +17,8 @@ import 'orderdetail.dart';
 
 /// API key Baostar lưu mã hoá trên máy (tự lấy từ web nếu đã nhập ở PC).
 class BaostarStore {
-  static Future<Baostar> load() async => Baostar(await storage.read(key: 'baostarKey') ?? '', await storage.read(key: 'baostarUrl') ?? baostarDefaultUrl);
+  static Future<Baostar> load() async =>
+      Baostar(await storage.read(key: 'baostarKey') ?? '', await storage.read(key: 'baostarUrl') ?? baostarDefaultUrl);
   static Future<void> save(String key, String url) async {
     await storage.write(key: 'baostarKey', value: key);
     await storage.write(key: 'baostarUrl', value: url);
@@ -175,7 +176,12 @@ Future<List<String>> placeQuote(
   if (lines.any(wantsSplit)) {
     final all = await (await BaostarStore.load()).services(usdRate: usdRate);
     final placed = Cloud.items('orders');
-    lines = splitRxLines(lines, all, svcTreeOf(all, Cloud.part('svcweb')), want: (l) => wantsSplit(l) && placedId(q, l, placed, multi: multi) == null);
+    lines = splitRxLines(
+      lines,
+      all,
+      svcTreeOf(all, Cloud.part('svcweb')),
+      want: (l) => wantsSplit(l) && placedId(q, l, placed, multi: multi) == null,
+    );
     multi = true;
   }
   final noServer = lines.where((l) => '${l['serviceId']}'.isEmpty).map((l) => l['displayName'] ?? l['serviceName']).toList();
@@ -210,7 +216,8 @@ Future<List<String>> placeQuote(
         id = _placed[key] = await place(q, l);
       } catch (e) {
         // ApiError = Baostar đã trả lời là không tạo (thiếu số dư…): thử lại an toàn. Lỗi mạng / đọc phản hồi: chưa rõ.
-        final sure = !((e is ApiError && e.message.contains('không phải JSON')) || e is http.ClientException || e is SocketException || e is TimeoutException);
+        final sure =
+            !((e is ApiError && e.message.contains('không phải JSON')) || e is http.ClientException || e is SocketException || e is TimeoutException);
         if (!sure) {
           l['uncertain'] = now();
           q['scheduleAt'] = 0; // máy chủ bot không tự tạo lại đúng giờ hẹn (QA-601: máy chủ chưa biết cờ "chưa rõ")
@@ -391,7 +398,11 @@ class _PlaceListState extends State<_PlaceList> {
                           child: Text(
                             title,
                             key: ValueKey(title),
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: finished ? (err == null ? Bs.greenDark : Bs.red) : Bs.text),
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: finished ? (err == null ? Bs.greenDark : Bs.red) : Bs.text,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -665,6 +676,54 @@ String? lastServerFor(List<Map> rows, {String? kind, String? platform, String ps
   return r == null ? null : '${r['serviceId']}';
 }
 
+/// Ô số lượng: bàn phím quay số có thêm * # +, chỉ nhận chữ số (và dấu chấm phẩy ngăn nghìn).
+final qtyInput = [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))];
+
+/// Link trang cá nhân / kênh (không phải bài viết) → khách cần theo dõi, không phải like. null = không rõ (bài viết, Facebook…).
+String? linkKind(String link) {
+  final u = Uri.tryParse(link.trim());
+  if (u == null || u.host.isEmpty) return null;
+  final h = u.host.toLowerCase().replaceFirst(RegExp(r'^(www|m|vt|vm)\.'), '');
+  final seg = u.pathSegments.where((x) => x.isNotEmpty).toList();
+  if (seg.isEmpty) return null;
+  if (h.endsWith('instagram.com')) {
+    const post = {'p', 'reel', 'reels', 'tv', 'stories', 'explore', 'share', 's'};
+    return seg.length == 1 && !post.contains(seg[0].toLowerCase()) ? 'Theo dõi' : null;
+  }
+  if (h.endsWith('tiktok.com') || h.endsWith('threads.net') || h.endsWith('threads.com')) {
+    return seg.length == 1 && seg[0].startsWith('@') ? 'Theo dõi' : null;
+  }
+  if (h.endsWith('youtube.com')) {
+    return seg[0].startsWith('@') && (seg.length == 1 || const {'videos', 'featured', 'shorts', 'streams'}.contains(seg[1])) ||
+            const {'channel', 'c', 'user'}.contains(seg[0])
+        ? 'Theo dõi'
+        : null;
+  }
+  return null;
+}
+
+/// Lần mua gần nhất của chính khách này với máy chủ [root] (cảm xúc gộp về máy chủ gốc): (số lượng, giá bán) của
+/// cả lượt (cùng mã thanh toán + link, cộng các cảm xúc). rows: dòng đơn / báo giá có qty, sell, grp (mã thanh toán),
+/// lineId (mã dòng báo giá, để đơn và báo giá cùng dòng không bị cộng 2 lần). Không có → null.
+(int, int)? lastBuy(List<Map> rows, String root, SvcTree tree, {String psid = '', String key = ''}) {
+  String rootOf(String id) => (tree[id]?.$1 ?? '').isNotEmpty ? tree[id]!.$1 : id;
+  bool mine(Map r) => (psid.isNotEmpty && '${r['psid'] ?? ''}' == psid) || (key.isNotEmpty && '${r['customerKey'] ?? ''}' == key);
+  final hits = rows.where((r) => mine(r) && rootOf('${r['serviceId'] ?? ''}') == root).toList()
+    ..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
+  if (hits.isEmpty) return null;
+  final top = hits.first, g = '${top['grp'] ?? ''}';
+  final same = g.isEmpty ? [top] : hits.where((r) => '${r['grp'] ?? ''}' == g && '${r['link'] ?? ''}' == '${top['link'] ?? ''}');
+  final seen = <String>{};
+  num qty = 0, sell = 0;
+  for (final r in same) {
+    final id = '${r['lineId'] ?? ''}';
+    if (id.isNotEmpty && !seen.add(id)) continue;
+    qty += num.tryParse('${r['qty'] ?? 0}') ?? 0;
+    sell += num.tryParse('${r['sell'] ?? 0}') ?? 0;
+  }
+  return qty > 0 && sell > 0 ? (qty.round(), sell.round()) : null;
+}
+
 /// Tên dịch vụ cho khách khi tạo đơn: nhóm dịch vụ (bỏ tên nền tảng đứng đầu) nếu gọn, không thì đoán từ tên máy chủ.
 String friendlyName(SmmService s) {
   final cat = s.category.replaceFirst(_platPrefix, '').trim();
@@ -690,7 +749,8 @@ String orderStatusMsg(Map o) {
   return switch (o['status']) {
     'done' => '$what đã HOÀN THÀNH rồi ạ ✅ Bạn kiểm tra giúp shop nhé, cần gì thêm cứ nhắn shop ạ ❤️',
     'cancelled' => '$what bị hệ thống huỷ ạ ⛔ Shop sẽ chạy lại hoặc hoàn tiền cho bạn, bạn chờ shop chút nhé.',
-    'shipping' => '$what đang chạy ạ 🚀${rem != null && qty > 0 ? ' Đã lên ${count(max(0, qty - rem))}/${count(qty)}.' : ''} Bạn để ý giúp shop nhé ❤️',
+    'shipping' =>
+      '$what đang chạy ạ 🚀${rem != null && qty > 0 ? ' Đã lên ${count(max(0, qty - rem))}/${count(qty)}.' : ''} Bạn để ý giúp shop nhé ❤️',
     _ => '$what đã lên hệ thống, đang chờ chạy ạ ⏳ Bạn để ý giúp shop nhé ❤️',
   };
 }
@@ -915,7 +975,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
         ..['paidAmount'] = q['sell']
         ..['paidAt'] = now()
         ..['updatedAt'] = now();
-      await Cloud.saveList('quotes', upsert: [q]).then((_) => snack('Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}')).catchError((e) => snack(friendlyError(e)));
+      await Cloud.saveList(
+        'quotes',
+        upsert: [q],
+      ).then((_) => snack('Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}')).catchError((e) => snack(friendlyError(e)));
       return reload();
     }
     final ok = await confirm(
@@ -1064,7 +1127,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Đơn hàng'),
-        actions: [IconButton(onPressed: syncing ? null : () => refreshStatus(orders), tooltip: 'Cập nhật trạng thái đơn', icon: const Icon(Icons.sync))],
+        actions: [
+          IconButton(onPressed: syncing ? null : () => refreshStatus(orders), tooltip: 'Cập nhật trạng thái đơn', icon: const Icon(Icons.sync)),
+        ],
         bottom: loadingBar(loading || syncing),
       ),
       floatingActionButton: FloatingActionButton.extended(
@@ -1094,7 +1159,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(children: [stat(Icons.today_outlined, 'Hôm nay', day, Bs.gradGreen), stat(Icons.calendar_month_outlined, 'Tháng này', month, Bs.gradMoney)]),
+                    Row(
+                      children: [
+                        stat(Icons.today_outlined, 'Hôm nay', day, Bs.gradGreen),
+                        stat(Icons.calendar_month_outlined, 'Tháng này', month, Bs.gradMoney),
+                      ],
+                    ),
                     BsGroup(
                       margin: const EdgeInsets.all(4),
                       children: [
@@ -1195,7 +1265,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   ),
                 if (filter != 'quote') () => _header('Đơn gần đây', Bs.blue),
                 if (filter != 'quote' && shown.isEmpty)
-                  () => loading && orders.isEmpty ? const SkeletonList(count: 4, card: true) : const EmptyState(icon: Icons.receipt_long_outlined, text: 'Không có đơn.'),
+                  () => loading && orders.isEmpty
+                      ? const SkeletonList(count: 4, card: true)
+                      : const EmptyState(icon: Icons.receipt_long_outlined, text: 'Không có đơn.'),
                 for (final o in shown.take(100))
                   () => _card(
                     o,
@@ -1284,8 +1356,12 @@ final _paidHint = RegExp(
   caseSensitive: false,
 );
 
-String _normLink(String l) =>
-    l.trim().toLowerCase().replaceFirst(RegExp(r'^https?://'), '').replaceFirst(RegExp(r'^(www|m|web|mbasic)\.'), '').replaceFirst(RegExp(r'/+$'), '');
+String _normLink(String l) => l
+    .trim()
+    .toLowerCase()
+    .replaceFirst(RegExp(r'^https?://'), '')
+    .replaceFirst(RegExp(r'^(www|m|web|mbasic)\.'), '')
+    .replaceFirst(RegExp(r'/+$'), '');
 
 /// Link khách gửi đã làm chưa: ('done', mã đơn) đã chạy Baostar, ('quote', mã TT) đang trong báo giá chưa chạy, ('', '') chưa làm.
 (String, String) linkState(String link, {List<Map>? orders, List<Map>? quotes}) {
@@ -1498,9 +1574,14 @@ final _reaction = RegExp(r'^(like|love|care|haha|wow|sad|angry|thương thương
 const rxWeight = {'like': 50, 'love': 25, 'care': 10, 'haha': 8, 'wow': 4, 'sad': 2, 'angry': 1, 'tim': 25, 'thả tim': 25, 'thương thương': 10};
 
 typedef SvcTree = Map<String, (String, String)>; // id → (parent, child)
-SvcTree treeOf(Map part) => {for (final r in (part['list'] as List? ?? []).whereType<Map>()) '${r['id']}': ('${r['parent'] ?? ''}', '${r['child'] ?? ''}')};
+SvcTree treeOf(Map part) => {
+  for (final r in (part['list'] as List? ?? []).whereType<Map>()) '${r['id']}': ('${r['parent'] ?? ''}', '${r['child'] ?? ''}'),
+};
 
-final _childName = RegExp(r'^(.*\S)\s*(?:[-|:]\s*|\(\s*|\s)(like|love|care|haha|wow|sad|angry|thương thương|tim|thả tim)\s*\)?$', caseSensitive: false);
+final _childName = RegExp(
+  r'^(.*\S)\s*(?:[-|:]\s*|\(\s*|\s)(like|love|care|haha|wow|sad|angry|thương thương|tim|thả tim)\s*\)?$',
+  caseSensitive: false,
+);
 
 /// Nhóm cảm xúc: kho chung trước; máy chủ chưa có trong kho thì ghép theo tên: "X (Love)" / "X - Love" là con của "X".
 SvcTree svcTreeOf(List<SmmService> all, Map part) {
@@ -1541,7 +1622,9 @@ List<Map> splitRxLines(List<Map> lines, List<SmmService> all, SvcTree t, {requir
   for (final l in lines)
     ...() {
       if (!want(l)) return [l];
-      final s = all.where((x) => x.id == '${l['serviceId']}').firstOrNull, q = ((l['qty'] ?? 0) as num).toInt(), sell = ((l['sell'] ?? 0) as num).toInt();
+      final s = all.where((x) => x.id == '${l['serviceId']}').firstOrNull,
+          q = ((l['qty'] ?? 0) as num).toInt(),
+          sell = ((l['sell'] ?? 0) as num).toInt();
       final fam = s == null ? <SmmService>[] : reactionFamily(all, s, t);
       final ps = splitReactions(fam, q, true, t);
       if (ps.length < 2 || ps.any((p) => p.$2 < p.$1.min))
@@ -1723,17 +1806,15 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   void _autoFill() {
     final c = widget.conv;
     if (c == null || all.isEmpty || svc != null) return;
-    final (kind, n) = parseAsk(widget.asks);
-    final plat = platformOf(link.text)?.$1;
-    final rows = <Map>[
-      ...Cloud.items('orders'),
-      for (final q in Cloud.items('quotes'))
-        for (final l in linesOf(q)) {...l, 'at': q['at'], 'psid': q['psid'], 'customerKey': q['customerKey']},
-    ];
+    final (said, n) = parseAsk(widget.asks);
+    final rows = _history();
+    final psid = c.customerId, key = crmKey(c.page.id, c.customerName);
     final byId = {for (final s in all) s.id: s};
     // Máy chủ cho 1 nền tảng: dùng lần trước (cùng loại + nền tảng) hoặc tự chọn (khách không nói loại thì like bài viết).
-    (SmmService?, bool) serverFor(String? p) {
-      final id = lastServerFor(rows, kind: kind, platform: p, psid: c.customerId, key: crmKey(c.page.id, c.customerName));
+    // Khách không nói loại: link trang cá nhân / kênh thì là theo dõi (không chọn like cho link trang cá nhân).
+    (SmmService?, bool) serverFor(String l) {
+      final p = platformOf(l)?.$1, kind = said ?? linkKind(l);
+      final id = lastServerFor(rows, kind: kind, platform: p, psid: psid, key: key);
       final root = id == null ? null : ((tree[id]?.$1 ?? '').isNotEmpty ? tree[id]!.$1 : id);
       final guess = byId[root] ?? byId[id];
       return (
@@ -1750,9 +1831,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       );
     }
 
-    final (s, used) = serverFor(plat);
+    final (s, used) = serverFor(link.text);
     if (s == null) return;
-    if (n != null) qty.text = '$n';
+    if (n != null) qty.text = '$n'; // khách không nói số lượng: _pick lấy số lượng lần trước khách mua
     _pick(s);
     var added = 0;
     final names = <String>{};
@@ -1760,10 +1841,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     // ngoài giới hạn máy chủ thì lấy mức gần nhất. Tự điền chỉ chạy 1 lần lúc mở, Văn sửa sau đó thì giữ nguyên.
     if (widget.batch.length > 1) {
       for (final l in widget.batch) {
-        final x = serverFor(platformOf(l)?.$1).$1;
+        final x = serverFor(l).$1;
         if (x == null || dupOf({'link': l, 'serviceId': x.id}, orders: Cloud.items('orders'), quotes: Cloud.items('quotes')).isNotEmpty) continue;
         _pick(x);
-        qty.text = '${(n ?? (x.min > 1000 || x.max < 1000 ? x.min : 1000)).clamp(x.min, x.max)}';
+        qty.text = '${(n ?? memo?.$2 ?? (x.min > 1000 || x.max < 1000 ? x.min : 1000)).clamp(x.min, x.max)}';
         priceTouched = false;
         _autoPrice();
         link.text = l;
@@ -1772,14 +1853,17 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         names.add(friendlyName(x));
         added++;
       }
-      if (cart.isNotEmpty) _pick(byId['${cart.first['serviceId']}'] ?? s);
+      if (cart.isNotEmpty) {
+        _pick(byId['${cart.first['serviceId']}'] ?? s);
+      }
       link.text = added > 0 ? '' : widget.batch.first;
     }
     more = false;
     filled = [
       if (added > 0) '$added link' else if (link.text.trim().isNotEmpty) '1 link',
       added > 0 ? names.join(', ') : friendlyName(s),
-      if (n != null) 'SL ${count(n)}',
+      if (n != null) 'SL ${count(n)}' else if (added == 0 && _memoHit) 'SL ${count(q)} như lần trước',
+      if (added == 0 && _memoHit) 'giá ${money(memo!.$3)} như lần trước',
       if (added == 0) used ? 'máy chủ #${s.id} dùng lần trước' : 'máy chủ #${s.id} tự chọn (đổi được)',
     ].join(' · ');
   }
@@ -1795,20 +1879,49 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   int get sell => parseMoney(price.text);
   num get autoSell => (unitPriceOf(svc!) * q / 5000).ceil() * 5000; // làm tròn lên 5.000đ mỗi dòng
 
+  /// Đơn + dòng báo giá (mọi khách) để nhớ máy chủ / số lượng / giá lần trước.
+  List<Map> _history() => [
+    for (final o in Cloud.items('orders'))
+      {...o, 'qty': orderQty(o), 'sell': orderSell(o), 'grp': o['payCode'] ?? '', 'lineId': o['quoteLineId'] ?? ''},
+    for (final q in Cloud.items('quotes'))
+      for (final l in linesOf(q))
+        {...l, 'at': q['at'], 'psid': q['psid'], 'customerKey': q['customerKey'], 'grp': q['payCode'] ?? '', 'lineId': l['id'] ?? ''},
+  ];
+
+  /// Lần trước khách đang chọn mua máy chủ này (gộp cảm xúc về máy chủ gốc): (máy chủ gốc, số lượng, giá bán).
+  (String, int, int)? _memoOf(SmmService x) {
+    final c = cust;
+    if (c == null) return null;
+    final root = (tree[x.id]?.$1 ?? '').isNotEmpty ? tree[x.id]!.$1 : x.id;
+    final b = lastBuy(_history(), root, tree, psid: c.customerId, key: crmKey(c.page.id, c.customerName));
+    return b == null ? null : (root, b.$1, b.$2);
+  }
+
+  (String, int, int)? memo; // lần trước khách mua: (máy chủ gốc, số lượng, giá bán)
+
+  /// Đang đúng máy chủ + đúng số lượng lần trước khách mua → dùng lại giá cũ; khác số lượng thì tính theo bảng giá.
+  bool get _memoHit {
+    final m = memo, s = svc;
+    if (m == null || s == null || q != m.$2) return false;
+    return ((tree[s.id]?.$1 ?? '').isNotEmpty ? tree[s.id]!.$1 : s.id) == m.$1;
+  }
+
   void _autoPrice() {
-    if (!priceTouched && svc != null) price.text = q > 0 && autoSell > 0 ? money(autoSell) : '';
+    if (!priceTouched && svc != null) price.text = _memoHit ? money(memo!.$3) : (q > 0 && autoSell > 0 ? money(autoSell) : '');
   }
 
   void _pick(SmmService s) => widget.pickOnly
       ? Navigator.pop(context, s)
       : setState(() {
           svc = s;
+          memo = _memoOf(s);
           more = true; // vừa chọn dịch vụ: mở ô nhập để thêm dòng
           fam = reactionFamily(all, s, tree);
           rx = {if (fam.isNotEmpty) s.id};
           priceTouched = false;
           msg = '';
-          if (q == 0) qty.text = '${s.min > 1000 || s.max < 1000 ? s.min : 1000}';
+          if (q == 0)
+            qty.text = '${memo != null && memo!.$2 >= s.min && memo!.$2 <= s.max ? memo!.$2 : (s.min > 1000 || s.max < 1000 ? s.min : 1000)}';
           _autoPrice();
         });
 
@@ -1912,8 +2025,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         content: TextField(
           controller: c,
           autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(hintText: 'vd 100 hoặc 1k', helperText: 'Giá bán từng dòng tự tính lại theo số lượng.'),
+          keyboardType: TextInputType.phone, // bàn phím quay số 3×4 (Samsung: phím số to)
+          inputFormatters: qtyInput,
+          decoration: const InputDecoration(hintText: 'vd 100 hoặc 1000', helperText: 'Giá bán từng dòng tự tính lại theo số lượng.'),
           onSubmitted: (t) => Navigator.pop(d, t),
         ),
         actions: [
@@ -2021,7 +2135,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       SmoothProgress(
-        value: stepNames.isEmpty ? null : (stepAt.clamp(0, stepNames.length) + (stepAt < stepNames.length && !stepFailed ? .5 : 0)) / stepNames.length,
+        value: stepNames.isEmpty
+            ? null
+            : (stepAt.clamp(0, stepNames.length) + (stepAt < stepNames.length && !stepFailed ? .5 : 0)) / stepNames.length,
         color: stepFailed ? Bs.red : (stepAt >= stepNames.length ? Bs.green : Bs.blue),
       ),
       const SizedBox(height: 8),
@@ -2071,7 +2187,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   Future<void> pickSchedule() async {
     _hideKeyboard();
     final n = DateTime.now(), init = schedAt ?? n.add(const Duration(hours: 1));
-    final d = await showDatePicker(context: context, initialDate: init, firstDate: DateTime(n.year, n.month, n.day), lastDate: n.add(const Duration(days: 30)));
+    final d = await showDatePicker(
+      context: context,
+      initialDate: init,
+      firstDate: DateTime(n.year, n.month, n.day),
+      lastDate: n.add(const Duration(days: 30)),
+    );
     if (d == null || !mounted) return;
     final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(init));
     if (t == null || !mounted) return;
@@ -2127,7 +2248,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     // Chọn giờ xong để lâu mới bấm: giờ hẹn đã qua thì máy chủ lên đơn ngay mà vẫn nhắn khách "lên lúc …" (giờ cũ).
     if (!mounted) return;
     if (schedAt!.isBefore(DateTime.now().add(const Duration(minutes: 1)))) {
-      return setState(() => msg = 'Giờ hẹn ${whenText(schedAt!.millisecondsSinceEpoch)} đã qua. Chọn lại giờ, hoặc chọn "Ngay khi khách trả" để tạo đơn ngay.');
+      return setState(
+        () => msg = 'Giờ hẹn ${whenText(schedAt!.millisecondsSinceEpoch)} đã qua. Chọn lại giờ, hoặc chọn "Ngay khi khách trả" để tạo đơn ngay.',
+      );
     }
     final quote = _quote(lines), when = whenText(schedAt!.millisecondsSinceEpoch);
     if (!mounted ||
@@ -2199,7 +2322,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       await Cloud.saveList('quotes', upsert: [quote]);
       _advance();
       final step = stepNames[stepAt];
-      final ids = await placeWithProgress(context, quote, onProgress: (d, n) => n > 1 && mounted ? setState(() => stepNames[stepAt] = '$step ($d/$n)') : null);
+      final ids = await placeWithProgress(
+        context,
+        quote,
+        onProgress: (d, n) => n > 1 && mounted ? setState(() => stepNames[stepAt] = '$step ($d/$n)') : null,
+      );
       _advance();
       var told = '';
       try {
@@ -2217,7 +2344,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     } catch (e) {
       // Có thể đã lưu báo giá / đã có đơn chạy (tiền thật): đóng màn để bấm lại không tạo trùng; thử lại ở tab Đơn hàng.
       await _finish(failed: true);
-      if (mounted) Navigator.pop(context, OrderResult(error: 'Lỗi tạo đơn: ${friendlyError(e)}. Xem báo giá ${quote['payCode']} ở tab Đơn hàng trước khi tạo lại.'));
+      if (mounted)
+        Navigator.pop(
+          context,
+          OrderResult(error: 'Lỗi tạo đơn: ${friendlyError(e)}. Xem báo giá ${quote['payCode']} ở tab Đơn hàng trước khi tạo lại.'),
+        );
     }
     if (mounted) setState(() => busy = false);
   }
@@ -2368,7 +2499,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
-              subtitle: Text('${e.value.length} máy chủ · từ ${unitCost(e.value.map((s) => s.rate).reduce(min))}/đv', style: const TextStyle(fontSize: 12)),
+              subtitle: Text(
+                '${e.value.length} máy chủ · từ ${unitCost(e.value.map((s) => s.rate).reduce(min))}/đv',
+                style: const TextStyle(fontSize: 12),
+              ),
               children: [for (final s in e.value..sort((a, b) => a.rate.compareTo(b.rate))) _svcTile(s)],
             ),
           ),
@@ -2428,7 +2562,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 : platformLogo(l, size: 16),
             label: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 220),
-              child: Text(l == profile ? 'Nick khách' : (l == _pageLink ? 'Trang ${cust!.page.name}' : _shortLink(l)), overflow: TextOverflow.ellipsis),
+              child: Text(
+                l == profile ? 'Nick khách' : (l == _pageLink ? 'Trang ${cust!.page.name}' : _shortLink(l)),
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
             selected: link.text.trim() == l,
             onSelected: (_) => setState(() {
@@ -2504,7 +2641,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                       const Icon(Icons.auto_awesome, size: 16, color: Bs.blue),
                       const SizedBox(width: 6),
                       Expanded(
-                        child: Text('Điền sẵn từ tin khách: $filled. Kiểm tra lại trước khi gửi.', style: const TextStyle(fontSize: 12, color: Bs.text2)),
+                        child: Text(
+                          'Điền sẵn từ tin khách: $filled. Kiểm tra lại trước khi gửi.',
+                          style: const TextStyle(fontSize: 12, color: Bs.text2),
+                        ),
                       ),
                     ],
                   ),
@@ -2557,7 +2697,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 else
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: TextButton.icon(onPressed: () => setState(() => more = true), icon: const Icon(Icons.add_link), label: const Text('Thêm link lẻ')),
+                    child: TextButton.icon(
+                      onPressed: () => setState(() => more = true),
+                      icon: const Icon(Icons.add_link),
+                      label: const Text('Thêm link lẻ'),
+                    ),
                   ),
               ],
               if (!inChat) ...[
@@ -2592,7 +2736,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 ),
                 TextField(
                   controller: qty,
-                  keyboardType: TextInputType.number,
+                  keyboardType: TextInputType.phone, // bàn phím quay số 3×4 (Samsung: phím số to)
+                  inputFormatters: qtyInput,
                   onChanged: (_) => setState(_autoPrice),
                   decoration: const InputDecoration(prefixIcon: Icon(Icons.numbers)),
                 ),
@@ -2676,7 +2821,13 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   onChanged: (_) => setState(() => priceTouched = price.text.trim().isNotEmpty),
                   decoration: InputDecoration(
                     hintText: 'vd 70k',
-                    helperText: priceTouched || autoSell <= 0 ? null : 'Tự tính theo bảng giá PC, sửa được',
+                    helperText: priceTouched
+                        ? null
+                        : _memoHit
+                        ? 'Giá khách trả lần trước cho ${count(q)}, sửa được'
+                        : autoSell <= 0
+                        ? null
+                        : 'Tự tính theo bảng giá PC, sửa được',
                     prefixIcon: const Icon(Icons.sell_outlined),
                   ),
                 ),
@@ -2815,7 +2966,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                                     onPressed: busy ? null : placeNow,
                                     style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
                                     child: Text(
-                                      schedAt != null ? (cust != null ? 'Đã trả, hẹn đơn' : 'Hẹn đơn') : (cust != null ? 'Đã trả, tạo đơn' : 'Tạo đơn ngay'),
+                                      schedAt != null
+                                          ? (cust != null ? 'Đã trả, hẹn đơn' : 'Hẹn đơn')
+                                          : (cust != null ? 'Đã trả, tạo đơn' : 'Tạo đơn ngay'),
                                       textAlign: TextAlign.center,
                                     ),
                                   ),
