@@ -1089,12 +1089,16 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Đã nhận tiền báo giá ngay trong hội thoại → tạo đơn Baostar (hẹn giờ thì chỉ ghi đã thu, đơn lên đúng giờ) và nhắn khách.
   Future<void> payQuote(Map q) async {
-    final later = scheduledLater(q);
+    // Như tab Đơn hàng: chỉ báo giá CHƯA thu mới "ghi nhận, chờ giờ hẹn". Đã thu (nút "Tạo đơn") thì tạo đơn ngay;
+    // trước đây bấm "Tạo đơn" ở báo giá đã thu có hẹn giờ chỉ ghi nhận lại, không bao giờ tạo đơn.
+    final paid = q['state'] == 'paid', later = !paid && scheduledLater(q);
     if (!await confirm(
       context,
-      'Đã nhận ${money(quoteDue(q))} từ ${c.customerName}?',
+      paid ? 'Tạo đơn cho ${q['payCode']}?' : 'Đã nhận ${money(quoteDue(q))} từ ${c.customerName}?',
       later
           ? 'Báo giá hẹn lên lúc ${whenText(scheduleOf(q))}: app ghi đã thu, đơn tự lên đúng giờ.'
+          : scheduledLater(q)
+          ? 'Báo giá đang hẹn lên lúc ${whenText(scheduleOf(q))}. Tạo đơn ngay bây giờ, không chờ giờ hẹn?'
           : 'App tạo đơn Baostar cho ${q['payCode']} rồi nhắn khách đơn đã chạy.',
     )) {
       return;
