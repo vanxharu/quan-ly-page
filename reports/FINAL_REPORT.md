@@ -98,3 +98,8 @@ Nhánh `claude/project-thread-mshtz4`. Một phiên Claude làm tuần tự (kh�
 ## Đợt 4 – thêm 15 phút lần 2 (18/12/2026, từ 08:08 giờ VN)
 - 1 lỗi phát hiện, 1 đã sửa: R5-10 (MEDIUM) nhãn / ghi chú khách sửa trên điện thoại đè mất phần PC vừa thêm.
 - Test 295 → 297, xanh hết. `flutter analyze`: 0 error, 0 warning. Ghi chú: `mobile/whatsnew/nhan-ghi-chu-khong-de.txt`.
+
+## Đợt 4 – thêm 30 phút (18/12/2026, từ 09:58 giờ VN)
+- Rà phần mới gộp PR 164, 166, 167: không thấy lỗi.
+- 1 lỗi phát hiện, 1 đã sửa: R5-11 (MEDIUM) hai lần lưu sát nhau vào cùng phần cài đặt (svc, tpl) làm mất thay đổi lần trước.
+- Test 306, xanh hết. `flutter analyze`: 0 error, 0 warning. Ghi chú: `mobile/whatsnew/luu-kho-cung-luc.txt`.

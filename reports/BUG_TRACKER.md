@@ -125,3 +125,11 @@ Tổng đợt 4: 8 lỗi phát hiện · 8 đã sửa. Ghi nhận, chưa sửa: 
 | R5-10 | MEDIUM | Chi tiết khách: thêm / gỡ nhãn, thêm / xoá ghi chú dựng danh sách từ bản đang hiện rồi mới tải kho → nhãn / ghi chú PC hoặc tự gắn nhãn vừa thêm trong lúc mở màn bị đè mất (cùng loại R5-02) | ĐÃ SỬA (`_save` áp thay đổi lên bản vừa tải; `applyLabelEdit`, `withoutNote`), test |
 
 Không đụng phần bình luận (PR 164 đang mở ở thread khác).
+
+### Đợt 4 – thêm 30 phút (18/12/2026, từ 09:58 giờ VN)
+
+Rà phần mới gộp (PR 164 bình luận mọi bài, PR 166 tăng tốc, PR 167 luồng đặt đơn): không thấy lỗi cần sửa (xoá / ẩn bình luận được webhook cập nhật; thẻ chưa mở không gọi `opened()` sai; hẹn giờ đã qua được chặn). Không đụng 3 điểm Văn chưa quyết (STK ACB, menu Đặt đơn, kiểm số dư Baostar).
+
+| Mã | Mức | Mô tả | Trạng thái |
+|---|---|---|---|
+| R5-11 | MEDIUM | `savePart(k, {...Cloud.part(k), …})` đọc phần hiện có NGOÀI hàng chờ ghi (`_serial`): hai lần sửa cùng phần 'svc' (bảng giá + API key / nạp bảng giá mẫu lúc mở app) hay 'tpl' sát nhau thì lần sau gộp từ bản cũ, xoá mất thay đổi lần trước (cùng loại R4-11 nhưng cho phần dạng bảng) | ĐÃ SỬA (`Cloud.updatePart`: tải + sửa + ghi trong hàng chờ; dùng cho Bảng giá, API key, nạp bảng giá mẫu, Tin mẫu), test |

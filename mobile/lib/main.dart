@@ -660,9 +660,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       if (mounted) setState(() => msg = 'API key đúng · số dư $b');
       // Máy chủ cần API key trong kho chung để tự theo dõi đơn và báo khách khi xong. PC đã có key thì giữ của PC.
       if (session.token != null) {
-        await Cloud.load(session.token!);
-        final svc = Cloud.part('svc');
-        if ('${svc['apiKey'] ?? ''}'.isEmpty) await Cloud.savePart('svc', {...svc, 'apiKey': store.key, 'apiUrl': store.url});
+        await Cloud.updatePart('svc', (svc) => '${svc['apiKey'] ?? ''}'.isEmpty ? {...svc, 'apiKey': store.key, 'apiUrl': store.url} : null);
       }
     } catch (e) {
       if (mounted) setState(() => msg = friendlyError(e));

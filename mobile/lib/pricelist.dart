@@ -85,7 +85,7 @@ YouTube | View | - | 100000
 /// Một lần cho cả tài khoản (cờ trong kho, máy khác / PC không nạp lại): thay toàn bộ gói cũ bằng bảng giá shop.
 Future<void> seedShopPrices() async {
   if (Cloud.part('svc')['priceListV1'] != null) return;
-  await Cloud.savePart('svc', {...Cloud.part('svc'), 'packages': parsePriceLines(shopPriceList).$1, 'priceListV1': now()});
+  await Cloud.updatePart('svc', (svc) => svc['priceListV1'] != null ? null : {...svc, 'packages': parsePriceLines(shopPriceList).$1, 'priceListV1': now()});
 }
 
 /// Giá in ra ô sửa, giữ phần lẻ (12,5 chứ không làm tròn 13): 12500 → "12.500", 12.5 → "12,5".
@@ -131,8 +131,7 @@ class _PriceListState extends State<PriceListScreen> {
     if (!mounted) return;
     setState(() => busy = true);
     try {
-      await Cloud.load(session.token!);
-      await Cloud.savePart('svc', {...Cloud.part('svc'), 'packages': change(_read())});
+      await Cloud.updatePart('svc', (svc) => {...svc, 'packages': change(_read())});
       pkgs = _read();
       _say(done);
     } catch (e) {

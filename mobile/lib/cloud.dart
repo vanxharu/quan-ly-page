@@ -174,6 +174,15 @@ class Cloud {
   /// Ghi đè cả một phần (vd tin mẫu 'tpl', như PC: bản có mốc mới hơn thắng).
   static Future<void> savePart(String k, Map value) => _serial(() => _set(k, value));
 
+  /// Sửa một phần trên bản mới nhất: tải kho rồi [change] ngay trong hàng chờ ghi, nên hai lần sửa cùng phần
+  /// (vd bảng giá và API key cùng nằm trong 'svc') không lần nào đè mất thay đổi của lần kia.
+  /// [change] trả null = không cần ghi.
+  static Future<void> updatePart(String k, Map? Function(Map cur) change) => _serial(() async {
+    await load(token!);
+    final next = change(Map.of(part(k)));
+    if (next != null) await _set(k, next);
+  });
+
   static Future<void> _set(String k, Map value) async {
     final gen = _gen;
     final r = await server('vault_set', {

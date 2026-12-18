@@ -1,0 +1,4 @@
+SỬA LỖI
+• Bảng giá bán, API key Baostar, Tin mẫu: lưu cùng lúc.
+Trước: hai lần lưu sát nhau vào cùng một phần cài đặt (ví dụ vừa lưu API key Baostar thì bảng giá mẫu cũng đang được nạp, hoặc sửa bảng giá liên tiếp) có thể làm lần sau **xoá mất thay đổi của lần trước** (mất API key trên máy chủ hoặc mất gói vừa sửa).
+Sau: các lần lưu chạy lần lượt, mỗi lần sửa trên bản đã có thay đổi của lần trước.

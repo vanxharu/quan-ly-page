@@ -1087,8 +1087,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
   Future<void> _save(List<Map> Function(List<Map> fresh) change) async {
     setState(() => saving = true);
     try {
-      await Cloud.load(session.token!);
-      await Cloud.savePart('tpl', {...Cloud.part('tpl'), 'templates': change(list)});
+      await Cloud.updatePart('tpl', (tpl) => {...tpl, 'templates': change(list)});
       session.vault = Vault.fromData(Cloud.data);
       if (mounted) snack(context, 'Đã lưu, PC cũng thấy');
     } catch (e) {
