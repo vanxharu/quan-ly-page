@@ -107,6 +107,6 @@ Nhánh `claude/project-thread-mshtz4`. Một phiên Claude làm tuần tự (kh�
 ## Đợt 4 – thêm 60 phút (18/12/2026, 10:20–11:20 giờ VN)
 - Rà phần mới gộp PR 169 (điền đơn tự động) và các màn Đơn hàng, Hộp thư, Thông báo, Gửi hàng loạt, Kịch bản bot.
 - 11 lỗi phát hiện, 11 đã sửa (R5-12 → R5-22). Nặng nhất: R5-12 (HIGH) số lượng hàng triệu điền sai, R5-14 (HIGH) so trùng link sai (lỡ cảnh báo trùng đơn, bỏ sót link YouTube khi tạo hàng loạt).
-- Test 306 → 316, xanh hết. `flutter analyze`: 0 error, 0 warning. Ghi chú: `mobile/whatsnew/on-dinh-60-phut.txt`.
+- Test 306 → 315, xanh hết. `flutter analyze`: 0 error, 0 warning. Ghi chú: `mobile/whatsnew/on-dinh-60-phut.txt`.
 - Ghi nhận chưa sửa: bảng kịch bản trên máy chủ chưa tách theo tài khoản; máy đã cài APK dựng tay 1.0.90x cần cài lại bản mới một lần để nhận cập nhật tự động.
 - Đề nghị thử trên máy: khách nhắn "2.500.000 view" rồi Tạo đơn; gửi link m.facebook.com và www.facebook.com cùng bài; báo giá đã thu có hẹn giờ › Tạo đơn.
