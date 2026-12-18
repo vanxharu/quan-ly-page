@@ -9,3 +9,6 @@ Sau: app đọc cả tin khách nhắn trong 3 ngày (sau đơn gần nhất), n
 • Điền đơn tự động: link trang cá nhân bị chọn dịch vụ like
 Trước: khách chỉ gửi link trang cá nhân Instagram, TikTok, YouTube mà không nói loại, app vẫn chọn **like bài viết**.
 Sau: link trang cá nhân hoặc kênh được chọn dịch vụ **theo dõi**.
+
+CẢI TIẾN
+• Tạo đơn: ô **số lượng** mở bàn phím số dạng 3×4 (kiểu quay số), bấm số nhanh hơn trên bàn phím Samsung.
