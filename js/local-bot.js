@@ -189,7 +189,9 @@
       const rule = matchRule(c.rules, text, { pageId: p.id, postId, kind: 'comment' }), once = `${postId}:${cm.from.id}`;
       if (rule && !repliedC.has(once)) {
         repliedC.add(once); hit(rule);
-        if (rule.public_reply) await api(`/${cm.id}/comments`, { message: fill(rule.public_reply, d) }, 'POST', tok, opt).then(() => did.push('trả lời'), e => did.push('trả lời lỗi: ' + e.message));
+        // Nhiều câu trả lời công khai (mỗi dòng một câu, đặt từ app Android): chọn ngẫu nhiên như máy chủ.
+        const pubs = String(rule.public_reply || '').split('\n').map(x => x.trim()).filter(Boolean), pub = pubs[Math.floor(Math.random() * pubs.length)];
+        if (pub) await api(`/${cm.id}/comments`, { message: fill(pub, d) }, 'POST', tok, opt).then(() => did.push('trả lời'), e => did.push('trả lời lỗi: ' + e.message));
         let msg = rule.reply ? ruleText(rule, d) : '';
         if (rule.flow_id) { const f = c.flows.find(x => x.id === rule.flow_id); if (f?.steps?.[0]) msg = stepText(f.steps[0], d); }
         // Nhắn riêng theo bình luận (Facebook cho 1 tin trong 7 ngày kể từ bình luận).

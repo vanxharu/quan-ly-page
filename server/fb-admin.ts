@@ -599,6 +599,8 @@ async function comments({ userToken, days = 30 }) {
 // set: chỉ nhận các cột dưới đây; rules: {upsert:[...], remove:[id]}; apply: đẩy lời chào/menu/câu hỏi gợi ý lên Messenger.
 const SETTING_KEYS = ['bot_enabled', 'pause_minutes', 'fallback_text', 'welcome_flow_id', 'greeting', 'persistent_menu', 'ice_breakers', 'hide_phone', 'hide_link', 'like_comments'];
 const RULE_KEYS = ['name', 'keywords', 'match', 'reply', 'enabled', 'priority', 'flow_id', 'image_url', 'quick_replies'];
+// Quy tắc trả lời bình luận (kind=comment): thêm câu trả lời công khai và bài áp dụng (post_id trống = mọi bài).
+const COMMENT_KEYS = [...RULE_KEYS, 'public_reply', 'post_id'];
 async function bot_settings({ userToken, pageId, set, rules, apply }) {
   const ids = await userPages(userToken);
   if (pageId !== undefined && !ids.includes(String(pageId))) throw new Error('Không có quyền với Page này.');
@@ -610,7 +612,9 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
     if (set && 'typing_seconds' in set) await db('app_config?on_conflict=key', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key: `typing:${pageId}`, value: String(Math.max(0, Math.min(10, Number(set.typing_seconds) || 0))) } });
     if (Object.keys(row).length) await db('page_settings?on_conflict=page_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { ...row, page_id: String(pageId), updated_at: new Date().toISOString() } });
     for (const r of rules?.upsert || []) {
-      const body = { ...pick(r, RULE_KEYS), kind: 'message', page_id: String(pageId) };
+      const kind = r.kind === 'comment' ? 'comment' : 'message';
+      const body = { ...pick(r, kind === 'comment' ? COMMENT_KEYS : RULE_KEYS), kind, page_id: String(pageId) };
+      if ('post_id' in body && !/^[\d_]{1,64}$/.test(String(body.post_id || ''))) body.post_id = null;
       if (r.id) { if (!/^[0-9a-f-]{36}$/i.test(String(r.id))) throw new Error('Mã câu trả lời không hợp lệ.'); await db(`rules?id=eq.${r.id}&page_id=eq.${pageId}`, { method: 'PATCH', body }); }
       else await db('rules', { method: 'POST', body });
     }
@@ -618,16 +622,18 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
     // Đã lưu CSDL; Facebook từ chối thì báo riêng để app không nói nhầm là chưa lưu.
     if (apply) applied = await profile({ pageId: String(pageId) }).catch(e => ({ ok: false, error: e.message }));
   }
-  if (!ids.length) return { settings: [], rules: [], flows: [] };
-  const [settings, list, flows] = await Promise.all([
+  if (!ids.length) return { settings: [], rules: [], comment_rules: [], flows: [] };
+  const [settings, list, commentRules, flows] = await Promise.all([
     db(`page_settings?page_id=in.(${ids.join(',')})&select=*`),
     db(`rules?kind=eq.message&page_id=in.(${ids.join(',')})&select=id,page_id,${RULE_KEYS.join(',')},hits&order=priority.desc,created_at`),
+    // Riêng khoá comment_rules: app cũ đọc 'rules' là từ khoá tin nhắn, không lẫn quy tắc bình luận.
+    db(`rules?kind=eq.comment&page_id=in.(${ids.join(',')})&select=id,page_id,${COMMENT_KEYS.join(',')},hits&order=priority.desc,created_at`),
     db('flows?select=id,name,steps&order=created_at').catch(() => []), // steps: xem trước bước đầu ở "Thử từ khoá"
   ]);
   // Số giây "đang soạn tin" lưu ở app_config (không thêm cột CSDL).
   const typing = await db(`app_config?key=in.(${ids.map(i => 'typing:' + i).join(',')})&select=key,value`).catch(() => []);
   for (const t of typing || []) { const s = settings.find(x => `typing:${x.page_id}` === t.key); if (s) s.typing_seconds = Number(t.value); }
-  return { settings, rules: list, flows, applied };
+  return { settings, rules: list, comment_rules: commentRules, flows, applied };
 }
 
 // App Android: kịch bản bot (bảng flows, dùng chung với mục Tự động › Kịch bản trên PC). save: [{id?, name, steps}], remove: [id].

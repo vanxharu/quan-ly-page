@@ -227,13 +227,15 @@ class PageBotScreen extends StatefulWidget {
 class _PageBotScreenState extends State<PageBotScreen> {
   Map s = {};
   List<Map> rules = [];
+  List<Map> commentRules = []; // trả lời bình luận (kind=comment)
   bool loading = true, saving = false;
   String loadError = ''; // tải lỗi: không hiện form trống (Lưu sẽ xoá menu, câu hỏi gợi ý thật)
   final fallback = TextEditingController(),
       pause = TextEditingController(),
       greeting = TextEditingController(),
       typing = TextEditingController(text: '2'),
-      tryText = TextEditingController();
+      tryText = TextEditingController(),
+      tryComment = TextEditingController();
   List<Map> menu = [], ice = [];
   List<Map> flows = []; // kịch bản tạo trên PC (id, name)
   String? welcome; // kịch bản khi khách bấm "Bắt đầu"
@@ -251,6 +253,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
     bool has(String k) => only == null || only.contains(k);
     s = (r['settings'] as List? ?? []).whereType<Map>().firstWhere((x) => x['page_id'] == pid, orElse: () => {});
     rules = (r['rules'] as List? ?? []).whereType<Map>().where((x) => x['page_id'] == pid).toList();
+    commentRules = (r['comment_rules'] as List? ?? []).whereType<Map>().where((x) => x['page_id'] == pid).toList();
     if (has('fallback_text')) fallback.text = '${s['fallback_text'] ?? ''}';
     if (has('pause_minutes')) pause.text = '${s['pause_minutes'] ?? 30}';
     if (has('typing_seconds')) typing.text = '${s['typing_seconds'] ?? 2}';
@@ -278,7 +281,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
   Future<void> copyToPages() async {
     final others = session.pages.where((p) => p.id != pid).toList();
     final picked = <String>{for (final p in others) p.id};
-    var general = true, keywords = true, menuToo = true;
+    var general = true, keywords = true, menuToo = true, commentsToo = commentRules.isNotEmpty;
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
@@ -307,6 +310,13 @@ class _PageBotScreenState extends State<PageBotScreen> {
                 CheckboxListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
+                  title: Text('Trả lời bình luận (${commentRules.length}, thay mẫu cũ)'),
+                  value: commentsToo,
+                  onChanged: (v) => set(() => commentsToo = v!),
+                ),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
                   title: const Text('Lời chào, menu, câu hỏi gợi ý'),
                   value: menuToo,
                   onChanged: (v) => set(() => menuToo = v!),
@@ -328,7 +338,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Thôi')),
             FilledButton(
-              onPressed: picked.isEmpty || !(general || keywords || menuToo) ? null : () => Navigator.pop(c, true),
+              onPressed: picked.isEmpty || !(general || keywords || menuToo || commentsToo) ? null : () => Navigator.pop(c, true),
               child: Text('Áp dụng (${picked.length})'),
             ),
           ],
@@ -341,6 +351,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
     try {
       final all = await botSettings();
       final oldRules = (all['rules'] as List? ?? []).whereType<Map>();
+      final oldComment = (all['comment_rules'] as List? ?? []).whereType<Map>();
       for (final p in others.where((p) => picked.contains(p.id))) {
         try {
           final r = await botSettings({
@@ -355,15 +366,29 @@ class _PageBotScreenState extends State<PageBotScreen> {
                   if (s.containsKey(k)) k: s[k],
               },
             },
-            if (keywords)
+            if (keywords || commentsToo)
               'rules': {
-                'remove': [for (final r in oldRules.where((r) => r['page_id'] == p.id)) r['id']],
+                'remove': [
+                  if (keywords)
+                    for (final r in oldRules.where((r) => r['page_id'] == p.id)) r['id'],
+                  if (commentsToo)
+                    for (final r in oldComment.where((r) => r['page_id'] == p.id)) r['id'],
+                ],
                 'upsert': [
-                  for (final r in rules)
-                    {
-                      for (final k in ['name', 'keywords', 'match', 'reply', 'enabled', 'priority', 'flow_id', 'image_url', 'quick_replies'])
-                        if (r.containsKey(k)) k: r[k],
-                    },
+                  if (keywords)
+                    for (final r in rules)
+                      {
+                        for (final k in ['name', 'keywords', 'match', 'reply', 'enabled', 'priority', 'flow_id', 'image_url', 'quick_replies'])
+                          if (r.containsKey(k)) k: r[k],
+                      },
+                  // Bình luận: không chép "chỉ bài …" (mã bài thuộc Page nguồn).
+                  if (commentsToo)
+                    for (final r in commentRules)
+                      {
+                        'kind': 'comment',
+                        for (final k in ['name', 'keywords', 'match', 'reply', 'public_reply', 'enabled', 'priority', 'flow_id'])
+                          if (r.containsKey(k)) k: r[k],
+                      },
                 ],
               },
             'apply': menuToo,
@@ -421,7 +446,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
   Widget _general() => ListView(
     padding: const EdgeInsets.symmetric(vertical: 8),
     children: [
-      _toggle('bot_enabled', 'Bot trả lời tự động', 'Trả lời tin nhắn theo từ khoá'),
+      _toggle('bot_enabled', 'Bot trả lời tự động', 'Trả lời tin nhắn theo từ khoá và trả lời bình luận (thẻ Bình luận)'),
       _toggle('like_comments', 'Tự thích bình luận', 'Thích mọi bình luận mới của khách'),
       _toggle('hide_phone', 'Ẩn bình luận có số điện thoại', 'Tránh đối thủ lấy số khách'),
       _toggle('hide_link', 'Ẩn bình luận có link', 'Chặn spam link'),
@@ -792,6 +817,371 @@ class _PageBotScreenState extends State<PageBotScreen> {
     ],
   );
 
+  /// Mẫu trả lời bình luận: khách hỏi giá thì gửi bảng giá (kịch bản mẫu nếu có), bình luận khác thì chào và mời nhắn tin.
+  List<Map<String, dynamic>> sampleCommentRules() {
+    final price = flows.where((f) => f['name'] == 'Bảng giá theo nền tảng').map((f) => '${f['id']}').firstOrNull;
+    return [
+      {
+        'kind': 'comment',
+        'name': 'Khách hỏi giá dưới bài',
+        'keywords': ['giá', 'bao nhiêu', 'nhiêu tiền', 'báo giá', 'check ib', 'inbox', 'ib mình', 'ib em', 'tư vấn'],
+        'match': 'contains',
+        'priority': 1,
+        'enabled': true,
+        'public_reply':
+            'Shop đã inbox báo giá cho {tên} rồi ạ, mình xem tin nhắn nhé ❤️\n'
+            'Dạ shop gửi giá vào tin nhắn cho {tên} rồi nha 📩\n'
+            'Shop nhắn riêng {tên} rồi ạ, mình check tin nhắn giúp shop nhé 🥰',
+        'reply': 'Chào {tên} 👋 Shop gửi mình bảng giá nè. Mình cần tăng dịch vụ nào thì nhắn shop ngay tại đây nhé ❤️',
+        'flow_id': price,
+      },
+      {
+        'kind': 'comment',
+        'name': 'Mọi bình luận khác',
+        'keywords': <String>[],
+        'match': 'contains',
+        'priority': 0,
+        'enabled': true,
+        'public_reply':
+            'Cảm ơn {tên} đã quan tâm ạ, shop nhắn riêng mình rồi nhé ❤️\n'
+            'Shop đã inbox {tên} rồi ạ 📩\n'
+            'Dạ {tên} xem tin nhắn giúp shop nha 🥰',
+        'reply': 'Chào {tên} 👋 Shop đã nhận bình luận của mình. Mình cần tư vấn gì cứ nhắn shop ngay tại đây nhé ❤️',
+      },
+    ];
+  }
+
+  List<String> _variants(Object? text) => '${text ?? ''}'.split('\n').map((x) => x.trim()).where((x) => x.isNotEmpty).toList();
+
+  /// Mô tả ngắn: trả lời công khai gì, nhắn riêng gì.
+  String _commentAnswer(Map r) {
+    final pub = _variants(r['public_reply']);
+    final priv = r['flow_id'] != null || '${r['reply'] ?? ''}'.trim().isNotEmpty ? _answer(r) : '';
+    return [if (pub.isNotEmpty) '💬 ${pub.first}${pub.length > 1 ? ' (+${pub.length - 1} câu)' : ''}', if (priv.isNotEmpty) '✉️ $priv'].join('  ·  ');
+  }
+
+  Future<void> editCommentRule([Map? r]) async {
+    final name = TextEditingController(text: '${r?['name'] ?? ''}');
+    final keys = TextEditingController(text: (r?['keywords'] as List? ?? []).join(', '));
+    final pub = TextEditingController(text: '${r?['public_reply'] ?? ''}');
+    final reply = TextEditingController(text: '${r?['reply'] ?? ''}');
+    var exact = r?['match'] == 'exact';
+    String? flow = flows.any((f) => '${f['id']}' == '${r?['flow_id']}') ? '${r!['flow_id']}' : null;
+    // Nhắn riêng: 0 = không nhắn, 1 = nhắn chữ, 2 = chạy kịch bản.
+    var dm = flow != null ? 2 : (r == null || '${r['reply'] ?? ''}'.trim().isNotEmpty ? 1 : 0);
+    if (r == null) reply.text = 'Chào {tên} 👋 Shop đã nhận bình luận của mình. Mình cần tư vấn gì cứ nhắn shop ngay tại đây nhé ❤️';
+    final onePost = '${r?['post_id'] ?? ''}'.isNotEmpty;
+    String? err;
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: name,
+                  decoration: const InputDecoration(labelText: 'Tên (vd: Khách hỏi giá)'),
+                ),
+                TextField(
+                  controller: keys,
+                  decoration: const InputDecoration(
+                    labelText: 'Từ khoá trong bình luận, cách nhau bằng dấu phẩy',
+                    hintText: 'giá, bao nhiêu, ib',
+                    helperText: 'Để trống = trả lời mọi bình luận',
+                  ),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Khớp nguyên câu'),
+                  subtitle: const Text('Tắt = bình luận có chứa từ khoá là trả lời'),
+                  value: exact,
+                  onChanged: (v) => set(() => exact = v),
+                ),
+                if (onePost)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 8),
+                    child: Text('📌 Mẫu này chỉ áp dụng cho 1 bài (đặt trên máy tính).', style: TextStyle(fontStyle: FontStyle.italic)),
+                  ),
+                TextField(
+                  controller: pub,
+                  minLines: 2,
+                  maxLines: 6,
+                  decoration: InputDecoration(
+                    labelText: 'Trả lời công khai dưới bình luận',
+                    helperText: 'Mỗi dòng một câu, bot chọn ngẫu nhiên để Facebook không coi là spam. {tên} = tên khách. Trống = không trả lời công khai.',
+                    helperMaxLines: 3,
+                    errorText: err,
+                  ),
+                  onChanged: (_) {
+                    if (err != null) set(() => err = null);
+                  },
+                ),
+                const SizedBox(height: 12),
+                Text('Nhắn tin riêng cho khách (Messenger)', style: Theme.of(ctx).textTheme.titleSmall),
+                const SizedBox(height: 6),
+                SegmentedButton<int>(
+                  segments: const [
+                    ButtonSegment(value: 0, label: Text('Không')),
+                    ButtonSegment(value: 1, label: Text('Nhắn chữ')),
+                    ButtonSegment(value: 2, label: Text('Kịch bản')),
+                  ],
+                  selected: {dm},
+                  onSelectionChanged: (v) => set(() => (dm = v.first, err = null)),
+                ),
+                const SizedBox(height: 8),
+                if (dm == 2)
+                  DropdownButtonFormField<String>(
+                    initialValue: flow,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: 'Gửi bước đầu của kịch bản',
+                      helperText: flows.isEmpty ? 'Chưa có kịch bản. Tạo ở Thêm › Kịch bản bot.' : null,
+                    ),
+                    items: [
+                      for (final f in flows)
+                        DropdownMenuItem(
+                          value: '${f['id']}',
+                          child: Text('${f['name']}', overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: (v) => set(() => (flow = v, err = null)),
+                  )
+                else if (dm == 1)
+                  TextField(
+                    controller: reply,
+                    minLines: 3,
+                    maxLines: 8,
+                    decoration: const InputDecoration(labelText: 'Tin nhắn riêng', helperText: '{tên} = tên khách'),
+                    onChanged: (_) {
+                      if (err != null) set(() => err = null);
+                    },
+                  ),
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Facebook cho Page nhắn riêng 1 tin cho mỗi bình luận trong 7 ngày. Khách trả lời tin này thì bot và bạn nhắn tiếp bình thường.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    if (dm == 1) ...[
+                      TestButton(
+                        page: widget.page,
+                        send: (me) =>
+                            sendToPsid(widget.page, me.customerId, reply.text.trim().replaceAll('{tên}', me.customerName.split(' ').last), test: true),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () {
+                          final hasDm = dm == 1 ? reply.text.trim().isNotEmpty : dm == 2 && flow != null;
+                          if (dm == 2 && flow == null) return set(() => err = 'Chọn kịch bản để nhắn riêng');
+                          if (pub.text.trim().isEmpty && !hasDm) return set(() => err = 'Nhập câu trả lời công khai hoặc tin nhắn riêng');
+                          Navigator.pop(ctx, true);
+                        },
+                        child: const Text('Lưu'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final words = keys.text.split(',').map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
+    // Mẫu có từ khoá xét trước mẫu "mọi bình luận" (máy chủ xếp theo ưu tiên rồi mới tới thứ tự tạo).
+    final prio = words.isEmpty ? 0 : max(1, num.tryParse('${r?['priority']}')?.toInt() ?? 1);
+    save({
+      'rules': {
+        'upsert': [
+          {
+            if (r != null) 'id': r['id'],
+            'kind': 'comment',
+            'name': name.text.trim().isEmpty ? (words.isEmpty ? 'Mọi bình luận' : words.first) : name.text.trim(),
+            'keywords': words,
+            'match': exact ? 'exact' : 'contains',
+            'public_reply': _variants(pub.text).join('\n'),
+            'reply': dm == 1 ? reply.text.trim() : '',
+            'flow_id': dm == 2 ? flow : null,
+            'priority': prio,
+            'enabled': r?['enabled'] ?? true,
+          },
+        ],
+      },
+    });
+  }
+
+  Widget _comments() {
+    final cs = Theme.of(context).colorScheme;
+    final botOff = s['bot_enabled'] == false;
+    return Stack(
+      children: [
+        ListView(
+          padding: const EdgeInsets.only(bottom: 88),
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Text(
+                'Khách bình luận dưới bài: bot trả lời ngay dưới bình luận và nhắn tin riêng cho khách qua Messenger. '
+                'Mỗi khách chỉ được trả lời 1 lần trên mỗi bài, bình luận nhiều lần không bị spam.',
+              ),
+            ),
+            if (botOff)
+              Card(
+                margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                color: cs.errorContainer,
+                child: ListTile(
+                  leading: Icon(Icons.power_settings_new, color: cs.onErrorContainer),
+                  title: Text('Bot đang tắt nên chưa trả lời bình luận', style: TextStyle(color: cs.onErrorContainer)),
+                  trailing: FilledButton(
+                    onPressed: saving
+                        ? null
+                        : () => save({
+                            'set': {'bot_enabled': true},
+                          }, 'Đã bật bot'),
+                    child: const Text('Bật'),
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  label: const Text('Điền mẫu trả lời bình luận'),
+                  onPressed: saving
+                      ? null
+                      : () {
+                          final have = {for (final r in commentRules) '${r['name']}'};
+                          final add = sampleCommentRules().where((r) => !have.contains(r['name'])).toList();
+                          if (add.isEmpty) return snack(context, 'Đã có đủ mẫu');
+                          save({
+                            'rules': {'upsert': add},
+                          }, 'Đã thêm ${add.length} mẫu trả lời bình luận');
+                        },
+                ),
+              ),
+            ),
+            if (commentRules.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: TextField(
+                  controller: tryComment,
+                  decoration: const InputDecoration(
+                    labelText: 'Thử bình luận',
+                    hintText: 'Gõ thử bình luận của khách, vd "giá sao shop"',
+                    prefixIcon: Icon(Icons.science_outlined),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              ValueListenableBuilder(
+                valueListenable: tryComment,
+                builder: (_, v, _) {
+                  if (v.text.trim().isEmpty) return const SizedBox.shrink();
+                  // Thử như bình luận ở một bài bất kỳ: mẫu "chỉ 1 bài" không tính.
+                  final r = matchRule(commentRules.where((x) => '${x['post_id'] ?? ''}'.isEmpty).toList(), v.text, pageId: pid);
+                  final pubs = r == null ? const <String>[] : _variants(r['public_reply']);
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          r == null ? 'Không khớp mẫu nào → bot không trả lời' : '✅ ${r['name']}',
+                          style: TextStyle(color: r == null ? cs.error : cs.primary),
+                        ),
+                        if (pubs.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text('Trả lời dưới bình luận${pubs.length > 1 ? ' (1 trong ${pubs.length} câu)' : ''}:', style: const TextStyle(fontSize: 12)),
+                          Container(
+                            margin: const EdgeInsets.only(top: 4),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(14)),
+                            child: Text(previewFill(pubs.first)),
+                          ),
+                        ],
+                        if (r != null && (r['flow_id'] != null || '${r['reply'] ?? ''}'.trim().isNotEmpty)) ...[
+                          const SizedBox(height: 8),
+                          const Text('Nhắn riêng qua Messenger:', style: TextStyle(fontSize: 12)),
+                          ..._preview({...r, 'reply': previewFill(r['reply'])}),
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+            if (!loading && commentRules.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(32),
+                child: Text(
+                  'Chưa có mẫu trả lời bình luận. Bấm "Điền mẫu" để có sẵn 2 mẫu (hỏi giá, mọi bình luận khác) hoặc bấm + để tự thêm.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            for (final r in commentRules)
+              ListTile(
+                title: Text('${r['name']}${'${r['post_id'] ?? ''}'.isNotEmpty ? ' · 📌 1 bài' : ''}'),
+                subtitle: Text(
+                  '${(r['keywords'] as List? ?? []).isEmpty ? 'Mọi bình luận' : (r['keywords'] as List).join(', ')}\n${_commentAnswer(r)}',
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                isThreeLine: true,
+                leading: Switch(
+                  value: r['enabled'] != false,
+                  onChanged: saving
+                      ? null
+                      : (v) => save({
+                          'rules': {
+                            'upsert': [
+                              {'id': r['id'], 'kind': 'comment', 'enabled': v},
+                            ],
+                          },
+                        }),
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: saving
+                      ? null
+                      : () => save({
+                          'rules': {
+                            'remove': [r['id']],
+                          },
+                        }, 'Đã xoá'),
+                ),
+                onTap: () => editCommentRule(r),
+              ),
+          ],
+        ),
+        Positioned(
+          right: 16,
+          bottom: 16,
+          child: FloatingActionButton.extended(
+            heroTag: 'addComment',
+            onPressed: () => editCommentRule(),
+            icon: const Icon(Icons.add),
+            label: const Text('Thêm'),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _menu() => ListView(
     padding: const EdgeInsets.all(16),
     children: [
@@ -1011,7 +1401,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
-    length: 3,
+    length: 4,
     child: Scaffold(
       appBar: AppBar(
         title: Text(widget.page.name),
@@ -1027,6 +1417,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
           tabs: const [
             Tab(text: 'Chung'),
             Tab(text: 'Từ khoá'),
+            Tab(text: 'Bình luận'),
             Tab(text: 'Menu'),
           ],
         ),
@@ -1050,7 +1441,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
           : Column(
               children: [
                 if (saving) const LinearProgressIndicator(minHeight: 2),
-                Expanded(child: TabBarView(children: [_general(), _rules(), _menu()])),
+                Expanded(child: TabBarView(children: [_general(), _rules(), _comments(), _menu()])),
               ],
             ),
     ),
