@@ -1613,34 +1613,24 @@ class OrderProgressCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = orderProgress(o), pct = orderPercent(o), qty = orderQty(o);
     final service = '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
-    final plat = platformOf('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}')?.$1;
-    final sub = [if (o['providerOrderId'] != null) '#${o['providerOrderId']}', ?plat].join(' · ');
-    final done = o['status'] == 'done' && p != null && p.$1 >= p.$2;
-    final left = done
-        ? 'Đã lên đủ ${count(qty)}'
-        : p != null
-        ? 'Đã lên ${count(p.$1)}/${count(p.$2)}'
-        : o['status'] == 'cancelled'
-        ? 'Đơn ${count(qty)} đã dừng'
-        : o['status'] == 'shipping'
-        ? 'Đang chạy ${count(qty)}, chờ số liệu'
-        : 'Chờ chạy ${count(qty)}';
+    final id = o['providerOrderId'] != null ? '#${o['providerOrderId']}' : '';
+    // Gọn 2 dòng: [logo] tên · #mã ........ [trạng thái] / thanh tiến độ ..... 508/1.000 · 50%
+    final figs = p != null ? '${count(p.$1)}/${count(p.$2)}${pct != null ? ' · $pct%' : ''}' : count(qty);
     return Material(
       color: Bs.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         side: const BorderSide(color: Bs.border),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 9, 12, 10),
+          padding: const EdgeInsets.fromLTRB(8, 6, 10, 7),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              platformLogo('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}', size: 36),
-              const SizedBox(width: 10),
+              platformLogo('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}', size: 30),
+              const SizedBox(width: 8),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1648,47 +1638,48 @@ class OrderProgressCard extends StatelessWidget {
                   children: [
                     Row(
                       children: [
+                        // Tên dịch vụ ưu tiên hiện đủ; thiếu chỗ thì mã đơn co lại trước.
                         Expanded(
-                          child: Text(
-                            service,
+                          child: Text.rich(
+                            TextSpan(
+                              text: service,
+                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: Bs.text),
+                              children: [
+                                if (id.isNotEmpty)
+                                  TextSpan(
+                                    text: '  $id',
+                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w400, color: Bs.text3),
+                                  ),
+                              ],
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Bs.text),
                           ),
                         ),
                         const SizedBox(width: 6),
                         orderStatusPill(o, fontSize: 11),
                       ],
                     ),
-                    if (sub.isNotEmpty)
-                      Text(
-                        sub,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12, color: Bs.text3),
-                      ),
-                    const SizedBox(height: 7),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        minHeight: 6,
-                        // Chưa biết đã lên bao nhiêu: chờ chạy để trống, đang chạy chạy vạch động.
-                        value: p != null ? (p.$2 == 0 ? 0 : p.$1 / p.$2) : (o['status'] == 'shipping' ? null : 0),
-                        color: orderBarColor(o),
-                        backgroundColor: Bs.divider,
-                      ),
-                    ),
                     const SizedBox(height: 5),
                     Row(
                       children: [
                         Expanded(
-                          child: Text(left, style: const TextStyle(fontSize: 12, color: Bs.text2)),
-                        ),
-                        if (pct != null)
-                          Text(
-                            '$pct%',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: orderProgressColor(o)),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(3),
+                            child: LinearProgressIndicator(
+                              minHeight: 5,
+                              // Chưa biết đã lên bao nhiêu: chờ chạy để trống, đang chạy chạy vạch động.
+                              value: p != null ? (p.$2 == 0 ? 0 : p.$1 / p.$2) : (o['status'] == 'shipping' ? null : 0),
+                              color: orderBarColor(o),
+                              backgroundColor: Bs.divider,
+                            ),
                           ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          figs,
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: orderProgressColor(o)),
+                        ),
                       ],
                     ),
                   ],

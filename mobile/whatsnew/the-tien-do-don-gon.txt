@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Khung chat: thẻ tiến độ đơn **gọn còn 2 dòng**, thấp gần một nửa, để lộ nhiều tin nhắn hơn. Dòng trên ghi tên dịch vụ, mã đơn và nhãn trạng thái; dòng dưới là thanh tiến độ kèm số đã lên và phần trăm (ví dụ **508/1.000 · 50%**).

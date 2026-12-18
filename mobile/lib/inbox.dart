@@ -1229,7 +1229,7 @@ class _ChatScreenState extends State<ChatScreen> {
           color: Bs.bg,
           border: Border(bottom: BorderSide(color: Bs.divider)),
         ),
-        padding: const EdgeInsets.fromLTRB(10, 8, 0, 8),
+        padding: const EdgeInsets.fromLTRB(10, 5, 0, 5),
         child: Row(
           children: [
             // Một đơn: thẻ trải hết chiều ngang; nhiều đơn: các thẻ cuộn ngang.
@@ -1243,7 +1243,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           for (final o in os)
                             Padding(
                               padding: const EdgeInsets.only(right: 8),
-                              child: SizedBox(width: 280, child: OrderProgressCard(o, onTap: () => open(o))),
+                              child: SizedBox(width: 290, child: OrderProgressCard(o, onTap: () => open(o))),
                             ),
                         ],
                       ),
