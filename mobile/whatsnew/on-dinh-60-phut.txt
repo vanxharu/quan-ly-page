@@ -1,0 +1,23 @@
+SỬA LỖI
+• Tạo đơn trong hội thoại: khách hỏi số lượng hàng triệu.
+Trước: khách nhắn "2.500.000 view" thì app điền **500.000** (mất số triệu đầu); "1.000.000 view" thì không điền số lượng.
+Sau: app đọc trọn số có nhiều nhóm nghìn.
+• Cảnh báo trùng đơn và dấu "đã làm" trên link khách gửi.
+Trước: cùng một bài nhưng link khác chút (m.facebook.com với www.facebook.com, có thêm mã chia sẻ ?mibextid=…) thì **không cảnh báo trùng**, dễ tạo 2 đơn; ngược lại mọi video YouTube (watch?v=…) bị coi là cùng một link, link sau bị bỏ qua khi tạo đơn hàng loạt.
+Sau: app so đúng bài: bỏ www./m./mã chia sẻ, giữ mã video / mã trang (v=, id=).
+• Khung chat › báo giá đã thu có hẹn giờ › Tạo đơn.
+Trước: bấm Tạo đơn chỉ ghi nhận lại "đã thu", **không bao giờ tạo đơn** (phải chờ giờ hẹn hoặc vào tab Đơn hàng).
+Sau: hỏi "Tạo đơn ngay, không chờ giờ hẹn?" rồi tạo đơn như tab Đơn hàng.
+• Đơn hàng › cập nhật trạng thái: khách nhận 2 tin "đơn xong".
+Trước: màn Đơn hàng mở lâu, máy chủ bot đã báo khách đơn xong, bấm cập nhật trạng thái thì app **báo khách lần nữa**.
+Sau: app lấy bản đơn mới nhất trước khi báo, máy chủ đã báo thì thôi.
+• Nhắn khách tin dài (báo giá, đơn nhiều link).
+Trước: tin dài hơn 2000 ký tự bị Facebook từ chối, khách không nhận được gì.
+Sau: app tự chia thành nhiều tin liên tiếp.
+• Thông báo tin khách › Đã đọc.
+Trước: bấm Đã đọc lúc mất mạng thì bật lên thông báo reo to "Chưa gửi được cho …" dù không gửi gì.
+Sau: lỗi Đã đọc được bỏ qua im lặng.
+
+CẢI TIẾN
+• Huỷ báo giá: báo giá khách đã trả tiền hoặc đã tạo đơn một phần thì hộp xác nhận nói rõ, tránh xoá mất dấu tiền đã thu.
+• Bài đã lên lịch, Tổng quan: đọc được giờ hẹn Facebook trả về ở mọi dạng (phòng giờ hẹn hiện sai).
