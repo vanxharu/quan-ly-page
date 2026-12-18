@@ -15,7 +15,8 @@ const supabaseKey = 'sb_publishable_MWXmQ59hooGPVZEtGaqkIA_XOvzsxlZ'; // khoá c
 class ApiError implements Exception {
   final String message;
   final int? code;
-  ApiError(this.message, [this.code]);
+  final int? subcode; // error_subcode của Graph (vd 2018344: Page chưa chấp nhận Điều khoản liên hệ)
+  ApiError(this.message, [this.code, this.subcode]);
   bool get tokenExpired => code == 190;
   @override
   String toString() => message;
@@ -79,7 +80,7 @@ Map<String, dynamic> _graphResult(http.Response r) {
   final e = j['error'];
   if (e is Map) {
     final code = (e['code'] as num?)?.toInt();
-    final err = ApiError(rateLimitCodes.contains(code) ? rateLimitMessage : '${e['message'] ?? 'Lỗi Facebook'}', code);
+    final err = ApiError(rateLimitCodes.contains(code) ? rateLimitMessage : '${e['message'] ?? 'Lỗi Facebook'}', code, (e['error_subcode'] as num?)?.toInt());
     if (err.tokenExpired) onTokenExpired?.call();
     throw err;
   }

@@ -1,0 +1,4 @@
+SỬA LỖI
+• Nhãn khách: báo đúng lý do khi chưa đồng bộ được nhãn với Meta
+Trước: Ở trang Chi tiết khách, gắn nhãn xong thì hiện "Chưa đồng bộ được nhãn với Meta: Service temporarily unavailable", thử lại mãi vẫn vậy mà không biết phải làm gì.
+Sau: App tự thử lại khi Meta lỗi tạm thời. Nếu Page **chưa chấp nhận Điều khoản liên hệ của Trang** (Meta bắt buộc mới cho gắn nhãn), app nói rõ và có nút **Chấp nhận Điều khoản liên hệ của Trang**; chấp nhận một lần rồi bấm Áp dụng nhãn là nhãn lên Business Suite.

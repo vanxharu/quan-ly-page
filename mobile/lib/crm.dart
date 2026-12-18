@@ -67,9 +67,9 @@ class Crm {
         // Lần đầu (chưa từng đồng bộ): chỉ gắn thêm, không gỡ nhãn khách đang có sẵn trên Meta.
         await MetaLabels.apply(c, add: x.labels.where((l) => meta == null || !meta.contains(l)), remove: meta?.where((l) => !x.labels.contains(l)) ?? const []);
         synced = x.labels;
-        MetaLabels.error = null;
+        MetaLabels.ok();
       } catch (e) {
-        MetaLabels.error = friendlyError(e);
+        MetaLabels.fail(c, e);
       }
     }
     await Cloud.saveList(
@@ -99,6 +99,41 @@ class Crm {
 /// Cần Page đã chấp nhận Điều khoản liên hệ của Trang (lần đầu Meta báo lỗi thì vào Business Suite gắn thử 1 nhãn).
 class MetaLabels {
   static String? error; // lỗi lần đồng bộ gần nhất (hiện ở trang Chi tiết)
+  static String? tosPageId; // lỗi do Page (có thể) chưa chấp nhận Điều khoản liên hệ của Trang: id Page để mở trang chấp nhận
+
+  /// Graph mã 2 + phụ 2018344: Page chưa chấp nhận Điều khoản liên hệ (Meta vẫn ghi "Service temporarily unavailable").
+  static const tosSubcode = 2018344;
+  static Duration retryDelay = const Duration(seconds: 2);
+
+  static String tosUrl(String pageId) => 'https://www.facebook.com/$pageId/inbox/page_contact_tos/';
+
+  static void ok() {
+    error = null;
+    tosPageId = null;
+  }
+
+  /// Câu lỗi dễ hiểu: mã 2 của API nhãn thường là Page chưa chấp nhận điều khoản, không phải Meta bảo trì.
+  static void fail(Conversation c, Object e) {
+    final api = e is ApiError && e.code == 2 ? e : null;
+    tosPageId = api == null ? null : c.page.id;
+    error = api == null
+        ? friendlyError(e)
+        : api.subcode == tosSubcode
+        ? 'Page ${c.page.name} chưa chấp nhận Điều khoản liên hệ của Trang nên Meta không cho gắn nhãn. Bấm nút bên dưới để chấp nhận (một lần), rồi bấm Áp dụng nhãn.'
+        : 'Meta chưa nhận nhãn (đã thử lại). Nếu lỗi này lặp lại, thường là Page chưa chấp nhận Điều khoản liên hệ của Trang: bấm nút bên dưới để chấp nhận, rồi bấm Áp dụng nhãn.';
+  }
+
+  /// Mã 1/2 (Meta tạm lỗi) thử lại 1 lần; riêng lỗi chưa chấp nhận điều khoản thì thử lại cũng vô ích.
+  static Future<T> _call<T>(Future<T> Function() f) async {
+    try {
+      return await f();
+    } on ApiError catch (e) {
+      if ((e.code != 1 && e.code != 2) || e.subcode == tosSubcode) rethrow;
+      await Future<void>.delayed(retryDelay);
+      return f();
+    }
+  }
+
   static final _ids = <String, Future<Map<String, String>>>{}; // pageId → tên (chữ thường) → id nhãn
 
   static String _k(String name) => name.trim().toLowerCase();
@@ -106,14 +141,14 @@ class MetaLabels {
   static Future<Map<String, String>> _page(FbPage p) => _ids[p.id] ??=
       () async {
         final out = <String, String>{};
-        var r = await fbGet('/${p.id}/custom_labels', p.token, {'fields': 'page_label_name', 'limit': '100'});
+        var r = await _call(() => fbGet('/${p.id}/custom_labels', p.token, {'fields': 'page_label_name', 'limit': '100'}));
         for (var i = 0; i < 20; i++) {
           for (final x in (r['data'] as List? ?? const []).whereType<Map>()) {
             out[_k('${x['page_label_name'] ?? ''}')] = '${x['id']}';
           }
           final next = r['paging']?['next'];
           if (next is! String) break;
-          r = await fbGet(next, p.token);
+          r = await _call(() => fbGet(next, p.token));
         }
         return out;
       }().catchError((Object e) {
@@ -130,7 +165,7 @@ class MetaLabels {
     final key = '${p.id}|$k';
     return _creating[key] ??= () async {
       try {
-        return m[k] = '${(await fbPost('/${p.id}/custom_labels', p.token, {'page_label_name': name.trim()}))['id']}';
+        return m[k] = '${(await _call(() => fbPost('/${p.id}/custom_labels', p.token, {'page_label_name': name.trim()})))['id']}';
       } finally {
         _creating.remove(key);
       }
@@ -140,17 +175,19 @@ class MetaLabels {
   /// Gắn nhãn; nhãn đã bị xoá trên Business Suite (Facebook báo mã 100) → quên danh sách nhãn đã nhớ, tải lại, thử 1 lần nữa.
   static Future<void> _label(Conversation c, String l) async {
     try {
-      await fbPost('/${await _id(c.page, l)}/label', c.page.token, {'user': c.customerId});
+      final id = await _id(c.page, l);
+      await _call(() => fbPost('/$id/label', c.page.token, {'user': c.customerId}));
     } on ApiError catch (e) {
       if (e.code != 100) rethrow;
       _ids.remove(c.page.id);
-      await fbPost('/${await _id(c.page, l)}/label', c.page.token, {'user': c.customerId});
+      final id = await _id(c.page, l);
+      await _call(() => fbPost('/$id/label', c.page.token, {'user': c.customerId}));
     }
   }
 
   /// Nhãn khách đang có trên Meta.
   static Future<List<String>> of(Conversation c) async {
-    final r = await fbGet('/${c.customerId}/custom_labels', c.page.token, {'fields': 'page_label_name', 'limit': '100'});
+    final r = await _call(() => fbGet('/${c.customerId}/custom_labels', c.page.token, {'fields': 'page_label_name', 'limit': '100'}));
     return [
       for (final x in (r['data'] as List? ?? const []).whereType<Map>())
         if ('${x['page_label_name'] ?? ''}'.trim().isNotEmpty) '${x['page_label_name']}'.trim(),
@@ -163,7 +200,7 @@ class MetaLabels {
     }
     for (final l in remove) {
       final id = (await _page(c.page))[_k(l)];
-      if (id != null) await fbDelete('/$id/label', c.page.token, {'user': c.customerId});
+      if (id != null) await _call(() => fbDelete('/$id/label', c.page.token, {'user': c.customerId}));
     }
   }
 }
@@ -211,9 +248,9 @@ Future<bool> syncLabels(Conversation c, {Iterable<String> customerTexts = const 
   if (c.page.token.isNotEmpty) {
     try {
       meta = await MetaLabels.of(c);
-      MetaLabels.error = null;
+      MetaLabels.ok();
     } catch (e) {
-      MetaLabels.error = friendlyError(e);
+      MetaLabels.fail(c, e);
     }
   }
   var fromMeta = <String>{};
@@ -646,6 +683,15 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                   ],
                 ),
               ),
+              if (MetaLabels.error != null && MetaLabels.tosPageId == c.page.id)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TextButton.icon(
+                    onPressed: () => launchUrl(Uri.parse(MetaLabels.tosUrl(c.page.id)), mode: LaunchMode.externalApplication),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                    label: const Text('Chấp nhận Điều khoản liên hệ của Trang'),
+                  ),
+                ),
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton(
