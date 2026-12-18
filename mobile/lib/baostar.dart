@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'assets.dart';
 import 'cloud.dart';
 import 'main.dart';
 import 'theme.dart';
@@ -1170,8 +1171,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final shown = orders.where((o) => inFilter(o, filter, quote: false) && orderMatches(o, search)).toList();
     final t = DateTime.now(), day = DateTime(t.year, t.month, t.day).millisecondsSinceEpoch, month = DateTime(t.year, t.month).millisecondsSinceEpoch;
     Widget stat(IconData icon, String label, int from, List<Color> colors) {
-      // Như PC: đơn huỷ / hoàn tiền không tính doanh thu, lãi.
-      final os = orders.where((o) => ((o['at'] ?? 0) as num) >= from && o['status'] != 'cancelled' && !_cancelled.hasMatch('${o['svcStatus']}'));
+      // Như PC: đơn huỷ / hoàn tiền không tính doanh thu, lãi. Đơn tài sản của mình cũng không tính (chỉ là tiền gốc đã chi).
+      final os = orders.where(
+        (o) => ((o['at'] ?? 0) as num) >= from && o['status'] != 'cancelled' && !_cancelled.hasMatch('${o['svcStatus']}') && !isOwnOrder(o),
+      );
       final sell = os.fold<num>(0, (s, o) => s + orderSell(o)), cost = os.fold<num>(0, (s, o) => s + orderCost(o));
       const white = TextStyle(color: Colors.white);
       return Expanded(
@@ -1387,10 +1390,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 for (final o in shown.take(100))
                   () => _card(
                     o,
-                    amount: money(orderSell(o)),
+                    // Đơn tài sản của mình: không bán, hiện tiền gốc đã chi thay cho tiền khách trả / lãi.
+                    amount: isOwnOrder(o) ? 'gốc ${money(orderCost(o))}' : money(orderSell(o)),
                     status: statusVi('${o['svcStatus'] ?? o['status'] ?? ''}'),
                     color: statusColor('${o['svcStatus'] ?? o['status'] ?? ''}'),
-                    profit: orderSell(o) - orderCost(o),
+                    profit: isOwnOrder(o) ? null : orderSell(o) - orderCost(o),
                     extra: '${o['providerOrderId'] != null ? '#${o['providerOrderId']} · ' : ''}${shortDate(o['at'])}',
                     onTap: () async {
                       await Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(o, _pic(o))));
@@ -2098,6 +2102,8 @@ class NewOrderScreen extends StatefulWidget {
   final List<String> asks; // tin khách gần đây (mới nhất trước): đoán dịch vụ + số lượng để điền sẵn
   final bool pickOnly; // chỉ chọn máy chủ (vd Bảng giá bán): chạm máy chủ là trả về SmmService, không tạo đơn
   final String? platform; // lọc sẵn theo nền tảng này
+  final bool own; // lên đơn cho tài sản của mình (Page / bài viết): không giá bán, không khách, nhiều link mỗi dòng 1 link
+  final FbPage? ownPage; // Page của tài sản (null = nhiều Page)
   const NewOrderScreen({
     super.key,
     this.conv,
@@ -2107,6 +2113,8 @@ class NewOrderScreen extends StatefulWidget {
     this.asks = const [],
     this.pickOnly = false,
     this.platform,
+    this.own = false,
+    this.ownPage,
   });
   @override
   State<NewOrderScreen> createState() => _NewOrderScreenState();
@@ -2271,7 +2279,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   }
 
   int get q => parseMoney(qty.text); // 1.000 / 1,000 / 1k
-  int get sell => parseMoney(price.text);
+  int get sell => widget.own ? 0 : parseMoney(price.text);
+
+  /// Link của dòng đang nhập: đơn tài sản cho phép nhiều link (mỗi dòng / cách nhau bởi dấu cách), đơn khách 1 link.
+  List<String> get _targets =>
+      widget.own ? link.text.split(RegExp(r'\s+')).where((l) => l.isNotEmpty).toSet().toList() : [link.text.trim()];
   num get autoSell => (unitPriceOf(svc!) * q / 5000).ceil() * 5000; // làm tròn lên 5.000đ mỗi dòng
 
   /// Đơn + dòng báo giá (mọi khách) để nhớ máy chủ / số lượng / giá lần trước.
@@ -2322,7 +2334,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   String? check() {
     final s = svc!;
-    if (!RegExp(r'^https?://').hasMatch(link.text.trim())) return 'Link phải bắt đầu bằng http(s)://';
+    final ts = _targets;
+    if (ts.isEmpty) return 'Nhập link cần chạy.';
+    for (final l in ts) {
+      if (!RegExp(r'^https?://').hasMatch(l)) return 'Link phải bắt đầu bằng http(s)://${ts.length > 1 ? ' ($l)' : ''}';
+    }
     if (q < s.min || q > s.max) return 'Số lượng phải từ ${count(s.min)} đến ${count(s.max)}.';
     for (final (x, k) in parts) {
       if (k < x.min) return '${rxLabel(x, tree)}: $k dưới mức tối thiểu ${count(x.min)}.';
@@ -2335,13 +2351,15 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       fam.isEmpty || rx.length < 2 && rx.contains(svc!.id) ? [] : splitReactions(fam.where((x) => rx.contains(x.id)).toList(), q, rxNatural, tree);
 
   /// Dòng đang nhập; nhiều cảm xúc → mỗi cảm xúc 1 dòng (1 đơn Baostar), chia tiền theo số lượng như PC.
-  List<Map> _newLines() {
+  List<Map> _newLines() => [for (final l in _targets) ..._linesFor(l)];
+
+  List<Map> _linesFor(String target) {
     final ps = parts;
     if (ps.isEmpty) {
       return [
         newLine(
           svc: svc!,
-          link: link.text.trim(),
+          link: target,
           qty: q,
           sell: sell,
           comments: svc!.needsComments ? comments.text.trim() : '',
@@ -2354,7 +2372,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     shares[shares.length - 1] = sell - shares.take(shares.length - 1).fold<int>(0, (a, b) => a + b); // dòng cuối nhận phần lẻ
     return [
       for (var i = 0; i < ps.length; i++)
-        newLine(svc: ps[i].$1, link: link.text.trim(), qty: ps[i].$2, sell: shares[i], displayName: '$label (${rxLabel(ps[i].$1, tree)})')
+        newLine(svc: ps[i].$1, link: target, qty: ps[i].$2, sell: shares[i], displayName: '$label (${rxLabel(ps[i].$1, tree)})')
           ..['reaction'] = rxLabel(ps[i].$1, tree),
     ];
   }
@@ -2463,9 +2481,14 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     setState(() {
       cart.addAll(ls);
       finalTotal = null;
-      more = true;
-      link.clear();
       msg = '';
+      // Tài sản: giữ các link để chọn dịch vụ khác cho cùng bài (vd thêm bình luận); thu gọn cho đến khi chọn dịch vụ mới.
+      if (widget.own) {
+        more = false;
+      } else {
+        more = true;
+        link.clear();
+      }
     });
   }
 
@@ -2481,6 +2504,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   }
 
   Map _quote(List<Map> lines) {
+    if (widget.own) {
+      final q = ownQuote(lines, widget.ownPage);
+      if (schedAt != null) q['scheduleAt'] = schedAt!.millisecondsSinceEpoch;
+      return q;
+    }
     final q = newQuote(lines, cust ?? Conversation(FbPage('', '', '', ''), '', '', '', 'Khách lẻ', DateTime.now(), 0));
     if (schedAt != null) q['scheduleAt'] = schedAt!.millisecondsSinceEpoch;
     return q;
@@ -2747,7 +2775,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       return;
     }
     _startSteps([
-      'Lưu báo giá đã thu tiền',
+      widget.own ? 'Lưu đơn tài sản (PC cũng thấy)' : 'Lưu báo giá đã thu tiền',
       lines.length > 1 ? 'Tạo ${lines.length} đơn trên Baostar' : 'Tạo đơn trên Baostar',
       if (cust != null) 'Nhắn ${cust!.customerName} đơn đã chạy',
     ]);
@@ -2818,7 +2846,13 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(svc == null ? 'Chọn dịch vụ' : (cust != null ? 'Đơn cho ${cust!.customerName}' : 'Tạo đơn')),
+          title: Text(
+            svc == null
+                ? 'Chọn dịch vụ'
+                : widget.own
+                ? 'Đơn cho tài sản của tôi'
+                : (cust != null ? 'Đơn cho ${cust!.customerName}' : 'Tạo đơn'),
+          ),
           leading: svc != null ? IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => setState(() => svc = null)) : null,
           // Đang chọn dịch vụ khác cho báo giá đã có dòng: về lại form.
           actions: [
@@ -2983,7 +3017,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   );
 
   /// Trang Facebook của Page khách đang nhắn (theo id Page, luôn mở được).
-  String get _pageLink => cust == null || cust!.page.id.isEmpty ? '' : 'https://www.facebook.com/${cust!.page.id}';
+  String get _pageLink {
+    final id = cust?.page.id ?? widget.ownPage?.id ?? '';
+    return id.isEmpty ? '' : 'https://www.facebook.com/$id';
+  }
 
   /// Link chọn nhanh: nick khách, link trong hội thoại (khách gửi trước), trang Page khách nhắn.
   List<String> get _links => <String>{if (profile.isNotEmpty) profile, ...widget.links, if (_pageLink.isNotEmpty) _pageLink}.toList();
@@ -3042,8 +3079,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   Widget _form(bool inChat) {
     final cs = Theme.of(context).colorScheme, s = svc!;
     final quick = {s.min, 100, 500, 1000, 2000, 5000, 10000}.where((n) => n >= s.min && n <= s.max).toList()..sort();
-    final cost = s.cost(q);
-    final n = cart.length + (_draft ? 1 : 0), sum = cart.fold<num>(0, (t, l) => t + (l['sell'] as num)) + (_draft ? sell : 0);
+    final cost = s.cost(q) * (widget.own ? max(_targets.length, 1) : 1);
+    final n = cart.length + (_draft ? (widget.own ? max(_targets.length, 1) : 1) : 0), sum = cart.fold<num>(0, (t, l) => t + (l['sell'] as num)) + (_draft ? sell : 0);
     final total = finalTotal ?? sum, open = cart.isEmpty || more;
     final totalCost = cart.fold<num>(0, (t, l) => t + ((l['cost'] ?? 0) as num)) + (_draft ? cost : 0);
     final split = {for (final (x, k) in parts) x.id: k};
@@ -3143,7 +3180,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     ),
                   ),
               ],
-              if (!inChat) ...[
+              if (!inChat && !widget.own) ...[
                 _step(++step, 'Khách nhận báo giá'),
                 Card(
                   margin: EdgeInsets.zero,
@@ -3159,12 +3196,20 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 ),
               ],
               if (open) ...[
-                _step(++step, 'Link cần chạy'),
+                _step(
+                  ++step,
+                  widget.own && _targets.length > 1 ? 'Link cần chạy (${_targets.length} link, mỗi link 1 đơn)' : 'Link cần chạy',
+                ),
                 TextField(
                   controller: link,
-                  keyboardType: TextInputType.url,
+                  keyboardType: widget.own ? TextInputType.multiline : TextInputType.url,
+                  minLines: 1,
+                  maxLines: widget.own ? 6 : 1,
                   onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(hintText: 'Dán link, hoặc chạm link bên dưới', prefixIcon: Icon(Icons.link)),
+                  decoration: InputDecoration(
+                    hintText: widget.own ? 'Dán link, mỗi dòng 1 link' : 'Dán link, hoặc chạm link bên dưới',
+                    prefixIcon: const Icon(Icons.link),
+                  ),
                 ),
                 // Lên đơn hàng loạt (đã có dòng trong báo giá): không hiện chip link, đỡ rối.
                 if (_links.isNotEmpty && cart.isEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: _linkChips()),
@@ -3253,8 +3298,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     decoration: const InputDecoration(hintText: 'Mỗi dòng 1 bình luận'),
                   ),
                 ],
-                _step(++step, 'Giá bán cho khách'),
-                TextField(
+                if (!widget.own) _step(++step, 'Giá bán cho khách'),
+                if (!widget.own)
+                  TextField(
                   controller: price,
                   keyboardType: TextInputType.phone, // bàn phím số 3×4
                   inputFormatters: qtyInput,
@@ -3296,7 +3342,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  ChoiceChip(label: const Text('Ngay khi khách trả'), selected: schedAt == null, onSelected: (_) => setState(() => schedAt = null)),
+                  ChoiceChip(
+                    label: Text(widget.own ? 'Lên ngay' : 'Ngay khi khách trả'),
+                    selected: schedAt == null,
+                    onSelected: (_) => setState(() => schedAt = null),
+                  ),
                   ChoiceChip(
                     avatar: const Icon(Icons.schedule, size: 16),
                     label: Text(schedAt == null ? 'Hẹn giờ…' : whenText(schedAt!.millisecondsSinceEpoch)),
@@ -3352,6 +3402,24 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (widget.own)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${n > 1 ? 'Tổng $n dòng · ' : ''}tiền gốc (không tính doanh thu)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Bs.text2),
+                          ),
+                        ),
+                        Text(
+                          money(totalCost),
+                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: cs.primary),
+                        ),
+                      ],
+                    )
+                  else
                   Row(
                     children: [
                       Expanded(
@@ -3400,6 +3468,13 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                       duration: const Duration(milliseconds: 250),
                       child: stepNames.isNotEmpty
                           ? _progressView()
+                          : widget.own
+                          ? FilledButton.icon(
+                              onPressed: busy ? null : placeNow,
+                              icon: Icon(schedAt != null ? Icons.schedule : Icons.rocket_launch_outlined, size: 18),
+                              label: Text(schedAt != null ? 'Hẹn lên đơn' : (n > 1 ? 'Tạo $n đơn' : 'Tạo đơn')),
+                              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                            )
                           : Row(
                               children: [
                                 Expanded(
@@ -3428,7 +3503,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                             ),
                     ),
                   ),
-                  if (!hasBank && stepNames.isEmpty)
+                  if (!hasBank && stepNames.isEmpty && !widget.own)
                     const Padding(
                       padding: EdgeInsets.only(top: 4),
                       child: Text('Chưa có tài khoản ngân hàng ở PC nên chưa kèm QR.', style: TextStyle(fontSize: 11, color: Bs.text2)),

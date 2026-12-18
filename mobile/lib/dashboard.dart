@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'assets.dart';
 import 'main.dart';
 import 'pageapi.dart';
 import 'posts.dart';
@@ -302,6 +303,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                     else if (err != null)
                       IconButton(tooltip: 'Tải lại Page này', icon: const Icon(Icons.refresh, size: 20), onPressed: () => loadOne(p)),
+                    // Lên đơn Baostar cho Page này (tăng like / theo dõi), ghi là tài sản của tôi.
+                    IconButton(
+                      tooltip: 'Lên đơn Baostar cho Page',
+                      icon: const Icon(Icons.rocket_launch_outlined, size: 20),
+                      onPressed: () => openOwnOrder(context, page: p, links: [pageUrl(p)]),
+                    ),
                   ],
                 ),
                 for (final a in alerts)

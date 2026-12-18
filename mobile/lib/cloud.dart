@@ -302,6 +302,7 @@ Map<String, dynamic> orderRecord({required String providerOrderId, required Stri
     'status': 'new',
     'svcStatus': 'Pending',
     'note': 'Đơn dịch vụ #$providerOrderId · ${quote['payCode'] ?? 'tạo từ app Android'}',
+    if (quote['own'] == true) 'own': true, // tài sản của mình: không tính doanh thu / lãi
   };
 }
 

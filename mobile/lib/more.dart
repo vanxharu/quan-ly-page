@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'activity.dart';
 import 'api.dart';
+import 'assets.dart';
 import 'baostar.dart';
 import 'botsettings.dart';
 import 'flows.dart';
@@ -92,6 +93,7 @@ class MoreScreen extends StatelessWidget {
                 item(Icons.insights_outlined, Bs.blue, 'Tổng quan & số liệu Page', 'Biểu đồ tin khách 7 ngày, từng Page, lịch đăng, cảnh báo', const DashboardScreen()),
                 item(Icons.campaign_outlined, Bs.cyan, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
                 item(Icons.bolt, Bs.cyan, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
+                item(Icons.rocket_launch_outlined, Bs.amber, 'Tài sản của tôi', 'Lên đơn Baostar cho Page, bài viết; tự lên đơn bài mới', const AssetsScreen()),
                 item(Icons.history, Bs.text2, 'Nhật ký hoạt động', 'Trả lời, ẩn, thích, nhắn riêng, xoá bình luận đã làm', const ActivityScreen()),
               ],
             ),

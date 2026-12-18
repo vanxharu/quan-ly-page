@@ -2570,7 +2570,8 @@
       $('svStatus').replaceChildren(...ST.map(([k, t, f]) => { const n = found.filter(f).length;
         return h('button', { type: 'button', className: 'chip' + (k === 'bad' && n ? ' warn' : ''), 'aria-pressed': String(stF === k), textContent: `${t} ${n}`, onclick: () => { stF = k; this.refresh(); } }); }));
       // Dịch vụ thu tiền TRƯỚC khi tạo đơn → tính doanh thu / giá gốc / lời ngay khi có đơn (trừ đơn bị huỷ), không chờ hoàn thành.
-      const live = all.filter(o => o.status !== 'cancelled' && o.status !== 'returned');
+      // Đơn "Tài sản của tôi" (app Android lên đơn cho Page / bài của mình): chỉ là tiền gốc đã chi, không tính doanh thu / lời.
+      const live = all.filter(o => o.status !== 'cancelled' && o.status !== 'returned' && !(o.own || o.customerKey === 'own'));
       const revenue = live.reduce((t, o) => t + orderSell(o), 0), costSum = live.reduce((t, o) => t + orderOf(o).cost, 0);
       const sum = { revenue, cost: costSum, profit: revenue - costSum }, running = all.filter(o => ['new', 'shipping'].includes(o.status)).length;
       // Dọn báo giá quá hạn hơn 7 ngày mà khách chưa trả đồng nào.

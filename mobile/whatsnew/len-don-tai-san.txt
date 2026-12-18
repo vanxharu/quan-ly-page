@@ -1,0 +1,5 @@
+TÍNH NĂNG MỚI
+• **Tài sản của tôi** (Menu › Công cụ): lên đơn Baostar cho chính Page và bài viết của Page đang quản lý. Tab Page bấm Lên đơn để tăng like, theo dõi Page; tab Bài viết tick nhiều bài rồi bấm "Lên đơn cho N bài", mỗi bài một đơn.
+• Lên đơn ngay tại chỗ: menu ⋮ của mỗi bài đã đăng có "Lên đơn Baostar"; chọn nhiều bài ở màn Bài viết rồi bấm nút tên lửa; nút tên lửa cạnh từng Page ở Tổng quan.
+• **Tự lên đơn cho bài mới**: ở Tài sản của tôi, bật công tắc cho từng Page và chọn dịch vụ + số lượng. Bài đăng ngay từ app được tạo đơn luôn; bài hẹn giờ thì máy chủ tạo đơn sau giờ đăng 3 phút, kể cả khi tắt app. Tắt công tắc là ngừng.
+• Đơn cho tài sản ghi "Tài sản của tôi": không có giá bán, **không tính vào doanh thu, lãi** (app và PC), chỉ hiện tiền gốc đã chi.
