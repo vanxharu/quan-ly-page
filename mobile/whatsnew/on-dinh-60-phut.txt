@@ -1,5 +1,6 @@
 TÍNH NĂNG MỚI
 • Bình luận › nút **Chưa trả lời (số)**: bấm để chỉ xem bình luận chưa ai trả lời và chưa nhắn riêng. Trả lời xong bình luận tự rời danh sách, hết thì báo "Đã trả lời hết bình luận".
+• Đơn hàng › ô tìm: tìm được theo **link** (dán một phần link bài, video) để biết link đó đã có đơn nào.
 
 SỬA LỖI
 • Tạo đơn trong hội thoại: khách hỏi số lượng hàng triệu.

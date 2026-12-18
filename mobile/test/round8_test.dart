@@ -111,4 +111,13 @@ void main() {
     expect(needsReply(cm('9', 0)), isFalse); // bình luận của chính Page
     expect(needsReply(cm('u1', 0)..privateSent = true), isFalse);
   });
+
+  test('Cải tiến: tìm đơn / báo giá theo link', () {
+    final o = {'customer': {'name': 'Lan'}, 'payCode': 'DVAB', 'link': 'https://www.facebook.com/shopabc/posts/123'};
+    final q = {'customer': {'name': 'Minh'}, 'lines': [{'link': 'https://tiktok.com/@minh/video/987'}]};
+    expect(orderMatches(o, 'shopabc'), isTrue);
+    expect(orderMatches(o, 'lan posts/123'), isTrue);
+    expect(orderMatches(q, '987'), isTrue);
+    expect(orderMatches(q, 'shopabc'), isFalse);
+  });
 }

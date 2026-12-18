@@ -567,9 +567,10 @@ String foldVi(String s) {
   return t;
 }
 
-/// Tìm theo tên khách / mã chuyển khoản / mã đơn (bỏ dấu #, không cần gõ dấu), mọi từ phải khớp.
+/// Tìm theo tên khách / mã chuyển khoản / mã đơn / link (bỏ dấu #, không cần gõ dấu), mọi từ phải khớp.
 bool orderMatches(Map o, String q) {
-  final hay = foldVi('${o['customer']?['name'] ?? ''} ${o['payCode'] ?? ''} ${o['providerOrderId'] ?? ''}');
+  final links = {'${o['link'] ?? ''}', for (final l in (o['lines'] as List? ?? const []).whereType<Map>()) '${l['link'] ?? ''}'};
+  final hay = foldVi('${o['customer']?['name'] ?? ''} ${o['payCode'] ?? ''} ${o['providerOrderId'] ?? ''} ${links.join(' ')}');
   return foldVi(q).replaceAll('#', ' ').split(RegExp(r'\s+')).where((w) => w.isNotEmpty).every(hay.contains);
 }
 
@@ -1203,7 +1204,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         leading: const Icon(Icons.search, color: Bs.text2, size: 20),
                         backgroundColor: const WidgetStatePropertyAll(Bs.surface),
                         side: const WidgetStatePropertyAll(BorderSide(color: Bs.divider)),
-                        hintText: 'Tìm tên khách, mã chuyển khoản, mã đơn',
+                        hintText: 'Tìm tên khách, mã chuyển khoản, mã đơn, link',
                         onChanged: (v) => setState(() => search = v),
                       ),
                     ),
