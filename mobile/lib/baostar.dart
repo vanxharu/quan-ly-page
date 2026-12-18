@@ -1488,6 +1488,83 @@ final _paidHint = RegExp(
   return ('', '');
 }
 
+/// Đơn đã chạy của link khách gửi: theo mã Baostar [ref] (từ linkState), không có thì theo link. null = chưa có đơn.
+Map? orderOfLink(String link, String ref, {List<Map>? orders}) {
+  final all = orders ?? Cloud.items('orders');
+  if (ref.isNotEmpty) {
+    for (final o in all) {
+      if ('${o['providerOrderId'] ?? ''}' == ref) return o;
+    }
+  }
+  final k = normLink(link);
+  for (final o in all) {
+    if (normLink('${o['link'] ?? ''}') == k) return o;
+  }
+  return null;
+}
+
+/// Tiến độ đơn (đã lên, tổng): đơn xong trọn = đủ; đang chạy cần Baostar trả "còn" (remains). null = chưa biết.
+(int, int)? orderProgress(Map o) {
+  final qty = orderQty(o), rem = num.tryParse('${o['remains'] ?? ''}');
+  if (qty <= 0) return null;
+  final st = '${o['svcStatus'] ?? ''}'.toLowerCase();
+  if (o['status'] == 'done' && st != 'partial') return (qty, qty);
+  if (rem == null || o['status'] == 'cancelled') return null;
+  return ((qty - rem).clamp(0, qty).toInt(), qty);
+}
+
+/// Nhãn ngắn trạng thái + tiến độ đơn trong khung chat: "🚀 Đang chạy 340/1.000", "✓ Xong 1.000/1.000"…
+String orderProgressLabel(Map o) {
+  final st = '${o['svcStatus'] ?? o['status'] ?? ''}', p = orderProgress(o);
+  final icon = switch (o['status']) {
+    'done' => st.toLowerCase() == 'partial' ? '◐' : '✓',
+    'cancelled' => '⛔',
+    'shipping' => '🚀',
+    _ => '⏳',
+  };
+  final name = o['status'] == 'done' && st.toLowerCase() != 'partial' ? 'Xong' : statusVi(st.isEmpty ? 'new' : st);
+  return '$icon $name${p == null ? '' : ' ${count(p.$1)}/${count(p.$2)}'}';
+}
+
+Color orderProgressColor(Map o) => switch (o['status']) {
+  'done' => '${o['svcStatus'] ?? ''}'.toLowerCase() == 'partial' ? Bs.amberDark : Bs.greenDark,
+  'cancelled' => Bs.red,
+  'shipping' => Bs.blue,
+  _ => Bs.amberDark,
+};
+
+/// Đơn của khách nên hiện tiến độ trong khung chat: đang chờ / đang chạy (tạo trong 7 ngày), hoặc vừa xong / huỷ trong 24 giờ.
+List<Map> trackedOrders(Conversation c, {List<Map>? orders, int? at}) {
+  final t = at ?? now(), day = t - 86400000, week = t - 7 * 86400000;
+  return customerHistory(c.customerId, crmKey(c.page.id, c.customerName), quotes: const [], orders: orders ?? Cloud.items('orders'))
+      .where((o) {
+        if (o['warrantyFor'] != null) return false;
+        final created = ((o['at'] ?? 0) as num), ended = ((o['completedAt'] ?? 0) as num);
+        return ['new', 'shipping'].contains(o['status'] ?? 'new') ? created > week : (ended > 0 ? ended : created) > day;
+      })
+      .take(10)
+      .toList();
+}
+
+/// Hỏi Baostar trạng thái các đơn chưa xong (như nút cập nhật ở tab Đơn hàng): đơn vừa xong thì báo khách, rồi lưu lên máy chủ.
+/// Trả số đơn đã đổi.
+Future<int> syncOrderStatus(List<Map> orders) async {
+  final todo = orders.where((o) => o['providerOrderId'] != null && !_final.hasMatch('${o['svcStatus']}')).toList();
+  if (todo.isEmpty) return 0;
+  final b = await BaostarStore.load();
+  // Lấy bản mới nhất trên máy chủ trước: máy chủ bot có thể đã báo khách đơn xong (không nhắn lần 2).
+  final fresh = await freshOrders(todo), changed = <Map>[];
+  for (final o in fresh.take(10)) {
+    try {
+      if (applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) changed.add(o);
+    } catch (_) {}
+  }
+  if (changed.isEmpty) return 0;
+  await tellDoneOrders(changed).catchError((_) => 0);
+  await Cloud.saveList('orders', upsert: changed);
+  return changed.length;
+}
+
 /// Báo giá chưa tạo đơn của khách trong hội thoại (mới nhất trước).
 List<Map> openQuotesOf(Conversation c) => customerHistory(
   c.customerId,

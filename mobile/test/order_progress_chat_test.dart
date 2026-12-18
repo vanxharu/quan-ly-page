@@ -1,0 +1,52 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:quanlypage/api.dart';
+import 'package:quanlypage/baostar.dart';
+
+void main() {
+  Map order(String status, {String svc = '', Object? remains, int qty = 1000, int at = 0, int done = 0, String id = '19139771'}) => {
+    'id': 'o$id',
+    'psid': 'U',
+    'providerOrderId': id,
+    'link': 'https://www.instagram.com/pauline_ellis10k?hvrq=abc',
+    'status': status,
+    'svcStatus': svc,
+    'remains': ?remains,
+    'items': [
+      {'qty': qty},
+    ],
+    'at': at,
+    'completedAt': done,
+  };
+
+  test('orderProgress + nhãn: đang chạy có số đã lên, xong trọn, chờ chạy chưa có số', () {
+    final run = order('shipping', svc: 'In progress', remains: 660);
+    expect(orderProgress(run), (340, 1000));
+    expect(orderProgressLabel(run), '🚀 Đang chạy 340/1.000');
+    expect(orderProgressLabel(order('done', svc: 'Completed', remains: 0)), '✓ Xong 1.000/1.000');
+    expect(orderProgressLabel(order('new', svc: 'Pending')), '⏳ Chờ chạy');
+    expect(orderProgressLabel(order('done', svc: 'Partial', remains: 200)), '◐ Chạy một phần 800/1.000');
+    expect(orderProgress(order('cancelled', svc: 'Canceled', remains: 1000)), isNull);
+    // Baostar trả "còn" lớn hơn số lượng (đếm lại): không âm.
+    expect(orderProgress(order('shipping', remains: 1200)), (0, 1000));
+  });
+
+  test('orderOfLink: theo mã đơn trước, không có thì theo link', () {
+    final a = order('shipping', id: '1'), b = order('done', id: '2');
+    expect(orderOfLink('https://instagram.com/pauline_ellis10k?hvrq=abc', '2', orders: [a, b]), same(b));
+    expect(orderOfLink('https://www.instagram.com/pauline_ellis10k?hvrq=abc', '', orders: [a, b]), same(a));
+    expect(orderOfLink('https://www.instagram.com/khac', '', orders: [a, b]), isNull);
+  });
+
+  test('trackedOrders: đơn đang chạy trong 7 ngày + đơn xong trong 24 giờ của đúng khách', () {
+    const t = 1800000000000, h = 3600000;
+    final c = Conversation(FbPage('P', 'Shop', 't', ''), 't_1', '', 'U', 'Lan', DateTime.now(), 0);
+    final running = order('shipping', at: t - 2 * h, id: '1');
+    final doneNow = order('done', at: t - 30 * h, done: t - h, id: '2');
+    final doneOld = order('done', at: t - 50 * h, done: t - 40 * h, id: '3');
+    final stuck = order('new', at: t - 9 * 24 * h, id: '4');
+    final other = {...order('shipping', at: t - h, id: '5'), 'psid': 'X'};
+    final warranty = {...order('shipping', at: t - h, id: '6'), 'warrantyFor': 'o1'};
+    final got = trackedOrders(c, orders: [running, doneNow, doneOld, stuck, other, warranty], at: t);
+    expect(got.map((o) => o['providerOrderId']), ['1', '2']);
+  });
+}

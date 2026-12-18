@@ -1,0 +1,4 @@
+TÍNH NĂNG MỚI
+• Khung chat: thanh **tiến độ đơn** ngay dưới tên khách. Mỗi đơn đang chạy hoặc vừa xong (24 giờ) của khách có một thẻ: mã đơn, dịch vụ, trạng thái và thanh tiến độ "Đang chạy 340/1.000". Chạm thẻ mở chi tiết đơn; nút làm mới bên phải hỏi Baostar ngay.
+• App tự hỏi Baostar tiến độ khi mở chat và mỗi phút khi đang xem chat. Đơn vừa xong thì báo khách như ở tab Đơn hàng.
+• Nhãn dưới link khách gửi nay ghi luôn tiến độ (ví dụ **🚀 Đang chạy 340/1.000 · #19139771**, ✓ Xong, ⏳ Chờ chạy) thay vì chỉ "Đã chạy". Chạm nhãn mở chi tiết đơn.

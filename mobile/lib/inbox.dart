@@ -12,6 +12,7 @@ import 'cloud.dart';
 import 'crm.dart';
 import 'flows.dart' show flowsCall, stepLabel;
 import 'main.dart';
+import 'orderdetail.dart' show OrderDetailScreen;
 import 'theme.dart';
 import 'push.dart';
 
@@ -644,9 +645,34 @@ class _ChatScreenState extends State<ChatScreen> {
         load();
       } catch (_) {}
     });
+    // Tiến độ đơn: hỏi Baostar lúc mở (chờ kho đơn tải xong) rồi mỗi phút khi app đang mở.
+    Future.delayed(const Duration(seconds: 3), () => mounted ? _syncOrders() : null);
+    _orderPoll = Timer.periodic(const Duration(minutes: 1), (_) => appVisible && mounted ? _syncOrders() : null);
   }
 
-  Timer? _poll;
+  Timer? _poll, _orderPoll;
+  bool _syncingOrders = false;
+
+  /// Hỏi Baostar tiến độ các đơn đang chạy của khách (mở chat, mỗi phút khi đang mở, hoặc bấm nút làm mới).
+  Future<void> _syncOrders({bool manual = false}) async {
+    if (_syncingOrders || session.token == null) return;
+    final todo = trackedOrders(c);
+    if (todo.isEmpty) return;
+    setState(() => _syncingOrders = true);
+    try {
+      final n = await syncOrderStatus(todo);
+      if (n > 0 && mounted) load(); // đơn vừa xong có thể đã nhắn khách: tải lại tin
+      if (manual && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(n == 0 ? 'Tiến độ đơn chưa đổi.' : 'Đã cập nhật tiến độ $n đơn.')));
+      }
+    } catch (e) {
+      if (manual && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa cập nhật được tiến độ đơn: ${friendlyError(e)}')));
+      }
+    }
+    if (mounted) setState(() => _syncingOrders = false);
+  }
+
   List<Message> srv = []; // tin máy chủ bot trả lần trước: có chữ + tên nút của tin bot gửi dạng nút / thẻ
   String? _serverMark; // tin cuối máy chủ trả lần trước
   String _mark(List<Message> m) => '${m.length}|${m.last.at.millisecondsSinceEpoch}|${m.last.text}';
@@ -776,6 +802,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void dispose() {
     Push.incoming.removeListener(_onIncoming);
     _poll?.cancel();
+    _orderPoll?.cancel();
     if (ChatOpen.key == c.key) ChatOpen.key = null;
     box.dispose();
     boxFocus.dispose();
@@ -1186,6 +1213,93 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  /// Thanh tiến độ đơn của khách (đang chạy / vừa xong): mỗi đơn một thẻ có thanh tiến độ, chạm mở chi tiết đơn.
+  Widget _orderBar() {
+    final os = trackedOrders(c);
+    if (os.isEmpty) return const SizedBox.shrink();
+    Widget card(Map o) {
+      final p = orderProgress(o), color = orderProgressColor(o);
+      final service = '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
+      final id = o['providerOrderId'] != null ? '#${o['providerOrderId']}' : '';
+      return Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: Material(
+          color: Bs.bg,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(o, c.pic)));
+              if (mounted) setState(() {});
+            },
+            child: Container(
+              width: 210,
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 7),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    [id, service].where((x) => x.isNotEmpty).join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: Bs.text2),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    orderProgressLabel(o),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: color),
+                  ),
+                  const SizedBox(height: 4),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      minHeight: 5,
+                      // Chưa biết đã lên bao nhiêu: đơn chờ chạy để trống, đang chạy chạy vạch động.
+                      value: p != null ? (p.$2 == 0 ? 0 : p.$1 / p.$2) : (o['status'] == 'shipping' ? null : 0),
+                      color: color,
+                      backgroundColor: Bs.divider,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      color: Bs.surface,
+      child: Container(
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: Bs.divider)),
+        ),
+        padding: const EdgeInsets.fromLTRB(12, 6, 0, 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [for (final o in os) card(o)]),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Cập nhật tiến độ đơn',
+              visualDensity: VisualDensity.compact,
+              onPressed: _syncingOrders ? null : () => _syncOrders(manual: true),
+              icon: _syncingOrders
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.sync, size: 20),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   final picked = <String>{}; // link khách gửi đã tick để tạo đơn hàng loạt
 
   /// Thanh dưới khi đã tick link: tạo đơn hàng loạt cho các link đã chọn.
@@ -1436,6 +1550,7 @@ class _ChatScreenState extends State<ChatScreen> {
         children: [
           loadingBar(!loaded),
           AnimatedSize(duration: Motion.fast, curve: Motion.curve, child: _quoteBar()),
+          AnimatedSize(duration: Motion.fast, curve: Motion.curve, child: _orderBar()),
           AnimatedSize(duration: Motion.fast, curve: Motion.curve, child: _pickedBar()),
           Expanded(
             child: !loaded && all.isEmpty
@@ -1535,48 +1650,66 @@ class _ChatScreenState extends State<ChatScreen> {
                                     for (final l in orderLinksIn(m.text).take(1))
                                       // Link đã chạy Baostar: chip xanh ✓ #mã; đang trong báo giá: vàng; chưa làm: nút Tạo đơn.
                                       for (final (st, ref) in [linkState(l)])
-                                        // Nhãn nhỏ (link đã hiện trong tin): ✓ #mã đã chạy · báo giá chưa chạy · + Tạo đơn.
-                                        Padding(
-                                          padding: const EdgeInsets.only(top: 4),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              // Ô tick: chọn nhiều link rồi tạo đơn hàng loạt ở thanh dưới.
-                                              SizedBox(
-                                                width: 24,
-                                                height: 22,
-                                                child: Checkbox(
-                                                  value: picked.contains(l),
-                                                  visualDensity: VisualDensity.compact,
-                                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                                  onChanged: (v) => setState(() => v == true ? picked.add(l) : picked.remove(l)),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              InkWell(
-                                                onTap: () => createOrder(l),
-                                                borderRadius: BorderRadius.circular(10),
-                                                child: Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                                  decoration: BoxDecoration(
-                                                    color: st == 'done' ? Bs.greenSoft : (st == 'quote' ? Bs.amberSoft : Bs.blueSoft),
-                                                    borderRadius: BorderRadius.circular(10),
+                                        // Đơn đã chạy: chip ghi luôn trạng thái + tiến độ (🚀 Đang chạy 340/1.000 #mã).
+                                        for (final ord in [st == 'done' ? orderOfLink(l, ref) : null])
+                                          // Nhãn nhỏ (link đã hiện trong tin): ✓ #mã đã chạy · báo giá chưa chạy · + Tạo đơn.
+                                          Padding(
+                                            padding: const EdgeInsets.only(top: 4),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                // Ô tick: chọn nhiều link rồi tạo đơn hàng loạt ở thanh dưới.
+                                                SizedBox(
+                                                  width: 24,
+                                                  height: 22,
+                                                  child: Checkbox(
+                                                    value: picked.contains(l),
+                                                    visualDensity: VisualDensity.compact,
+                                                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                                    onChanged: (v) => setState(() => v == true ? picked.add(l) : picked.remove(l)),
                                                   ),
-                                                  child: Text(
-                                                    st == 'done'
-                                                        ? '✓ Đã chạy${ref.isNotEmpty ? ' #$ref' : ''}'
-                                                        : (st == 'quote' ? '⏳ Báo giá $ref' : '+ Tạo đơn'),
-                                                    style: TextStyle(
-                                                      fontSize: 11,
-                                                      fontWeight: FontWeight.w600,
-                                                      color: st == 'done' ? Bs.greenDark : (st == 'quote' ? Bs.amberDark : Bs.blue),
+                                                ),
+                                                const SizedBox(width: 4),
+                                                InkWell(
+                                                  // Đơn đã chạy: chạm mở chi tiết đơn (xem tiến độ, nhắn khách); chưa chạy: tạo đơn.
+                                                  onTap: ord != null
+                                                      ? () => Navigator.push(
+                                                          context,
+                                                          MaterialPageRoute(builder: (_) => OrderDetailScreen(ord, c.pic)),
+                                                        ).then((_) => mounted ? setState(() {}) : null)
+                                                      : () => createOrder(l),
+                                                  borderRadius: BorderRadius.circular(10),
+                                                  child: Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                    decoration: BoxDecoration(
+                                                      color: ord != null
+                                                          ? orderProgressColor(ord).withValues(alpha: .12)
+                                                          : st == 'done'
+                                                          ? Bs.greenSoft
+                                                          : (st == 'quote' ? Bs.amberSoft : Bs.blueSoft),
+                                                      borderRadius: BorderRadius.circular(10),
+                                                    ),
+                                                    child: Text(
+                                                      ord != null
+                                                          ? '${orderProgressLabel(ord)}${ref.isNotEmpty ? ' · #$ref' : ''}'
+                                                          : st == 'done'
+                                                          ? '✓ Đã chạy${ref.isNotEmpty ? ' #$ref' : ''}'
+                                                          : (st == 'quote' ? '⏳ Báo giá $ref' : '+ Tạo đơn'),
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        fontWeight: FontWeight.w600,
+                                                        color: ord != null
+                                                            ? orderProgressColor(ord)
+                                                            : st == 'done'
+                                                            ? Bs.greenDark
+                                                            : (st == 'quote' ? Bs.amberDark : Bs.blue),
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
-                                              ),
-                                            ],
+                                              ],
+                                            ),
                                           ),
-                                        ),
                                   if (sending && m.text.isEmpty) Text('Đang gửi ảnh…', style: TextStyle(color: bare ? Bs.text2 : Colors.white)),
                                   // Tin bot gửi dạng nút bấm / thẻ: Facebook không trả chữ → ghi nhãn thay vì bong bóng trống.
                                   if (!sending && m.text.isEmpty && m.images.isEmpty)
