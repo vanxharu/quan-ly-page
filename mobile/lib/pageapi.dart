@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'api.dart';
+import 'bscal.dart';
 
 /// Câu lỗi để hiện cho người dùng: không lộ access_token, lỗi mạng thành câu dễ hiểu.
 /// (Tạm thời; Tech Lead sẽ hợp nhất với friendlyError trong api.dart.)
@@ -179,7 +180,14 @@ Future<PageStats> loadPageStats(FbPage page, {DateTime? now}) async {
     final have = {for (final j in (edge is List ? edge : const []).whereType<Map>()) '${j['id']}'};
     final ids = (await ScheduledMemo.forPage(page.id)).where((id) => !have.contains(id)).toList();
     final extra = ids.isEmpty ? const <PagePost>[] : await loadRememberedScheduled(page, ids);
-    return parseCombinedStats(r, now ?? DateTime.now(), extraScheduled: [for (final p in extra) p.at]);
+    final n = now ?? DateTime.now();
+    final times = [for (final j in (edge is List ? edge : const []).whereType<Map>()) ?graphTime(j['scheduled_publish_time']), for (final p in extra) p.at];
+    // Bài đọc từ lịch Business Suite (khác giờ hẹn với bài đã có) cũng tính.
+    final bs = [
+      for (final b in BsCache.upcoming(await BsCache.load(), page.id, n))
+        if (!times.any((t) => t.difference(b.at).inMinutes.abs() < 1)) b.at,
+    ];
+    return parseCombinedStats(r, n, extraScheduled: [for (final p in extra) p.at, ...bs]);
   } on ApiError catch (e) {
     if (isTokenError(e)) rethrow;
   }

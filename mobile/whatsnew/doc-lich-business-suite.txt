@@ -1,0 +1,2 @@
+TÍNH NĂNG MỚI
+• Đăng bài › Đã lên lịch: nút **Đọc lịch Business Suite**. App mở trang lịch Business Suite của từng Page (đăng nhập Facebook lần đầu), đọc các bài đã hẹn rồi cộng vào bảng đếm bài hẹn và màn Tổng quan. Bài hẹn đặt thẳng trong Business Suite, Facebook không trả cho app, nay **đếm được**. Đọc lại khi cần, mỗi lần đọc giữ tối đa 3 ngày.

@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'activity.dart';
 import 'api.dart';
+import 'bscal.dart';
 import 'bulkpost.dart';
 import 'goldtime.dart';
 import 'main.dart';
@@ -71,12 +72,19 @@ String businessSuiteCalendar(String pageId) => 'https://business.facebook.com/la
 
 /// Đếm bài hẹn theo Page và theo nơi giữ lịch: trên lịch Facebook (Business Suite thấy) / máy chủ bot giữ (bài có nút nhắn tin).
 /// Có đủ mọi Page; Page chưa có bài hẹn lên đầu để dễ thấy Page nào thiếu bài.
-List<({FbPage page, int facebook, int server})> scheduleBreakdown(List<PagePost> l, List<FbPage> pages) {
+/// [bs]: số bài hẹn đọc được từ lịch Business Suite theo Page (bài API không trả về).
+List<({FbPage page, int facebook, int server, int bs})> scheduleBreakdown(List<PagePost> l, List<FbPage> pages, {Map<String, int> bs = const {}}) {
   final rows = [
     for (final pg in pages)
-      (page: pg, facebook: l.where((p) => p.page.id == pg.id && !p.viaServer).length, server: l.where((p) => p.page.id == pg.id && p.viaServer).length),
+      (
+        page: pg,
+        facebook: l.where((p) => p.page.id == pg.id && !p.viaServer).length,
+        server: l.where((p) => p.page.id == pg.id && p.viaServer).length,
+        bs: bs[pg.id] ?? 0,
+      ),
   ];
-  return [...rows.where((r) => r.facebook + r.server == 0), ...rows.where((r) => r.facebook + r.server > 0)];
+  bool empty(({FbPage page, int facebook, int server, int bs}) r) => r.facebook + r.server == 0 && r.bs == 0;
+  return [...rows.where(empty), ...rows.where((r) => !empty(r))];
 }
 
 /// Số gọn: 1234 → 1,2K; 2500000 → 2,5Tr.
@@ -187,6 +195,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   late final tabs = TabController(length: 2, vsync: this, initialIndex: widget.scheduled ? 1 : 0);
   List<PagePost> published = [], scheduled = [];
   final errors = <String>[];
+  Map<String, ({DateTime readAt, List<BsPost> posts})> bsCache = {}; // lịch đọc từ Business Suite
   final working = <String>{}; // bài đang xử lý (nút quay vòng)
   final expanded = <String>{};
   bool loading = false, loaded = false;
@@ -304,6 +313,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       // Bài có nút Gửi tin nhắn do máy chủ bot đăng đúng giờ (Facebook không liệt kê ở trên).
       loadServerScheduled(session.token ?? '', pages).then(sch.addAll).catchError((e) => errs.add('Bài có nút nhắn tin (máy chủ bot): ${friendlyError(e)}')),
     ]);
+    final bsc = await BsCache.load();
     pub.sort((a, b) => b.at.compareTo(a.at));
     sch.sort((a, b) => a.at.compareTo(b.at));
     if (!mounted) {
@@ -313,6 +323,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     setState(() {
       published = uniquePosts(pub);
       scheduled = uniquePosts(sch);
+      bsCache = bsc;
       dupes = likelyDuplicates([...published, ...scheduled]);
       errors
         ..clear()
@@ -803,7 +814,15 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
 
   /// Bảng đối chiếu với Business Suite: mỗi Page bao nhiêu bài trên lịch Facebook, bao nhiêu bài máy chủ bot giữ.
   Widget scheduleSummary(List<PagePost> shown) {
-    final rows = scheduleBreakdown(shown, pageFilter == null ? pages : pages.where((p) => p.id == pageFilter).toList());
+    final now = DateTime.now();
+    // Bài Business Suite chưa có trong danh sách API (khác giờ hẹn) mới tính thêm.
+    final bsCount = <String, int>{
+      for (final pg in pages)
+        pg.id: BsCache.upcoming(bsCache, pg.id, now).where((b) => !shown.any((p) => p.page.id == pg.id && p.at.difference(b.at).inMinutes.abs() < 1)).length,
+    };
+    final rows = scheduleBreakdown(shown, pageFilter == null ? pages : pages.where((p) => p.id == pageFilter).toList(), bs: bsCount);
+    final bsTotal = rows.fold(0, (a, r) => a + r.bs);
+    String readAt(String id) => bsCache[id] == null ? '' : ' (đọc ${fmtWhen(bsCache[id]!.readAt)})';
     const small = TextStyle(color: Bs.text2, fontSize: 13);
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
@@ -813,7 +832,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '${shown.length} bài hẹn app đọc được${rows.any((r) => r.facebook + r.server == 0) ? ' · ${rows.where((r) => r.facebook + r.server == 0).length} Page app chưa thấy bài' : ''}',
+            '${shown.length + bsTotal} bài hẹn${rows.any((r) => r.facebook + r.server + r.bs == 0) ? ' · ${rows.where((r) => r.facebook + r.server + r.bs == 0).length} Page app chưa thấy bài' : ''}',
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 4),
@@ -836,13 +855,14 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                               text: '${pageLabel(r.page, pages)}: ',
                               style: const TextStyle(fontWeight: FontWeight.w600, color: Bs.text),
                             ),
-                            if (r.facebook + r.server == 0)
+                            if (r.facebook + r.server + r.bs == 0)
                               const TextSpan(
                                 text: 'APP CHƯA THẤY BÀI HẸN',
                                 style: TextStyle(color: Bs.amberDark, fontWeight: FontWeight.w700),
                               )
-                            else
+                            else if (r.facebook + r.server > 0)
                               TextSpan(text: '${r.facebook} trên lịch Facebook'),
+                            if (r.bs > 0) TextSpan(text: '${r.facebook + r.server > 0 ? ' · ' : ''}${r.bs} trên Business Suite${readAt(r.page.id)}'),
                             if (r.server > 0) TextSpan(text: ' · ${r.server} có nút nhắn tin (máy chủ bot đăng)'),
                           ],
                         ),
@@ -854,10 +874,20 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                 ),
               ),
             ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () async {
+              await openBsReader(context, pageFilter == null ? pages : pages.where((p) => p.id == pageFilter).toList());
+              final c = await BsCache.load();
+              if (mounted) setState(() => bsCache = c);
+            },
+            icon: const Icon(Icons.sync),
+            label: Text(bsCache.isEmpty ? 'Đọc lịch Business Suite' : 'Đọc lại lịch Business Suite'),
+          ),
           const SizedBox(height: 6),
           const Text(
-            'Bài hẹn đặt thẳng trong Business Suite: Facebook không cho app đọc, nên app có thể báo 0 dù lịch Business Suite có bài. '
-            'Chạm tên Page để mở lịch Business Suite kiểm tra. Bài có nút nhắn tin do máy chủ bot giữ, tới giờ mới đăng nên Business Suite chưa thấy.',
+            'Bài hẹn đặt thẳng trong Business Suite: Facebook không trả cho app qua API. Bấm "Đọc lịch Business Suite" (đăng nhập Facebook '
+            'lần đầu) để app đọc từ trang lịch. Chạm tên Page để mở lịch Business Suite. Bài có nút nhắn tin do máy chủ bot giữ, tới giờ mới đăng nên Business Suite chưa thấy.',
             style: TextStyle(color: Bs.text3, fontSize: 12),
           ),
         ],
