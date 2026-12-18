@@ -174,7 +174,12 @@ const combinedStatsFields =
 Future<PageStats> loadPageStats(FbPage page, {DateTime? now}) async {
   try {
     final r = await fbGet('/${page.id}', page.token, {'fields': combinedStatsFields});
-    return parseCombinedStats(r, now ?? DateTime.now());
+    // Bài app đã hẹn mà scheduled_posts không trả về (Facebook có lúc trả rỗng): đọc thêm theo mã đã nhớ.
+    final edge = r['scheduled_posts'] is Map ? r['scheduled_posts']['data'] : null;
+    final have = {for (final j in (edge is List ? edge : const []).whereType<Map>()) '${j['id']}'};
+    final ids = (await ScheduledMemo.forPage(page.id)).where((id) => !have.contains(id)).toList();
+    final extra = ids.isEmpty ? const <PagePost>[] : await loadRememberedScheduled(page, ids);
+    return parseCombinedStats(r, now ?? DateTime.now(), extraScheduled: [for (final p in extra) p.at]);
   } on ApiError catch (e) {
     if (isTokenError(e)) rethrow;
   }
@@ -208,9 +213,10 @@ DashTotals dashTotals(Iterable<String> pageIds, Map<String, PageStats> stats, Ma
 }
 
 /// Đọc kết quả gộp `/{page}?fields=followers_count,published_posts…,scheduled_posts…` thành số liệu.
-PageStats parseCombinedStats(Map r, DateTime now) {
+PageStats parseCombinedStats(Map r, DateTime now, {List<DateTime> extraScheduled = const []}) {
   Map edge(String k) => r[k] is Map ? r[k] as Map : const {};
   final sched = <DateTime>[
+    ...extraScheduled,
     for (final j in (edge('scheduled_posts')['data'] as List? ?? []).whereType<Map>())
       if (graphTime(j['scheduled_publish_time']) case final t?) t,
   ];

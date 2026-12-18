@@ -97,7 +97,9 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
     final dup = await recentSamePost(p, text);
     if (dup != null) return dup;
     // Facebook không nhận nút cho bài này: đăng kèm link m.me thay vì báo lỗi.
-    return '${(await fbPost('/${p.id}/feed', p.token, {'message': withMessengerLine(p.id, text), ...sched}))['id'] ?? ''}';
+    final id = '${(await fbPost('/${p.id}/feed', p.token, {'message': withMessengerLine(p.id, text), ...sched}))['id'] ?? ''}';
+    if (at != null) unawaited(ScheduledMemo.add(p.id, id, at));
+    return id;
   }
 }
 
@@ -129,10 +131,13 @@ String? sameScheduledId(List list, String text, DateTime at) {
 /// Bài hẹn giờ: dò trong lịch hẹn của Page (scheduled_posts) bài đúng giờ hẹn, cùng nội dung.
 Future<String> guardDuplicate(FbPage p, String text, DateTime? at, Future<String> Function() send) async {
   try {
-    return await send();
+    final id = await send();
+    if (at != null) unawaited(ScheduledMemo.add(p.id, id, at));
+    return id;
   } catch (e) {
     if (e is ApiError || !isNetworkError(e)) rethrow;
     final dup = at == null ? await recentSamePost(p, text) : await sameScheduledPost(p, text, at);
+    if (dup != null && at != null) unawaited(ScheduledMemo.add(p.id, dup, at));
     if (dup != null) return dup;
     throw PostUncertain(scheduled: at != null);
   }
