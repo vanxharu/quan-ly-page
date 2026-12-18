@@ -133,3 +133,22 @@ Rà phần mới gộp (PR 164 bình luận mọi bài, PR 166 tăng tốc, PR 1
 | Mã | Mức | Mô tả | Trạng thái |
 |---|---|---|---|
 | R5-11 | MEDIUM | `savePart(k, {...Cloud.part(k), …})` đọc phần hiện có NGOÀI hàng chờ ghi (`_serial`): hai lần sửa cùng phần 'svc' (bảng giá + API key / nạp bảng giá mẫu lúc mở app) hay 'tpl' sát nhau thì lần sau gộp từ bản cũ, xoá mất thay đổi lần trước (cùng loại R4-11 nhưng cho phần dạng bảng) | ĐÃ SỬA (`Cloud.updatePart`: tải + sửa + ghi trong hàng chờ; dùng cho Bảng giá, API key, nạp bảng giá mẫu, Tin mẫu), test |
+
+### Đợt 4 – thêm 60 phút (18/12/2026, 10:20–11:20 giờ VN)
+
+Rà phần mới gộp PR 169 (điền đơn tự động: lần mua trước, loại link, hỏi cũ) và các màn Đơn hàng, Hộp thư, Thông báo, Gửi hàng loạt, Kịch bản bot, Đăng bài hàng loạt, Bình luận. Không đụng 3 điểm Văn chưa quyết (STK ACB, menu Đặt đơn, kiểm số dư Baostar) và QA-010.
+
+| Mã | Mức | Mô tả | Trạng thái |
+|---|---|---|---|
+| R5-12 | HIGH | `parseAsk` đọc số "2.500.000 view" thành 500.000 (regex chỉ nhận một nhóm nghìn), "1.000.000" không điền | ĐÃ SỬA (nhận nhiều nhóm nghìn, không cắt giữa số), test |
+| R5-13 | LOW | Thông báo › Đã đọc lúc mất mạng bật thông báo "Chưa gửi được cho …" dù không gửi gì | ĐÃ SỬA (lỗi Đã đọc bỏ qua im lặng, chỉ ô Trả lời mới báo) |
+| R5-14 | HIGH | Hai hàm chuẩn hoá link khác nhau: m./www./mã chia sẻ ?mibextid làm lỡ cảnh báo trùng; còn mọi link YouTube watch?v= bị coi là một (bỏ query) nên link sau bị bỏ khi tạo đơn hàng loạt | ĐÃ SỬA (một `normLink` chung, giữ v/id/story_fbid/fbid/list), test |
+| R5-15 | LOW | Huỷ báo giá đã thu tiền / đã tạo đơn một phần không cảnh báo | ĐÃ SỬA (hộp xác nhận nói rõ số tiền đã thu, số dòng đã tạo) |
+| R5-16 | MEDIUM | Khung chat › báo giá đã thu có hẹn giờ › Tạo đơn chỉ ghi lại "đã thu", không bao giờ tạo đơn | ĐÃ SỬA (hỏi "Tạo đơn ngay, không chờ giờ hẹn?" rồi tạo) |
+| R5-17 | MEDIUM | Tin > 2000 ký tự (báo giá, đơn nhiều link) bị Facebook từ chối | ĐÃ SỬA (`splitMessage` chia tin ở xuống dòng / khoảng trắng, cả trả lời từ thông báo), test |
+| R5-18 | MEDIUM | Cập nhật trạng thái đơn dùng bản cũ trên màn hình: máy chủ bot đã báo khách "đơn xong" thì app báo lần 2 | ĐÃ SỬA (`freshOrders` lấy bản mới nhất trước khi báo và trước khi ghi), test |
+| R5-19 | LOW | Giờ hẹn bài Graph trả dạng chuỗi thì đọc sai (phòng ngừa) | ĐÃ SỬA (`graphTime` đọc số / chuỗi số / chuỗi giờ), test |
+| R5-20 | MEDIUM | Gửi tin hàng loạt: mất mạng giữa chừng, bấm Gửi lại thì khách đã nhận có thể nhận 2 lần | ĐÃ SỬA (khách lỗi mạng được bỏ chọn, nhắc xem hội thoại trước) |
+| R5-21 | LOW | Lưu kịch bản bot mới rớt mạng (máy chủ đã ghi), bấm Lưu lại ra 2 kịch bản trùng | ĐÃ SỬA (`savedFlowId` dò bản giống hệt trên máy chủ), test |
+
+Ghi nhận, chưa sửa (cần máy chủ / không thuộc app): bảng `flows` trên máy chủ chưa tách theo tài khoản; APK dựng tay 1.0.90x có số bản lớn hơn bản CI nên máy cài bản đó sẽ không được nhắc cập nhật tự động (cài lại APK mới một lần).
