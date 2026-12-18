@@ -2250,7 +2250,6 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.refresh, size: 20),
           ),
-          ),
         ],
       ),
     );
