@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
+import 'package:quanlypage/flows.dart';
 
 void main() {
   test('R5-12 parseAsk đọc trọn số có nhiều nhóm nghìn', () {
@@ -84,5 +85,20 @@ void main() {
     expect(graphTime(null), isNull);
     final page = FbPage('1', 'P', 't', '');
     expect(PagePost.fromJson(page, {'id': '1_2', 'scheduled_publish_time': '2026-12-20T03:00:00+0000', 'created_time': '2026-12-01T00:00:00+0000'}, scheduled: true).at, t.toLocal());
+  });
+
+  test('R5-21 savedFlowId: kịch bản mới đã lên máy chủ (khoá đổi thứ tự) thì nhận ra, khác bước thì không', () {
+    final f = {
+      'name': 'Chào',
+      'steps': [
+        {'id': 's1', 'text': 'Xin chào', 'buttons': [{'title': 'A', 'next': 's2'}]},
+      ],
+    };
+    final server = <Map>[
+      {'id': 'f9', 'name': 'Chào', 'steps': [{'buttons': [{'next': 's2', 'title': 'A'}], 'text': 'Xin chào', 'id': 's1'}]},
+    ];
+    expect(savedFlowId(server, f), 'f9');
+    expect(savedFlowId([{'id': 'f1', 'name': 'Chào', 'steps': [{'id': 's1', 'text': 'Khác'}]}], f), isNull);
+    expect(savedFlowId(const [], f), isNull);
   });
 }

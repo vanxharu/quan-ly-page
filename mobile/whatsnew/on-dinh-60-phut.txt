@@ -20,6 +20,9 @@ Sau: lỗi Đã đọc được bỏ qua im lặng.
 • Gửi tin hàng loạt cho khách.
 Trước: mất mạng giữa chừng rồi bấm Gửi lại thì khách đã nhận tin có thể **nhận lần 2**.
 Sau: khách bị mất mạng lúc gửi được bỏ chọn và app nhắc xem hội thoại trước khi gửi lại.
+• Kịch bản bot › tạo kịch bản mới › Lưu.
+Trước: mất mạng lúc lưu (máy chủ vẫn ghi được), bấm Lưu lại thì ra **2 kịch bản trùng**.
+Sau: app kiểm lại, kịch bản đã lên máy chủ thì coi như lưu xong.
 
 CẢI TIẾN
 • Huỷ báo giá: báo giá khách đã trả tiền hoặc đã tạo đơn một phần thì hộp xác nhận nói rõ, tránh xoá mất dấu tiền đã thu.

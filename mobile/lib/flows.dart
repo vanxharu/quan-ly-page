@@ -1,5 +1,7 @@
 // Kịch bản bot (bảng flows trên máy chủ, dùng chung với mục Tự động › Kịch bản của PC): xem, tạo, sửa, xoá,
 // và tạo sẵn bộ kịch bản mẫu Văn đã duyệt (thẻ nền tảng có ảnh → gửi tin mẫu bảng giá, nút Đặt đơn để khách tự đặt).
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import 'api.dart';
@@ -10,6 +12,26 @@ import 'theme.dart';
 
 Future<List<Map>> flowsCall([Map<String, dynamic> body = const {}]) async =>
     ((await server('flows', {'userToken': session.token, ...body}))['flows'] as List? ?? []).whereType<Map>().toList();
+
+/// Kịch bản mới (chưa có mã) đã nằm trên máy chủ chưa: mã kịch bản trong [list] cùng tên và cùng các bước với [f], hoặc null.
+/// Dùng khi lưu mà rớt mạng: máy chủ có thể đã ghi, bấm Lưu lại thì ra 2 kịch bản trùng.
+String? savedFlowId(List<Map> list, Map f) {
+  final want = _canon({'name': f['name'], 'steps': f['steps']});
+  for (final x in list) {
+    if (x['id'] != null && _canon({'name': x['name'], 'steps': x['steps']}) == want) return '${x['id']}';
+  }
+  return null;
+}
+
+/// JSON có khoá sắp xếp (máy chủ lưu jsonb có thể đổi thứ tự khoá).
+String _canon(Object? v) {
+  Object? sort(Object? v) => v is Map
+      ? {for (final k in (v.keys.map((k) => '$k').toList()..sort())) k: sort(v[k])}
+      : v is List
+      ? [for (final x in v) sort(x)]
+      : v;
+  return jsonEncode(sort(v));
+}
 
 const botImg = 'https://vanxharu.github.io/quan-ly-page/img/bot';
 const _nv = 'Dạ nhân viên sẽ trả lời mình ngay khi có thể ạ 🙏 Mình cứ để lại tin nhắn nhé.';
@@ -335,7 +357,19 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
       });
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      _snack(friendlyError(e));
+      // Kịch bản mới, rớt mạng: máy chủ có thể đã ghi. Đã có bản giống hệt thì coi như lưu xong (bấm Lưu lại không ra 2 kịch bản).
+      String? id;
+      if (f['id'] == null && isNetworkError(e)) {
+        try {
+          id = savedFlowId(await flowsCall(), f);
+        } catch (_) {}
+      }
+      if (id != null) {
+        f['id'] = id;
+        if (mounted) Navigator.pop(context, true);
+      } else {
+        _snack(friendlyError(e));
+      }
     }
     if (mounted) setState(() => saving = false);
   }
