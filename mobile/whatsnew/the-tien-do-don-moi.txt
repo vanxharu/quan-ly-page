@@ -1,0 +1,3 @@
+CẢI TIẾN
+• Khung chat: làm lại **thẻ tiến độ đơn**. Có logo nền tảng (Instagram, Facebook, TikTok…), tên dịch vụ chữ đậm, mã đơn và nền tảng ở dòng dưới, trạng thái là nhãn màu ở góc phải (xanh dương Đang chạy, vàng Chờ chạy, xanh lá Xong, đỏ Đã huỷ). Thanh tiến độ ghi "Đã lên 232/1.000" và **phần trăm** ở bên phải. Có 1 đơn thì thẻ trải hết bề ngang.
+• Nhãn dưới link khách gửi dùng cùng kiểu nhãn màu, ghi gọn: **Đang chạy · 23% · #mã**, Chờ chạy, Xong.

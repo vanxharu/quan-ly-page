@@ -1217,74 +1217,37 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget _orderBar() {
     final os = trackedOrders(c);
     if (os.isEmpty) return const SizedBox.shrink();
-    Widget card(Map o) {
-      final p = orderProgress(o), color = orderProgressColor(o);
-      final service = '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
-      final id = o['providerOrderId'] != null ? '#${o['providerOrderId']}' : '';
-      return Padding(
-        padding: const EdgeInsets.only(right: 8),
-        child: Material(
-          color: Bs.bg,
-          borderRadius: BorderRadius.circular(10),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () async {
-              await Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(o, c.pic)));
-              if (mounted) setState(() {});
-            },
-            child: Container(
-              width: 210,
-              padding: const EdgeInsets.fromLTRB(10, 6, 10, 7),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    [id, service].where((x) => x.isNotEmpty).join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: Bs.text2),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    orderProgressLabel(o),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: color),
-                  ),
-                  const SizedBox(height: 4),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: LinearProgressIndicator(
-                      minHeight: 5,
-                      // Chưa biết đã lên bao nhiêu: đơn chờ chạy để trống, đang chạy chạy vạch động.
-                      value: p != null ? (p.$2 == 0 ? 0 : p.$1 / p.$2) : (o['status'] == 'shipping' ? null : 0),
-                      color: color,
-                      backgroundColor: Bs.divider,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
+    Future<void> open(Map o) async {
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(o, c.pic)));
+      if (mounted) setState(() {});
     }
 
     return Material(
       color: Bs.surface,
       child: Container(
         decoration: const BoxDecoration(
+          color: Bs.bg,
           border: Border(bottom: BorderSide(color: Bs.divider)),
         ),
-        padding: const EdgeInsets.fromLTRB(12, 6, 0, 6),
+        padding: const EdgeInsets.fromLTRB(10, 8, 0, 8),
         child: Row(
           children: [
+            // Một đơn: thẻ trải hết chiều ngang; nhiều đơn: các thẻ cuộn ngang.
             Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(children: [for (final o in os) card(o)]),
-              ),
+              child: os.length == 1
+                  ? OrderProgressCard(os.first, onTap: () => open(os.first))
+                  : SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final o in os)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: SizedBox(width: 280, child: OrderProgressCard(o, onTap: () => open(o))),
+                            ),
+                        ],
+                      ),
+                    ),
             ),
             IconButton(
               tooltip: 'Cập nhật tiến độ đơn',
@@ -1679,33 +1642,29 @@ class _ChatScreenState extends State<ChatScreen> {
                                                         ).then((_) => mounted ? setState(() {}) : null)
                                                       : () => createOrder(l),
                                                   borderRadius: BorderRadius.circular(10),
-                                                  child: Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                                    decoration: BoxDecoration(
-                                                      color: ord != null
-                                                          ? orderProgressColor(ord).withValues(alpha: .12)
-                                                          : st == 'done'
-                                                          ? Bs.greenSoft
-                                                          : (st == 'quote' ? Bs.amberSoft : Bs.blueSoft),
-                                                      borderRadius: BorderRadius.circular(10),
-                                                    ),
-                                                    child: Text(
-                                                      ord != null
-                                                          ? '${orderProgressLabel(ord)}${ref.isNotEmpty ? ' · #$ref' : ''}'
-                                                          : st == 'done'
-                                                          ? '✓ Đã chạy${ref.isNotEmpty ? ' #$ref' : ''}'
-                                                          : (st == 'quote' ? '⏳ Báo giá $ref' : '+ Tạo đơn'),
-                                                      style: TextStyle(
-                                                        fontSize: 11,
-                                                        fontWeight: FontWeight.w600,
-                                                        color: ord != null
-                                                            ? orderProgressColor(ord)
-                                                            : st == 'done'
-                                                            ? Bs.greenDark
-                                                            : (st == 'quote' ? Bs.amberDark : Bs.blue),
-                                                      ),
-                                                    ),
-                                                  ),
+                                                  child: ord != null
+                                                      ? orderStatusPill(
+                                                          ord,
+                                                          text: '${orderProgressLabel(ord)}${ref.isNotEmpty ? ' · #$ref' : ''}',
+                                                          fontSize: 11,
+                                                        )
+                                                      : Container(
+                                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                          decoration: BoxDecoration(
+                                                            color: st == 'done' ? Bs.greenSoft : (st == 'quote' ? Bs.amberSoft : Bs.blueSoft),
+                                                            borderRadius: BorderRadius.circular(10),
+                                                          ),
+                                                          child: Text(
+                                                            st == 'done'
+                                                                ? '✓ Đã chạy${ref.isNotEmpty ? ' #$ref' : ''}'
+                                                                : (st == 'quote' ? '⏳ Báo giá $ref' : '+ Tạo đơn'),
+                                                            style: TextStyle(
+                                                              fontSize: 11,
+                                                              fontWeight: FontWeight.w600,
+                                                              color: st == 'done' ? Bs.greenDark : (st == 'quote' ? Bs.amberDark : Bs.blue),
+                                                            ),
+                                                          ),
+                                                        ),
                                                 ),
                                               ],
                                             ),
