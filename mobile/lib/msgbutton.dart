@@ -180,3 +180,17 @@ PagePost serverPost(FbPage page, Map row, Map j) {
 Future<void> serverReschedule(String userToken, PagePost p, DateTime at) =>
     server('post_schedule', {'userToken': userToken, 'op': 'update', 'postId': p.id, 'at': at.toUtc().toIso8601String()});
 Future<void> serverCancel(String userToken, PagePost p) => server('post_schedule', {'userToken': userToken, 'op': 'cancel', 'postId': p.id});
+
+/// Xoá / huỷ một bài. Bài có nút chờ máy chủ bot đăng: bỏ lịch trên máy chủ TRƯỚC rồi mới xoá trên Facebook.
+/// Làm ngược lại thì bài đã bị xoá trên Facebook (ở Business Suite, hoặc lần trước xoá xong mà bỏ lịch lỗi)
+/// làm mọi lần xoá sau báo lỗi, lịch trên máy chủ không bao giờ được bỏ, bài cứ nằm mãi trong "Đã lên lịch".
+Future<void> deleteOrCancelPost(String userToken, PagePost p) async {
+  if (!p.viaServer) return deletePagePost(p);
+  await serverCancel(userToken, p);
+  try {
+    await deletePagePost(p);
+  } on ApiError catch (e) {
+    // Lịch đã bỏ: bài ẩn chưa đăng này không bao giờ lên nữa. Facebook báo không còn bài (mã 100) = đã xoá từ trước.
+    if (e.code != 100) rethrow;
+  }
+}

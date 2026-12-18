@@ -111,3 +111,9 @@ Ghi nhận, chưa sửa (thấp / cần thiết bị để chắc): luồng nề
 | R5-07 | LOW | Tổng quan & số liệu (#160): `loadingIds` cộng dồn, lần tải cũ bị bỏ không gỡ Page của nó → Page đã bỏ khỏi danh sách giữa hai lần tải làm thanh tải chạy mãi, ẩn dòng "Page cần chú ý" | ĐÃ SỬA (mỗi lần tải thay hẳn tập đang tải) |
 
 Tổng đợt 4: 8 lỗi phát hiện · 8 đã sửa. Ghi nhận, chưa sửa: xoá bài / bình luận rớt mạng rồi xoá lại báo lỗi "không tồn tại" dù đã xoá (Facebook dùng cùng câu lỗi cho thiếu quyền nên không tự coi là thành công); thông báo ví chỉ ghi "Nhận 50.000đ" không có dấu "+" vẫn coi là "không rõ số tiền" (cần gán tay).
+
+### Đợt 4 – thêm 15 phút (18/12/2026, từ 07:06 giờ VN)
+
+| Mã | Mức | Mô tả | Trạng thái |
+|---|---|---|---|
+| R5-09 | MEDIUM | Huỷ bài có nút (lịch trên máy chủ bot): app xoá bài trên Facebook trước rồi mới bỏ lịch. Bài đã mất trên Facebook (xoá ở Business Suite, hoặc lần trước xoá xong mà bỏ lịch lỗi) → mọi lần huỷ sau báo lỗi, lịch máy chủ không bao giờ bị bỏ, bài nằm mãi trong "Đã lên lịch" (cả huỷ 1 bài và huỷ hàng loạt) | ĐÃ SỬA (`deleteOrCancelPost`: bỏ lịch trước; Facebook báo mã 100 sau khi đã bỏ lịch = đã xoá), test |
