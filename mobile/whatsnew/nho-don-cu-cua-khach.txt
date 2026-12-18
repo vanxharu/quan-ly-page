@@ -1,0 +1,11 @@
+TÍNH NĂNG MỚI
+• Tạo đơn trong hội thoại: app **nhớ lần trước khách mua**
+Chọn sẵn dịch vụ khách đã làm, điền sẵn số lượng lần trước. Nếu số lượng **đúng như lần trước** thì điền luôn giá bán cũ; đổi sang số khác thì giá tự tính lại theo bảng giá (không giữ giá cũ).
+
+SỬA LỖI
+• Điền đơn tự động: chọn nhầm dịch vụ khi khách hỏi giá từ hôm trước
+Trước: khách nhắn "70k 1k follow" rồi hôm sau mới gửi link Instagram, app không thấy tin cũ nên **tự chọn Tăng like** và không điền số lượng.
+Sau: app đọc cả tin khách nhắn trong 3 ngày (sau đơn gần nhất), nhận đúng follow và 1.000.
+• Điền đơn tự động: link trang cá nhân bị chọn dịch vụ like
+Trước: khách chỉ gửi link trang cá nhân Instagram, TikTok, YouTube mà không nói loại, app vẫn chọn **like bài viết**.
+Sau: link trang cá nhân hoặc kênh được chọn dịch vụ **theo dõi**.

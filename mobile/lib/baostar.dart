@@ -665,6 +665,51 @@ String? lastServerFor(List<Map> rows, {String? kind, String? platform, String ps
   return r == null ? null : '${r['serviceId']}';
 }
 
+/// Link trang cá nhân / kênh (không phải bài viết) → khách cần theo dõi, không phải like. null = không rõ (bài viết, Facebook…).
+String? linkKind(String link) {
+  final u = Uri.tryParse(link.trim());
+  if (u == null || u.host.isEmpty) return null;
+  final h = u.host.toLowerCase().replaceFirst(RegExp(r'^(www|m|vt|vm)\.'), '');
+  final seg = u.pathSegments.where((x) => x.isNotEmpty).toList();
+  if (seg.isEmpty) return null;
+  if (h.endsWith('instagram.com')) {
+    const post = {'p', 'reel', 'reels', 'tv', 'stories', 'explore', 'share', 's'};
+    return seg.length == 1 && !post.contains(seg[0].toLowerCase()) ? 'Theo dõi' : null;
+  }
+  if (h.endsWith('tiktok.com') || h.endsWith('threads.net') || h.endsWith('threads.com')) {
+    return seg.length == 1 && seg[0].startsWith('@') ? 'Theo dõi' : null;
+  }
+  if (h.endsWith('youtube.com')) {
+    return seg[0].startsWith('@') && (seg.length == 1 || const {'videos', 'featured', 'shorts', 'streams'}.contains(seg[1])) ||
+            const {'channel', 'c', 'user'}.contains(seg[0])
+        ? 'Theo dõi'
+        : null;
+  }
+  return null;
+}
+
+/// Lần mua gần nhất của chính khách này với máy chủ [root] (cảm xúc gộp về máy chủ gốc): (số lượng, giá bán) của
+/// cả lượt (cùng mã thanh toán + link, cộng các cảm xúc). rows: dòng đơn / báo giá có qty, sell, grp (mã thanh toán),
+/// lineId (mã dòng báo giá, để đơn và báo giá cùng dòng không bị cộng 2 lần). Không có → null.
+(int, int)? lastBuy(List<Map> rows, String root, SvcTree tree, {String psid = '', String key = ''}) {
+  String rootOf(String id) => (tree[id]?.$1 ?? '').isNotEmpty ? tree[id]!.$1 : id;
+  bool mine(Map r) => (psid.isNotEmpty && '${r['psid'] ?? ''}' == psid) || (key.isNotEmpty && '${r['customerKey'] ?? ''}' == key);
+  final hits = rows.where((r) => mine(r) && rootOf('${r['serviceId'] ?? ''}') == root).toList()
+    ..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
+  if (hits.isEmpty) return null;
+  final top = hits.first, g = '${top['grp'] ?? ''}';
+  final same = g.isEmpty ? [top] : hits.where((r) => '${r['grp'] ?? ''}' == g && '${r['link'] ?? ''}' == '${top['link'] ?? ''}');
+  final seen = <String>{};
+  num qty = 0, sell = 0;
+  for (final r in same) {
+    final id = '${r['lineId'] ?? ''}';
+    if (id.isNotEmpty && !seen.add(id)) continue;
+    qty += num.tryParse('${r['qty'] ?? 0}') ?? 0;
+    sell += num.tryParse('${r['sell'] ?? 0}') ?? 0;
+  }
+  return qty > 0 && sell > 0 ? (qty.round(), sell.round()) : null;
+}
+
 /// Tên dịch vụ cho khách khi tạo đơn: nhóm dịch vụ (bỏ tên nền tảng đứng đầu) nếu gọn, không thì đoán từ tên máy chủ.
 String friendlyName(SmmService s) {
   final cat = s.category.replaceFirst(_platPrefix, '').trim();
@@ -1723,17 +1768,15 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   void _autoFill() {
     final c = widget.conv;
     if (c == null || all.isEmpty || svc != null) return;
-    final (kind, n) = parseAsk(widget.asks);
-    final plat = platformOf(link.text)?.$1;
-    final rows = <Map>[
-      ...Cloud.items('orders'),
-      for (final q in Cloud.items('quotes'))
-        for (final l in linesOf(q)) {...l, 'at': q['at'], 'psid': q['psid'], 'customerKey': q['customerKey']},
-    ];
+    final (said, n) = parseAsk(widget.asks);
+    final rows = _history();
+    final psid = c.customerId, key = crmKey(c.page.id, c.customerName);
     final byId = {for (final s in all) s.id: s};
     // Máy chủ cho 1 nền tảng: dùng lần trước (cùng loại + nền tảng) hoặc tự chọn (khách không nói loại thì like bài viết).
-    (SmmService?, bool) serverFor(String? p) {
-      final id = lastServerFor(rows, kind: kind, platform: p, psid: c.customerId, key: crmKey(c.page.id, c.customerName));
+    // Khách không nói loại: link trang cá nhân / kênh thì là theo dõi (không chọn like cho link trang cá nhân).
+    (SmmService?, bool) serverFor(String l) {
+      final p = platformOf(l)?.$1, kind = said ?? linkKind(l);
+      final id = lastServerFor(rows, kind: kind, platform: p, psid: psid, key: key);
       final root = id == null ? null : ((tree[id]?.$1 ?? '').isNotEmpty ? tree[id]!.$1 : id);
       final guess = byId[root] ?? byId[id];
       return (
@@ -1750,9 +1793,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       );
     }
 
-    final (s, used) = serverFor(plat);
+    final (s, used) = serverFor(link.text);
     if (s == null) return;
-    if (n != null) qty.text = '$n';
+    if (n != null) qty.text = '$n'; // khách không nói số lượng: _pick lấy số lượng lần trước khách mua
     _pick(s);
     var added = 0;
     final names = <String>{};
@@ -1760,10 +1803,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     // ngoài giới hạn máy chủ thì lấy mức gần nhất. Tự điền chỉ chạy 1 lần lúc mở, Văn sửa sau đó thì giữ nguyên.
     if (widget.batch.length > 1) {
       for (final l in widget.batch) {
-        final x = serverFor(platformOf(l)?.$1).$1;
+        final x = serverFor(l).$1;
         if (x == null || dupOf({'link': l, 'serviceId': x.id}, orders: Cloud.items('orders'), quotes: Cloud.items('quotes')).isNotEmpty) continue;
         _pick(x);
-        qty.text = '${(n ?? (x.min > 1000 || x.max < 1000 ? x.min : 1000)).clamp(x.min, x.max)}';
+        qty.text = '${(n ?? memo?.$2 ?? (x.min > 1000 || x.max < 1000 ? x.min : 1000)).clamp(x.min, x.max)}';
         priceTouched = false;
         _autoPrice();
         link.text = l;
@@ -1772,14 +1815,17 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         names.add(friendlyName(x));
         added++;
       }
-      if (cart.isNotEmpty) _pick(byId['${cart.first['serviceId']}'] ?? s);
+      if (cart.isNotEmpty) {
+        _pick(byId['${cart.first['serviceId']}'] ?? s);
+      }
       link.text = added > 0 ? '' : widget.batch.first;
     }
     more = false;
     filled = [
       if (added > 0) '$added link' else if (link.text.trim().isNotEmpty) '1 link',
       added > 0 ? names.join(', ') : friendlyName(s),
-      if (n != null) 'SL ${count(n)}',
+      if (n != null) 'SL ${count(n)}' else if (added == 0 && _memoHit) 'SL ${count(q)} như lần trước',
+      if (added == 0 && _memoHit) 'giá ${money(memo!.$3)} như lần trước',
       if (added == 0) used ? 'máy chủ #${s.id} dùng lần trước' : 'máy chủ #${s.id} tự chọn (đổi được)',
     ].join(' · ');
   }
@@ -1795,20 +1841,48 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   int get sell => parseMoney(price.text);
   num get autoSell => (unitPriceOf(svc!) * q / 5000).ceil() * 5000; // làm tròn lên 5.000đ mỗi dòng
 
+  /// Đơn + dòng báo giá (mọi khách) để nhớ máy chủ / số lượng / giá lần trước.
+  List<Map> _history() => [
+    for (final o in Cloud.items('orders'))
+      {...o, 'qty': orderQty(o), 'sell': orderSell(o), 'grp': o['payCode'] ?? '', 'lineId': o['quoteLineId'] ?? ''},
+    for (final q in Cloud.items('quotes'))
+      for (final l in linesOf(q))
+        {...l, 'at': q['at'], 'psid': q['psid'], 'customerKey': q['customerKey'], 'grp': q['payCode'] ?? '', 'lineId': l['id'] ?? ''},
+  ];
+
+  /// Lần trước khách đang chọn mua máy chủ này (gộp cảm xúc về máy chủ gốc): (máy chủ gốc, số lượng, giá bán).
+  (String, int, int)? _memoOf(SmmService x) {
+    final c = cust;
+    if (c == null) return null;
+    final root = (tree[x.id]?.$1 ?? '').isNotEmpty ? tree[x.id]!.$1 : x.id;
+    final b = lastBuy(_history(), root, tree, psid: c.customerId, key: crmKey(c.page.id, c.customerName));
+    return b == null ? null : (root, b.$1, b.$2);
+  }
+
+  (String, int, int)? memo; // lần trước khách mua: (máy chủ gốc, số lượng, giá bán)
+
+  /// Đang đúng máy chủ + đúng số lượng lần trước khách mua → dùng lại giá cũ; khác số lượng thì tính theo bảng giá.
+  bool get _memoHit {
+    final m = memo, s = svc;
+    if (m == null || s == null || q != m.$2) return false;
+    return ((tree[s.id]?.$1 ?? '').isNotEmpty ? tree[s.id]!.$1 : s.id) == m.$1;
+  }
+
   void _autoPrice() {
-    if (!priceTouched && svc != null) price.text = q > 0 && autoSell > 0 ? money(autoSell) : '';
+    if (!priceTouched && svc != null) price.text = _memoHit ? money(memo!.$3) : (q > 0 && autoSell > 0 ? money(autoSell) : '');
   }
 
   void _pick(SmmService s) => widget.pickOnly
       ? Navigator.pop(context, s)
       : setState(() {
           svc = s;
+          memo = _memoOf(s);
           more = true; // vừa chọn dịch vụ: mở ô nhập để thêm dòng
           fam = reactionFamily(all, s, tree);
           rx = {if (fam.isNotEmpty) s.id};
           priceTouched = false;
           msg = '';
-          if (q == 0) qty.text = '${s.min > 1000 || s.max < 1000 ? s.min : 1000}';
+          if (q == 0) qty.text = '${memo != null && memo!.$2 >= s.min && memo!.$2 <= s.max ? memo!.$2 : (s.min > 1000 || s.max < 1000 ? s.min : 1000)}';
           _autoPrice();
         });
 
@@ -2676,7 +2750,13 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   onChanged: (_) => setState(() => priceTouched = price.text.trim().isNotEmpty),
                   decoration: InputDecoration(
                     hintText: 'vd 70k',
-                    helperText: priceTouched || autoSell <= 0 ? null : 'Tự tính theo bảng giá PC, sửa được',
+                    helperText: priceTouched
+                        ? null
+                        : _memoHit
+                        ? 'Giá khách trả lần trước cho ${count(q)}, sửa được'
+                        : autoSell <= 0
+                        ? null
+                        : 'Tự tính theo bảng giá PC, sửa được',
                     prefixIcon: const Icon(Icons.sell_outlined),
                   ),
                 ),
