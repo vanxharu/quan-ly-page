@@ -1,0 +1,4 @@
+SỬA LỖI
+• Bình luận: không còn mất bình luận ở các bài đăng trước
+Trước: màn Bình luận chỉ xem **10 bài mới nhất** của mỗi Page. Page đăng nhiều bài một ngày thì bình luận của khách ở bài cũ hơn một chút biến mất, có lúc cả màn chỉ còn một bình luận từ mấy tháng trước.
+Sau: màn Bình luận hiện bình luận khách ở **mọi bài** trong 30 ngày gần đây, kể cả bài đăng đã lâu (với Page đã kết nối máy chủ bot), và đọc thẳng từ Facebook 50 bài gần nhất của mỗi Page.

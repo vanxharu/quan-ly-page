@@ -451,7 +451,7 @@ class Vault {
 }
 
 // ── Máy chủ bot ──
-const _readOnlyActions = {'inbox', 'vault_get', 'stats', 'diag', 'long_token', 'push_register'};
+const _readOnlyActions = {'inbox', 'comments', 'vault_get', 'stats', 'diag', 'long_token', 'push_register'};
 
 /// Thao tác gửi lại an toàn khi kết nối rớt giữa chừng (chỉ đọc, hoặc ghi đè cùng một giá trị).
 bool serverRetryable(String action, Map<String, dynamic> body) =>
@@ -679,24 +679,41 @@ class FbComment {
   bool get byPage => fromId == page.id;
 }
 
-/// Tối đa số trang bình luận (mỗi trang 25) đọc cho một bài; chỉ bài trong [commentPagingAge] mới đọc thêm trang.
+/// Tối đa số trang bình luận (mỗi trang 25) đọc cho một bài; chỉ bài có bình luận trong [commentPagingAge] mới đọc thêm trang.
 const commentPagesPerPost = 3;
 const commentPagingAge = Duration(days: 7);
 
-/// Bình luận mới trên 10 bài gần nhất của Page (không tính bình luận của chính Page).
-/// Bài đăng trong 7 ngày gần đây đọc thêm theo paging.next, tối đa [commentPagesPerPost] trang/bài, lần lượt
-/// từng trang; gặp lỗi giới hạn tần suất thì ngừng đọc thêm (giữ phần đã có), lỗi khác chỉ bỏ phần còn lại của bài đó.
+/// Số bài gần nhất đọc bình luận mỗi Page. Page đăng nhiều bài/ngày: 10 bài chỉ phủ vài giờ,
+/// bình luận ở bài cũ hơn một chút là biến mất khỏi màn Bình luận.
+const commentFeedPosts = 50;
+
+/// Facebook đôi khi từ chối lời gọi quá nặng ("reduce the amount of data"): thử lại với số bài này.
+const commentFeedFallback = 15;
+
+/// Bình luận mới trên [commentFeedPosts] bài gần nhất của Page (không tính bình luận của chính Page).
+/// Bài có tương tác trong 7 ngày gần đây (updated_time, Facebook đổi mốc này khi có bình luận mới) đọc thêm theo
+/// paging.next, tối đa [commentPagesPerPost] trang/bài, lần lượt từng trang; gặp lỗi giới hạn tần suất thì ngừng đọc thêm
+/// (giữ phần đã có), lỗi khác chỉ bỏ phần còn lại của bài đó.
 Future<List<FbComment>> loadComments(FbPage page, {DateTime? now}) async {
-  final r = await fbGet('/${page.id}/feed', page.token, {
-    'fields': 'id,message,created_time,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count,can_reply_privately}',
-    'limit': '10',
+  Future<Map<String, dynamic>> feed(int n) => fbGet('/${page.id}/feed', page.token, {
+    'fields':
+        'id,message,created_time,updated_time,comments.limit(25).order(reverse_chronological){id,message,from,created_time,is_hidden,user_likes,comment_count,can_reply_privately}',
+    'limit': '$n',
   });
+  Map<String, dynamic> r;
+  try {
+    r = await feed(commentFeedPosts);
+  } on ApiError catch (e) {
+    if (rateLimitCodes.contains(e.code) || e.tokenExpired) rethrow;
+    r = await feed(commentFeedFallback);
+  }
   final since = (now ?? DateTime.now()).subtract(commentPagingAge);
   final out = <FbComment>[];
   var limited = false;
   for (final p in (r['data'] as List? ?? []).whereType<Map>()) {
     var block = p['comments'] is Map ? p['comments'] as Map : const {};
-    final recent = DateTime.tryParse('${p['created_time']}')?.isAfter(since) ?? false;
+    final active = DateTime.tryParse('${p['updated_time'] ?? p['created_time']}');
+    final recent = active?.isAfter(since) ?? false;
     for (var pageNo = 1; ; pageNo++) {
       for (final c in (block['data'] as List? ?? []).whereType<Map>()) {
         out.add(_comment(page, p, c));
@@ -731,6 +748,63 @@ FbComment _comment(FbPage page, Map p, Map c) => FbComment(
   (c['comment_count'] as num?)?.toInt() ?? 0,
   c['can_reply_privately'] != false,
 );
+
+/// Bình luận khách mà máy chủ bot lưu qua webhook trong 30 ngày, ở mọi bài (kể cả bài cũ ngoài [commentFeedPosts] bài
+/// app đọc từ Facebook). Chỉ Page trong [pages]; chưa có nội dung bài (máy chủ chỉ biết mã bài), xem [withPostTexts].
+Future<List<FbComment>> serverComments(String userToken, List<FbPage> pages, {DateTime? now}) async {
+  final byId = {for (final p in pages) p.id: p};
+  final rows = (await server('comments', {'userToken': userToken}))['comments'] as List? ?? const [];
+  final privateUntil = (now ?? DateTime.now()).subtract(const Duration(days: 7)); // Facebook cho nhắn riêng trong 7 ngày
+  return [
+    for (final r in rows.whereType<Map>())
+      if (byId['${r['page_id']}'] case final page? when '${r['id'] ?? ''}'.isNotEmpty && '${r['from_id']}' != page.id)
+        () {
+          final at = DateTime.tryParse('${r['at']}')?.toLocal() ?? DateTime(2000);
+          final name = '${r['name'] ?? ''}';
+          return FbComment(
+            page,
+            '${r['id']}',
+            '${r['post'] ?? ''}',
+            '',
+            '${r['from_id'] ?? ''}',
+            name.isEmpty ? 'Người dùng Facebook' : name,
+            '${r['text'] ?? ''}',
+            at,
+            r['hidden'] == true,
+            false,
+            0,
+            at.isAfter(privateUntil),
+          );
+        }(),
+  ];
+}
+
+/// Điền nội dung bài cho các bình luận chưa có (đọc theo lô `?ids=`, 50 bài/lần). Lỗi thì giữ "bài viết".
+Future<List<FbComment>> withPostTexts(List<FbComment> list) async {
+  final texts = <String, String>{};
+  final byPage = <String, (FbPage, Set<String>)>{};
+  for (final c in list) {
+    if (c.postText.isEmpty && c.postId.isNotEmpty) (byPage[c.page.id] ??= (c.page, <String>{})).$2.add(c.postId);
+  }
+  for (final (page, ids) in byPage.values) {
+    final all = ids.toList();
+    for (var i = 0; i < all.length; i += 50) {
+      try {
+        final r = await fbGet('/', page.token, {'ids': all.skip(i).take(50).join(','), 'fields': 'message'});
+        r.forEach((k, v) {
+          if (v is Map && '${v['message'] ?? ''}'.isNotEmpty) texts[k] = '${v['message']}';
+        });
+      } catch (_) {}
+    }
+  }
+  return [
+    for (final c in list)
+      texts[c.postId] == null || c.postText.isNotEmpty
+          ? c
+          : (FbComment(c.page, c.id, c.postId, texts[c.postId]!, c.fromId, c.fromName, c.message, c.at, c.hidden, c.liked, c.replies, c.canPrivate)
+              ..privateSent = c.privateSent),
+  ];
+}
 
 /// Trả lời bình luận. Rớt mạng / hết giờ chờ mà Facebook thật ra đã nhận (Page đã có trả lời cùng chữ) thì coi là xong,
 /// không báo lỗi để người dùng bấm gửi lại ra 2 trả lời giống nhau.

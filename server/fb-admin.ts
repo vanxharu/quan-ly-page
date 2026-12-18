@@ -583,6 +583,17 @@ async function inbox({ userToken, pageId, psid }) {
   return { conversations: await db(`conversations?page_id=in.(${ids.join(',')})&last_customer_at=not.is.null&order=last_at.desc&limit=300&select=page_id,psid,name,pic,last_text,last_at,unread,last_customer_at,bot_paused_until`) };
 }
 
+// App Android: bình luận khách mà webhook đã lưu (logs kind=comment_in) trong `days` ngày gần nhất, chỉ Page của người dùng.
+// App gộp với bình luận đọc từ Facebook để thấy bình luận ở mọi bài, kể cả bài cũ.
+async function comments({ userToken, days = 30 }) {
+  const ids = await userPages(userToken);
+  if (!ids.length) return { comments: [] };
+  const nd = Math.min(Math.max(Number(days) || 30, 1), 90);
+  const since = new Date(Date.now() - nd * 864e5).toISOString();
+  const rows = (await db(`logs?kind=eq.comment_in&page_id=in.(${ids.join(',')})&created_at=gte.${since}&order=created_at.desc&limit=500&select=page_id,detail`)) || [];
+  return { comments: rows.map(r => ({ page_id: r.page_id, ...(r.detail || {}) })) };
+}
+
 // App Android: bật/tắt bot từng Page, tạm dừng bot với một khách (minutes = 0 → bật lại ngay).
 // App Android: đọc/sửa cài đặt bot (page_settings), câu trả lời theo từ khoá (rules kind=message), menu Messenger.
 // set: chỉ nhận các cột dưới đây; rules: {upsert:[...], remove:[id]}; apply: đẩy lời chào/menu/câu hỏi gợi ý lên Messenger.
@@ -760,7 +771,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    const appFn = { push_register, inbox, bot, stats, bot_settings, diag, flows, run_flow, post_schedule }[peek.action];
+    const appFn = { push_register, inbox, comments, bot, stats, bot_settings, diag, flows, run_flow, post_schedule }[peek.action];
     if (appFn) { try { return json(await appFn(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
@@ -775,4 +786,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { post_schedule, publish_due, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };
+if (typeof module !== 'undefined') module.exports = { comments, post_schedule, publish_due, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };

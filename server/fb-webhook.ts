@@ -543,7 +543,30 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
 }
 
 // ── Bình luận ──────────────────────────────────────────────
+// Lưu bình luận gốc của khách (logs kind=comment_in) để app Android thấy bình luận ở mọi bài, kể cả bài cũ ngoài 50 bài
+// gần nhất mà app đọc thẳng từ Facebook. Sửa / ẩn / xoá trên Facebook thì cập nhật theo.
+const COMMENT_ROW = cid => `logs?kind=eq.comment_in&detail->>id=eq.${encodeURIComponent(cid)}`;
+async function storeComment(pageId, v) {
+  const cid = String(v.comment_id || '');
+  if (v.item !== 'comment' || !cid || String(v.from?.id || '') === pageId) return;
+  const post = String(v.post_id || ''), parent = String(v.parent_id || post);
+  if (parent !== post) return; // trả lời trong một bình luận: app chỉ liệt kê bình luận gốc
+  if (v.verb === 'remove') return db(COMMENT_ROW(cid), { method: 'DELETE' });
+  if (v.verb === 'add') {
+    const at = Number(v.created_time) ? new Date(Number(v.created_time) * 1000).toISOString() : new Date().toISOString();
+    if (await one(`${COMMENT_ROW(cid)}&select=id&limit=1`)) return; // Facebook gửi lại cùng sự kiện
+    return db('logs', { method: 'POST', body: { page_id: pageId, kind: 'comment_in', detail: { id: cid, post, from_id: String(v.from?.id || ''), name: v.from?.name || '', text: v.message || '', at, hidden: false } } });
+  }
+  if (v.verb === 'edited' || v.verb === 'hide' || v.verb === 'unhide') {
+    const row = await one(`${COMMENT_ROW(cid)}&select=id,detail&limit=1`);
+    if (!row) return;
+    const detail = { ...row.detail, ...(v.verb === 'edited' ? { text: v.message ?? row.detail.text } : { hidden: v.verb === 'hide' }) };
+    return db(`logs?id=eq.${row.id}`, { method: 'PATCH', body: { detail } });
+  }
+}
+
 async function onComment(pageId, token, settings, v) {
+  await storeComment(pageId, v).catch(e => log(pageId, 'error', { where: 'comment_store', message: e.message }));
   if (v.item !== 'comment' || v.verb !== 'add' || !v.comment_id || v.from?.id === pageId) return;
   const text = v.message || '', cid = v.comment_id, done = [];
   if ((settings.hide_phone && PHONE.test(text)) || (settings.hide_link && LINK.test(text))) {
