@@ -191,7 +191,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ListTile(
                     leading: const BsIcon(Icons.bar_chart, color: Bs.green),
                     title: const Text('Kế hoạch hàng tuần & Kết quả'),
-                    subtitle: const Text('Lượt xem, người xem, tương tác, bài hàng đầu (giống Business Suite)'),
+                    subtitle: const Text('Lượt xem, tương tác, nhắn tin, bài hàng đầu (giống Business Suite)'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => open(const InsightsScreen()),
                   ),
@@ -295,10 +295,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   children: [
                     Container(
                       padding: const EdgeInsets.all(2),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: pageColor(index), width: 2),
-                      ),
+                      decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: pageColor(index), width: 2)),
                       child: avatar(p.picture, p.name, r: 18),
                     ),
                     const SizedBox(width: 10),
@@ -379,6 +376,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+
   Widget _box({required Widget child}) => BsGroup(padding: const EdgeInsets.fromLTRB(14, 14, 14, 12), children: [child]);
 
   /// Ba ô chỉ số 7 ngày (chỉ Page đang quản lý), có đường xu hướng; chạm để xem biểu đồ của chỉ số đó.
@@ -443,7 +441,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 12),
       children: [
         for (final k in Metric.values)
-          Padding(padding: const EdgeInsets.only(right: 8), child: colorChip(k.label, k.color, metric == k, () => setState(() => metric = k))),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: colorChip(k.label, k.color, metric == k, () => setState(() => metric = k)),
+          ),
       ],
     ),
   );
@@ -453,11 +454,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     child: Center(
       child: report == null && reportError.isEmpty
           ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
-          : Text(
-              text,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: Bs.text2),
-            ),
+          : Text(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: Bs.text2)),
     ),
   );
 
@@ -497,7 +494,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          SizedBox(height: 150, child: CustomPaint(painter: StackedBarsPainter(stacks, [for (var i = 0; i < pages.length; i++) pageColor(i)]))),
+          SizedBox(
+            height: 150,
+            child: CustomPaint(
+              painter: StackedBarsPainter(stacks, [for (var i = 0; i < pages.length; i++) pageColor(i)]),
+            ),
+          ),
           const SizedBox(height: 4),
           Row(
             children: [
@@ -537,12 +539,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       const SizedBox(width: 4),
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 140),
-                        child: Text(
-                          p.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, color: Bs.text2),
-                        ),
+                        child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Bs.text2)),
                       ),
                     ],
                   ),
@@ -578,14 +575,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         Row(
                           children: [
                             Expanded(
-                              child: Text(
-                                x.p.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                              ),
+                              child: Text(x.p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                             ),
-                            Text('${x.v}${all > 0 ? ' · ${(100 * x.v / all).round()}%' : ''}', style: const TextStyle(fontSize: 12, color: Bs.text2)),
+                            Text(
+                              '${x.v}${all > 0 ? ' · ${(100 * x.v / all).round()}%' : ''}',
+                              style: const TextStyle(fontSize: 12, color: Bs.text2),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 4),
@@ -695,16 +690,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(m == null ? 'Chưa có tin nhắn qua máy chủ bot 7 ngày qua' : 'Tin nhắn 7 ngày', style: const TextStyle(fontSize: 12, color: Bs.text2)),
-                    if (m != null) ...[
-                      const SizedBox(height: 4),
-                      Row(children: [for (final k in Metric.values) n(k)]),
-                    ],
+                    Text(
+                      m == null ? 'Chưa có tin nhắn qua máy chủ bot 7 ngày qua' : 'Tin nhắn 7 ngày',
+                      style: const TextStyle(fontSize: 12, color: Bs.text2),
+                    ),
+                    if (m != null) ...[const SizedBox(height: 4), Row(children: [for (final k in Metric.values) n(k)])],
                   ],
                 ),
               ),
               if (m != null && m.daily[metric] != null)
-                SizedBox(width: 96, height: 34, child: CustomPaint(painter: SparklinePainter(m.daily[metric]!, pageColor(index)))),
+                SizedBox(
+                  width: 96,
+                  height: 34,
+                  child: CustomPaint(painter: SparklinePainter(m.daily[metric]!, pageColor(index))),
+                ),
             ],
           ),
         ],
@@ -735,12 +734,7 @@ class SparklinePainter extends CustomPainter {
       ..close();
     canvas.drawPath(
       area,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [color.withValues(alpha: .35), color.withValues(alpha: 0)],
-        ).createShader(Offset.zero & size),
+      Paint()..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [color.withValues(alpha: .35), color.withValues(alpha: 0)]).createShader(Offset.zero & size),
     );
     canvas.drawPath(
       line,
@@ -785,9 +779,7 @@ class StackedBarsPainter extends CustomPainter {
       final h = chartH * sums[d] / top;
       if (h > 0) {
         canvas.save();
-        canvas.clipRRect(
-          RRect.fromRectAndCorners(Rect.fromLTWH(x, labelH + chartH - h, barW, h), topLeft: const Radius.circular(5), topRight: const Radius.circular(5)),
-        );
+        canvas.clipRRect(RRect.fromRectAndCorners(Rect.fromLTWH(x, labelH + chartH - h, barW, h), topLeft: const Radius.circular(5), topRight: const Radius.circular(5)));
         var y = labelH + chartH;
         for (var p = 0; p < stacks[d].length; p++) {
           final seg = chartH * stacks[d][p] / top;
@@ -811,9 +803,7 @@ class StackedBarsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(StackedBarsPainter old) =>
-      old.stacks.length != stacks.length ||
-      old.colors.length != colors.length ||
-      [for (var i = 0; i < stacks.length; i++) !_same(old.stacks[i], stacks[i])].any((x) => x);
+      old.stacks.length != stacks.length || old.colors.length != colors.length || [for (var i = 0; i < stacks.length; i++) !_same(old.stacks[i], stacks[i])].any((x) => x);
 }
 
 bool _same(List<int> a, List<int> b) {

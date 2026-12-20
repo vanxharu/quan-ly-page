@@ -1,8 +1,11 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
+import 'botsettings.dart';
 import 'dashboard.dart';
 import 'main.dart';
 import 'post.dart';
@@ -17,6 +20,7 @@ const insightMetrics = {
   'page_post_engagements': 'Lượt tương tác với nội dung',
   'page_consumptions_by_consumption_type': 'Lượt click vào liên kết',
   'page_follows': 'Người theo dõi',
+  'page_daily_follows_unique': 'Lượt theo dõi',
 };
 
 /// Giá trị một ngày: số, hoặc bảng theo loại (click liên kết lấy riêng 'link clicks').
@@ -63,6 +67,25 @@ DateTime weekStart(DateTime now) => DateTime(now.year, now.month, now.day).subtr
 /// Điểm của bài để xếp "nội dung hàng đầu": lượt xem, Page không cho đọc lượt xem thì theo tương tác.
 int postScore(PagePost p) => p.views >= 0 ? p.views : p.reactions + p.comments + p.shares;
 
+/// Tỷ lệ phản hồi (%) của các cuộc trò chuyện bắt đầu trong ngày [from, to): đã có tin của Page trong 24 giờ / số cuộc. null = không có cuộc nào.
+double? responseRate(List<int> started, List<int> replied, int from, int to) {
+  var s = 0, r = 0;
+  for (var i = from.clamp(0, started.length); i < to.clamp(0, started.length); i++) {
+    s += started[i];
+    r += i < replied.length ? replied[i] : 0;
+  }
+  return s == 0 ? null : r / s * 100;
+}
+
+/// Số ngày còn lại của tuần (tính cả hôm nay), như "Còn 6 ngày" của Business Suite.
+int daysLeftInWeek(DateTime now) => 8 - now.weekday;
+
+/// Vạch "Mục tiêu hàng tuần" trên thanh kế hoạch: khoảng 2/3 số nhiệm vụ (Business Suite: 4/6).
+int weeklyTarget(int tasks) => (tasks * 2 / 3).ceil().clamp(1, tasks);
+
+/// Một con số có so với kỳ trước.
+typedef Change = ({int cur, int prev, double? pct});
+
 class _Data {
   final Map<String, List<int>> daily = {};
   List<int> viewersRolling = const [];
@@ -70,11 +93,13 @@ class _Data {
   List<PagePost> posts = const [];
   bool postsLoaded = false;
   bool? instagram; // null = không đọc được
+  Map<String, dynamic>? msg; // số liệu nhắn tin từ máy chủ bot (msg_insights)
   int pending = 0; // số lượt đọc còn chờ: phần nào về trước thì hiện trước
 }
 
-/// Thông tin chi tiết một Page, giống Business Suite: Kết quả (biểu đồ, so với kỳ trước), Tổng quan nội dung
-/// (nội dung hàng đầu theo lượt xem) và Kế hoạch hàng tuần tự tính từ bài đã đăng.
+/// Thông tin chi tiết một Page, bố cục như Business Suite: tiêu đề lượt xem tăng/giảm, 4 ô tổng quan, nội dung hàng đầu,
+/// Kế hoạch hàng tuần (thanh có vạch mục tiêu), Nhắn tin, Nội dung, Đối tượng, Đề xuất.
+/// Số liệu Facebook: Page Insights. Nhắn tin: tự tính từ tin nhắn máy chủ bot đã lưu (Graph không còn cho lấy).
 class InsightsScreen extends StatefulWidget {
   const InsightsScreen({super.key});
   @override
@@ -86,7 +111,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
   FbPage? page = session.pages.firstOrNull;
   int days = 28;
   _Data? data;
-  bool loading = false;
+  bool loading = false, byViews = true, showTasks = false;
   String error = '';
   int _gen = 0;
 
@@ -124,13 +149,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final p = page;
     if (p == null) return;
     final gen = ++_gen, n = days;
+    final d = _Data();
     setState(() {
       loading = true;
       error = '';
+      data = d; // hiện ngay các mục, số nào về thì điền vào
     });
-    final d = _Data();
     final now = DateTime.now(), until = unixSeconds(now);
-    setState(() => data = d); // hiện ngay các mục (Kế hoạch hàng tuần, Kết quả…), số nào về thì điền vào
     Future<Map<String, dynamic>> ins(String metric, String period, int back) => fbGet('/${p.id}/insights', p.token, {
       'metric': metric,
       'period': period,
@@ -157,7 +182,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
       for (final m in insightMetrics.keys)
         part(
           ins(m, 'day', 2 * n).then((r) => d.daily[m] = insightSeries(m, r)).catchError((Object e) {
-            d.errors.add('${insightMetrics[m]}: ${friendlyError(e)}');
+            if (m != 'page_daily_follows_unique') d.errors.add('${insightMetrics[m]}: ${friendlyError(e)}');
             return const <int>[];
           }),
         ),
@@ -178,6 +203,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
             .whenComplete(() => d.postsLoaded = true),
       ),
       part(fbGet('/${p.id}', p.token, {'fields': 'instagram_business_account'}).then((r) => d.instagram = r['instagram_business_account'] != null)),
+      part(server('msg_insights', {'userToken': session.token, 'pageId': p.id, 'days': n}).then((r) => d.msg = r)),
     ]);
   }
 
@@ -186,6 +212,38 @@ class _InsightsScreenState extends State<InsightsScreen> {
     if (!mounted || picked == null || picked.isEmpty) return;
     setState(() => page = session.pages.firstWhere((p) => p.id == picked.first, orElse: () => page!));
     load();
+  }
+
+  void open(Widget w) => Navigator.push(context, MaterialPageRoute(builder: (_) => w));
+
+  // ── Số liệu đã tính ──
+  List<int> _shown(List<int>? l) => l == null ? const [] : (l.length > days ? l.sublist(l.length - days) : l);
+  Change? _sum(_Data d, String m) => d.daily[m] == null || d.daily[m]!.isEmpty ? null : periodChange(d.daily[m]!, days);
+  Change? _viewers(_Data d) => d.viewersRolling.isNotEmpty ? uniqueChange(d.viewersRolling, days) : _sum(d, 'page_total_media_view_unique');
+
+  /// Lượt theo dõi mới: page_daily_follows_unique nếu Facebook còn trả, không thì chênh lệch tổng người theo dõi.
+  (Change, List<int>)? _follows(_Data d) {
+    final daily = d.daily['page_daily_follows_unique'];
+    if (daily != null && daily.isNotEmpty) return (periodChange(daily, days), _shown(daily));
+    final total = d.daily['page_follows'];
+    if (total == null || total.length < 2) return null;
+    final diffs = [for (var i = 1; i < total.length; i++) max(0, total[i] - total[i - 1])];
+    return (periodChange(total, days, total: true), _shown(diffs));
+  }
+
+  List<int> _msgList(_Data d, String k) => [for (final x in (d.msg?[k] as List? ?? const [])) (x as num? ?? 0).toInt()];
+  Change? _msgSum(_Data d, String k) => d.msg == null ? null : periodChange(_msgList(d, k), days);
+  Change? _contacts(_Data d) {
+    final m = d.msg;
+    if (m == null) return null;
+    final cur = (m['contactsCur'] as num? ?? 0).toInt(), prev = (m['contactsPrev'] as num? ?? 0).toInt();
+    return (cur: cur, prev: prev, pct: prev == 0 ? null : (cur - prev) / prev * 100);
+  }
+
+  ({double? cur, double? prev})? _rate(_Data d) {
+    if (d.msg == null) return null;
+    final s = _msgList(d, 'started'), r = _msgList(d, 'replied'), n2 = s.length;
+    return (cur: responseRate(s, r, n2 - days, n2), prev: responseRate(s, r, n2 - 2 * days, n2 - days));
   }
 
   @override
@@ -227,30 +285,37 @@ class _InsightsScreenState extends State<InsightsScreen> {
                   ),
                   if (error.isNotEmpty) errorBanner(error),
                   if (d != null) ...[
+                    _headline(d),
+                    _overview(d),
+                    SectionHeader('Nội dung hàng đầu theo ${byViews ? 'lượt xem' : 'lượt tương tác'}'),
+                    _top(d),
                     const SectionHeader('Kế hoạch hàng tuần'),
                     _plan(d),
-                    SectionHeader(
-                      'Kết quả · $days ngày qua',
-                      trailing: const Text('so với kỳ trước', style: TextStyle(fontSize: 12, color: Bs.text2)),
-                    ),
-                    ..._results(d),
-                    if (d.daily.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                        child: Text(
-                          d.pending > 0
-                              ? 'Đang tải số liệu từ Facebook…'
-                              : 'Facebook chưa trả số liệu cho Page này${d.errors.isEmpty ? '' : ' (${d.errors.first})'}. '
-                                    'Nếu báo thiếu quyền: vào Cài đặt › Đăng xuất rồi đăng nhập Facebook lại, cho phép xem số liệu Page.',
-                          style: const TextStyle(fontSize: 13, color: Bs.text2),
-                        ),
+                    const SectionHeader('Nhắn tin'),
+                    _messaging(d),
+                    const SectionHeader('Nội dung'),
+                    _card([
+                      _row('Lượt xem', _sum(d, 'page_media_view'), _shown(d.daily['page_media_view'])),
+                      _row('Lượt tương tác với nội dung', _sum(d, 'page_post_engagements'), _shown(d.daily['page_post_engagements'])),
+                      _row(
+                        'Lượt click vào liên kết',
+                        _sum(d, 'page_consumptions_by_consumption_type'),
+                        _shown(d.daily['page_consumptions_by_consumption_type']),
                       ),
-                    const SectionHeader('Nội dung hàng đầu theo lượt xem'),
-                    _top(d),
-                    if (d.errors.isNotEmpty && d.daily.isNotEmpty)
+                    ], d),
+                    const SectionHeader('Đối tượng'),
+                    _card([
+                      _row('Lượt theo dõi', _follows(d)?.$1, _follows(d)?.$2 ?? const []),
+                      _row('Người xem', _viewers(d), _shown(d.daily['page_total_media_view_unique'])),
+                    ], d),
+                    ..._tips(d),
+                    if (d.errors.isNotEmpty && d.pending == 0)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                        child: Text('Facebook không trả: ${d.errors.join(' · ')}', style: const TextStyle(fontSize: 12, color: Bs.text2)),
+                        child: Text(
+                          'Facebook không trả: ${d.errors.join(' · ')}${d.daily.isEmpty ? '. Nếu báo thiếu quyền: Cài đặt › Đăng xuất rồi đăng nhập Facebook lại.' : ''}',
+                          style: const TextStyle(fontSize: 12, color: Bs.text2),
+                        ),
                       ),
                   ],
                 ],
@@ -259,183 +324,387 @@ class _InsightsScreenState extends State<InsightsScreen> {
     );
   }
 
-  Widget _plan(_Data d) {
-    final from = weekStart(DateTime.now()), posted = d.posts.where((x) => !x.at.isBefore(from)).length;
-    final tasks = <(String, int, int)>[
-      ('Đăng $weekGoal bài viết', posted.clamp(0, weekGoal), weekGoal),
-      ('Kết nối Instagram', d.instagram == true ? 1 : 0, 1),
-      ('Xem thông tin chi tiết', 1, 1),
-    ];
-    final done = tasks.where((t) => t.$2 >= t.$3).length;
-    return BsGroup(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      children: [
-        Row(
+  static String _pct(double p) => '${p.abs().toStringAsFixed(1).replaceAll('.', ',').replaceAll(RegExp(r',0$'), '')}%';
+
+  Widget _delta(double? pct, {double size = 13}) => pct == null
+      ? const SizedBox.shrink()
+      : Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Expanded(
-              child: Text('Đã xong $done/${tasks.length} việc tuần này', style: const TextStyle(fontWeight: FontWeight.w600)),
+            Icon(pct >= 0 ? Icons.arrow_upward : Icons.arrow_downward, size: size + 2, color: pct >= 0 ? Bs.green : Bs.red),
+            Text(
+              _pct(pct),
+              style: TextStyle(fontSize: size, fontWeight: FontWeight.w600, color: pct >= 0 ? Bs.green : Bs.red),
             ),
-            Text(d.postsLoaded ? 'Bài tuần này: $posted' : 'Đang đếm bài…', style: const TextStyle(fontSize: 12, color: Bs.text2)),
-            IconButton(visualDensity: VisualDensity.compact, tooltip: 'Đổi mục tiêu', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: editGoal),
           ],
+        );
+
+  Widget _headline(_Data d) {
+    final v = _sum(d, 'page_media_view');
+    final pct = v?.pct;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      child: Text.rich(
+        TextSpan(
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Bs.text),
+          children: v == null
+              ? [TextSpan(text: d.pending > 0 ? 'Đang đọc số liệu…' : 'Chưa có số lượt xem')]
+              : pct == null
+              ? [TextSpan(text: '${compactCount(v.cur)} lượt xem trên Facebook trong $days ngày qua')]
+              : [
+                  TextSpan(text: 'Lượt xem trên Facebook đã ${pct >= 0 ? 'tăng' : 'giảm'} '),
+                  TextSpan(
+                    text: _pct(pct),
+                    style: TextStyle(color: pct >= 0 ? Bs.green : Bs.red),
+                  ),
+                  TextSpan(text: ' trong $days ngày qua'),
+                ],
         ),
-        const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(value: done / tasks.length, minHeight: 6),
-        ),
-        const SizedBox(height: 6),
-        for (final t in tasks)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Row(
-              children: [
-                Icon(t.$2 >= t.$3 ? Icons.check_circle : Icons.radio_button_unchecked, size: 20, color: t.$2 >= t.$3 ? Bs.green : Bs.text2),
-                const SizedBox(width: 8),
-                Expanded(child: Text(t.$1)),
-                Text('${t.$2}/${t.$3}', style: const TextStyle(color: Bs.text2)),
-              ],
-            ),
-          ),
-      ],
+        textAlign: TextAlign.center,
+      ),
     );
   }
 
-  List<Widget> _results(_Data d) => [
-    for (final (i, m) in insightMetrics.keys.indexed)
-      if (d.daily[m] != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: _metricCard(m, d, Bs.palette[i % Bs.palette.length])),
-  ];
-
-  Widget _metricCard(String m, _Data d, Color color) {
-    final daily = d.daily[m]!;
-    final follows = m == 'page_follows';
-    final c = m == 'page_total_media_view_unique' && d.viewersRolling.isNotEmpty
-        ? uniqueChange(d.viewersRolling, days)
-        : periodChange(daily, days, total: follows);
-    final shown = daily.length > days ? daily.sublist(daily.length - days) : daily;
-    final pct = c.pct;
-    return BsGroup(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+  Widget _tile(String title, Change? c, List<int> line, Color color) => Container(
+    padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+    decoration: BoxDecoration(
+      color: Bs.surface,
+      borderRadius: Bs.radius,
+      border: Border.all(color: Bs.divider),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(follows ? 'Người theo dõi mới' : insightMetrics[m]!, style: const TextStyle(fontSize: 13, color: Bs.text2)),
-        const SizedBox(height: 2),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Text('${follows && c.cur > 0 ? '+' : ''}${compactCount(c.cur)}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-            const SizedBox(width: 8),
-            if (pct != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text(
-                  '${pct >= 0 ? '↑' : '↓'}${pct.abs().toStringAsFixed(1).replaceAll('.', ',')}%',
-                  style: TextStyle(fontWeight: FontWeight.w600, color: pct >= 0 ? Bs.green : Bs.red),
-                ),
-              ),
-            if (follows && shown.isNotEmpty) ...[
-              const Spacer(),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text('Tổng ${compactCount(shown.last)}', style: const TextStyle(fontSize: 12, color: Bs.text2)),
-              ),
-            ],
-          ],
-        ),
-        if (!follows && shown.length > 1) ...[
-          const SizedBox(height: 8),
-          SizedBox(height: 70, child: CustomPaint(painter: SparklinePainter(shown, color))),
-          const SizedBox(height: 4),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                _day(DateTime.now().subtract(Duration(days: shown.length))),
-                style: const TextStyle(fontSize: 11, color: Bs.text2),
-              ),
-              Text(_day(DateTime.now()), style: const TextStyle(fontSize: 11, color: Bs.text2)),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-
-  static String _day(DateTime t) => '${t.day}/${t.month}';
-
-  Widget _top(_Data d) {
-    final from = DateTime.now().subtract(Duration(days: days));
-    final list = d.posts.where((x) => x.at.isAfter(from)).toList()..sort((a, b) => postScore(b).compareTo(postScore(a)));
-    if (list.isEmpty) return const EmptyState(icon: Icons.article_outlined, text: 'Chưa có bài trong kỳ này.');
-    final views = list.where((x) => x.views >= 0).fold<int>(0, (s, x) => s + x.views);
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text('${list.length} bài · ${compactCount(views)} lượt xem bài', style: const TextStyle(fontSize: 13, color: Bs.text2)),
-              ),
-            ],
-          ),
+        SizedBox(
+          height: 36,
+          child: Text(title, maxLines: 2, style: const TextStyle(fontWeight: FontWeight.w600)),
         ),
         SizedBox(
-          height: 210,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            itemCount: list.length.clamp(0, 10),
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (_, i) => _postCard(list[i]),
-          ),
+          height: 34,
+          child: line.length > 1 ? CustomPaint(size: Size.infinite, painter: SparklinePainter(line, color)) : null,
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Text(c == null ? '–' : compactCount(c.cur), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+            const SizedBox(width: 6),
+            _delta(c?.pct),
+          ],
         ),
       ],
-    );
-  }
+    ),
+  );
 
-  Widget _postCard(PagePost x) => SizedBox(
-    width: 140,
-    child: InkWell(
-      borderRadius: Bs.radius,
-      onTap: () => launchUrl(Uri.parse(x.link), mode: LaunchMode.externalApplication),
-      child: Container(
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: Bs.surface,
-          borderRadius: Bs.radius,
-          border: Border.all(color: Bs.divider),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              height: 120,
-              width: double.infinity,
-              child: x.picture.isEmpty
-                  ? Container(
-                      color: Bs.bg,
-                      padding: const EdgeInsets.all(8),
-                      child: Text(x.message, maxLines: 6, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                    )
-                  : Image.network(x.picture, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Icon(Icons.image_outlined)),
-            ),
+  Widget _overview(_Data d) {
+    final f = _follows(d);
+    final tiles = [
+      _tile('Lượt xem', _sum(d, 'page_media_view'), _shown(d.daily['page_media_view']), Bs.blue),
+      _tile('Lượt tương tác với nội dung', _sum(d, 'page_post_engagements'), _shown(d.daily['page_post_engagements']), Bs.blue),
+      _tile('Người liên hệ nhắn tin', _contacts(d), _shown(_msgList(d, 'contacts')), Bs.blue),
+      _tile('Lượt theo dõi', f?.$1, f?.$2 ?? const [], Bs.blue),
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Column(
+        children: [
+          for (var i = 0; i < tiles.length; i += 2)
             Padding(
-              padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
                 children: [
-                  Text(
-                    x.views >= 0 ? '${compactCount(x.views)} lượt xem' : '${compactCount(postScore(x))} tương tác',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  if (x.reach >= 0) Text('${compactCount(x.reach)} người xem', style: const TextStyle(fontSize: 12, color: Bs.text2)),
-                  Text('${x.at.day}/${x.at.month} · ❤ ${x.reactions} · 💬 ${x.comments}', style: const TextStyle(fontSize: 11, color: Bs.text2)),
+                  Expanded(child: tiles[i]),
+                  const SizedBox(width: 8),
+                  Expanded(child: tiles[i + 1]),
                 ],
               ),
             ),
-          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _top(_Data d) {
+    final from = DateTime.now().subtract(Duration(days: days));
+    int score(PagePost x) => byViews ? postScore(x) : x.reactions + x.comments + x.shares;
+    final list = d.posts.where((x) => x.at.isAfter(from)).toList()..sort((a, b) => score(b).compareTo(score(a)));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: Wrap(
+            spacing: 8,
+            children: [
+              for (final (v, t) in [(true, 'Lượt xem'), (false, 'Lượt tương tác')])
+                ChoiceChip(label: Text(t), selected: byViews == v, onSelected: (_) => setState(() => byViews = v)),
+            ],
+          ),
         ),
+        if (!d.postsLoaded)
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('Đang tải bài viết…', style: TextStyle(color: Bs.text2)),
+          )
+        else if (list.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('Chưa có bài nào trong khoảng thời gian này.', style: TextStyle(color: Bs.text2)),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: GridView.count(
+              crossAxisCount: 3,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 6,
+              crossAxisSpacing: 6,
+              children: [for (final x in list.take(6)) _postTile(x, score(x))],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _postTile(PagePost x, int n) => InkWell(
+    borderRadius: BorderRadius.circular(8),
+    onTap: () => launchUrl(Uri.parse(x.link), mode: LaunchMode.externalApplication),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          x.picture.isEmpty
+              ? Container(
+                  color: Bs.bg,
+                  padding: const EdgeInsets.all(6),
+                  child: Text(x.message, maxLines: 5, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+                )
+              : Image.network(
+                  x.picture,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const Icon(Icons.image_outlined, color: Bs.text2),
+                ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+              child: Text(compactCount(n), style: const TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ),
+        ],
       ),
     ),
   );
+
+  Widget _plan(_Data d) {
+    final now = DateTime.now(), from = weekStart(now), posted = d.posts.where((x) => !x.at.isBefore(from)).length;
+    final rate = _rate(d)?.cur;
+    final tasks = <(String, bool, String)>[
+      ('Đăng $weekGoal bài viết', posted >= weekGoal, d.postsLoaded ? '${min(posted, weekGoal)}/$weekGoal' : '…'),
+      if (d.msg != null) ('Duy trì tỷ lệ phản hồi từ 90%', rate == null || rate >= 90, rate == null ? 'chưa có tin' : _pct(rate)),
+      ('Kết nối Instagram', d.instagram == true, d.instagram == true ? '1/1' : '0/1'),
+      ('Truy cập thông tin chi tiết', true, '1/1'),
+    ];
+    final done = tasks.where((t) => t.$2).length, target = weeklyTarget(tasks.length);
+    return BsGroup(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+      children: [
+        Row(
+          children: [
+            const Text('Kế hoạch hàng tuần', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const SizedBox(width: 8),
+            BsTag('Còn ${daysLeftInWeek(now)} ngày', color: Bs.text, bg: Bs.bg),
+            const Spacer(),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Đổi mục tiêu số bài',
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              onPressed: editGoal,
+            ),
+          ],
+        ),
+        Text('Đã hoàn thành $done/${tasks.length} nhiệm vụ', style: const TextStyle(color: Bs.text2)),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (_, box) {
+            final x = box.maxWidth * target / tasks.length;
+            return SizedBox(
+              height: 52,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: 6,
+                    child: LinearProgressIndicator(value: done / tasks.length, minHeight: 14, color: Bs.green, backgroundColor: Bs.bg),
+                  ),
+                  Positioned(
+                    left: x - 1,
+                    top: 0,
+                    child: Container(width: 2, height: 26, color: Bs.text),
+                  ),
+                  Positioned(
+                    left: x - 6,
+                    top: 26,
+                    child: const Icon(Icons.arrow_drop_up, size: 14, color: Bs.text),
+                  ),
+                  Positioned(right: 0, top: 34, child: Text('Mục tiêu hàng tuần: $target nhiệm vụ', style: const TextStyle(fontSize: 13))),
+                ],
+              ),
+            );
+          },
+        ),
+        InkWell(
+          onTap: () => setState(() => showTasks = !showTasks),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                Text(
+                  showTasks ? 'Ẩn nhiệm vụ' : 'Xem nhiệm vụ',
+                  style: const TextStyle(color: Bs.blue, fontWeight: FontWeight.w600),
+                ),
+                Icon(showTasks ? Icons.expand_less : Icons.expand_more, color: Bs.blue),
+              ],
+            ),
+          ),
+        ),
+        if (showTasks)
+          for (final t in tasks)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Icon(t.$2 ? Icons.check_circle : Icons.radio_button_unchecked, size: 20, color: t.$2 ? Bs.green : Bs.text2),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(t.$1)),
+                  Text(t.$3, style: const TextStyle(color: Bs.text2)),
+                ],
+              ),
+            ),
+      ],
+    );
+  }
+
+  Widget _messaging(_Data d) {
+    final r = _rate(d);
+    return _card(
+      [
+        _row('Người liên hệ nhắn tin', _contacts(d), _shown(_msgList(d, 'contacts'))),
+        _row(
+          'Tỷ lệ phản hồi',
+          null,
+          const [],
+          text: r?.cur == null ? '–' : _pct(r!.cur!),
+          pct: r?.cur != null && r?.prev != null && r!.prev! > 0 ? (r.cur! - r.prev!) / r.prev! * 100 : null,
+        ),
+        _row('Lượt bắt đầu cuộc trò chuyện', _msgSum(d, 'started'), _shown(_msgList(d, 'started'))),
+      ],
+      d,
+      note: d.msg == null && d.pending == 0 ? 'Chưa đọc được tin nhắn từ máy chủ bot.' : 'Tính từ tin nhắn máy chủ bot đã nhận (Page đã kết nối bot).',
+    );
+  }
+
+  Widget _card(List<Widget> rows, _Data d, {String? note}) => BsGroup(
+    padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+    children: [
+      ...rows,
+      if (note != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text(note, style: const TextStyle(fontSize: 11, color: Bs.text2)),
+        ),
+    ],
+  );
+
+  Widget _row(String title, Change? c, List<int> line, {String? text, double? pct}) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 10),
+    child: Row(
+      children: [
+        Expanded(flex: 5, child: Text(title, style: const TextStyle(fontSize: 15))),
+        SizedBox(width: 90, height: 34, child: line.length > 1 ? CustomPaint(painter: SparklinePainter(line, Bs.blue)) : null),
+        const SizedBox(width: 10),
+        SizedBox(
+          width: 76,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(text ?? (c == null ? '–' : compactCount(c.cur)), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              _delta(pct ?? c?.pct, size: 12),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  List<Widget> _tips(_Data d) {
+    final now = DateTime.now(), posted = d.posts.where((x) => !x.at.isBefore(weekStart(now))).length;
+    final eng = _sum(d, 'page_post_engagements'), rate = _rate(d)?.cur;
+    final tips = <(IconData, String, String, VoidCallback)>[
+      if (eng?.pct != null)
+        (
+          Icons.auto_graph,
+          'Lượt tương tác với nội dung của bạn ${eng!.pct! >= 0 ? 'tăng' : 'giảm'} ${_pct(eng.pct!)} trong $days ngày qua.',
+          'Đăng bài mới',
+          () => open(const PostScreen()),
+        ),
+      if (d.postsLoaded && posted < weekGoal)
+        (Icons.edit_calendar, 'Đăng thêm ${weekGoal - posted} bài nữa để đạt mục tiêu $weekGoal bài tuần này.', 'Đăng bài', () => open(const PostScreen())),
+      if (rate != null && rate < 90)
+        (
+          Icons.forum_outlined,
+          'Tỷ lệ phản hồi tin nhắn ${_pct(rate)}: bật trả lời tự động để không bỏ sót khách.',
+          'Cài đặt bot',
+          () => open(const BotSettingsScreen()),
+        ),
+    ];
+    if (tips.isEmpty) return const [];
+    return [
+      const SectionHeader('Đề xuất'),
+      SizedBox(
+        height: 150,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          itemCount: tips.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (_, i) {
+            final t = tips[i];
+            return Container(
+              width: 280,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Bs.surface,
+                borderRadius: Bs.radius,
+                border: Border.all(color: Bs.divider),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      BsIcon(t.$1, color: Bs.green),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(t.$2, maxLines: 4, overflow: TextOverflow.ellipsis)),
+                    ],
+                  ),
+                  const Spacer(),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(onPressed: t.$4, child: Text(t.$3)),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    ];
+  }
 }

@@ -43,4 +43,15 @@ void main() {
     expect(weekStart(DateTime(2026, 12, 20, 15)), DateTime(2026, 12, 14)); // CN
     expect(weekStart(DateTime(2026, 12, 14, 1)), DateTime(2026, 12, 14));
   });
+
+  test('responseRate, daysLeftInWeek, weeklyTarget', () {
+    expect(responseRate([2, 0, 4], [1, 0, 3], 0, 3), closeTo(66.67, 0.01));
+    expect(responseRate([0, 0], [0, 0], 0, 2), isNull);
+    expect(responseRate([1, 1], [1], 0, 5), 50);
+    expect(daysLeftInWeek(DateTime(2026, 12, 21)), 7); // thứ Hai
+    expect(daysLeftInWeek(DateTime(2026, 12, 20)), 1); // Chủ nhật
+    expect(weeklyTarget(6), 4);
+    expect(weeklyTarget(4), 3);
+    expect(weeklyTarget(1), 1);
+  });
 }
