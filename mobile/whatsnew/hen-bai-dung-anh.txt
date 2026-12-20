@@ -1,0 +1,4 @@
+SỬA LỖI
+• Tạo nhiều bài bằng ChatGPT: **ảnh gắn đúng bài**
+Trước: đôi khi bài được gắn nhầm ảnh cũ còn trên trang ChatGPT, hoặc tạo ảnh lỗi thì bài vẫn được hẹn mà không có ảnh.
+Sau: app chỉ lấy ảnh ChatGPT vừa vẽ cho đúng bài đó; bài tạo ảnh lỗi báo **Chưa có ảnh** và không cho hẹn tới khi thêm ảnh hoặc bấm Bỏ ảnh. Hẹn xong app kiểm lại trên Facebook, bài nào chưa thấy ảnh thì báo tên Page và giờ.
