@@ -11,6 +11,7 @@ import 'flows.dart';
 import 'crm.dart';
 import 'dashboard.dart';
 import 'inbox.dart';
+import 'insights.dart';
 import 'main.dart';
 import 'theme.dart';
 
@@ -90,7 +91,20 @@ class MoreScreen extends StatelessWidget {
             index: 1,
             child: BsGroup(
               children: [
-                item(Icons.insights_outlined, Bs.blue, 'Tổng quan & số liệu Page', 'Biểu đồ tin khách 7 ngày, từng Page, lịch đăng, cảnh báo', const DashboardScreen()),
+                item(
+                  Icons.insights_outlined,
+                  Bs.blue,
+                  'Tổng quan & số liệu Page',
+                  'Biểu đồ tin khách 7 ngày, từng Page, lịch đăng, cảnh báo',
+                  const DashboardScreen(),
+                ),
+                item(
+                  Icons.bar_chart,
+                  Bs.green,
+                  'Thông tin chi tiết Page',
+                  'Lượt xem, người xem, tương tác 7/28 ngày, bài hàng đầu, kế hoạch tuần',
+                  const InsightsScreen(),
+                ),
                 item(Icons.campaign_outlined, Bs.cyan, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
                 item(Icons.bolt, Bs.cyan, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
                 item(Icons.rocket_launch_outlined, Bs.amber, 'Tài sản của tôi', 'Lên đơn Baostar cho Page, bài viết; tự lên đơn bài mới', const AssetsScreen()),
