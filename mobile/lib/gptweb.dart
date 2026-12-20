@@ -156,9 +156,9 @@ class GptWeb {
 
   /// Mở đoạn chat mới với lời nhắc điền sẵn qua địa chỉ (?q=): ChatGPT tự đặt lời nhắc vào ô soạn, thay cả bản nháp cũ
   /// (ô soạn trên điện thoại có thể giữ lời nhắc lần trước mà app không xoá được).
-  Uri promptUrl(String prompt) => Uri.parse(_image ? chatgptImageUrl : chatgptUrl).replace(
-    queryParameters: {...Uri.parse(_image ? chatgptImageUrl : chatgptUrl).queryParameters, 'q': prompt},
-  );
+  Uri promptUrl(String prompt) =>
+      Uri.parse(_image ? chatgptImageUrl : chatgptUrl)
+          .replace(queryParameters: {...Uri.parse(_image ? chatgptImageUrl : chatgptUrl).queryParameters, 'q': prompt});
 
   /// Chạy một biểu thức JS (có thể async) trong trang, trả kết quả qua kênh QLP.
   Future<dynamic> js(String expr, {Duration timeout = const Duration(seconds: 8)}) async {
@@ -468,8 +468,12 @@ class GptWeb {
       while (DateTime.now().isBefore(end)) {
         await _sleep(1500);
         await keepVisible();
+        // Chỉ lấy ảnh nằm SAU tin vừa gửi (lời nhắc tạo ảnh của bài này): ảnh cũ trong đoạn chat tải chậm (lazy) hoặc đổi
+        // địa chỉ blob không bị lấy nhầm làm ảnh của bài này.
         final r = await _try('''(() => { const base = new Set(${jsonEncode(base)}), ok = $ok;
-          const img = [...document.images].filter(i => i.naturalWidth >= 256 && i.naturalHeight >= 256 && ok(i.currentSrc || i.src) && !base.has(i.currentSrc || i.src)
+          const us = document.querySelectorAll('[data-message-author-role="user"]'), last = us[us.length - 1];
+          const after = i => !last || !!(last.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING);
+          const img = [...document.images].filter(i => i.naturalWidth >= 256 && i.naturalHeight >= 256 && ok(i.currentSrc || i.src) && !base.has(i.currentSrc || i.src) && after(i)
             && !/avatar|\\/icon/i.test(i.currentSrc || i.src) && !i.closest('[data-message-author-role="user"],li[data-message-role="user"]')).pop();
           return { src: img ? (img.currentSrc || img.src) : '', busy: !!$_stop, err: $_err }; })()''');
         if (r is! Map) continue;
@@ -521,13 +525,18 @@ class GenProgress extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(child: Text(label, style: const TextStyle(color: Bs.text2, fontSize: 13))),
+            Expanded(
+              child: Text(label, style: const TextStyle(color: Bs.text2, fontSize: 13)),
+            ),
             const SizedBox(width: 8),
             Text('${(v * 100).floor()}%', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
           ],
         ),
         const SizedBox(height: 4),
-        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: v, minHeight: 6)),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: LinearProgressIndicator(value: v, minHeight: 6),
+        ),
       ],
     );
   }
@@ -561,10 +570,8 @@ class _TimedProgressState extends State<TimedProgress> {
   }
 
   @override
-  Widget build(BuildContext context) => GenProgress(
-    value: widget.from + (widget.to - widget.from) * 0.95 * easeWait(DateTime.now().difference(start), widget.typical),
-    label: widget.label,
-  );
+  Widget build(BuildContext context) =>
+      GenProgress(value: widget.from + (widget.to - widget.from) * 0.95 * easeWait(DateTime.now().difference(start), widget.typical), label: widget.label);
 }
 
 /// Kết quả màn ChatGPT: bài viết và/hoặc ảnh.
@@ -584,15 +591,7 @@ class GptWebScreen extends StatefulWidget {
 
   /// Tạo nhiều bài: bài thứ [batchIndex] (từ 0) trong [batchCount] bài, để hiện thêm thanh tiến trình tổng.
   final int batchIndex, batchCount;
-  const GptWebScreen({
-    super.key,
-    required this.settings,
-    this.postPrompt,
-    this.makeImage = false,
-    this.imageFor,
-    this.batchIndex = 0,
-    this.batchCount = 0,
-  });
+  const GptWebScreen({super.key, required this.settings, this.postPrompt, this.makeImage = false, this.imageFor, this.batchIndex = 0, this.batchCount = 0});
   bool get loginOnly => postPrompt == null && !makeImage;
   @override
   State<GptWebScreen> createState() => _GptWebScreenState();
@@ -717,7 +716,6 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
     final v = !both ? inPhase : (_phase == 'image' ? 0.5 + inPhase / 2 : inPhase / 2);
     return _shown = max(_shown, v);
   }
-
 
   Future<void> run() async {
     if (running || !mounted) return; // web.load() xong sau khi đã đóng màn hình
@@ -894,10 +892,7 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
                     child: Column(
                       children: [
                         GenProgress(value: p, label: n > 1 ? 'Bài ${widget.batchIndex + 1}/$n' : 'Tiến trình'),
-                        if (n > 1) ...[
-                          const SizedBox(height: 8),
-                          GenProgress(value: (widget.batchIndex + p) / n, label: 'Tổng $n bài'),
-                        ],
+                        if (n > 1) ...[const SizedBox(height: 8), GenProgress(value: (widget.batchIndex + p) / n, label: 'Tổng $n bài')],
                       ],
                     ),
                   );

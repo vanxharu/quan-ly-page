@@ -15,6 +15,7 @@ import 'baostar.dart' show BaostarStore, usdRate;
 import 'goldtime.dart';
 import 'gpt.dart';
 import 'gptweb.dart';
+import 'inbox.dart' show hm;
 import 'main.dart';
 import 'post.dart';
 import 'posts.dart';
@@ -26,6 +27,9 @@ class BulkItem {
   Uint8List? image;
   DateTime? at;
   String error = '';
+  // Bài tạo khi bật "Tạo ảnh": chưa có ảnh (tạo ảnh lỗi) thì không cho hẹn, tránh lên bài thiếu ảnh.
+  // shortcut: không lưu vào bản nháp, mở lại màn hình thì mất cờ này.
+  bool wantImage = false;
   BulkItem(this.page, String t, {this.image, this.at}) : text = TextEditingController(text: t);
 }
 
@@ -60,6 +64,16 @@ Future<int> scheduleEach(
     onDone(i);
   }
   return ok;
+}
+
+/// Bài [id] trên Facebook đã có ảnh chưa. Đọc lỗi (mạng, bài có nút chưa đọc được) → coi như có, không báo nhầm.
+Future<bool> postHasPicture(FbPage p, String id) async {
+  try {
+    final j = await fbGet('/$id', p.token, {'fields': 'full_picture'});
+    return '${j['full_picture'] ?? ''}'.isNotEmpty;
+  } catch (_) {
+    return true;
+  }
 }
 
 /// Chủ đề cho bài thứ [k] (đếm chung mọi Page): mỗi dòng một chủ đề, dùng vòng lại khi hết.
@@ -168,11 +182,13 @@ class SchedProgressDialog extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(cur.page.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                             Text(
-                              'Đang đăng hẹn${cur.at == null ? '' : ' lúc ${slotLabel(cur.at!)}'}…',
-                              style: const TextStyle(color: Bs.text2, fontSize: 12),
+                              cur.page.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w600),
                             ),
+                            Text('Đang đăng hẹn${cur.at == null ? '' : ' lúc ${slotLabel(cur.at!)}'}…', style: const TextStyle(color: Bs.text2, fontSize: 12)),
                           ],
                         ),
                       ),
@@ -314,7 +330,10 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     while (k < slots.length - 1 && taken(k)) {
       k++;
     }
-    return randomInWindow(slots[k], [for (final i in items) if (i.at != null) i.at!], Random());
+    return randomInWindow(slots[k], [
+      for (final i in items)
+        if (i.at != null) i.at!,
+    ], Random());
   }
 
   /// Xếp lại giờ vàng cho mọi bài trong danh sách.
@@ -403,7 +422,9 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         if (text == null || text.trim().isEmpty || !mounted) continue;
         made++;
         final at = nextFreeSlot(job.page.id);
-        setState(() => items.add(BulkItem(job.page, text!.trim(), image: image, at: at)));
+        final item = BulkItem(job.page, text!.trim(), image: image, at: at)..wantImage = withImage;
+        if (withImage && image == null) item.error = 'Chưa có ảnh (tạo ảnh lỗi): bấm Thêm ảnh, hoặc Bỏ ảnh nếu muốn đăng không ảnh.';
+        setState(() => items.add(item));
         saveDraft();
       }
     } finally {
@@ -430,6 +451,15 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         return toast('Bài cho ${i.page.name}: $err');
       }
     }
+    final noImg = todo.where((i) => i.wantImage && i.image == null).toList();
+    if (noImg.isNotEmpty) {
+      setState(() {
+        for (final i in noImg) {
+          i.error = 'Chưa có ảnh: bấm Thêm ảnh, hoặc Bỏ ảnh nếu muốn đăng không ảnh.';
+        }
+      });
+      return toast('${noImg.length} bài chưa có ảnh (tạo ảnh lỗi). Thêm ảnh hoặc bấm Bỏ ảnh rồi hẹn lại.');
+    }
     final names = {for (final i in todo) i.page.name}.join(', ');
     final go = await showDialog<bool>(
       context: context,
@@ -446,7 +476,8 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     // Đã xác nhận: hẹn hết kể cả khi người dùng rời màn hình giữa chừng; setState chỉ khi còn mounted.
     void update(VoidCallback f) => mounted ? setState(f) : f();
     final notes = <String>[]; // bài hẹn được nhưng chưa gắn được nút Gửi tin nhắn
-    final autoNotes = <String>[]; // tự lên đơn Baostar cho bài mới (Page bật ở Tài sản của tôi)
+    final autoNotes = <String>[];
+    final imgNotes = <String>[]; // bài hẹn xong nhưng Facebook báo chưa có ảnh // tự lên đơn Baostar cho bài mới (Page bật ở Tài sản của tôi)
     Future<List<SmmService>>? svcs;
     // Bảng tiến trình chi tiết (logo Page, giờ, trạng thái từng bài); Ẩn thì vẫn hẹn tiếp.
     final rows = [for (final i in todo) SchedRow(i.page, i.at)];
@@ -477,6 +508,10 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
           at: i.at,
         );
         if (buttonNote.isNotEmpty) notes.add('${i.page.name}: $buttonNote');
+        // Kiểm lại trên Facebook: bài có ảnh mà Facebook không giữ ảnh thì báo, không để lên bài thiếu ảnh mà không biết.
+        if (i.image != null && id.isNotEmpty && !await postHasPicture(i.page, id)) {
+          imgNotes.add('${i.page.name} lúc ${hm(i.at!)}');
+        }
         // Page bật tự lên đơn: máy chủ tạo đơn Baostar sau giờ đăng của bài (danh sách dịch vụ chỉ tải 1 lần cho cả loạt).
         final auto = await autoOrderNewPost(i.page, id, i.at, services: () => svcs ??= BaostarStore.load().then((b) => b.services(usdRate: usdRate)));
         if (auto.isNotEmpty) autoNotes.add('${i.page.name}: $auto');
@@ -514,6 +549,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
           [
             ok == todo.length ? 'Facebook sẽ tự đăng đúng giờ.' : 'Bài lỗi vẫn ở danh sách kèm lý do: sửa rồi bấm Hẹn tất cả lần nữa.',
             if (notes.isNotEmpty) '\n⚠️ ${notes.length} bài chưa gắn được nút Gửi tin nhắn (đã thêm dòng link nhắn tin):\n${notes.toSet().take(3).join('\n')}',
+            if (imgNotes.isNotEmpty) '\n⚠️ ${imgNotes.length} bài Facebook chưa thấy ảnh, mở Bài đã lên lịch kiểm tra:\n${imgNotes.take(5).join('\n')}',
             if (autoNotes.isNotEmpty) '\n${autoNotes.take(5).join('\n')}${autoNotes.length > 5 ? '\n… và ${autoNotes.length - 5} bài nữa' : ''}',
           ].join('\n'),
         ),
@@ -629,7 +665,12 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                           final f = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85, maxWidth: 2048);
                           if (f == null) return;
                           final b = await f.readAsBytes();
-                          if (mounted) setState(() => i.image = b);
+                          if (mounted) {
+                            setState(() {
+                              i.image = b;
+                              i.error = '';
+                            });
+                          }
                           saveDraft();
                         },
                   icon: const Icon(Icons.image_outlined, size: 18),
@@ -640,7 +681,11 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                     onPressed: lock
                         ? null
                         : () {
-                            setState(() => i.image = null);
+                            setState(() {
+                              i.image = null;
+                              i.wantImage = false;
+                              i.error = '';
+                            });
                             saveDraft();
                           },
                     child: const Text('Bỏ ảnh'),
@@ -757,7 +802,9 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
               padding: const EdgeInsets.only(top: 8),
               child: Row(
                 children: [
-                  Expanded(child: GenProgress(value: prog, label: working)),
+                  Expanded(
+                    child: GenProgress(value: prog, label: working),
+                  ),
                   if (working.startsWith('Đang tạo') || working.startsWith('Đang vẽ'))
                     TextButton(onPressed: () => setState(() => stop = true), child: Text(stop ? 'Đang dừng…' : 'Dừng')),
                 ],
