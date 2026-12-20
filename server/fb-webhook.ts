@@ -530,8 +530,11 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
   // 3) Từ khoá
   const rule = matchRule(rules, said, { pageId });
   if (rule) {
+    // Khách gõ nhiều câu liền nhau đều khớp từ khoá: chỉ trả lời câu đầu; cùng một câu trả lời không gửi lại trong 10 phút.
+    // Bấm nút (menu, câu hỏi gợi ý, trả lời nhanh) là khách tự yêu cầu nên vẫn luôn trả lời.
+    if (!payload && await keywordRecent(pageId, psid, rule.id)) return;
+    await log(pageId, 'keyword', { psid, rid: rule.id, rule: rule.name || (rule.keywords || []).join(', '), text });
     await db('rpc/rule_hit', { method: 'POST', body: { rid: rule.id } }).catch(() => {});
-    await log(pageId, 'keyword', { psid, rule: rule.name || (rule.keywords || []).join(', '), text });
     if (rule.flow_id) return runStep(ctx, rule.flow_id, null);
     if (rule.reply) await send(ctx, ruleMessage(rule));
     return sendImage(ctx, rule.image_url);
@@ -544,6 +547,15 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
     const recent = await one(`messages?page_id=eq.${pageId}&psid=eq.${psid}&by_bot=eq.true&created_at=gt.${new Date(Date.now() - 12 * 3600e3).toISOString()}&select=id&limit=1`);
     if (!recent) await send(ctx, { text: settings.fallback_text });
   }
+}
+
+// Chống trả lời dồn theo từ khoá: bot vừa trả lời từ khoá cho khách này trong KW_BURST, hoặc đã gửi đúng câu trả lời [rid]
+// trong KW_SAME → true. Dựa vào Nhật ký 'keyword' (ghi trước khi gửi).
+// shortcut: hai tin tới cùng lúc (cách nhau vài mili giây, hai lần gọi webhook song song) vẫn có thể cùng trả lời; cần khoá nguyên tử nếu còn gặp.
+const KW_BURST = 20e3, KW_SAME = 10 * 60e3;
+async function keywordRecent(pageId, psid, rid, now = Date.now()) {
+  const rows = await db(`logs?page_id=eq.${pageId}&kind=eq.keyword&detail->>psid=eq.${encodeURIComponent(psid)}&created_at=gt.${new Date(now - KW_SAME).toISOString()}&select=created_at,detail&order=created_at.desc&limit=30`).catch(() => []);
+  return (rows || []).some(r => now - Date.parse(r.created_at) < KW_BURST || String(r.detail?.rid ?? '') === String(rid));
 }
 
 // ── Bình luận ──────────────────────────────────────────────
@@ -681,4 +693,4 @@ async function serve(req) {
   return new Response('ok');
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve, handle, shownText, pushNewMessage, matchRule, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };
+if (typeof module !== 'undefined') module.exports = { serve, handle, keywordRecent, shownText, pushNewMessage, matchRule, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };
