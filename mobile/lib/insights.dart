@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
@@ -67,7 +68,9 @@ class _Data {
   List<int> viewersRolling = const [];
   final errors = <String>[];
   List<PagePost> posts = const [];
+  bool postsLoaded = false;
   bool? instagram; // null = không đọc được
+  int pending = 0; // số lượt đọc còn chờ: phần nào về trước thì hiện trước
 }
 
 /// Thông tin chi tiết một Page, giống Business Suite: Kết quả (biểu đồ, so với kỳ trước), Tổng quan nội dung
@@ -79,7 +82,7 @@ class InsightsScreen extends StatefulWidget {
 }
 
 class _InsightsScreenState extends State<InsightsScreen> {
-  static const weekGoal = 6; // Business Suite: "Đăng 6 bài viết" mỗi tuần
+  int weekGoal = 6; // mục tiêu số bài mỗi tuần (Business Suite: "Đăng 6 bài viết"), sửa được, lưu trên máy
   FbPage? page = session.pages.firstOrNull;
   int days = 28;
   _Data? data;
@@ -90,7 +93,31 @@ class _InsightsScreenState extends State<InsightsScreen> {
   @override
   void initState() {
     super.initState();
+    SharedPreferences.getInstance().then((pr) => mounted ? setState(() => weekGoal = pr.getInt('insightsWeekGoal') ?? 6) : null);
     load();
+  }
+
+  Future<void> editGoal() async {
+    final box = TextEditingController(text: '$weekGoal');
+    final v = await showDialog<int>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Mục tiêu đăng bài mỗi tuần'),
+        content: TextField(
+          controller: box,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(suffixText: 'bài / tuần'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(c, int.tryParse(box.text.trim())), child: const Text('Lưu')),
+        ],
+      ),
+    );
+    if (v == null || v < 1 || v > 100 || !mounted) return;
+    setState(() => weekGoal = v);
+    (await SharedPreferences.getInstance()).setInt('insightsWeekGoal', v);
   }
 
   Future<void> load() async {
@@ -103,42 +130,55 @@ class _InsightsScreenState extends State<InsightsScreen> {
     });
     final d = _Data();
     final now = DateTime.now(), until = unixSeconds(now);
+    setState(() => data = d); // hiện ngay các mục (Kế hoạch hàng tuần, Kết quả…), số nào về thì điền vào
     Future<Map<String, dynamic>> ins(String metric, String period, int back) => fbGet('/${p.id}/insights', p.token, {
       'metric': metric,
       'period': period,
       'since': '${unixSeconds(now.subtract(Duration(days: back)))}',
       'until': '$until',
     });
-    try {
-      await Future.wait([
-        // Gọi từng chỉ số riêng: một chỉ số bị Meta bỏ thì các chỉ số khác vẫn hiện.
-        for (final m in insightMetrics.keys)
+    Future<void> part(Future<void> f) async {
+      d.pending++;
+      try {
+        await f;
+      } catch (_) {}
+      d.pending--;
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        if (d.pending == 0) {
+          loading = false;
+          if (d.daily.isEmpty && d.errors.isNotEmpty) error = d.errors.first;
+        }
+      });
+    }
+
+    await Future.wait([
+      // Gọi từng chỉ số riêng: một chỉ số bị Meta bỏ thì các chỉ số khác vẫn hiện.
+      for (final m in insightMetrics.keys)
+        part(
           ins(m, 'day', 2 * n).then((r) => d.daily[m] = insightSeries(m, r)).catchError((Object e) {
             d.errors.add('${insightMetrics[m]}: ${friendlyError(e)}');
             return const <int>[];
           }),
+        ),
+      part(
         ins(
           'page_total_media_view_unique',
           n == 7 ? 'week' : 'days_28',
           n + 2,
-        ).then((r) => d.viewersRolling = insightSeries('page_total_media_view_unique', r)).catchError((Object _) => const <int>[]),
-        loadPagePosts(p, limit: 50).then((l) => d.posts = l).catchError((Object e) {
-          d.errors.add('Bài viết: ${friendlyError(e)}');
-          return const <PagePost>[];
-        }),
-        fbGet('/${p.id}', p.token, {
-          'fields': 'instagram_business_account',
-        }).then((r) => d.instagram = r['instagram_business_account'] != null).catchError((Object _) => false),
-      ]);
-    } catch (e) {
-      error = friendlyError(e);
-    }
-    if (!mounted || gen != _gen) return;
-    setState(() {
-      loading = false;
-      data = d;
-      if (d.daily.isEmpty && d.errors.isNotEmpty) error = d.errors.first;
-    });
+        ).then((r) => d.viewersRolling = insightSeries('page_total_media_view_unique', r)),
+      ),
+      part(
+        loadPagePosts(p, limit: 50)
+            .then((l) => d.posts = l)
+            .catchError((Object e) {
+              d.errors.add('Bài viết: ${friendlyError(e)}');
+              return const <PagePost>[];
+            })
+            .whenComplete(() => d.postsLoaded = true),
+      ),
+      part(fbGet('/${p.id}', p.token, {'fields': 'instagram_business_account'}).then((r) => d.instagram = r['instagram_business_account'] != null)),
+    ]);
   }
 
   Future<void> pickPage() async {
@@ -194,6 +234,17 @@ class _InsightsScreenState extends State<InsightsScreen> {
                       trailing: const Text('so với kỳ trước', style: TextStyle(fontSize: 12, color: Bs.text2)),
                     ),
                     ..._results(d),
+                    if (d.daily.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: Text(
+                          d.pending > 0
+                              ? 'Đang tải số liệu từ Facebook…'
+                              : 'Facebook chưa trả số liệu cho Page này${d.errors.isEmpty ? '' : ' (${d.errors.first})'}. '
+                                    'Nếu báo thiếu quyền: vào Cài đặt › Đăng xuất rồi đăng nhập Facebook lại, cho phép xem số liệu Page.',
+                          style: const TextStyle(fontSize: 13, color: Bs.text2),
+                        ),
+                      ),
                     const SectionHeader('Nội dung hàng đầu theo lượt xem'),
                     _top(d),
                     if (d.errors.isNotEmpty && d.daily.isNotEmpty)
@@ -212,7 +263,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
     final from = weekStart(DateTime.now()), posted = d.posts.where((x) => !x.at.isBefore(from)).length;
     final tasks = <(String, int, int)>[
       ('Đăng $weekGoal bài viết', posted.clamp(0, weekGoal), weekGoal),
-      if (d.instagram != null) ('Kết nối Instagram', d.instagram! ? 1 : 0, 1),
+      ('Kết nối Instagram', d.instagram == true ? 1 : 0, 1),
       ('Xem thông tin chi tiết', 1, 1),
     ];
     final done = tasks.where((t) => t.$2 >= t.$3).length;
@@ -224,7 +275,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
             Expanded(
               child: Text('Đã xong $done/${tasks.length} việc tuần này', style: const TextStyle(fontWeight: FontWeight.w600)),
             ),
-            Text('Bài tuần này: $posted', style: const TextStyle(fontSize: 12, color: Bs.text2)),
+            Text(d.postsLoaded ? 'Bài tuần này: $posted' : 'Đang đếm bài…', style: const TextStyle(fontSize: 12, color: Bs.text2)),
+            IconButton(visualDensity: VisualDensity.compact, tooltip: 'Đổi mục tiêu', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: editGoal),
           ],
         ),
         const SizedBox(height: 8),
