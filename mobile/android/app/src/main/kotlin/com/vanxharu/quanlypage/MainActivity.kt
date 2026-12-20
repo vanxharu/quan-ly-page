@@ -68,6 +68,23 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "quanlypage/update").setMethodCallHandler { call, result ->
             when (call.method) {
                 "dir" -> result.success(File(filesDir, "updates").apply { mkdirs() }.absolutePath)
+                // Nhiều tài khoản ChatGPT: đọc / thay bộ cookie đăng nhập của chatgpt.com trong WebView (gồm cookie HttpOnly
+                // mà JavaScript không đọc được). cookies = "" → chỉ xoá (đăng xuất).
+                "gptCookies" -> result.success(android.webkit.CookieManager.getInstance().getCookie("https://chatgpt.com") ?: "")
+                "gptSetCookies" -> {
+                    val cm = android.webkit.CookieManager.getInstance()
+                    val url = "https://chatgpt.com"
+                    (cm.getCookie(url) ?: "").split(";").map { it.substringBefore("=").trim() }.filter { it.isNotEmpty() }.forEach { n ->
+                        cm.setCookie(url, "$n=; Max-Age=0; Path=/; Secure")
+                        if (!n.startsWith("__Host-")) cm.setCookie(url, "$n=; Max-Age=0; Path=/; Secure; Domain=.chatgpt.com")
+                    }
+                    (call.argument<String>("cookies") ?: "").split(";").map { it.trim() }.filter { it.contains("=") }.forEach { c ->
+                        val n = c.substringBefore("=")
+                        cm.setCookie(url, if (n.startsWith("__Host-")) "$c; Max-Age=2592000; Path=/; Secure" else "$c; Max-Age=2592000; Path=/; Secure; Domain=.chatgpt.com")
+                    }
+                    cm.flush()
+                    result.success(true)
+                }
                 // Tên múi giờ của máy (vd Asia/Ho_Chi_Minh) để hẹn nhắc giờ vàng theo giờ địa phương.
                 "timeZone" -> result.success(java.util.TimeZone.getDefault().id)
                 "install" -> {

@@ -13,6 +13,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'api.dart' show friendlyError;
 import 'gpt.dart';
+import 'gptaccounts.dart';
 import 'theme.dart';
 
 const chatgptUrl = 'https://chatgpt.com/?temporary-chat=true'; // chỉ viết bài: chat tạm thời (không lưu lịch sử)
@@ -434,6 +435,14 @@ class GptWeb {
           if (fromPage == pageAnswer) return fromPage;
           pageAnswer = fromPage;
         }
+        // Tài khoản hết lượt nhắn: ChatGPT trả lời bằng thông báo giới hạn (không có mã) → báo để app chuyển tài khoản khác.
+        if (r['busy'] != true && fromPage.isEmpty && !t.contains('GH$n')) {
+          final why = [
+            for (final x in [t, '${r['err'] ?? ''}'])
+              if (isGptLimit(x)) x,
+          ].firstOrNull;
+          if (why != null) throw GptLimit(why);
+        }
         if ('${r['err'] ?? ''}'.isNotEmpty && t.isEmpty && fromPage.isEmpty) throw Exception('ChatGPT báo lỗi: ${r['err']}');
       }
       throw Exception('Chưa thấy ChatGPT viết xong bài (thiếu mã kết thúc). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
@@ -475,9 +484,18 @@ class GptWeb {
           const after = i => !last || !!(last.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_FOLLOWING);
           const img = [...document.images].filter(i => i.naturalWidth >= 256 && i.naturalHeight >= 256 && ok(i.currentSrc || i.src) && !base.has(i.currentSrc || i.src) && after(i)
             && !/avatar|\\/icon/i.test(i.currentSrc || i.src) && !i.closest('[data-message-author-role="user"],li[data-message-role="user"]')).pop();
-          return { src: img ? (img.currentSrc || img.src) : '', busy: !!$_stop, err: $_err }; })()''');
+          const as = $_assist, la = as[as.length - 1], said = la && after(la) ? (la.innerText || '').slice(0, 900) : '';
+          return { src: img ? (img.currentSrc || img.src) : '', busy: !!$_stop, err: $_err, said }; })()''');
         if (r is! Map) continue;
         final src = '${r['src'] ?? ''}';
+        // Hết lượt tạo ảnh: ChatGPT trả lời bằng chữ báo giới hạn thay vì vẽ → báo để app chuyển tài khoản khác.
+        if (src.isEmpty && r['busy'] != true) {
+          final why = [
+            for (final x in ['${r['said'] ?? ''}', '${r['err'] ?? ''}'])
+              if (isGptLimit(x)) x,
+          ].firstOrNull;
+          if (why != null) throw GptLimit(why);
+        }
         if ('${r['err'] ?? ''}'.isNotEmpty && src.isEmpty) throw Exception('ChatGPT báo lỗi: ${r['err']}');
         if (src.isNotEmpty && src != seen) {
           seen = src;
@@ -666,9 +684,14 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
   Future<void> checkAccount() async {
     final a = await web.account();
     if (a == null || !mounted) return;
-    if (a != account) setState(() => account = a);
+    final changed = a != account;
+    if (changed) setState(() => account = a);
     await saveGptAccount(a);
+    // Vừa đăng nhập (hoặc đổi) tài khoản: lưu bộ cookie để chuyển qua lại / tự chuyển khi hết hạn mức.
+    if (changed && a.isNotEmpty) await rememberGptAccount(a);
   }
+
+  int _switches = 0; // số lần đã tự chuyển tài khoản trong màn này (chặn vòng lặp khi mọi tài khoản đều hết hạn mức)
 
   @override
   void dispose() {
@@ -733,6 +756,7 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
     _tick = Timer.periodic(const Duration(milliseconds: 500), (_) => mounted && running ? setState(() {}) : null);
     await GptWebScreenBg.start(step.isEmpty ? 'Đang tạo bài…' : step);
     var done = '';
+    String? switchTo;
     try {
       if (widget.postPrompt != null && text == null) {
         final t = cleanWebAnswer(await web.ask(widget.postPrompt!, say));
@@ -755,6 +779,23 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
           ? 'Đã tạo xong ảnh. Bấm để mở app.'
           : 'Đã viết xong bài. Bấm để mở app.';
       if (mounted) Navigator.pop(context, GptWebResult(text: text, image: img));
+    } on GptLimit catch (e) {
+      final cur = account ?? await savedGptAccount();
+      final next = _switches < 3 ? await switchOnGptLimit().catchError((_) => null) : null;
+      if (next != null) {
+        _switches++;
+        switchTo = next;
+        say('Tài khoản ${cur.isEmpty ? 'ChatGPT' : cur} hết hạn mức, đang chuyển sang $next…');
+      } else {
+        if (mounted) {
+          setState(
+            () => error =
+                'Tài khoản ChatGPT ${cur.isEmpty ? '' : '$cur '}hết hạn mức (${e.message.split('\n').first.trim()}). '
+                'Không còn tài khoản nào khác chưa hết hạn mức: thêm tài khoản ở Đăng bài › ⚙ Cài đặt ChatGPT, hoặc thử lại sau.',
+          );
+        }
+        done = 'Tài khoản ChatGPT hết hạn mức. Bấm để mở app.';
+      }
     } on LoginNeeded {
       await saveGptAccount('');
       // Màn hình đã đóng (dispose đã huỷ _watch): không tạo Timer mới chạy mãi sau khi đóng.
@@ -781,6 +822,11 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
       _tick?.cancel();
       if (mounted) setState(() => running = false);
       await GptWebScreenBg.stop(done);
+    }
+    // Đã chuyển sang tài khoản khác (tài khoản cũ hết hạn mức): mở lại ChatGPT bằng tài khoản mới và làm tiếp.
+    if (switchTo != null && mounted) {
+      setState(() => account = switchTo);
+      return retry();
     }
     // Lỗi do rời app nhưng người dùng đã quay lại rồi: thử lại ngay.
     if (_retryOnBack && _foreground && mounted) {

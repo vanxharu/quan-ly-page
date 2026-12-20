@@ -1,0 +1,7 @@
+TÍNH NĂNG MỚI
+• Đăng bài › ⚙ Cài đặt ChatGPT: **thêm nhiều tài khoản ChatGPT**, bấm tên tài khoản để đổi. Khi tài khoản đang dùng **hết hạn mức** (tạo ảnh / tin nhắn), app tự chuyển sang tài khoản khác rồi làm tiếp bài đang tạo; tài khoản hết hạn mức nghỉ 12 giờ rồi mới được dùng lại.
+
+SỬA LỖI
+• ChatGPT: đăng nhập / đăng xuất
+Trước: không có nút đăng xuất, muốn đổi tài khoản phải tự đăng xuất trong trang ChatGPT và app vẫn nhớ tài khoản cũ.
+Sau: có nút **Đăng xuất** và **Thêm tài khoản** ngay trong Cài đặt ChatGPT; đăng nhập xong app tự ghi nhớ tài khoản.
