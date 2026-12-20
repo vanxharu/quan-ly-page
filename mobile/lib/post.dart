@@ -15,6 +15,7 @@ import 'assets.dart' show autoOrderNewPost;
 import 'bulkpost.dart';
 import 'crm.dart' show businessSuitePackage, openInApp, openInFacebook;
 import 'gpt.dart';
+import 'gptaccounts.dart';
 import 'gptweb.dart';
 import 'main.dart';
 import 'msgbutton.dart';
@@ -384,7 +385,11 @@ class _PostScreenState extends State<PostScreen> {
         if (!mounted) return;
         setImage(img, isPng(img) ? 'chatgpt.png' : 'chatgpt.jpg');
       }
-      done = what == 'both' ? 'Đã tạo xong bài và ảnh. Bấm để mở app.' : what == 'image' ? 'Đã tạo xong ảnh. Bấm để mở app.' : 'Đã viết xong bài. Bấm để mở app.';
+      done = what == 'both'
+          ? 'Đã tạo xong bài và ảnh. Bấm để mở app.'
+          : what == 'image'
+          ? 'Đã tạo xong ảnh. Bấm để mở app.'
+          : 'Đã viết xong bài. Bấm để mở app.';
     } catch (e) {
       if (mounted) toast(friendlyError(e));
       done = 'Tạo bài bị lỗi. Bấm để mở app xem.';
@@ -428,24 +433,7 @@ class _PostScreenState extends State<PostScreen> {
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),
                   const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    decoration: BoxDecoration(color: gptAccount.isEmpty ? Bs.amberSoft : Bs.greenSoft, borderRadius: BorderRadius.circular(8)),
-                    child: Text(
-                      gptAccount.isEmpty ? 'Chưa đăng nhập ChatGPT' : '✓ Đã đăng nhập: $gptAccount',
-                      style: TextStyle(color: gptAccount.isEmpty ? Bs.amberDark : Bs.greenDark, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      await Navigator.push(c, MaterialPageRoute(builder: (_) => GptWebScreen(settings: gpt)));
-                      await refreshAccount();
-                      set(() {});
-                    },
-                    icon: Icon(gptAccount.isEmpty ? Icons.login : Icons.manage_accounts_outlined),
-                    label: Text(gptAccount.isEmpty ? 'Đăng nhập ChatGPT' : 'Xem / đổi tài khoản ChatGPT'),
-                  ),
+                  GptAccountsBox(settings: gpt, onChanged: () => refreshAccount().then((_) => set(() {}))),
                 ] else ...[
                   const Text(
                     'Dùng khoá API của tài khoản OpenAI (platform.openai.com › API keys, cần nạp tiền). Khoá chỉ lưu trên máy này.',
@@ -678,11 +666,7 @@ class _PostScreenState extends State<PostScreen> {
               },
               child: const Text('Xem bài đã lên lịch'),
             ),
-          if (firstId.isNotEmpty && when == null)
-            TextButton(
-              onPressed: () => openInFacebook(postLink(firstId)),
-              child: const Text('Xem bài'),
-            ),
+          if (firstId.isNotEmpty && when == null) TextButton(onPressed: () => openInFacebook(postLink(firstId)), child: const Text('Xem bài')),
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Đóng')),
         ],
       ),
