@@ -1,0 +1,3 @@
+TÍNH NĂNG MỚI
+• Menu › **Thông tin chi tiết Page**: giống Business Suite, xem Lượt xem, Người xem, Lượt tương tác, Lượt click liên kết, Người theo dõi mới trong 7 hoặc 28 ngày, có biểu đồ theo ngày và **% tăng giảm so với kỳ trước**.
+• Cùng màn: nội dung hàng đầu theo lượt xem (bấm để mở bài) và thẻ **Kế hoạch hàng tuần** (đăng 6 bài, kết nối Instagram) tự tính từ bài đã đăng.
