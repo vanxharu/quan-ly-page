@@ -1,0 +1,8 @@
+CẢI TIẾN
+• Tổng quan & số liệu Page: thêm ô **Kế hoạch hàng tuần & Kết quả** ở trên cùng, bấm vào mở màn Thông tin chi tiết.
+• Kế hoạch hàng tuần: bấm cây bút để **đổi mục tiêu số bài mỗi tuần** (mặc định 6).
+
+SỬA LỖI
+• Thông tin chi tiết Page: hiện ngay các mục
+Trước: phải chờ đọc xong mọi số liệu mới hiện, mạng chậm hoặc Facebook không trả số thì không thấy Kế hoạch hàng tuần và Kết quả.
+Sau: các mục hiện ngay, số nào về trước điền trước; Facebook không trả số thì ghi rõ lý do và cách cấp lại quyền.
