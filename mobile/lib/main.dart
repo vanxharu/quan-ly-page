@@ -220,6 +220,17 @@ Future<void> clearAccountFiles() async {
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Bản phát hành: lỗi khi vẽ màn hình chỉ hiện ô xám trống. Hiện lý do để người dùng chụp gửi, biết ngay chỗ nào lỗi.
+  ErrorWidget.builder = (d) => Material(
+    color: Bs.bg,
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Text(
+        '⚠️ Màn hình này bị lỗi, chụp màn hình gửi để sửa:\n${d.exceptionAsString()}\n${d.stack.toString().split('\n').take(4).join('\n')}',
+        style: const TextStyle(fontSize: 12, color: Bs.text),
+      ),
+    ),
+  );
   onTokenExpired = () {
     // Đang đăng nhập / mở app thì _loadPages tự xử lý; chỉ đăng xuất một lần.
     if (session.token == null || session.loading) return;

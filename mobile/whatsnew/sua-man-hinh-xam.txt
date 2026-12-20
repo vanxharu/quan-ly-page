@@ -1,0 +1,7 @@
+SỬA LỖI
+• Tài sản của tôi: **bấm Lên đơn không còn màn hình xám**
+Trước: ở Tài sản của tôi bấm Lên đơn (cho Page hoặc cho bài viết) thì hiện màn hình xám, không lên đơn được.
+Sau: mở đúng màn lên đơn, có sẵn link của Page / bài viết.
+• Màn hình lỗi: hiện lý do thay vì ô xám
+Trước: chỗ nào lỗi khi vẽ thì chỉ thấy màn hình xám trống.
+Sau: hiện dòng **"Màn hình này bị lỗi"** kèm lý do, chụp gửi là biết ngay chỗ cần sửa.

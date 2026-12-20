@@ -3039,7 +3039,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             label: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 220),
               child: Text(
-                l == profile ? 'Nick khách' : (l == _pageLink ? 'Trang ${cust!.page.name}' : _shortLink(l)),
+                l == profile ? 'Nick khách' : (l == _pageLink ? 'Trang ${(cust?.page ?? widget.ownPage)?.name ?? 'Page'}' : _shortLink(l)),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
