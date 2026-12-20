@@ -1,8 +1,9 @@
 CẢI TIẾN
-• Tổng quan & số liệu Page: thêm ô **Kế hoạch hàng tuần & Kết quả** ở trên cùng, bấm vào mở màn Thông tin chi tiết.
-• Kế hoạch hàng tuần: bấm cây bút để **đổi mục tiêu số bài mỗi tuần** (mặc định 6).
+• **Thông tin chi tiết Page làm lại giống Business Suite**: dòng lượt xem tăng/giảm, 4 ô Lượt xem, Lượt tương tác, Người liên hệ nhắn tin, Lượt theo dõi; nội dung hàng đầu theo lượt xem / lượt tương tác; các mục Nhắn tin (người liên hệ, tỷ lệ phản hồi, lượt bắt đầu cuộc trò chuyện), Nội dung, Đối tượng và Đề xuất.
+• **Kế hoạch hàng tuần**: thanh nhiệm vụ có vạch Mục tiêu hàng tuần, "Còn N ngày", bấm Xem nhiệm vụ để xem từng việc; bấm cây bút để đổi số bài mỗi tuần.
+• Tổng quan & số liệu Page: thêm ô **Kế hoạch hàng tuần & Kết quả** ở trên cùng.
 
 SỬA LỖI
 • Thông tin chi tiết Page: hiện ngay các mục
-Trước: phải chờ đọc xong mọi số liệu mới hiện, mạng chậm hoặc Facebook không trả số thì không thấy Kế hoạch hàng tuần và Kết quả.
-Sau: các mục hiện ngay, số nào về trước điền trước; Facebook không trả số thì ghi rõ lý do và cách cấp lại quyền.
+Trước: phải chờ đọc xong mọi số liệu mới hiện, mạng chậm thì không thấy Kế hoạch hàng tuần và Kết quả.
+Sau: các mục hiện ngay, số nào về trước điền trước.

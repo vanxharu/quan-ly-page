@@ -722,6 +722,46 @@ async function bot({ userToken, pageId, enabled, psid, minutes }) {
 }
 // App Android: số liệu 7 ngày từ CSDL máy chủ bot (tin khách, khách, giờ đông khách) cho các Page của người dùng.
 // Thêm cho biểu đồ: days = các ngày (giờ VN, cũ → mới); mỗi Page có daily {inbound, outbound, customers} theo ngày và hours riêng.
+// ── Số liệu nhắn tin của một Page cho màn Thông tin chi tiết (app Android), 2 kỳ liền nhau (kỳ trước + kỳ này) ──
+// Người liên hệ nhắn tin: khách khác nhau có nhắn trong ngày. Lượt bắt đầu cuộc trò chuyện: tin khách sau ≥ 24 giờ im lặng
+// (hoặc tin đầu tiên). Đã phản hồi: cuộc trò chuyện đó có tin của Page (người hoặc bot) trong 24 giờ sau.
+function msgInsightsOf(rows, start, n2) {
+  const zeros = () => Array(n2).fill(0), contacts = Array.from({ length: n2 }, () => new Set());
+  const started = zeros(), replied = zeros(), last = {}, open = {};
+  for (const r of [...rows].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))) {
+    const t = Date.parse(r.created_at), d = Math.floor((t - start) / 864e5);
+    if (r.from_page) {
+      const o = open[r.psid];
+      if (o && !o.done && t - o.t <= 864e5) { o.done = true; if (o.d >= 0) replied[o.d]++; }
+      continue;
+    }
+    if (last[r.psid] === undefined || t - last[r.psid] >= 864e5) {
+      open[r.psid] = { t, d: d >= 0 && d < n2 ? d : -1, done: false };
+      if (d >= 0 && d < n2) started[d]++;
+    }
+    last[r.psid] = t;
+    if (d >= 0 && d < n2) contacts[d].add(r.psid);
+  }
+  const half = n2 / 2, uniq = (a, b) => new Set(contacts.slice(a, b).flatMap(s => [...s])).size;
+  return { contacts: contacts.map(s => s.size), started, replied, contactsPrev: uniq(0, half), contactsCur: uniq(half, n2) };
+}
+
+async function msg_insights({ userToken, pageId, days = 28 }) {
+  const ids = await userPages(userToken);
+  if (!ids.includes(String(pageId))) throw new Error('Không có quyền với Page này.');
+  const nd = Math.min(Math.max(Number(days) || 28, 1), 30), n2 = nd * 2, VN = 7 * 36e5;
+  const start = Math.floor((Date.now() + VN) / 864e5 - (n2 - 1)) * 864e5 - VN;
+  // Đọc thêm 1 ngày trước kỳ để biết tin đầu kỳ có phải bắt đầu cuộc trò chuyện mới không.
+  const since = new Date(start - 864e5).toISOString(), rows = [];
+  for (let off = 0; off < 50000; off += 1000) {
+    const part = (await db(`messages?page_id=eq.${pageId}&created_at=gte.${since}&select=psid,from_page,created_at&order=id.asc&limit=1000&offset=${off}`)) || [];
+    rows.push(...part);
+    if (part.length < 1000) break;
+  }
+  const days2 = Array.from({ length: n2 }, (_, i) => new Date(start + VN + i * 864e5).toISOString().slice(0, 10));
+  return { days: days2, ...msgInsightsOf(rows, start, n2) };
+}
+
 async function stats({ userToken, days = 7 }) {
   const ids = await userPages(userToken);
   const nd = Math.min(Math.max(Number(days) || 7, 1), 30), VN = 7 * 36e5;
@@ -778,7 +818,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    const appFn = { push_register, inbox, comments, bot, stats, bot_settings, diag, flows, run_flow, post_schedule }[peek.action];
+    const appFn = { push_register, inbox, comments, bot, stats, msg_insights, bot_settings, diag, flows, run_flow, post_schedule }[peek.action];
     if (appFn) { try { return json(await appFn(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
@@ -793,4 +833,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { comments, post_schedule, publish_due, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };
+if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, post_schedule, publish_due, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };
