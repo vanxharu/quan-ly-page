@@ -1,0 +1,5 @@
+TÍNH NĂNG MỚI
+• Tài sản của tôi › Page: **mỗi thẻ Page có thêm 2 dòng số liệu**.
+  Dòng 1: follow, like, sao đánh giá. Follow và like có mũi tên ▲▼ so với hôm qua.
+  Dòng 2: follow tăng trong tháng, đơn đang chạy, tin chưa đọc (màu cam), tình trạng Page (token hết hạn hiện màu đỏ).
+• **Chi tiết Page**: bấm vào tên Page trên thẻ để mở. Số liệu chia 4 nhóm: Chỉ số Page, Nội dung 7 ngày, Tin nhắn, Đơn đã lên.

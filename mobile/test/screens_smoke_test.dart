@@ -15,6 +15,7 @@ import 'package:quanlypage/goldtime.dart';
 import 'package:quanlypage/insights.dart';
 import 'package:quanlypage/main.dart';
 import 'package:quanlypage/more.dart';
+import 'package:quanlypage/pagestats.dart';
 import 'package:quanlypage/post.dart';
 import 'package:quanlypage/posts.dart';
 import 'package:quanlypage/pricelist.dart';
@@ -23,8 +24,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   final p = FbPage('P', 'Shop', 't', '');
   final screens = <String, Widget Function()>{
-    'own order': () => NewOrderScreen(ownPage: p, own: true, link: 'https://facebook.com/P\nhttps://facebook.com/P/posts/1'),
-    'own order many pages': () => const NewOrderScreen(own: true, link: 'https://facebook.com/P'),
+    'own order': () => NewOrderScreen(
+      ownPage: p,
+      own: true,
+      link: 'https://facebook.com/P\nhttps://facebook.com/P/posts/1',
+    ),
+    'own order many pages': () =>
+        const NewOrderScreen(own: true, link: 'https://facebook.com/P'),
     'order': () => const NewOrderScreen(),
     'pick': () => const NewOrderScreen(pickOnly: true, platform: 'Facebook'),
     'assets': () => const AssetsScreen(),
@@ -49,6 +55,17 @@ void main() {
     'comments': () => const CommentsScreen(),
     'orders': () => const OrdersScreen(),
     'more': () => const MoreScreen(),
+    'page detail': () => PageDetailScreen(page: p, unread: 2),
+    'page detail nums': () => PageDetailScreen(
+      page: p,
+      nums: PageNums()
+        ..followers = 1200
+        ..fans = 900
+        ..followDay = 3
+        ..fanDay = -1
+        ..stars = 4.8
+        ..ratings = 25,
+    ),
   };
   for (final e in screens.entries) {
     testWidgets('mở màn hình không lỗi: ${e.key}', (t) async {
@@ -60,7 +77,9 @@ void main() {
       final old = FlutterError.onError;
       FlutterError.onError = (d) {
         if (d.library == 'widgets library' || d.library == 'rendering library')
-          errs.add('${d.exception}\n${d.stack.toString().split('\n').take(3).join('\n')}');
+          errs.add(
+            '${d.exception}\n${d.stack.toString().split('\n').take(3).join('\n')}',
+          );
       };
       await t.pumpWidget(MaterialApp(home: e.value()));
       for (var i = 0; i < 4; i++) {

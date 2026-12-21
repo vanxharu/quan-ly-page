@@ -10,6 +10,7 @@ import 'api.dart';
 import 'baostar.dart';
 import 'cloud.dart';
 import 'main.dart';
+import 'pagestats.dart';
 import 'post.dart' show postLink;
 import 'posts.dart' show compactCount;
 import 'theme.dart';
@@ -130,6 +131,8 @@ class AssetsScreen extends StatefulWidget {
 class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderStateMixin {
   late final tabs = TabController(length: 2, vsync: this);
   Map<String, AutoOwn> auto = {};
+  final nums = <String, PageNums>{};
+  Map<String, int> unread = {};
   List<PagePost> posts = [];
   final picked = <String>{};
   bool loading = false;
@@ -141,7 +144,16 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
     tabs.addListener(() => setState(() {}));
     AutoOwnStore.load().then((a) => mounted ? setState(() => auto = a) : null);
     loadPosts();
+    loadNums();
   }
+
+  Future<void> loadNums() async {
+    unreadByPage().then((u) => mounted ? setState(() => unread = u) : null);
+    await Future.wait([for (final p in session.pages) loadPageNums(p).then((n) => mounted ? setState(() => nums[p.id] = n) : null)]);
+  }
+
+  void openDetail(FbPage p) =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => PageDetailScreen(page: p, nums: nums[p.id], unread: unread[p.id] ?? 0)));
 
   @override
   void dispose() {
@@ -221,6 +233,7 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
       child: Column(
         children: [
           ListTile(
+            onTap: () => openDetail(p),
             leading: avatar(p.picture, p.name, r: 20),
             title: Text(
               p.name,
@@ -228,13 +241,14 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
-            subtitle: const Text('Tăng like, theo dõi Page'),
+            subtitle: const Text('Bấm xem chi tiết Page', style: TextStyle(fontSize: 12, color: Bs.blue)),
             trailing: FilledButton.tonalIcon(
               onPressed: () => openOwnOrder(context, page: p, links: [pageUrl(p)]),
               icon: const Icon(Icons.rocket_launch_outlined, size: 18),
               label: const Text('Lên đơn'),
             ),
           ),
+          pageNumsLines(p, nums[p.id], unread[p.id] ?? 0),
           const Divider(height: 1),
           SwitchListTile(
             title: const Text('Tự lên đơn cho bài mới'),
@@ -254,7 +268,9 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
 
   Widget pagesTab() {
     final (n, cost) = spent;
-    return ListView(
+    return RefreshIndicator(
+      onRefresh: loadNums,
+      child: ListView(
       padding: const EdgeInsets.only(top: 8, bottom: 24),
       children: [
         Padding(
@@ -273,6 +289,7 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
           ),
         ),
       ],
+      ),
     );
   }
 
