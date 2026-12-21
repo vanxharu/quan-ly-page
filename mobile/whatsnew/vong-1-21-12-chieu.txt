@@ -1,0 +1,6 @@
+CẢI TIẾN
+• Đăng bài: gõ bài dài có ảnh mượt hơn, app không ghi lại ảnh nháp mỗi lần gõ chữ (chỉ ghi khi đổi ảnh).
+
+SỬA LỖI
+• Trước: video Live đã hẹn trong Chi tiết Page hiện ngày tạo thay cho ngày hẹn phát.
+• Sau: hiện đúng ngày giờ hẹn phát.
