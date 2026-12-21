@@ -12,6 +12,7 @@ import 'assets.dart';
 import 'baostar.dart';
 import 'cloud.dart';
 import 'inbox.dart' show convsFromCache;
+import 'msgbutton.dart' show serverScheduleRows;
 import 'insights.dart' show dayKey, insightSeries, responseRate;
 import 'main.dart';
 import 'pageapi.dart' show isTokenError;
@@ -26,6 +27,7 @@ class PageNums {
   double? stars;
   String error = '';
   bool tokenBad = false;
+  int schedErr = 0; // bài hẹn máy chủ đăng lỗi
 }
 
 /// Ghi số hôm nay vào [hist] (ngày → [theo dõi, thích], giữ 40 ngày) rồi tính chênh lệch với ngày gần nhất trước hôm nay,
@@ -70,6 +72,9 @@ Future<PageNums> loadPageNums(FbPage p, {DateTime? now}) async {
     n.fans = (r['fan_count'] as num?)?.toInt();
     n.stars = (r['overall_star_rating'] as num?)?.toDouble();
     n.ratings = (r['rating_count'] as num?)?.toInt();
+    n.schedErr = await serverScheduleRows(session.token ?? '')
+        .then((l) => l.where((x) => '${x['page_id']}' == p.id && x['status'] == 'error').length)
+        .catchError((_) => 0);
   } catch (e) {
     n.tokenBad = isTokenError(e);
     n.error = friendlyError(e);
@@ -147,6 +152,8 @@ Widget delta(int? d, {double size = 12}) => d == null || d == 0
     ? ('Đang tải…', Bs.text3)
     : n.tokenBad
     ? ('Token hết hạn', Bs.red)
+    : n.schedErr > 0
+    ? ('${n.schedErr} bài hẹn đăng lỗi', Bs.red)
     : n.error.isNotEmpty
     ? ('Lỗi tải số liệu', Bs.amberDark)
     : ('Hoạt động tốt', Bs.green);

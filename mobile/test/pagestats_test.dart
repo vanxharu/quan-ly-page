@@ -2,6 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quanlypage/pagestats.dart';
 
 void main() {
+  test('tình trạng Page: token hỏng trước, rồi bài hẹn đăng lỗi, rồi lỗi tải', () {
+    expect(pageState(null).$1, 'Đang tải…');
+    expect(pageState(PageNums()).$1, 'Hoạt động tốt');
+    expect(pageState(PageNums()..schedErr = 2).$1, '2 bài hẹn đăng lỗi');
+    expect(pageState(PageNums()..schedErr = 2..tokenBad = true).$1, 'Token hết hạn');
+    expect(pageState(PageNums()..error = 'x').$1, 'Lỗi tải số liệu');
+  });
   test('lần đầu: chưa có hôm qua, chưa có mốc tháng', () {
     final h = <String, dynamic>{};
     final d = snapshotDeltas(h, DateTime(2026, 12, 21, 9), 100, 50);
