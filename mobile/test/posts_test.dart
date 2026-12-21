@@ -63,18 +63,6 @@ void main() {
     expect(pageLabel(page, [page]), 'Shop');
     expect(shortPostId('123_9876543210'), '543210');
   });
-  test('scheduleBreakdown splits Facebook schedule and bot-held posts per Page', () {
-    final other = FbPage('2', 'VN Media', 'tok', '');
-    final t = DateTime(2026, 12, 18, 7);
-    final a = PagePost(page, '1_1', 'A', '', '', t, true);
-    final b = PagePost(page, '1_2', 'B', '', '', t, true)..viaServer = true;
-    final c = PagePost(other, '2_3', 'C', '', '', t, true);
-    final r = scheduleBreakdown([a, b, c], [page, other]);
-    expect(r.map((x) => (x.page.id, x.facebook, x.server)), [('1', 1, 1), ('2', 1, 0)]);
-    // Page chưa có bài hẹn vẫn hiện, lên đầu.
-    expect(scheduleBreakdown([c], [page, other]).map((x) => (x.page.id, x.facebook + x.server)), [('1', 0), ('2', 1)]);
-  });
-
   test('compactCount and post insights', () {
     expect([compactCount(950), compactCount(1234), compactCount(25000), compactCount(2500000)], ['950', '1,2K', '25K', '2,5Tr']);
     final p = PagePost.fromJson(page, {

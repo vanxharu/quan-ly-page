@@ -79,11 +79,20 @@ Future<String> publishWithButton(
     }
     return story;
   }
+  await serverSchedule(p, userToken, story, at);
+  return story;
+}
+
+/// Nhờ máy chủ bot đăng bài ẩn (chưa đăng) [story] lúc [at]: mọi bài hẹn giờ của app đi đường này, không dùng lịch Facebook.
+/// Máy chủ không nhận thì xoá bài ẩn rồi báo lỗi, để bấm hẹn lại không ra 2 bài.
+Future<void> serverSchedule(FbPage p, String userToken, String story, DateTime at) async {
+  _rows = null;
   try {
     await server('post_schedule', {'userToken': userToken, 'op': 'add', 'pageId': p.id, 'postId': story, 'at': at.toUtc().toIso8601String()});
   } on ApiError catch (e) {
     if (e.tokenExpired) rethrow;
-    // Máy chủ đã trả lời là không nhận: bài ẩn chưa ai thấy, báo để hẹn cách thường thay thế.
+    // Máy chủ đã trả lời là không nhận: bài ẩn chưa ai thấy, xoá đi rồi báo.
+    await fbDelete('/$story', p.token).catchError((_) => <String, dynamic>{});
     throw ButtonUnavailable('Máy chủ bot chưa nhận lịch đăng ($e).');
   } catch (e) {
     // Rớt mạng / hết giờ chờ: máy chủ có thể ĐÃ nhận lịch. Hỏi lại danh sách trước khi hẹn cách khác (tránh 2 bài).
@@ -102,7 +111,24 @@ Future<String> publishWithButton(
       throw ButtonUnavailable('Máy chủ bot chưa nhận lịch đăng ($e).');
     }
   }
-  return story;
+}
+
+({String token, DateTime at, Future<List<Map>> rows})? _rows;
+
+/// Lịch bài hẹn trên máy chủ bot (bài chờ đăng + bài đăng lỗi) của mọi Page của tài khoản. Nhớ 20 giây để
+/// Tổng quan tải nhiều Page cùng lúc chỉ hỏi máy chủ một lần.
+Future<List<Map>> serverScheduleRows(String userToken) {
+  final c = _rows;
+  if (c != null && c.token == userToken && DateTime.now().difference(c.at) < const Duration(seconds: 20)) return c.rows;
+  final rows = userToken.isEmpty
+      ? Future.value(<Map>[])
+      : server('post_schedule', {'userToken': userToken, 'op': 'list'}).then((r) => (r['posts'] as List? ?? []).whereType<Map>().toList());
+  _rows = (token: userToken, at: DateTime.now(), rows: rows);
+  rows.catchError((_) {
+    if (identical(_rows?.rows, rows)) _rows = null;
+    return <Map>[];
+  });
+  return rows;
 }
 
 /// Các bước chuẩn bị (chưa có gì công khai): lỗi nào cũng thành [ButtonUnavailable], trừ token hết hạn.
@@ -151,10 +177,9 @@ Future<String> _story(FbPage p, String userToken, String text, List<int>? image,
   return story;
 }
 
-/// Bài có nút đang chờ máy chủ bot đăng (Facebook không liệt kê loại bài này trong "Đã lên lịch").
+/// Bài hẹn giờ của app: máy chủ bot giữ lịch, tới giờ đăng bài ẩn đã tạo sẵn trên Facebook.
 Future<List<PagePost>> loadServerScheduled(String userToken, List<FbPage> pages) async {
-  if (userToken.isEmpty) return [];
-  final rows = ((await server('post_schedule', {'userToken': userToken, 'op': 'list'}))['posts'] as List? ?? []).whereType<Map>();
+  final rows = await serverScheduleRows(userToken);
   final byId = {for (final p in pages) p.id: p};
   final out = <PagePost>[];
   await Future.wait([
@@ -177,9 +202,15 @@ PagePost serverPost(FbPage page, Map row, Map j) {
   return p;
 }
 
-Future<void> serverReschedule(String userToken, PagePost p, DateTime at) =>
-    server('post_schedule', {'userToken': userToken, 'op': 'update', 'postId': p.id, 'at': at.toUtc().toIso8601String()});
-Future<void> serverCancel(String userToken, PagePost p) => server('post_schedule', {'userToken': userToken, 'op': 'cancel', 'postId': p.id});
+Future<void> serverReschedule(String userToken, PagePost p, DateTime at) {
+  _rows = null;
+  return server('post_schedule', {'userToken': userToken, 'op': 'update', 'postId': p.id, 'at': at.toUtc().toIso8601String()});
+}
+
+Future<void> serverCancel(String userToken, PagePost p) {
+  _rows = null;
+  return server('post_schedule', {'userToken': userToken, 'op': 'cancel', 'postId': p.id});
+}
 
 /// Xoá / huỷ một bài. Bài có nút chờ máy chủ bot đăng: bỏ lịch trên máy chủ TRƯỚC rồi mới xoá trên Facebook.
 /// Làm ngược lại thì bài đã bị xoá trên Facebook (ở Business Suite, hoặc lần trước xoá xong mà bỏ lịch lỗi)

@@ -124,7 +124,8 @@ async function schedule_post({ pageId, postId, at }) {
   await db('scheduled_posts', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { post_id: postId, page_id: pageId, publish_at: new Date(at).toISOString(), status: 'pending', error: '' } });
   return { ok: true };
 }
-// App Android: lịch đăng bài ảnh/chữ + nút Gửi tin nhắn (bài ẩn từ mẫu quảng cáo), xác minh bằng token Facebook, chỉ Page của đúng tài khoản.
+// App Android: lịch đăng của MỌI bài hẹn giờ (app tạo bài ẩn published=false hoặc bài ẩn từ mẫu quảng cáo; app không dùng lịch
+// hẹn của Facebook vì Graph hay trả thiếu). Xác minh bằng token Facebook, chỉ Page của đúng tài khoản.
 // op add: giữ lịch (Page chưa nối máy chủ thì tự nối, bot tắt) · list: bài đang chờ / lỗi · update: đổi giờ · cancel: bỏ lịch (app tự xoá bài ẩn).
 async function post_schedule({ userToken, op, pageId, postId, at }) {
   const ids = await userPages(userToken);

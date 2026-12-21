@@ -85,30 +85,40 @@ void main() {
       expect(posts, 2);
     });
 
-    test('hẹn giờ: rớt mạng mà lịch Facebook đã có bài đúng giờ, cùng nội dung → dùng bài đó', () async {
+    test('hẹn giờ: tạo bài ẩn rồi máy chủ bot giữ lịch (không dùng lịch Facebook)', () async {
       final at = DateTime(2026, 12, 20, 19, 30);
+      Map? sent;
       client = MockClient((r) async {
-        expect(r.url.path, endsWith('/scheduled_posts'));
-        return http.Response.bytes(
-          utf8.encode(jsonEncode({
-            'data': [
-              {'id': '111_7', 'message': 'Sale cuối tuần', 'scheduled_publish_time': unixSeconds(at) + 3600},
-              {'id': '111_8', 'message': 'Sale cuối tuần\n\n💬 Nhắn tin', 'scheduled_publish_time': unixSeconds(at)},
-            ],
-          })),
-          200,
-          headers: {'content-type': 'application/json; charset=UTF-8'},
-        );
+        sent = jsonDecode(r.body) as Map;
+        return http.Response(jsonEncode({'ok': true}), 200);
       });
-      expect(await guardDuplicate(page, 'Sale cuối tuần', at, () => throw http.ClientException('reset')), '111_8');
+      session.token = 'u';
+      expect(await guardDuplicate(page, 'Sale', at, () async => '111_8'), '111_8');
+      expect(sent, containsPair('action', 'post_schedule'));
+      expect(sent, containsPair('op', 'add'));
+      expect(sent, containsPair('postId', '111_8'));
+      expect(sent, containsPair('at', at.toUtc().toIso8601String()));
     });
 
-    test('hẹn giờ: rớt mạng, chưa thấy trên lịch → báo "có thể đã được hẹn"', () async {
-      client = MockClient((r) async => http.Response(jsonEncode({'data': []}), 200));
-      await expectLater(
-        guardDuplicate(page, 'x', DateTime(2026, 12, 20), () => throw http.ClientException('reset')),
-        throwsA(isA<PostUncertain>().having((e) => '$e', 'msg', contains('Bài đã lên lịch'))),
-      );
+    test('hẹn giờ: rớt mạng lúc tạo bài ẩn → báo lỗi, không gửi lịch cho máy chủ', () async {
+      var calls = 0;
+      client = MockClient((r) async {
+        calls++;
+        return http.Response('{}', 200);
+      });
+      await expectLater(guardDuplicate(page, 'x', DateTime(2026, 12, 20), () => throw http.ClientException('reset')), throwsA(isA<http.ClientException>()));
+      expect(calls, 0);
+    });
+
+    test('hẹn giờ: máy chủ không nhận lịch → xoá bài ẩn rồi báo lỗi', () async {
+      final seen = <String>[];
+      client = MockClient((r) async {
+        seen.add(r.method);
+        return r.method == 'DELETE' ? http.Response('{"success":true}', 200) : http.Response(jsonEncode({'error': 'denied'}), 200);
+      });
+      session.token = 'u';
+      await expectLater(guardDuplicate(page, 'x', DateTime(2026, 12, 20), () async => '111_9'), throwsA(isA<ButtonUnavailable>()));
+      expect(seen, ['POST', 'DELETE']);
     });
 
     test('bài nhiều ảnh: bước cuối hết giờ chờ nhưng đã lên → dùng bài đó', () async {
