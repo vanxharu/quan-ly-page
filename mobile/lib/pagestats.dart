@@ -525,23 +525,25 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
     ),
   ];
 
-  Future<void> postReel() async {
-    final f = await ImagePicker().pickVideo(source: ImageSource.gallery, maxDuration: const Duration(seconds: 90));
+  /// long: đăng video thường lên Page (không giới hạn 90 giây như reel).
+  Future<void> postReel({bool long = false}) async {
+    final kind = long ? 'video' : 'reel';
+    final f = await ImagePicker().pickVideo(source: ImageSource.gallery, maxDuration: long ? null : const Duration(seconds: 90));
     if (f == null || !mounted) return;
     final box = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Đăng reel lên ${p.name}?'),
+        title: Text('Đăng $kind lên ${p.name}?'),
         content: TextField(
           controller: box,
           minLines: 2,
           maxLines: 5,
-          decoration: const InputDecoration(hintText: 'Nội dung reel (có thể thêm #hashtag)', helperText: 'Video dọc 9:16, dài 3–90 giây.'),
+          decoration: InputDecoration(hintText: 'Nội dung $kind (có thể thêm #hashtag)', helperText: long ? 'Video dài, tải lên có thể mất vài phút.' : 'Video dọc 9:16, dài 3–90 giây.'),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Đăng reel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text('Đăng $kind')),
         ],
       ),
     );
@@ -549,11 +551,15 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
     final m = ScaffoldMessenger.of(context);
     m.showSnackBar(const SnackBar(content: Text('Đang tải video lên…')));
     try {
-      await publishReel(p, await f.readAsBytes(), box.text.trim());
-      m.showSnackBar(const SnackBar(content: Text('Đã gửi reel, Facebook xử lý video vài phút rồi reel mới hiện.')));
+      if (long) {
+        await publishVideo(p, f.path, box.text.trim());
+      } else {
+        await publishReel(p, await f.readAsBytes(), box.text.trim());
+      }
+      m.showSnackBar(SnackBar(content: Text('Đã gửi $kind, Facebook xử lý video vài phút rồi mới hiện.')));
       if (mounted) load();
     } catch (e) {
-      m.showSnackBar(SnackBar(content: Text('Chưa đăng được reel: ${friendlyError(e)}')));
+      m.showSnackBar(SnackBar(content: Text('Chưa đăng được $kind: ${friendlyError(e)}')));
     }
   }
 
@@ -578,7 +584,13 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
             ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-          child: OutlinedButton.icon(onPressed: postReel, icon: const Icon(Icons.video_call_outlined, size: 18), label: const Text('Đăng reel')),
+          child: Wrap(
+            spacing: 8,
+            children: [
+              OutlinedButton.icon(onPressed: postReel, icon: const Icon(Icons.video_call_outlined, size: 18), label: const Text('Đăng reel')),
+              OutlinedButton.icon(onPressed: () => postReel(long: true), icon: const Icon(Icons.movie_creation_outlined, size: 18), label: const Text('Đăng video dài')),
+            ],
+          ),
         ),
       ],
     ),
@@ -604,6 +616,33 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
       ],
     ),
   ];
+
+  Future<void> changePhoto({required bool cover}) async {
+    final what = cover ? 'ảnh bìa' : 'ảnh đại diện';
+    final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 2048, imageQuality: 90);
+    if (f == null || !mounted) return;
+    final bytes = await f.readAsBytes();
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Đổi $what của ${p.name}?'),
+        content: ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(bytes, height: 200, fit: BoxFit.cover)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Đổi')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final m = ScaffoldMessenger.of(context);
+    try {
+      await (cover ? setPageCover : setPagePicture)(p, bytes, f.name);
+      m.showSnackBar(SnackBar(content: Text('Đã đổi $what.')));
+    } catch (e) {
+      m.showSnackBar(SnackBar(content: Text('Chưa đổi được $what: ${friendlyError(e)}')));
+    }
+  }
 
   Future<void> editInfo() async {
     final m = ScaffoldMessenger.of(context);
@@ -743,7 +782,18 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
           ),
         ],
       ),
-      actions: [IconButton(tooltip: 'Sửa thông tin Page', icon: const Icon(Icons.edit_outlined), onPressed: editInfo)],
+      actions: [
+        PopupMenuButton<String>(
+          icon: const Icon(Icons.edit_outlined),
+          tooltip: 'Sửa Page',
+          onSelected: (v) => v == 'info' ? editInfo() : changePhoto(cover: v == 'cover'),
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'info', child: Text('Sửa thông tin Page')),
+            PopupMenuItem(value: 'pic', child: Text('Đổi ảnh đại diện')),
+            PopupMenuItem(value: 'cover', child: Text('Đổi ảnh bìa')),
+          ],
+        ),
+      ],
     ),
     body: RefreshIndicator(
       onRefresh: load,

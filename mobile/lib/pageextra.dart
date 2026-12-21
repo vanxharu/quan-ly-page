@@ -4,10 +4,13 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
+
 import 'api.dart';
 import 'baostar.dart' show money;
 import 'main.dart';
 import 'msgbutton.dart' show adAccount;
+import 'pageapi.dart' show uploadUnpublishedPhoto;
 
 typedef Review = ({String text, String who, bool positive, int? stars, DateTime at, String story});
 
@@ -154,4 +157,48 @@ Future<Map<String, String>> loadPageInfo(FbPage p) async {
 Future<void> savePageInfo(FbPage p, Map<String, String> old, Map<String, String> now) async {
   final changed = {for (final k in now.keys) if (now[k]!.trim() != (old[k] ?? '').trim()) k: now[k]!.trim()};
   if (changed.isNotEmpty) await fbPost('/${p.id}', p.token, changed);
+}
+
+/// Số liệu sâu một bài: lượt bấm theo loại (link, ảnh, khác) và cảm xúc theo loại. Chỉ số Facebook bỏ thì bỏ qua.
+Future<({Map<String, int> clicks, Map<String, int> reactions})> loadPostDetail(PagePost p) async {
+  Future<Map<String, int>> metric(String name) => fbGet('/${p.id}/insights', p.page.token, {'metric': name}).then((r) {
+    final d = (r['data'] as List? ?? const []).whereType<Map>().firstOrNull;
+    final v = d?['values'] is List && (d!['values'] as List).isNotEmpty ? (d['values'] as List).first['value'] : null;
+    return {for (final e in (v is Map ? v.entries : const <MapEntry>[])) '${e.key}': (e.value as num? ?? 0).toInt()};
+  }, onError: (_) => <String, int>{});
+  final c = metric('post_clicks_by_type'), re = metric('post_reactions_by_type_total');
+  return (clicks: await c, reactions: await re);
+}
+
+const reactionNames = {'like': '👍 Thích', 'love': '❤️ Yêu thích', 'care': '🥰 Thương thương', 'haha': '😆 Haha', 'wow': '😮 Wow', 'sorry': '😢 Buồn', 'anger': '😡 Phẫn nộ'};
+const clickNames = {'link clicks': 'Bấm vào link', 'photo view': 'Xem ảnh', 'video play': 'Phát video', 'other clicks': 'Bấm khác'};
+
+/// Chặn người trên Page (không bình luận, nhắn tin, thích được nữa): bình luận dùng mã người dùng, tin nhắn dùng PSID.
+Future<void> blockOnPage(FbPage p, {String? userId, String? psid}) async {
+  final r = await fbPost('/${p.id}/blocked', p.token, {
+    if (userId != null) 'user': [userId],
+    if (psid != null) 'psid': [psid],
+  });
+  if (r.values.any((v) => v == false)) throw ApiError('Facebook không chặn được người này.');
+}
+
+/// Đổi ảnh đại diện Page: tải ảnh lên (chưa đăng) rồi đặt làm ảnh đại diện.
+Future<void> setPagePicture(FbPage p, List<int> bytes, String filename) async {
+  final photo = await uploadUnpublishedPhoto(p, bytes, filename);
+  await fbPost('/${p.id}/picture', p.token, {'photo': photo});
+}
+
+/// Đổi ảnh bìa Page, không đăng tin "đã cập nhật ảnh bìa" lên bảng tin.
+Future<void> setPageCover(FbPage p, List<int> bytes, String filename) async {
+  final photo = await uploadUnpublishedPhoto(p, bytes, filename);
+  await fbPost('/${p.id}', p.token, {'cover': photo, 'no_feed_story': true});
+}
+
+/// Đăng video thường (dài, không phải reel) lên Page; đọc tệp thẳng từ máy, không nạp cả video vào bộ nhớ. Trả mã video.
+Future<String> publishVideo(FbPage p, String path, String text) async {
+  final req = http.MultipartRequest('POST', Uri.parse('${graph.replaceFirst('graph.', 'graph-video.')}/${p.id}/videos').replace(queryParameters: {'access_token': p.token}))
+    ..fields['description'] = text
+    ..files.add(await http.MultipartFile.fromPath('source', path));
+  final j = graphResult(await http.Response.fromStream(await client.send(req).timeout(const Duration(minutes: 15))));
+  return '${j['id'] ?? ''}';
 }

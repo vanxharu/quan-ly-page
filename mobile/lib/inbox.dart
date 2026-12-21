@@ -13,6 +13,7 @@ import 'crm.dart';
 import 'flows.dart' show flowsCall, stepLabel;
 import 'main.dart';
 import 'orderdetail.dart' show OrderDetailScreen;
+import 'pageextra.dart' show blockOnPage;
 import 'theme.dart';
 import 'push.dart';
 
@@ -1481,10 +1482,28 @@ class _ChatScreenState extends State<ChatScreen> {
     ).then((changed) => changed && mounted ? setState(() {}) : null).catchError((_) {});
   }
 
+  Future<void> block() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Chặn ${c.customerName}?'),
+        content: const Text('Người này không nhắn tin, bình luận hay thích bài trên Page được nữa. Bỏ chặn trong cài đặt Page trên Facebook.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Huỷ')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), style: TextButton.styleFrom(foregroundColor: Bs.red), child: const Text('Chặn')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await blockOnPage(c.page, psid: c.customerId);
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Đã chặn ${c.customerName}')));
+  }
+
   Future<void> menu(String v) async {
     try {
       if (v == 'history') return await showCustomerHistory(context, c);
       if (v == 'crm') return await openDetail();
+      if (v == 'block') return await block();
       final minutes = v == 'pause' ? 60 : (v == 'pause24' ? 1440 : 0);
       await server('bot', {'userToken': session.token, 'pageId': c.page.id, 'psid': c.customerId, 'minutes': minutes});
       if (mounted) setState(() => c.botPaused = minutes == 0 ? null : DateTime.now().add(Duration(minutes: minutes)));
@@ -1549,6 +1568,7 @@ class _ChatScreenState extends State<ChatScreen> {
             itemBuilder: (_) => [
               const PopupMenuItem(value: 'history', child: Text('Lịch sử đơn của khách')),
               const PopupMenuItem(value: 'crm', child: Text('Chi tiết, nhãn & ghi chú')),
+              const PopupMenuItem(value: 'block', child: Text('Chặn người này', style: TextStyle(color: Bs.red))),
               if (c.botPaused?.isAfter(DateTime.now()) ?? false)
                 const PopupMenuItem(value: 'resume', child: Text('Bật lại bot'))
               else ...[

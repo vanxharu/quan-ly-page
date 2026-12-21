@@ -13,6 +13,7 @@ import 'goldtime.dart';
 import 'main.dart';
 import 'post.dart' show PostScreen;
 import 'msgbutton.dart';
+import 'pageextra.dart' show loadPostDetail, reactionNames, clickNames;
 import 'theme.dart';
 
 const _weekdays = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -522,6 +523,40 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     return l.where((p) => ids.contains(p.page.id) && (pageFilter == null || p.page.id == pageFilter)).toList();
   }
 
+  /// Số liệu sâu một bài: lượt xem, người xem, bấm theo loại, cảm xúc theo loại.
+  void stats(PagePost p) => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (c) => FutureBuilder(
+      future: loadPostDetail(p),
+      builder: (c, snap) {
+        final d = snap.data;
+        Widget line(String k, int v) => ListTile(dense: true, title: Text(k), trailing: Text(compactCount(v), style: const TextStyle(fontWeight: FontWeight.w700)));
+        return ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.only(bottom: 24),
+          children: [
+            const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('Số liệu chi tiết', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+            if (p.views >= 0) line('Lượt xem', p.views),
+            if (p.reach >= 0) line('Người xem', p.reach),
+            line('Bình luận', p.comments),
+            line('Chia sẻ', p.shares),
+            if (d == null)
+              const Padding(padding: EdgeInsets.all(16), child: LinearProgressIndicator(minHeight: 2))
+            else ...[
+              for (final e in clickNames.entries)
+                if ((d.clicks[e.key] ?? 0) > 0) line(e.value, d.clicks[e.key]!),
+              for (final e in reactionNames.entries)
+                if ((d.reactions[e.key] ?? 0) > 0) line(e.value, d.reactions[e.key]!),
+              if (d.clicks.isEmpty && d.reactions.isEmpty)
+                const Padding(padding: EdgeInsets.all(16), child: Text('Facebook chưa cho đọc lượt bấm và cảm xúc theo loại của bài này.', style: TextStyle(color: Bs.text3))),
+            ],
+          ],
+        );
+      },
+    ),
+  );
+
   Widget menu(PagePost p) => PopupMenuButton<String>(
     onSelected: (v) => switch (v) {
       'edit' => edit(p),
@@ -531,6 +566,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       'open' => open(p),
       'pick' => startPicking(p),
       'order' => openOwnOrder(context, page: p.page, links: [postUrl(p)]),
+      'stats' => stats(p),
       _ => remove(p),
     },
     itemBuilder: (_) => [
@@ -538,6 +574,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       if (p.scheduled) const PopupMenuItem(value: 'time', child: Text('Đổi giờ đăng')),
       const PopupMenuItem(value: 'edit', child: Text('Sửa nội dung')),
       const PopupMenuItem(value: 'copy', child: Text('Chép nội dung')),
+      if (!p.scheduled) const PopupMenuItem(value: 'stats', child: Text('Số liệu chi tiết')),
       if (!p.scheduled) const PopupMenuItem(value: 'order', child: Text('Lên đơn Baostar')),
       if (!p.scheduled) const PopupMenuItem(value: 'open', child: Text('Xem trên Facebook')),
       const PopupMenuItem(value: 'pick', child: Text('Chọn nhiều bài')),

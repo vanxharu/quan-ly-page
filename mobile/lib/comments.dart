@@ -5,6 +5,7 @@ import 'api.dart';
 import 'inbox.dart';
 import 'main.dart';
 import 'pageapi.dart';
+import 'pageextra.dart' show blockOnPage;
 import 'theme.dart';
 
 /// Bình luận mới trên các bài gần đây của mọi Page: trả lời, thích, ẩn, nhắn riêng.
@@ -161,23 +162,38 @@ class CommentsScreenState extends State<CommentsScreen> {
 
   /// Xoá hẳn bình luận trên Facebook (hỏi lại trước).
   Future<void> remove(FbComment c) async {
-    final ok = await showDialog<bool>(
+    final ok = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Xoá bình luận?'),
         content: Text('Xoá bình luận của ${c.fromName} khỏi Facebook. Không khôi phục được (muốn giữ lại thì dùng Ẩn).\n\n"${short(c.message)}"'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Huỷ')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Huỷ')),
+          if (c.fromId.isNotEmpty && c.fromId != c.page.id)
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'block'),
+              style: TextButton.styleFrom(foregroundColor: Bs.red),
+              child: const Text('Xoá + chặn người này'),
+            ),
           TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () => Navigator.pop(ctx, 'del'),
             style: TextButton.styleFrom(foregroundColor: Bs.red),
             child: const Text('Xoá'),
           ),
         ],
       ),
     );
-    if (ok != true || !mounted) return;
-    final done = await act(c, () => deleteComment(c), 'Đã xoá bình luận', log: ('delete', 'Xoá bình luận của ${c.fromName}: ${short(c.message)}'));
+    if (ok == null || !mounted) return;
+    final block = ok == 'block';
+    final done = await act(
+      c,
+      () async {
+        await deleteComment(c);
+        if (block) await blockOnPage(c.page, userId: c.fromId);
+      },
+      block ? 'Đã xoá bình luận và chặn ${c.fromName}' : 'Đã xoá bình luận',
+      log: ('delete', '${block ? 'Xoá + chặn' : 'Xoá bình luận của'} ${c.fromName}: ${short(c.message)}'),
+    );
     if (done && mounted) setState(() => list.remove(c));
   }
 
