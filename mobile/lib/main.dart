@@ -14,6 +14,7 @@ import 'baostar.dart';
 import 'bank.dart';
 import 'botsettings.dart';
 import 'cloud.dart';
+import 'automation.dart' show AutomationScreen, automationKey;
 import 'comments.dart';
 import 'goldtime.dart' show resyncPostReminders;
 import 'more.dart';
@@ -573,7 +574,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         index: tab,
         children: [
           const InboxScreen(),
-          opened.contains(1) ? CommentsScreen(key: commentsKey) : const SizedBox.shrink(),
+          opened.contains(1) ? AutomationScreen(key: automationKey) : const SizedBox.shrink(),
           opened.contains(2) ? PostsScreen(key: postsKey, asTab: true) : const SizedBox.shrink(),
           opened.contains(3) ? OrdersScreen() : const SizedBox.shrink(),
           opened.contains(4) ? const MoreScreen() : const SizedBox.shrink(),
@@ -596,11 +597,11 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
           final first = opened.add(i);
           setState(() => tab = i);
           void open() {
-            if (i == 1) commentsKey.currentState?.opened();
+            if (i == 1) automationKey.currentState?.opened();
             if (i == 2) postsKey.currentState?.opened();
           }
 
-          // Thẻ vừa dựng lần đầu: Bình luận tự tải khi dựng; Đăng bài đợi khung hình này dựng xong mới có State để gọi opened().
+          // Thẻ vừa dựng lần đầu: Tự động tự tải khi dựng; Đăng bài đợi khung hình này dựng xong mới có State để gọi opened().
           if (!first) {
             open();
           } else if (i == 2) {
@@ -609,7 +610,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         },
         destinations: const [
           NavigationDestination(icon: Icon(Icons.chat_bubble_outline_rounded), selectedIcon: Icon(Icons.chat_bubble_rounded), label: 'Hộp thư'),
-          NavigationDestination(icon: Icon(Icons.mode_comment_outlined), selectedIcon: Icon(Icons.mode_comment_rounded), label: 'Bình luận'),
+          NavigationDestination(icon: Icon(Icons.bolt_outlined), selectedIcon: Icon(Icons.bolt_rounded), label: 'Tự động'),
           NavigationDestination(icon: Icon(Icons.edit_note_outlined), selectedIcon: Icon(Icons.edit_note_rounded), label: 'Đăng bài'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long_rounded), label: 'Đơn hàng'),
           NavigationDestination(icon: Icon(Icons.grid_view_rounded), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Menu'),
@@ -882,6 +883,7 @@ class _PagePickerGroupState extends State<PagePickerGroup> {
     if (comments != null && comments.pageFilter != null && !ids.contains(comments.pageFilter)) comments.pageFilter = null;
     posts?.refresh();
     comments?.refresh();
+    automationKey.currentState?.refresh();
     if (!mounted) return;
     setState(() {
       _touched = false;

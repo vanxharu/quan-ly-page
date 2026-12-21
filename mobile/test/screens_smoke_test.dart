@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quanlypage/activity.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/assets.dart';
+import 'package:quanlypage/automation.dart';
 import 'package:quanlypage/bank.dart';
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/botsettings.dart';
@@ -55,6 +56,7 @@ void main() {
     'insights': () => const InsightsScreen(),
     'insights page': () => InsightsScreen(page: p),
     'comments': () => const CommentsScreen(),
+    'automation': () => const AutomationScreen(),
     'orders': () => const OrdersScreen(),
     'more': () => const MoreScreen(),
     'order detail': () => const OrderDetailScreen({'providerOrderId': 5, 'svcStatus': 'In progress', 'refillable': true}, ''),

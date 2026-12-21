@@ -654,6 +654,17 @@ async function comments({ userToken, days = 30 }) {
   return { comments: rows.map(r => ({ page_id: r.page_id, ...(r.detail || {}) })) };
 }
 
+// App Android, tab Tự động: nhật ký việc máy chủ đã tự làm (trả lời từ khoá, ẩn / thích / trả lời bình luận, khách đặt đơn, lỗi)
+// cho các Page của người dùng, mới nhất trước.
+const AUTO_KINDS = ['keyword', 'comment', 'order', 'error'];
+async function auto_log({ userToken, days = 7 }) {
+  const ids = await userPages(userToken);
+  if (!ids.length) return { logs: [] };
+  const since = new Date(Date.now() - Math.min(Math.max(Number(days) || 7, 1), 30) * 864e5).toISOString();
+  const rows = (await db(`logs?page_id=in.(${ids.join(',')})&kind=in.(${AUTO_KINDS.join(',')})&created_at=gte.${since}&order=created_at.desc&limit=300&select=page_id,kind,detail,created_at`)) || [];
+  return { logs: rows };
+}
+
 // App Android: bật/tắt bot từng Page, tạm dừng bot với một khách (minutes = 0 → bật lại ngay).
 // App Android: đọc/sửa cài đặt bot (page_settings), câu trả lời theo từ khoá (rules kind=message), menu Messenger.
 // set: chỉ nhận các cột dưới đây; rules: {upsert:[...], remove:[id]}; apply: đẩy lời chào/menu/câu hỏi gợi ý lên Messenger.
@@ -885,7 +896,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    const appFn = { push_register, inbox, comments, bot, stats, msg_insights, bot_settings, diag, flows, run_flow, post_schedule }[peek.action];
+    const appFn = { push_register, inbox, comments, auto_log, bot, stats, msg_insights, bot_settings, diag, flows, run_flow, post_schedule }[peek.action];
     if (appFn) { try { return json(await appFn(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
@@ -900,4 +911,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };
+if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };

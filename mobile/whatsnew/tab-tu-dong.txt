@@ -1,0 +1,4 @@
+TÍNH NĂNG MỚI
+• Tab "Tự động" thay cho tab Bình luận ở thanh dưới. Mỗi Page có một thẻ để bật/tắt nhanh: bot trả lời tự động, tự thích bình luận, ẩn bình luận có số điện thoại, ẩn bình luận có link, tự lên đơn cho bài mới. Bot, thích và ẩn chạy trên máy chủ nên tắt app vẫn chạy.
+• Trong tab Tự động có lối vào Bình luận, Kịch bản bot và Cài đặt bot.
+• Nhật ký 7 ngày: xem máy chủ đã tự làm gì (bot trả lời từ khoá nào, ẩn / thích / trả lời bình luận của ai, khách đặt đơn qua bot, lỗi nếu có).
