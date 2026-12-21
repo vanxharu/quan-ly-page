@@ -151,7 +151,7 @@ async function post_schedule({ userToken, op, pageId, postId, at }) {
     return { ok: true };
   }
   if (op === 'cancel') {
-    // Giữ dòng với trạng thái cancelled (không xoá): đơn tự lên cho bài này biết bài đã bị huỷ mà bỏ, không lên đơn cho bài đã xoá.
+    // Giữ dòng với trạng thái cancelled (không xoá): đơn tự lên cho bài này biết lịch đã bỏ, hỏi Facebook bài còn không rồi mới lên đơn.
     await db(`scheduled_posts?post_id=eq.${postId}`, { method: 'PATCH', body: { status: 'cancelled', done_at: new Date().toISOString() } });
     return { ok: true };
   }
@@ -399,7 +399,13 @@ function placedText(q, made) {
 // Trạng thái bài hẹn (scheduled_posts) mà đơn tự lên trỏ tới; null = không phải bài hẹn của app.
 async function postStateOf(q) {
   const m = String(linesOfQ(q)[0]?.link || '').match(/facebook\.com\/(\d+)\/posts\/(\d+)/);
-  return m ? (await db(`scheduled_posts?post_id=eq.${m[1]}_${m[2]}&select=status,publish_at,error`))?.[0] || null : null;
+  const row = m ? (await db(`scheduled_posts?post_id=eq.${m[1]}_${m[2]}&select=status,publish_at,error`))?.[0] || null : null;
+  // Bỏ lịch vì bấm "Đăng ngay" thì bài đã công khai, vẫn lên đơn; bỏ lịch vì xoá bài (Facebook báo không còn bài) thì không.
+  if (row?.status === 'cancelled') {
+    const live = await fb(`/${m[1]}_${m[2]}?fields=is_published`, await pageToken(m[1])).then(j => j.is_published === true, () => false);
+    if (live) row.status = 'published';
+  }
+  return row;
 }
 async function scheduledOrders(now = Date.now()) {
   const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,quotes:data->quotes,orders:data->orders&data->quotes->>value=like.*scheduleAt*`);
