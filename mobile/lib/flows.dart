@@ -619,6 +619,8 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
                 child: Image.network(
                   img,
                   fit: BoxFit.cover,
+                  cacheWidth: (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round(),
+                  frameBuilder: Motion.fadeInFrame,
                   errorBuilder: (_, _, _) => const ColoredBox(color: Bs.bg),
                 ),
               ),

@@ -65,4 +65,13 @@ void main() {
     await t.pumpAndSettle();
     expect(t.widget<Opacity>(find.byType(Opacity)).opacity, 1);
   });
+
+  testWidgets('Motion.fadeInFrame: ảnh chưa có khung thì ẩn, ảnh có sẵn trong bộ nhớ hiện ngay', (t) async {
+    late BuildContext ctx;
+    await t.pumpWidget(_app(Builder(builder: (c) => (ctx = c, const SizedBox()).$2)));
+    const img = Text('img');
+    expect(Motion.fadeInFrame(ctx, img, null, true), same(img));
+    expect((Motion.fadeInFrame(ctx, img, null, false) as AnimatedOpacity).opacity, 0);
+    expect((Motion.fadeInFrame(ctx, img, 0, false) as AnimatedOpacity).opacity, 1);
+  });
 }
