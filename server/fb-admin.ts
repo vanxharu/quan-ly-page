@@ -657,6 +657,8 @@ async function comments({ userToken, days = 30 }) {
 // App Android: bật/tắt bot từng Page, tạm dừng bot với một khách (minutes = 0 → bật lại ngay).
 // App Android: đọc/sửa cài đặt bot (page_settings), câu trả lời theo từ khoá (rules kind=message), menu Messenger.
 // set: chỉ nhận các cột dưới đây; rules: {upsert:[...], remove:[id]}; apply: đẩy lời chào/menu/câu hỏi gợi ý lên Messenger.
+// Danh sách từ cấm: mảng hoặc chữ nhiều dòng / dấu phẩy → tối đa 200 từ, bỏ trùng, bỏ rỗng.
+const cleanWords = v => [...new Set((Array.isArray(v) ? v : String(v || '').split(/[\n,]/)).map(w => String(w).trim().toLowerCase()).filter(Boolean))].slice(0, 200);
 const SETTING_KEYS = ['bot_enabled', 'pause_minutes', 'fallback_text', 'welcome_flow_id', 'greeting', 'persistent_menu', 'ice_breakers', 'hide_phone', 'hide_link', 'like_comments'];
 const RULE_KEYS = ['name', 'keywords', 'match', 'reply', 'enabled', 'priority', 'flow_id', 'image_url', 'quick_replies'];
 // Quy tắc trả lời bình luận (kind=comment): thêm câu trả lời công khai và bài áp dụng (post_id trống = mọi bài).
@@ -670,6 +672,8 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
     const row = pick(set, SETTING_KEYS);
     if ('welcome_flow_id' in row && !/^[0-9a-f-]{36}$/i.test(String(row.welcome_flow_id))) row.welcome_flow_id = null;
     if (set && 'typing_seconds' in set) await db('app_config?on_conflict=key', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key: `typing:${pageId}`, value: String(Math.max(0, Math.min(10, Number(set.typing_seconds) || 0))) } });
+    // Từ cấm (mỗi dòng một từ): bình luận chứa từ này bị ẩn. Lưu app_config 'hidewords:<page>', không thêm cột CSDL.
+    if (set && 'hide_words' in set) await db('app_config?on_conflict=key', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key: `hidewords:${pageId}`, value: cleanWords(set.hide_words).join('\n') } });
     if (Object.keys(row).length) await db('page_settings?on_conflict=page_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { ...row, page_id: String(pageId), updated_at: new Date().toISOString() } });
     for (const r of rules?.upsert || []) {
       const kind = r.kind === 'comment' ? 'comment' : 'message';
@@ -691,8 +695,12 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
     db('flows?select=id,name,steps&order=created_at').catch(() => []), // steps: xem trước bước đầu ở "Thử từ khoá"
   ]);
   // Số giây "đang soạn tin" lưu ở app_config (không thêm cột CSDL).
-  const typing = await db(`app_config?key=in.(${ids.map(i => 'typing:' + i).join(',')})&select=key,value`).catch(() => []);
-  for (const t of typing || []) { const s = settings.find(x => `typing:${x.page_id}` === t.key); if (s) s.typing_seconds = Number(t.value); }
+  const typing = await db(`app_config?key=in.(${ids.flatMap(i => ['typing:' + i, 'hidewords:' + i]).join(',')})&select=key,value`).catch(() => []);
+  for (const t of typing || []) {
+    const [k, id] = t.key.split(':'), s = settings.find(x => x.page_id === id);
+    if (s && k === 'typing') s.typing_seconds = Number(t.value);
+    if (s && k === 'hidewords') s.hide_words = cleanWords(t.value);
+  }
   return { settings, rules: list, comment_rules: commentRules, flows, applied };
 }
 

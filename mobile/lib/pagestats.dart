@@ -13,7 +13,7 @@ import 'assets.dart';
 import 'baostar.dart';
 import 'cloud.dart';
 import 'inbox.dart' show convsFromCache;
-import 'insights.dart' show InsightsScreen, dayKey, insightSeries, responseRate;
+import 'insights.dart' show InsightsScreen, dayKey, pickAndPostStory, insightSeries, responseRate;
 import 'main.dart';
 import 'msgbutton.dart' show serverScheduleRows;
 import 'pageapi.dart' show isTokenError, serverScheduledAt;
@@ -270,7 +270,8 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
   ({List<AdWeek> ads, String currency})? ads;
   List<Reel>? reels;
   List<Tagged>? tagged;
-  String postErr = '', msgErr = '', reviewErr = '', adsErr = '', reelErr = '', taggedErr = '';
+  List<Live>? lives;
+  String postErr = '', msgErr = '', reviewErr = '', adsErr = '', reelErr = '', taggedErr = '', liveErr = '';
 
   FbPage get p => widget.page;
 
@@ -298,6 +299,9 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
       loadReels(p)
           .then((l) => mounted ? setState(() => reels = l) : null)
           .catchError((Object e) => mounted ? setState(() => reelErr = friendlyError(e)) : null),
+      loadLives(p)
+          .then((l) => mounted ? setState(() => lives = l) : null)
+          .catchError((Object e) => mounted ? setState(() => liveErr = friendlyError(e)) : null),
       loadTagged(p)
           .then((l) => mounted ? setState(() => tagged = l) : null)
           .catchError((Object e) => mounted ? setState(() => taggedErr = friendlyError(e)) : null),
@@ -589,12 +593,82 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
             children: [
               OutlinedButton.icon(onPressed: postReel, icon: const Icon(Icons.video_call_outlined, size: 18), label: const Text('Đăng reel')),
               OutlinedButton.icon(onPressed: () => postReel(long: true), icon: const Icon(Icons.movie_creation_outlined, size: 18), label: const Text('Đăng video dài')),
+              OutlinedButton.icon(onPressed: () => pickAndPostStory(context, p), icon: const Icon(Icons.amp_stories_outlined, size: 18), label: const Text('Đăng tin')),
             ],
           ),
         ),
       ],
     ),
   ];
+
+  List<Widget> liveGroup() => [
+    const SectionHeader('Video Live'),
+    BsGroup(
+      children: [
+        if (lives == null)
+          note(liveErr.isEmpty ? 'Đang tải…' : liveErr)
+        else if (lives!.isEmpty)
+          note('Page chưa có video Live nào.')
+        else
+          for (final l in lives!.take(5))
+            ListTile(
+              dense: true,
+              leading: Icon(Icons.live_tv_outlined, color: l.status == 'LIVE' ? Bs.red : null),
+              title: Text(l.title.isEmpty ? '(Live không có tiêu đề)' : l.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(
+                [
+                  '${liveStatus(l.status)} ${l.at.day}/${l.at.month}',
+                  if (l.status == 'LIVE' && l.liveViews >= 0) '${compactCount(l.liveViews)} đang xem',
+                  if (l.views >= 0) '${compactCount(l.views)} lượt xem',
+                  if (l.comments >= 0) '${compactCount(l.comments)} bình luận',
+                ].join(' · '),
+              ),
+              onTap: () => liveComments(l),
+            ),
+      ],
+    ),
+  ];
+
+  Future<void> liveComments(Live l) {
+    final list = loadLiveComments(p, l.id); // tạo một lần: kéo bảng lên xuống không tải lại
+    return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (c) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: .6,
+      builder: (c, sc) => FutureBuilder<List<LiveComment>>(
+        future: list,
+        builder: (c, s) => ListView(
+          controller: sc,
+          children: [
+            ListTile(
+              title: Text(l.title.isEmpty ? 'Video Live' : l.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+              trailing: IconButton(
+                tooltip: 'Mở trên Facebook',
+                icon: const Icon(Icons.open_in_new),
+                onPressed: () => launchUrl(Uri.parse(l.link), mode: LaunchMode.externalApplication),
+              ),
+            ),
+            if (s.hasError)
+              note('Chưa tải được bình luận: ${friendlyError(s.error!)}')
+            else if (!s.hasData)
+              note('Đang tải…')
+            else if (s.data!.isEmpty)
+              note('Chưa có bình luận.')
+            else
+              for (final x in s.data!)
+                ListTile(
+                  dense: true,
+                  title: Text('${x.who.isEmpty ? 'Ai đó' : x.who} · ${x.at.hour}:${x.at.minute.toString().padLeft(2, '0')} ${x.at.day}/${x.at.month}', style: const TextStyle(color: Bs.text2)),
+                  subtitle: Text(x.text, style: const TextStyle(color: Bs.text)),
+                ),
+          ],
+        ),
+      ),
+    ),
+  );
+  }
 
   List<Widget> taggedGroup() => [
     const SectionHeader('Bài nhắc tới Page'),
@@ -812,6 +886,7 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
           ...contentGroup(),
           ...msgGroup(),
           ...reelGroup(),
+          ...liveGroup(),
           ...taggedGroup(),
           ...reviewGroup(),
           ...adsGroup(),

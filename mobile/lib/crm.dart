@@ -135,21 +135,33 @@ class MetaLabels {
   }
 
   static final _ids = <String, Future<Map<String, String>>>{}; // pageId → tên (chữ thường) → id nhãn
+  static final _names = <String, List<String>>{}; // pageId → tên nhãn đúng chữ hoa như trên Business Suite
+
+  /// Nhãn Page đang có trên Business Suite (cả nhãn chưa gắn cho ai trong app), để gợi ý khi chọn nhãn. Lỗi → rỗng.
+  static Future<List<String>> pageLabels(FbPage p) async {
+    if (p.token.isEmpty) return const [];
+    try {
+      await _page(p);
+    } catch (_) {}
+    return _names[p.id] ?? const [];
+  }
 
   static String _k(String name) => name.trim().toLowerCase();
 
   static Future<Map<String, String>> _page(FbPage p) => _ids[p.id] ??=
       () async {
-        final out = <String, String>{};
+        final out = <String, String>{}, names = <String>[];
         var r = await _call(() => fbGet('/${p.id}/custom_labels', p.token, {'fields': 'page_label_name', 'limit': '100'}));
         for (var i = 0; i < 20; i++) {
           for (final x in (r['data'] as List? ?? const []).whereType<Map>()) {
             out[_k('${x['page_label_name'] ?? ''}')] = '${x['id']}';
+            if ('${x['page_label_name'] ?? ''}'.trim().isNotEmpty) names.add('${x['page_label_name']}'.trim());
           }
           final next = r['paging']?['next'];
           if (next is! String) break;
           r = await _call(() => fbGet(next, p.token));
         }
+        _names[p.id] = names;
         return out;
       }().catchError((Object e) {
         _ids.remove(p.id);
@@ -165,7 +177,9 @@ class MetaLabels {
     final key = '${p.id}|$k';
     return _creating[key] ??= () async {
       try {
-        return m[k] = '${(await _call(() => fbPost('/${p.id}/custom_labels', p.token, {'page_label_name': name.trim()})))['id']}';
+        final id = m[k] = '${(await _call(() => fbPost('/${p.id}/custom_labels', p.token, {'page_label_name': name.trim()})))['id']}';
+        _names[p.id]?.add(name.trim());
+        return id;
       } finally {
         _creating.remove(key);
       }
@@ -336,10 +350,11 @@ List<Map> withoutNote(List<Map> notes, Map n) {
 }
 
 /// Bảng chọn nhãn (nút "Áp dụng nhãn"). Trả về danh sách nhãn mới, null khi bỏ.
-Future<List<String>?> pickLabels(BuildContext context, List<String> current) {
+/// [meta]: nhãn của Page trên Business Suite, gợi ý thêm.
+Future<List<String>?> pickLabels(BuildContext context, List<String> current, {List<String> meta = const []}) {
   final labels = [...current];
   final add = TextEditingController();
-  final suggestions = {...Crm.all(), customerLabel, 'Đã mua', 'Khách quen', 'Chờ chuyển khoản', 'Bom hàng', ...current}.toList();
+  final suggestions = {...Crm.all(), ...meta, customerLabel, 'Đã mua', 'Khách quen', 'Chờ chuyển khoản', 'Bom hàng', ...current}.toList();
   void addTyped(void Function(void Function()) set) => set(() {
     final t = add.text.trim();
     if (t.isNotEmpty && !labels.contains(t)) labels.add(t);
@@ -490,7 +505,9 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   }
 
   Future<void> _labels() async {
-    final before = crm.labels, v = await pickLabels(context, before);
+    final meta = await MetaLabels.pageLabels(c.page);
+    if (!mounted) return;
+    final before = crm.labels, v = await pickLabels(context, before, meta: meta);
     if (v != null) await _save((f) => Crm(applyLabelEdit(f.labels, before, v), f.notes, f.raw)).catchError((_) {});
   }
 

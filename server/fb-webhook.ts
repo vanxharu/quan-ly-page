@@ -581,11 +581,24 @@ async function storeComment(pageId, v) {
   }
 }
 
+// Khớp từ cấm không phân biệt hoa thường; từ chữ/số thì phải đứng riêng ("lừa" không khớp "lừaa"), cụm có ký tự khác thì khớp chuỗi con.
+function hasBannedWord(text, words) {
+  const t = String(text || '').normalize('NFC').toLowerCase();
+  return words.some(w => {
+    const k = String(w).normalize('NFC').trim().toLowerCase();
+    if (!k) return false;
+    if (!/^[\p{L}\p{N}\s]+$/u.test(k)) return t.includes(k);
+    return new RegExp(`(^|[^\\p{L}\\p{N}])${k.replace(/\s+/g, '\\s+')}($|[^\\p{L}\\p{N}])`, 'u').test(t);
+  });
+}
+
 async function onComment(pageId, token, settings, v) {
   await storeComment(pageId, v).catch(e => log(pageId, 'error', { where: 'comment_store', message: e.message }));
   if (v.item !== 'comment' || v.verb !== 'add' || !v.comment_id || v.from?.id === pageId) return;
   const text = v.message || '', cid = v.comment_id, done = [];
-  if ((settings.hide_phone && PHONE.test(text)) || (settings.hide_link && LINK.test(text))) {
+  // Từ cấm do Văn đặt trong Cài đặt bot (app_config hidewords:<page>, mỗi dòng một từ).
+  const words = String((await one(`app_config?key=eq.hidewords:${pageId}&select=value`).catch(() => null))?.value || '').split('\n').filter(Boolean);
+  if ((settings.hide_phone && PHONE.test(text)) || (settings.hide_link && LINK.test(text)) || hasBannedWord(text, words)) {
     await fb(`/${cid}`, token, { is_hidden: true }).then(() => done.push('ẩn')).catch(e => done.push('ẩn lỗi: ' + e.message));
   }
   if (settings.like_comments) await fb(`/${cid}/likes`, token, {}).then(() => done.push('thích')).catch(() => {});
@@ -693,4 +706,4 @@ async function serve(req) {
   return new Response('ok');
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve, handle, keywordRecent, shownText, pushNewMessage, matchRule, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };
+if (typeof module !== 'undefined') module.exports = { serve, handle, keywordRecent, hasBannedWord, shownText, pushNewMessage, matchRule, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };

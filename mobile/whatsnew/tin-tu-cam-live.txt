@@ -1,0 +1,7 @@
+TÍNH NĂNG MỚI
+• Đăng tin (story) bằng video: nút "Tạo tin" ở Kế hoạch hàng tuần và nút "Đăng tin" mới ở Chi tiết Page cho chọn Tin ảnh hoặc Tin video (video dọc 3–60 giây).
+• Cài đặt bot › Chung: ô "Ẩn bình luận có từ cấm", mỗi dòng một từ. Máy chủ tự ẩn bình luận chứa từ đó, kể cả khi tắt app.
+• Chi tiết Page › Video Live: danh sách Live (đang phát, đã phát, đã hẹn) kèm người đang xem, lượt xem, số bình luận; bấm vào để đọc bình luận.
+
+CẢI TIẾN
+• Chọn nhãn khách: gợi ý cả các nhãn Page đã tạo trên Business Suite (kể cả nhãn chưa gắn cho ai trong app).
