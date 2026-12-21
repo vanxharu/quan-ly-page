@@ -1,0 +1,3 @@
+CẢI TIẾN
+• Chi tiết đơn: kéo màn hình xuống để cập nhật trạng thái đơn, không cần cuộn tìm nút.
+• Chi tiết đơn: đổi trạng thái thì nhãn trạng thái chuyển màu dần, mượt hơn.
