@@ -32,4 +32,38 @@ void main() {
     expect(spendText(50000, 'VND'), '50.000đ');
     expect(spendText(1.5, 'USD'), '1.50 USD');
   });
+
+  test('reels: lượt phát / người xem từ video_insights, thiếu số thì -1, link tương đối thành link đầy đủ', () {
+    final l = parseReels({
+      'data': [
+        {
+          'id': '1',
+          'description': 'Reel A',
+          'created_time': '2026-12-20T03:00:00+0000',
+          'permalink_url': '/reel/1/',
+          'video_insights': {
+            'data': [
+              {'name': 'blue_reels_play_count', 'values': [{'value': 1500}]},
+              {'name': 'post_impressions_unique', 'values': [{'value': 900}]},
+            ],
+          },
+        },
+        {'id': '2', 'updated_time': 1766199600},
+      ],
+    });
+    expect(l.map((x) => (x.id, x.text, x.plays, x.viewers, x.link)), [
+      ('1', 'Reel A', 1500, 900, 'https://www.facebook.com/reel/1/'),
+      ('2', '', -1, -1, 'https://www.facebook.com/reel/2'),
+    ]);
+    expect(l[1].at.year, 2025);
+  });
+
+  test('bài gắn thẻ Page', () {
+    final l = parseTagged({
+      'data': [
+        {'id': 'U_1', 'message': ' Mua ở shop này ', 'from': {'name': 'Hà'}, 'created_time': '2026-12-20T03:00:00+0000'},
+      ],
+    });
+    expect(l.map((x) => (x.who, x.text, x.link)), [('Hà', 'Mua ở shop này', 'https://www.facebook.com/U_1')]);
+  });
 }
