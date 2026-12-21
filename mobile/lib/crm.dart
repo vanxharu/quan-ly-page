@@ -364,9 +364,16 @@ List<Map> withoutNote(List<Map> notes, Map n) {
 Future<List<String>?> pickLabels(BuildContext context, List<String> current, {List<String> meta = const []}) {
   final labels = [...current];
   final add = TextEditingController();
-  final suggestions = {...Crm.all(), ...meta, customerLabel, 'Đã mua', 'Khách quen', 'Chờ chuyển khoản', 'Bom hàng', ...current}.toList();
+  // Bỏ trùng không phân biệt hoa thường: nhãn Business Suite "khách quen" và nhãn app "Khách quen" chỉ hiện một chip.
+  final seen = <String>{};
+  final suggestions = [
+    for (final l in [...current, ...Crm.all(), ...meta, customerLabel, 'Đã mua', 'Khách quen', 'Chờ chuyển khoản', 'Bom hàng'])
+      if (seen.add(l.trim().toLowerCase())) l,
+  ];
   void addTyped(void Function(void Function()) set) => set(() {
-    final t = add.text.trim();
+    final typed = add.text.trim();
+    // Gõ "khách quen" khi đã có "Khách quen": dùng nhãn sẵn có, không tạo nhãn trùng khác hoa thường.
+    final t = suggestions.firstWhere((l) => l.toLowerCase() == typed.toLowerCase(), orElse: () => typed);
     if (t.isNotEmpty && !labels.contains(t)) labels.add(t);
     if (t.isNotEmpty && !suggestions.contains(t)) suggestions.add(t);
     add.clear();

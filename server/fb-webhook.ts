@@ -610,9 +610,12 @@ async function onComment(pageId, token, settings, v) {
   const text = v.message || '', cid = v.comment_id, done = [];
   // Từ cấm do Văn đặt trong Cài đặt bot (app_config hidewords:<page>, mỗi dòng một từ).
   const words = await bannedWords(pageId);
-  if ((settings.hide_phone && PHONE.test(text)) || (settings.hide_link && LINK.test(text)) || hasBannedWord(text, words)) {
+  // Spam (link / từ cấm): ẩn rồi thôi, không thích và không để bot trả lời. Có SĐT vẫn là khách thật: ẩn nhưng vẫn trả lời.
+  const spam = (settings.hide_link && LINK.test(text)) || hasBannedWord(text, words);
+  if (spam || (settings.hide_phone && PHONE.test(text))) {
     await fb(`/${cid}`, token, { is_hidden: true }).then(() => done.push('ẩn')).catch(e => done.push('ẩn lỗi: ' + e.message));
   }
+  if (spam) return log(pageId, 'comment', { post: v.post_id, name: v.from?.name, text, done });
   if (settings.like_comments) await fb(`/${cid}/likes`, token, {}).then(() => done.push('thích')).catch(() => {});
   if (settings.bot_enabled) {
     const rules = await db(`rules?kind=eq.comment&enabled=eq.true&or=(page_id.is.null,page_id.eq.${pageId})&select=*&order=created_at.asc`);
