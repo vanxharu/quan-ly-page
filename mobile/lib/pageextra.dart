@@ -223,7 +223,7 @@ List<Live> parseLives(Map r) => [
       id: '${j['id'] ?? ''}',
       title: '${j['title'] ?? ''}'.trim().isNotEmpty ? '${j['title']}'.trim() : '${j['description'] ?? ''}'.trim(),
       status: '${j['status'] ?? ''}',
-      at: graphTime(j['broadcast_start_time'] ?? j['creation_time']) ?? DateTime(2000),
+      at: graphTime(j['broadcast_start_time'] ?? j['planned_start_time'] ?? j['creation_time']) ?? DateTime(2000), // Live đã hẹn: giờ hẹn phát
       liveViews: j['live_views'] is num ? (j['live_views'] as num).toInt() : -1,
       views: j['video'] is Map ? _videoMetric(j['video'] as Map, 'total_video_views') : -1,
       comments: j['comments'] is Map && j['comments']['summary'] is Map && j['comments']['summary']['total_count'] is num
@@ -236,7 +236,7 @@ List<Live> parseLives(Map r) => [
 /// Video Live của Page (đang phát, đã phát, đã hẹn) kèm người đang xem, lượt xem sau khi phát và số bình luận.
 /// Facebook không cho đọc số lượt xem video thì đọc lại không kèm (-1).
 Future<List<Live>> loadLives(FbPage p) async {
-  const base = 'id,title,description,status,live_views,creation_time,broadcast_start_time,permalink_url,comments.limit(0).summary(true)';
+  const base = 'id,title,description,status,live_views,creation_time,broadcast_start_time,planned_start_time,permalink_url,comments.limit(0).summary(true)';
   for (final f in ['$base,video{video_insights.metric(total_video_views)}', base]) {
     try {
       return parseLives(await fbGet('/${p.id}/live_videos', p.token, {'fields': f, 'limit': '10'}));

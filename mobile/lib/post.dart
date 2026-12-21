@@ -235,6 +235,7 @@ class _PostScreenState extends State<PostScreen> {
       if (text.text.isEmpty) text.text = t;
       if (images.isEmpty && imgs.isNotEmpty) {
         images = [for (final (i, b) in imgs.indexed) (bytes: b, name: '${i == 0 ? 'bai-viet' : 'bai-viet-${i + 1}'}.${isPng(b) ? 'png' : 'jpg'}')];
+        _savedImages = images; // vừa đọc từ đĩa, khỏi ghi lại
       }
     });
   }
@@ -244,10 +245,15 @@ class _PostScreenState extends State<PostScreen> {
     _draftTimer = Timer(const Duration(milliseconds: 600), saveDraft);
   }
 
+  List<PostImage>? _savedImages; // ảnh đã ghi nháp lần trước (danh sách luôn thay mới khi đổi ảnh, không sửa tại chỗ)
+
   Future<void> saveDraft() async {
-    final t = text.text, imgs = [for (final i in images) i.bytes]; // chụp trước khi chờ: dispose() cũng gọi hàm này
+    final t = text.text, cur = images; // chụp trước khi chờ: dispose() cũng gọi hàm này
     (await SharedPreferences.getInstance()).setString('postDraft', t);
-    await writeDraftImages(await _draftDir(), imgs);
+    // Chỉ gõ chữ thì không ghi lại vài MB ảnh mỗi lần (gõ bài dài khỏi khựng).
+    if (identical(cur, _savedImages)) return;
+    _savedImages = cur;
+    await writeDraftImages(await _draftDir(), [for (final i in cur) i.bytes]);
   }
 
   Future<void> clearDraft() async {
