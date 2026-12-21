@@ -188,7 +188,9 @@ class FlowsScreen extends StatefulWidget {
 }
 
 class _FlowsScreenState extends State<FlowsScreen> {
-  List<Map> flows = [];
+  // Mở lại màn: hiện ngay danh sách lần trước, tải bản mới ở nền.
+  static (String?, List<Map>)? _last; // theo tài khoản: đổi tài khoản không thấy kịch bản của tài khoản cũ
+  List<Map> flows = _last?.$1 == session.token ? _last!.$2 : [];
   bool loading = true;
   String error = '';
 
@@ -202,6 +204,7 @@ class _FlowsScreenState extends State<FlowsScreen> {
     setState(() => loading = true);
     try {
       flows = await flowsCall(body);
+      _last = (session.token, flows);
       error = '';
     } catch (e) {
       error = friendlyError(e);
@@ -225,6 +228,8 @@ class _FlowsScreenState extends State<FlowsScreen> {
       final priceId = '${list.lastWhere((f) => f['name'] == 'Bảng giá theo nền tảng')['id']}';
       list = await flowsCall({'save': sampleFlows(priceId).map(withId).toList()});
       flows = list;
+      _last = (session.token, flows);
+      error = '';
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('Đã tạo 5 kịch bản mẫu. Chọn "Chào & chọn dịch vụ" cho nút Bắt đầu ở Cài đặt bot › Page › Menu.')));
@@ -275,16 +280,23 @@ class _FlowsScreenState extends State<FlowsScreen> {
                       ),
               ),
             const SectionHeader('Kịch bản'),
+            if (loading && flows.isEmpty)
+              const SkeletonList(count: 4, card: true)
+            else
             BsGroup(
               children: [
                 if (flows.isEmpty && !loading) const ListTile(title: Text('Chưa có kịch bản')),
-                for (final f in flows)
-                  ListTile(
+                for (final (i, f) in flows.indexed)
+                  FadeSlideIn(
+                    id: 'flow${f['id']}',
+                    index: i,
+                    child: ListTile(
                     leading: const BsIcon(Icons.account_tree_outlined, color: Bs.blue),
                     title: Text('${f['name']}'),
                     subtitle: Text(_summary(f), maxLines: 2, overflow: TextOverflow.ellipsis),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => open(f),
+                  ),
                   ),
               ],
             ),

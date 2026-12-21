@@ -1,0 +1,8 @@
+CẢI TIẾN
+• Kịch bản bot: mở lại màn hiện ngay danh sách kịch bản lần trước, bản mới tải ở nền. Lần đầu mở có khung chờ thay cho màn trống, danh sách hiện dần.
+
+SỬA LỖI
+• Trước: đăng xuất rồi đăng nhập tài khoản khác, màn Thống kê thoáng hiện số tin nhắn của tài khoản cũ.
+• Sau: chỉ hiện số liệu của tài khoản đang đăng nhập.
+• Trước: tạo kịch bản mẫu thành công nhưng thông báo lỗi lần trước vẫn còn trên màn.
+• Sau: thành công thì thông báo lỗi cũ tự mất.
