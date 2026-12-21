@@ -1,0 +1,5 @@
+TÍNH NĂNG MỚI
+• Bài viết › ⋮ › Số liệu chi tiết: lượt xem, người tiếp cận, bình luận, chia sẻ, lượt bấm theo loại (link, ảnh, video) và cảm xúc theo loại (thích, yêu thích, haha…).
+• Chi tiết Page › nút bút chì: thêm Đổi ảnh đại diện và Đổi ảnh bìa (chọn ảnh, xem trước rồi đổi).
+• Chặn người spam: khi xoá bình luận có thêm nút "Xoá + chặn người này"; trong khung chat, menu ⋮ › Chặn người này.
+• Chi tiết Page › Reels: thêm nút "Đăng video dài" (video thường, không giới hạn 90 giây như reel).
