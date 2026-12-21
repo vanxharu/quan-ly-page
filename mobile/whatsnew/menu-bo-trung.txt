@@ -1,0 +1,3 @@
+SỬA LỖI
+• Trước: Menu có mục "Tự động hoá" (Cài đặt bot, Kịch bản bot) trùng với tab Tự động.
+• Sau: hai mục này chỉ còn ở tab Tự động, Menu gọn hơn.
