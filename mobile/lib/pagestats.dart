@@ -12,7 +12,7 @@ import 'assets.dart';
 import 'baostar.dart';
 import 'cloud.dart';
 import 'inbox.dart' show convsFromCache;
-import 'insights.dart' show dayKey, insightSeries, responseRate;
+import 'insights.dart' show InsightsScreen, dayKey, insightSeries, responseRate;
 import 'main.dart';
 import 'pageapi.dart' show isTokenError;
 import 'posts.dart' show compactCount;
@@ -517,6 +517,14 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           ...pageGroup(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+            child: OutlinedButton.icon(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => InsightsScreen(page: p))),
+              icon: const Icon(Icons.insights_outlined, size: 18),
+              label: const Text('Kế hoạch hàng tuần & Thông tin chi tiết'),
+            ),
+          ),
           ...contentGroup(),
           ...msgGroup(),
           ...orderGroup(),
