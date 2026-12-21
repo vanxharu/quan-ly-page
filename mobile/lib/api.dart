@@ -478,7 +478,7 @@ class Vault {
 }
 
 // ── Máy chủ bot ──
-const _readOnlyActions = {'inbox', 'comments', 'vault_get', 'stats', 'diag', 'long_token', 'push_register'};
+const _readOnlyActions = {'inbox', 'comments', 'auto_log', 'vault_get', 'stats', 'diag', 'long_token', 'push_register'};
 
 /// Thao tác gửi lại an toàn khi kết nối rớt giữa chừng (chỉ đọc, hoặc ghi đè cùng một giá trị).
 bool serverRetryable(String action, Map<String, dynamic> body) =>
