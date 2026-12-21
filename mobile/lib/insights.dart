@@ -183,6 +183,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
   bool loading = false, byViews = true;
   String error = '';
   int _gen = 0;
+  // Số lần mở trước (theo Page + số ngày): mở lại hiện ngay số cũ, tải xong mới thay (không trắng màn hình mỗi lần vào).
+  static final _last = <String, _Data>{};
 
   @override
   void initState() {
@@ -193,12 +195,12 @@ class _InsightsScreenState extends State<InsightsScreen> {
   Future<void> load() async {
     final p = page;
     if (p == null) return;
-    final gen = ++_gen, n = days;
-    final d = _Data();
+    final gen = ++_gen, n = days, key = '${p.id}|$n';
+    final d = _Data(), old = _last[key];
     setState(() {
       loading = true;
       error = '';
-      data = d; // hiện ngay các mục, số nào về thì điền vào
+      data = old ?? d; // chưa có số cũ: hiện ngay các mục, số nào về thì điền vào
     });
     final now = DateTime.now(), until = unixSeconds(now);
     Future<Map<String, dynamic>> ins(String metric, String period, int back) => fbGet('/${p.id}/insights', p.token, {
@@ -218,6 +220,11 @@ class _InsightsScreenState extends State<InsightsScreen> {
         if (d.pending == 0) {
           loading = false;
           if (d.daily.isEmpty && d.errors.isNotEmpty) error = d.errors.first;
+          // Lần tải lỗi hết (mất mạng) thì giữ số cũ đang hiện.
+          if (old == null || d.daily.isNotEmpty) {
+            data = d;
+            _last[key] = d;
+          }
         }
       });
     }

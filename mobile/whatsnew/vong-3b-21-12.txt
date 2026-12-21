@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Thông tin chi tiết Page và Tổng quan & số liệu: mở lại hiện ngay số liệu lần trước, tải xong số mới thì tự thay (không còn trắng màn hình chờ mỗi lần vào). Mất mạng thì vẫn giữ số cũ.
