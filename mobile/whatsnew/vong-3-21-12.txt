@@ -1,0 +1,5 @@
+SỬA LỖI
+• Trước: gõ từ cấm rồi bấm nút Lưu lớn bên dưới thì từ cấm không được lưu (phải bấm biểu tượng lưu nhỏ cạnh ô).
+• Sau: nút Lưu lưu luôn từ cấm cùng các cài đặt khác.
+• Trước: đổi ảnh đại diện Page xong, đầu trang Chi tiết Page vẫn hiện ảnh cũ.
+• Sau: ảnh mới hiện ngay.

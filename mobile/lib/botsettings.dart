@@ -454,23 +454,14 @@ class _PageBotScreenState extends State<PageBotScreen> {
       _toggle('hide_link', 'Ẩn bình luận có link', 'Chặn spam link'),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: TextField(
-                controller: words,
-                minLines: 1,
-                maxLines: 5,
-                decoration: const InputDecoration(labelText: 'Ẩn bình luận có từ cấm', helperText: 'Mỗi dòng một từ hoặc cụm từ, không phân biệt hoa thường. Để trống = tắt'),
-              ),
-            ),
-            IconButton(
-              tooltip: 'Lưu từ cấm',
-              icon: const Icon(Icons.save_outlined),
-              onPressed: saving ? null : () => save({'set': {'hide_words': words.text}}),
-            ),
-          ],
+        child: TextField(
+          controller: words,
+          minLines: 1,
+          maxLines: 5,
+          decoration: const InputDecoration(
+            labelText: 'Ẩn bình luận có từ cấm',
+            helperText: 'Mỗi dòng một từ hoặc cụm từ, không phân biệt hoa thường. Để trống = tắt. Bấm Lưu bên dưới',
+          ),
         ),
       ),
       Padding(
@@ -513,6 +504,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                               'pause_minutes': max(0, int.tryParse(pause.text.trim()) ?? 30),
                               'fallback_text': fallback.text.trim(),
                               'typing_seconds': max(0, num.tryParse(typing.text.trim().replaceAll(',', '.')) ?? 2),
+                              'hide_words': words.text,
                             },
                           }),
                     child: const Text('Lưu'),

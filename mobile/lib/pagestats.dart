@@ -2,6 +2,7 @@
 // Theo dõi / thích / sao đọc từ Graph; ▲▼ so với hôm qua nhờ ảnh chụp số mỗi ngày lưu trên máy (Graph không trả
 // lượt thích theo ngày). Tăng theo dõi trong tháng lấy từ Page Insights (page_follows), không được thì từ ảnh chụp.
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -271,6 +272,7 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
   List<Reel>? reels;
   List<Tagged>? tagged;
   List<Live>? lives;
+  Uint8List? newPic; // ảnh đại diện vừa đổi: hiện ngay ở đầu trang (link ảnh cũ Facebook còn giữ một lúc)
   String postErr = '', msgErr = '', reviewErr = '', adsErr = '', reelErr = '', taggedErr = '', liveErr = '';
 
   FbPage get p => widget.page;
@@ -716,6 +718,7 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
     final m = ScaffoldMessenger.of(context);
     try {
       await (cover ? setPageCover : setPagePicture)(p, bytes, f.name);
+      if (!cover && mounted) setState(() => newPic = bytes);
       m.showSnackBar(SnackBar(content: Text('Đã đổi $what.')));
     } catch (e) {
       m.showSnackBar(SnackBar(content: Text('Chưa đổi được $what: ${friendlyError(e)}')));
@@ -853,7 +856,7 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
     appBar: AppBar(
       title: Row(
         children: [
-          avatar(p.picture, p.name, r: 15),
+          newPic == null ? avatar(p.picture, p.name, r: 15) : CircleAvatar(radius: 15, backgroundImage: MemoryImage(newPic!)),
           const SizedBox(width: 8),
           Expanded(
             child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
