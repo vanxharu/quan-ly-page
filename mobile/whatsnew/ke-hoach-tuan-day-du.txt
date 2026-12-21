@@ -1,0 +1,8 @@
+TÍNH NĂNG MỚI
+• Thông tin chi tiết › **Kế hoạch hàng tuần đầy đủ như Business Suite**: 6 nhiệm vụ (đăng quảng cáo, đăng bài, đăng tin, kết nối Instagram, giữ tỷ lệ phản hồi, xem thông tin chi tiết). Mỗi nhiệm vụ có tiến độ (vd 1/17 bài viết) và nút làm nhanh (Tạo bài viết, Tạo tin, Tạo quảng cáo, Kết nối tài khoản), xong thì hiện "Đã hoàn tất".
+• Thanh tiến độ có vạch "Mục tiêu hàng tuần" (ít nhất 4 nhiệm vụ), dòng "Lần cập nhật gần đây nhất".
+• **Lịch sử kế hoạch**: 4 tuần trước, mỗi tuần bấm mở xem từng nhiệm vụ đạt hay chưa.
+
+CẢI TIẾN
+• Tuần tính từ Chủ nhật như Business Suite, nên "Còn N ngày" khớp với Business Suite.
+• Số nào Facebook không cho app đọc (vd quảng cáo khi chưa cấp quyền) thì ghi rõ thay vì báo 0.

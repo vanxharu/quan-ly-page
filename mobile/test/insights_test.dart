@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quanlypage/api.dart';
 import 'package:quanlypage/insights.dart';
 
 void main() {
@@ -39,19 +40,57 @@ void main() {
     expect(insightSeries('page_media_view', {}), isEmpty);
   });
 
-  test('weekStart là thứ Hai 0 giờ', () {
-    expect(weekStart(DateTime(2026, 12, 20, 15)), DateTime(2026, 12, 14)); // CN
-    expect(weekStart(DateTime(2026, 12, 14, 1)), DateTime(2026, 12, 14));
+  test('weekStart là Chủ nhật 0 giờ (như Business Suite)', () {
+    expect(weekStart(DateTime(2026, 12, 20, 15)), DateTime(2026, 12, 20)); // CN
+    expect(weekStart(DateTime(2026, 12, 21, 9)), DateTime(2026, 12, 20)); // T2
+    expect(weekStart(DateTime(2026, 12, 26, 23)), DateTime(2026, 12, 20)); // T7
   });
 
   test('responseRate, daysLeftInWeek, weeklyTarget', () {
     expect(responseRate([2, 0, 4], [1, 0, 3], 0, 3), closeTo(66.67, 0.01));
     expect(responseRate([0, 0], [0, 0], 0, 2), isNull);
     expect(responseRate([1, 1], [1], 0, 5), 50);
-    expect(daysLeftInWeek(DateTime(2026, 12, 21)), 7); // thứ Hai
-    expect(daysLeftInWeek(DateTime(2026, 12, 20)), 1); // Chủ nhật
+    expect(daysLeftInWeek(DateTime(2026, 12, 21)), 6); // thứ Hai: "Còn 6 ngày" như Business Suite
+    expect(daysLeftInWeek(DateTime(2026, 12, 20)), 7); // Chủ nhật
+    expect(daysLeftInWeek(DateTime(2026, 12, 26)), 1); // thứ Bảy
     expect(weeklyTarget(6), 4);
     expect(weeklyTarget(4), 3);
     expect(weeklyTarget(1), 1);
+  });
+
+  group('Kế hoạch hàng tuần', () {
+    final page = FbPage('P', 'Shop', 't', '');
+    PagePost post(DateTime t) => PagePost(page, 'P_${t.millisecondsSinceEpoch}', 'x', '', '', t, false);
+    final from = DateTime(2026, 12, 20);
+    test('đếm trong tuần, không tính tuần trước; số không đọc được thì known = false', () {
+      final t = weekTasks(
+        from: from,
+        postGoal: 2,
+        posts: [post(DateTime(2026, 12, 19, 23)), post(DateTime(2026, 12, 20, 8)), post(DateTime(2026, 12, 21, 9))],
+        stories: [DateTime(2026, 12, 13)],
+        instagram: false,
+        reply: (known: true, rate: null),
+        visited: true,
+      );
+      expect(t.map((x) => x.id), ['ad', 'post', 'story', 'ig', 'reply', 'visit']);
+      expect([for (final x in t) (x.done, x.known, taskDone(x))], [
+        (0, false, false), // quảng cáo: không đọc được
+        (2, true, true),
+        (0, true, false),
+        (0, true, false),
+        (1, true, true), // không có cuộc trò chuyện nào: coi như đạt
+        (1, true, true),
+      ]);
+    });
+    test('weekReply lấy đúng 7 ngày của tuần trong mảng msg_insights', () {
+      final msg = {
+        'days': ['2026-12-19', '2026-12-20', '2026-12-21', '2026-12-27'],
+        'started': [5, 2, 2, 9],
+        'replied': [0, 2, 1, 0],
+      };
+      expect(weekReply(msg, from).rate, 75);
+      expect(weekReply(null, from).known, isFalse);
+      expect(weekReply(msg, DateTime(2027, 1, 3)).known, isFalse);
+    });
   });
 }
