@@ -157,11 +157,16 @@ async function post_schedule({ userToken, op, pageId, postId, at }) {
   throw new Error('Thiếu thao tác.');
 }
 async function publish_due() {
-  const due = await db(`scheduled_posts?status=eq.pending&publish_at=lte.${new Date().toISOString()}&select=post_id,page_id&limit=20`);
+  const due = await db(`scheduled_posts?status=eq.pending&publish_at=lte.${new Date().toISOString()}&select=post_id,page_id,error&limit=20`);
   for (const p of due || []) {
     let patch = { status: 'published', error: '', done_at: new Date().toISOString() };
     try { await fb(`/${p.post_id}`, await pageToken(p.page_id), { is_published: true }); }
-    catch (e) { patch = { ...patch, status: 'error', error: e.message }; }
+    catch (e) {
+      // Facebook lỗi tạm (mạng, "unexpected error… retry"): thử lại 1 lần sau 3 phút; lần hai mới báo lỗi.
+      patch = !p.error && /unexpected|retry|temporar|timeout|try again|fetch|network/i.test(e.message)
+        ? { status: 'pending', error: `Thử lại: ${e.message}`.slice(0, 300), publish_at: new Date(Date.now() + 180e3).toISOString() }
+        : { ...patch, status: 'error', error: e.message };
+    }
     await db(`scheduled_posts?post_id=eq.${p.post_id}`, { method: 'PATCH', body: patch });
     if (patch.status === 'error') await pushScheduleError(p.page_id, patch.error).catch(() => {});
   }
