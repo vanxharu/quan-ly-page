@@ -1115,9 +1115,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   /// Báo giá đã thu nhưng tạo đơn bị lỗi (vd thiếu số dư), chưa hẹn giờ, không đang tạo: chạy lại được.
+  /// Bỏ đơn tự lên cho bài hẹn chưa đăng được (máy chủ ghi lỗi này): chạy lại hàng loạt sẽ mất tiền cho bài đang ẩn.
   List<Map> get failedQuotes => [
     for (final q in Cloud.items('quotes'))
-      if (q['state'] == 'paid' && !scheduledLater(q) && !busy.contains('${q['id']}') && '${q['lastError'] ?? ''}'.isNotEmpty) q,
+      if (q['state'] == 'paid' && !scheduledLater(q) && !busy.contains('${q['id']}') && '${q['lastError'] ?? ''}'.isNotEmpty &&
+          !'${q['lastError']}'.startsWith('Bài hẹn chưa đăng được'))
+        q,
   ];
 
   /// Nạp tiền xong: chạy lại mọi đơn lỗi một lượt. Dòng "chưa rõ" (mất mạng lúc tạo) không tự tạo lại, mở từng báo giá để xử lý.
