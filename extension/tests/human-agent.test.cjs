@@ -16,11 +16,11 @@ const outside=()=>Object.assign(Error('(#10) This message is sent outside of all
   let t=make(()=>null);await t.App.sendMessage(page,'U','hi',null,{humanAgent:true,lastCustomerAt:Date.now()-3600e3});
   assert.deepEqual(t.calls,['RESPONSE']);
   // Quá 24 giờ, còn trong 7 ngày: thử lại kèm HUMAN_AGENT.
-  t=make(b=>b.tag?null:outside());
+  t=make(b=>b.tag?null:outside());t.App.humanAgent.reset(); // mặc định coi như chưa được Meta duyệt; đã duyệt thì bật lại
   const r=await t.App.sendMessage(page,'U','hi',null,{humanAgent:true,lastCustomerAt:Date.now()-2*DAY});
   assert.deepEqual(t.calls,['RESPONSE','MESSAGE_TAG:HUMAN_AGENT']);assert.equal(r.humanAgent,true);
   // App chưa được duyệt Human Agent: ghi nhớ 1 ngày, lần sau không gọi thử thẻ nữa.
-  t=make(b=>b.tag?Object.assign(Error('(#10) Requires human_agent permission'),{code:10}):outside());
+  t=make(b=>b.tag?Object.assign(Error('(#10) Requires human_agent permission'),{code:10}):outside());t.App.humanAgent.reset();
   await assert.rejects(t.App.sendMessage(page,'U','hi',null,{humanAgent:true,lastCustomerAt:Date.now()-2*DAY}),e=>e.window==='human'&&/Human Agent/.test(e.message));
   assert.equal(t.App.humanAgent.denied(),true);
   await assert.rejects(t.App.sendMessage(page,'U','hi',null,{humanAgent:true,lastCustomerAt:Date.now()-2*DAY}),e=>e.window==='human');
@@ -36,7 +36,7 @@ const outside=()=>Object.assign(Error('(#10) This message is sent outside of all
   assert.equal(t.App.humanAgent.windowOf(0),'unknown');assert.equal(t.App.humanAgent.windowOf(Date.now()-10*DAY),'closed');
   assert.match(t.App.businessInboxUrl('P','U'),/business\.facebook\.com\/latest\/inbox\/all\?asset_id=P&selected_item_id=U/);
   const inbox=fs.readFileSync(__dirname+'/../../js/inbox.js','utf8');
-  assert.match(inbox,/humanAgent: true, lastCustomerAt: c\.lastCustomerAt/,'inbox manual replies opt in');
+  assert.match(inbox,/humanAgent: !S\.autoSending, lastCustomerAt: c\.lastCustomerAt/,'inbox manual replies opt in (auto-send never)');
   assert.doesNotMatch(fs.readFileSync(__dirname+'/../../js/bulk.js','utf8'),/humanAgent/,'bulk send never uses the tag');
   console.log('PASS: >24h manual replies retried with HUMAN_AGENT up to 7 days, denial remembered with retry, >7 days and bulk never tagged, Business Suite fallback link.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
