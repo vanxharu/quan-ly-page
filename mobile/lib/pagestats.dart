@@ -12,7 +12,7 @@ import 'assets.dart';
 import 'baostar.dart';
 import 'cloud.dart';
 import 'inbox.dart' show convsFromCache;
-import 'insights.dart' show insightSeries, responseRate;
+import 'insights.dart' show dayKey, insightSeries, responseRate;
 import 'main.dart';
 import 'pageapi.dart' show isTokenError;
 import 'posts.dart' show compactCount;
@@ -27,9 +27,6 @@ class PageNums {
   String error = '';
   bool tokenBad = false;
 }
-
-String dayKey(DateTime t) =>
-    '${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
 
 /// Ghi số hôm nay vào [hist] (ngày → [theo dõi, thích], giữ 40 ngày) rồi tính chênh lệch với ngày gần nhất trước hôm nay,
 /// và tăng theo dõi trong tháng (so với ngày cuối tháng trước, chưa có thì ngày sớm nhất trong tháng).

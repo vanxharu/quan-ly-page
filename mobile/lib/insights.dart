@@ -7,7 +7,9 @@ import 'package:url_launcher/url_launcher.dart';
 import 'api.dart';
 import 'botsettings.dart';
 import 'dashboard.dart';
+import 'inbox.dart' show hm;
 import 'main.dart';
+import 'msgbutton.dart' show adAccount;
 import 'post.dart';
 import 'posts.dart';
 import 'theme.dart';
@@ -61,8 +63,8 @@ List<int> insightSeries(String metric, Map<String, dynamic> res) {
   return (cur: cur, prev: prev, pct: prev == 0 ? null : (cur - prev) / prev * 100);
 }
 
-/// Đầu tuần (thứ Hai 0 giờ) theo giờ máy.
-DateTime weekStart(DateTime now) => DateTime(now.year, now.month, now.day).subtract(Duration(days: now.weekday - 1));
+/// Đầu tuần (Chủ nhật 0 giờ) theo giờ máy, giống Kế hoạch hàng tuần của Business Suite.
+DateTime weekStart(DateTime now) => DateTime(now.year, now.month, now.day).subtract(Duration(days: now.weekday % 7));
 
 /// Điểm của bài để xếp "nội dung hàng đầu": lượt xem, Page không cho đọc lượt xem thì theo tương tác.
 int postScore(PagePost p) => p.views >= 0 ? p.views : p.reactions + p.comments + p.shares;
@@ -78,10 +80,51 @@ double? responseRate(List<int> started, List<int> replied, int from, int to) {
 }
 
 /// Số ngày còn lại của tuần (tính cả hôm nay), như "Còn 6 ngày" của Business Suite.
-int daysLeftInWeek(DateTime now) => 8 - now.weekday;
+int daysLeftInWeek(DateTime now) => 7 - now.weekday % 7;
 
 /// Vạch "Mục tiêu hàng tuần" trên thanh kế hoạch: khoảng 2/3 số nhiệm vụ (Business Suite: 4/6).
 int weeklyTarget(int tasks) => (tasks * 2 / 3).ceil().clamp(1, tasks);
+
+/// Một nhiệm vụ của Kế hoạch hàng tuần. [known] = false: Facebook không cho app đọc số này.
+typedef PlanTask = ({String id, String title, int done, int goal, String unit, bool known});
+bool taskDone(PlanTask t) => t.known && t.done >= t.goal;
+
+/// Tỷ lệ phản hồi các cuộc trò chuyện bắt đầu trong tuần [from] từ msg_insights (mảng theo ngày 'days').
+/// known = false khi chưa có số liệu nhắn tin; rate null = tuần đó không có cuộc nào (coi như đạt, như Business Suite).
+({bool known, double? rate}) weekReply(Map<String, dynamic>? msg, DateTime from) {
+  final days = msg?['days'];
+  if (days is! List) return (known: false, rate: null);
+  final a = dayKey(from), b = dayKey(from.add(const Duration(days: 7)));
+  final idx = [for (var i = 0; i < days.length; i++) if ('${days[i]}'.compareTo(a) >= 0 && '${days[i]}'.compareTo(b) < 0) i];
+  if (idx.isEmpty) return (known: false, rate: null);
+  List<int> ints(Object? v) => [for (final x in (v is List ? v : const [])) (x as num? ?? 0).toInt()];
+  return (known: true, rate: responseRate(ints(msg!['started']), ints(msg['replied']), idx.first, idx.last + 1));
+}
+
+String dayKey(DateTime t) => '${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
+
+/// 6 nhiệm vụ của tuần bắt đầu [from], theo thứ tự Business Suite. [ads] / [stories] null = không đọc được.
+List<PlanTask> weekTasks({
+  required DateTime from,
+  required int postGoal,
+  required List<PagePost>? posts,
+  List<DateTime>? ads,
+  List<DateTime>? stories,
+  bool? instagram,
+  ({bool known, double? rate}) reply = (known: false, rate: null),
+  required bool visited,
+}) {
+  final to = from.add(const Duration(days: 7));
+  int inWeek(Iterable<DateTime> l) => l.where((t) => !t.isBefore(from) && t.isBefore(to)).length;
+  return [
+    (id: 'ad', title: 'Đăng một quảng cáo', done: inWeek(ads ?? const []), goal: 1, unit: 'quảng cáo', known: ads != null),
+    (id: 'post', title: 'Đăng $postGoal bài viết trên Facebook', done: inWeek((posts ?? const []).map((p) => p.at)), goal: postGoal, unit: 'bài viết', known: posts != null),
+    (id: 'story', title: 'Đăng một tin trên Facebook', done: inWeek(stories ?? const []), goal: 1, unit: 'tin', known: stories != null),
+    (id: 'ig', title: 'Kết nối với Instagram', done: instagram == true ? 1 : 0, goal: 1, unit: '', known: instagram != null),
+    (id: 'reply', title: 'Duy trì tỷ lệ phản hồi từ 90%', done: reply.rate == null || reply.rate! >= 90 ? 1 : 0, goal: 1, unit: '', known: reply.known),
+    (id: 'visit', title: 'Truy cập vào phần thông tin chi tiết', done: visited ? 1 : 0, goal: 1, unit: '', known: true),
+  ];
+}
 
 /// Một con số có so với kỳ trước.
 typedef Change = ({int cur, int prev, double? pct});
@@ -93,6 +136,10 @@ class _Data {
   List<PagePost> posts = const [];
   bool postsLoaded = false;
   bool? instagram; // null = không đọc được
+  List<DateTime>? stories, ads; // tin / quảng cáo của Page (null = Facebook không cho đọc)
+  Map<String, dynamic>? msgWeeks; // msg_insights 6 tuần cho lịch sử kế hoạch
+  Set<String> visits = {}; // ngày đã mở màn này (lưu trên máy)
+  DateTime updated = DateTime.now();
   Map<String, dynamic>? msg; // số liệu nhắn tin từ máy chủ bot (msg_insights)
   int pending = 0; // số lượt đọc còn chờ: phần nào về trước thì hiện trước
 }
@@ -111,7 +158,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
   FbPage? page = session.pages.firstOrNull;
   int days = 28;
   _Data? data;
-  bool loading = false, byViews = true, showTasks = false;
+  bool loading = false, byViews = true;
   String error = '';
   int _gen = 0;
 
@@ -194,7 +241,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
         ).then((r) => d.viewersRolling = insightSeries('page_total_media_view_unique', r)),
       ),
       part(
-        loadPagePosts(p, limit: 50)
+        loadPagePosts(p, limit: 100)
             .then((l) => d.posts = l)
             .catchError((Object e) {
               d.errors.add('Bài viết: ${friendlyError(e)}');
@@ -204,7 +251,43 @@ class _InsightsScreenState extends State<InsightsScreen> {
       ),
       part(fbGet('/${p.id}', p.token, {'fields': 'instagram_business_account'}).then((r) => d.instagram = r['instagram_business_account'] != null)),
       part(server('msg_insights', {'userToken': session.token, 'pageId': p.id, 'days': n}).then((r) => d.msg = r)),
+      part(server('msg_insights', {'userToken': session.token, 'pageId': p.id, 'days': 21}).then((r) => d.msgWeeks = r)),
+      part(_stories(p, now).then((l) => d.stories = l)),
+      part(_ads(p, now).then((l) => d.ads = l)),
+      part(_visit(p, now).then((v) => d.visits = v)),
     ]);
+  }
+
+  /// Tin (story) của Page trong 5 tuần qua. Facebook không cho đọc → lỗi (nhiệm vụ hiện "app chưa đọc được").
+  Future<List<DateTime>> _stories(FbPage p, DateTime now) async {
+    final r = await fbGet('/${p.id}/stories', p.token, {'since': '${unixSeconds(now.subtract(const Duration(days: 36)))}', 'limit': '100'});
+    return [
+      for (final j in (r['data'] as List? ?? const []).whereType<Map>())
+        if (graphTime(j['creation_time'] ?? j['created_time']) case final t?) t,
+    ];
+  }
+
+  /// Quảng cáo của Page tạo trong 5 tuần qua, đọc từ tài khoản quảng cáo app dùng (cần quyền ads_management).
+  Future<List<DateTime>> _ads(FbPage p, DateTime now) async {
+    final act = await adAccount(session.token ?? '');
+    final r = await fbGet('/$act/ads', session.token ?? '', {
+      'fields': 'created_time,creative{effective_object_story_id,object_story_spec}',
+      'filtering': '[{"field":"created_time","operator":"GREATER_THAN","value":${unixSeconds(now.subtract(const Duration(days: 36)))}}]',
+      'limit': '200',
+    });
+    return [
+      for (final j in (r['data'] as List? ?? const []).whereType<Map>())
+        if ('${j['creative']?['effective_object_story_id'] ?? ''}'.startsWith('${p.id}_') || '${j['creative']?['object_story_spec']?['page_id'] ?? ''}' == p.id)
+          if (DateTime.tryParse('${j['created_time']}')?.toLocal() case final t?) t,
+    ];
+  }
+
+  /// Ghi hôm nay đã mở Thông tin chi tiết của Page (nhiệm vụ "Truy cập vào phần thông tin chi tiết"), giữ 60 ngày.
+  Future<Set<String>> _visit(FbPage p, DateTime now) async {
+    final prefs = await SharedPreferences.getInstance(), key = 'insightsVisits_${p.id}';
+    final l = {...prefs.getStringList(key) ?? const <String>[], dayKey(now)}.toList()..sort();
+    await prefs.setStringList(key, l.length > 60 ? l.sublist(l.length - 60) : l);
+    return l.toSet();
   }
 
   Future<void> pickPage() async {
@@ -291,6 +374,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     _top(d),
                     const SectionHeader('Kế hoạch hàng tuần'),
                     _plan(d),
+                    const SectionHeader('Lịch sử kế hoạch'),
+                    _history(d),
                     const SectionHeader('Nhắn tin'),
                     _messaging(d),
                     const SectionHeader('Nội dung'),
@@ -499,16 +584,80 @@ class _InsightsScreenState extends State<InsightsScreen> {
     ),
   );
 
+  List<PlanTask> _tasksFor(_Data d, DateTime from, {required bool current}) => weekTasks(
+    from: from,
+    postGoal: weekGoal,
+    posts: d.postsLoaded && d.errors.every((e) => !e.startsWith('Bài viết')) ? d.posts : null,
+    ads: d.ads,
+    stories: d.stories,
+    instagram: current ? d.instagram : null, // trạng thái Instagram các tuần trước không đọc được
+    reply: weekReply(d.msgWeeks ?? d.msg, from),
+    visited: d.visits.any((k) => k.compareTo(dayKey(from)) >= 0 && k.compareTo(dayKey(from.add(const Duration(days: 7)))) < 0),
+  );
+
+  /// Nút làm nhanh của nhiệm vụ chưa xong.
+  (String, VoidCallback)? _action(PlanTask t) {
+    final id = Uri.encodeComponent(page?.id ?? '');
+    void web(String u) => launchUrl(Uri.parse(u), mode: LaunchMode.externalApplication);
+    return switch (t.id) {
+      'ad' => ('Tạo quảng cáo', () => web('https://adsmanager.facebook.com/adsmanager/manage/campaigns')),
+      'post' => ('Tạo bài viết', () => open(const PostScreen())),
+      'story' => ('Tạo tin', () => web('https://business.facebook.com/latest/home?asset_id=$id')),
+      'ig' => ('Kết nối tài khoản', () => web('https://business.facebook.com/latest/settings/instagram_account?asset_id=$id')),
+      'reply' => ('Cài trả lời tự động', () => open(const BotSettingsScreen())),
+      _ => null,
+    };
+  }
+
+  Widget _taskRow(PlanTask t) {
+    final ok = taskDone(t), act = _action(t);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Icon(ok ? Icons.check_circle : Icons.radio_button_unchecked, size: 22, color: ok ? Bs.green : Bs.text3),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(t.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                if (!t.known)
+                  const Text('Facebook chưa cho app đọc số này', style: TextStyle(fontSize: 12, color: Bs.text3))
+                else if (!ok && t.unit.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Text('${t.done}/${t.goal} ${t.unit}', style: const TextStyle(fontSize: 12, color: Bs.text2)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: LinearProgressIndicator(value: (t.done / t.goal).clamp(0, 1).toDouble(), minHeight: 5, color: Bs.blue, backgroundColor: Bs.bg),
+                      ),
+                    ],
+                  ),
+                ] else if (!ok)
+                  const Text('Đã hoàn tất 0/1', style: TextStyle(fontSize: 12, color: Bs.text2)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (ok)
+            const BsTag('✓ Đã hoàn tất', color: Bs.greenDark, bg: Bs.greenSoft)
+          else if (act != null)
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 10)),
+              onPressed: act.$2,
+              child: Text(act.$1, style: const TextStyle(fontSize: 13)),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _plan(_Data d) {
-    final now = DateTime.now(), from = weekStart(now), posted = d.posts.where((x) => !x.at.isBefore(from)).length;
-    final rate = _rate(d)?.cur;
-    final tasks = <(String, bool, String)>[
-      ('Đăng $weekGoal bài viết', posted >= weekGoal, d.postsLoaded ? '${min(posted, weekGoal)}/$weekGoal' : '…'),
-      if (d.msg != null) ('Duy trì tỷ lệ phản hồi từ 90%', rate == null || rate >= 90, rate == null ? 'chưa có tin' : _pct(rate)),
-      ('Kết nối Instagram', d.instagram == true, d.instagram == true ? '1/1' : '0/1'),
-      ('Truy cập thông tin chi tiết', true, '1/1'),
-    ];
-    final done = tasks.where((t) => t.$2).length, target = weeklyTarget(tasks.length);
+    final now = DateTime.now(), from = weekStart(now);
+    final tasks = _tasksFor(d, from, current: true);
+    final done = tasks.where(taskDone).length, target = weeklyTarget(tasks.length);
     return BsGroup(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
       children: [
@@ -526,8 +675,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
             ),
           ],
         ),
-        Text('Đã hoàn thành $done/${tasks.length} nhiệm vụ', style: const TextStyle(color: Bs.text2)),
-        const SizedBox(height: 10),
+        Text('Hãy hoàn thành ít nhất $target nhiệm vụ để hoàn tất kế hoạch này.', style: const TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
         LayoutBuilder(
           builder: (_, box) {
             final x = box.maxWidth * target / tasks.length;
@@ -547,45 +696,81 @@ class _InsightsScreenState extends State<InsightsScreen> {
                     top: 0,
                     child: Container(width: 2, height: 26, color: Bs.text),
                   ),
+                  Positioned(left: 0, top: 30, child: Text('Đã hoàn tất $done/${tasks.length} nhiệm vụ', style: const TextStyle(fontSize: 13))),
                   Positioned(
-                    left: x - 6,
-                    top: 26,
-                    child: const Icon(Icons.arrow_drop_up, size: 14, color: Bs.text),
+                    left: min(x - 50, box.maxWidth - 130),
+                    top: 30,
+                    child: const BsTag('Mục tiêu hàng tuần', color: Bs.text, bg: Bs.bg),
                   ),
-                  Positioned(right: 0, top: 34, child: Text('Mục tiêu hàng tuần: $target nhiệm vụ', style: const TextStyle(fontSize: 13))),
                 ],
               ),
             );
           },
         ),
-        InkWell(
-          onTap: () => setState(() => showTasks = !showTasks),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              children: [
-                Text(
-                  showTasks ? 'Ẩn nhiệm vụ' : 'Xem nhiệm vụ',
-                  style: const TextStyle(color: Bs.blue, fontWeight: FontWeight.w600),
+        Text('Lần cập nhật gần đây nhất: ${hm(d.updated)}${d.pending > 0 ? ' · đang tải…' : ''}', style: const TextStyle(fontSize: 12, color: Bs.text3)),
+        const Divider(height: 16),
+        for (final t in tasks) _taskRow(t),
+      ],
+    );
+  }
+
+  /// Lịch sử kế hoạch: 4 tuần trước, mỗi tuần một dòng mở ra xem từng nhiệm vụ.
+  Widget _history(_Data d) {
+    final cur = weekStart(DateTime.now());
+    String day(DateTime t) => '${t.weekday == 7 ? 'CN' : 'T${t.weekday + 1}'}, ${t.day}/${t.month}';
+    return BsGroup(
+      children: [
+        for (var i = 1; i <= 4; i++)
+          Builder(
+            builder: (_) {
+              final from = DateTime(cur.year, cur.month, cur.day - 7 * i), tasks = _tasksFor(d, from, current: false);
+              final done = tasks.where(taskDone).length;
+              return ExpansionTile(
+                title: Text('${day(from)} - ${day(from.add(const Duration(days: 6)))}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Row(
+                  children: [
+                    Text('$done/${tasks.length} nhiệm vụ  '),
+                    Expanded(child: LinearProgressIndicator(value: done / tasks.length, minHeight: 5, color: Bs.blue, backgroundColor: Bs.bg)),
+                  ],
                 ),
-                Icon(showTasks ? Icons.expand_less : Icons.expand_more, color: Bs.blue),
-              ],
-            ),
-          ),
-        ),
-        if (showTasks)
-          for (final t in tasks)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
+                childrenPadding: const EdgeInsets.only(bottom: 10),
                 children: [
-                  Icon(t.$2 ? Icons.check_circle : Icons.radio_button_unchecked, size: 20, color: t.$2 ? Bs.green : Bs.text2),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(t.$1)),
-                  Text(t.$3, style: const TextStyle(color: Bs.text2)),
+                  SizedBox(
+                    height: 92,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      children: [
+                        for (final t in tasks)
+                          Container(
+                            width: 150,
+                            margin: const EdgeInsets.only(right: 8),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(border: Border.all(color: Bs.divider), borderRadius: Bs.radius),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(t.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                                const Spacer(),
+                                Row(
+                                  children: [
+                                    Text(t.known ? '${t.done}/${t.goal}' : '—', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                                    const Spacer(),
+                                    taskDone(t)
+                                        ? const BsTag('Đã hoàn tất', color: Bs.greenDark, bg: Bs.greenSoft)
+                                        : BsTag(t.known ? 'Chưa hoàn tất' : 'Không rõ', color: Bs.text2, bg: Bs.bg),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 ],
-              ),
-            ),
+              );
+            },
+          ),
       ],
     );
   }
