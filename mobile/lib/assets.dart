@@ -333,7 +333,12 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
                                     alignment: Alignment.center,
                                     child: const Text('Aa', style: TextStyle(color: Bs.text3)),
                                   )
-                                : Image.network(p.picture, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Icon(Icons.image_outlined)),
+                                : Image.network(
+                                    p.picture,
+                                    fit: BoxFit.cover,
+                                    cacheWidth: (96 * MediaQuery.devicePixelRatioOf(context)).round(), // ô 48px: không giải mã ảnh gốc
+                                    errorBuilder: (_, _, _) => const Icon(Icons.image_outlined),
+                                  ),
                           ),
                         ),
                         title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
