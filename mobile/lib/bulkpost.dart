@@ -422,7 +422,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         if (text == null || text.trim().isEmpty || !mounted) continue;
         made++;
         final at = nextFreeSlot(job.page.id);
-        final item = BulkItem(job.page, text!.trim(), image: image, at: at)..wantImage = withImage;
+        final item = BulkItem(job.page, text.trim(), image: image, at: at)..wantImage = withImage;
         if (withImage && image == null) item.error = 'Chưa có ảnh (tạo ảnh lỗi): bấm Thêm ảnh, hoặc Bỏ ảnh nếu muốn đăng không ảnh.';
         setState(() => items.add(item));
         saveDraft();
