@@ -573,10 +573,14 @@ const _vi = {'a': 'àáạảãâầấậẩẫăằắặẳẵ', 'e': 'èé�
 
 /// Chữ thường, bỏ dấu tiếng Việt ("Lân" → "lan") để tìm không cần gõ dấu.
 String foldVi(String s) {
-  var t = s.toLowerCase().replaceAll(RegExp('[\u0300-\u036f]'), '');
-  _vi.forEach((k, v) => t = t.replaceAll(RegExp('[$v]'), k));
+  var t = s.toLowerCase().replaceAll(_marks, '');
+  _viRe.forEach((k, re) => t = t.replaceAll(re, k));
   return t;
 }
+
+// Dựng biểu thức một lần: foldVi chạy cho từng khách / đơn mỗi lần gõ tìm.
+final _marks = RegExp('[\u0300-\u036f]');
+final _viRe = {for (final e in _vi.entries) e.key: RegExp('[${e.value}]')};
 
 /// Tìm theo tên khách / mã chuyển khoản / mã đơn / link (bỏ dấu #, không cần gõ dấu), mọi từ phải khớp.
 bool orderMatches(Map o, String q) {
@@ -3536,7 +3540,7 @@ class _CustomerPickerState extends State<_CustomerPicker> {
     final shown = widget.list.where((c) => foldVi(c.customerName).contains(f)).take(100).toList();
     return SafeArea(
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * .8,
+        height: MediaQuery.sizeOf(context).height * .8,
         child: Column(
           children: [
             Padding(
@@ -3585,7 +3589,7 @@ Future<void> showCustomerHistory(BuildContext context, Conversation c) async {
     isScrollControlled: true,
     builder: (_) => SafeArea(
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * .75,
+        height: MediaQuery.sizeOf(context).height * .75,
         child: Column(
           children: [
             ListTile(
