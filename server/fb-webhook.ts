@@ -402,24 +402,27 @@ async function fcmToken(sa) {
 }
 async function pushNewMessage(pageId, psid, name, text, pic = '') {
   const raw = env('FCM_SERVICE_ACCOUNT'); if (!raw) return;
+  // Đọc song song (máy nhận, tên Page): thông báo tới điện thoại sớm hơn.
+  const pageQ = one(`pages?id=eq.${pageId}&select=name`).catch(() => null);
   const devices = await db(`push_devices?page_ids=cs.%7B${pageId}%7D&select=token`);
   if (!devices?.length) return;
-  const sa = JSON.parse(raw), auth = await fcmToken(sa), page = await one(`pages?id=eq.${pageId}&select=name`);
+  const sa = JSON.parse(raw), [auth, page] = await Promise.all([fcmToken(sa), pageQ]);
   const title = `${name || 'Khách'} · ${page?.name || 'Page'}`;
   const data = { pageId: String(pageId), psid: String(psid), name: String(name || ''), pic: String(pic || ''), text: String(text || '').slice(0, 1000), at: new Date().toISOString(), title, pageName: String(page?.name || '') };
   // Mã "d:…": app mới tự hiện thông báo có ô Trả lời → chỉ gửi dữ liệu, ưu tiên cao. Mã thường: Android tự hiện thông báo như cũ.
   const msgFor = tok => tok.startsWith('d:')
     ? { token: tok.slice(2), data, android: { priority: 'HIGH', collapse_key: `${pageId}_${psid}` } }
     : { token: tok, notification: { title, body: String(text || '').slice(0, 200) }, data, android: { priority: 'HIGH', collapse_key: `${pageId}_${psid}`, notification: { channel_id: 'messages', sound: 'default', notification_priority: 'PRIORITY_HIGH' } } };
-  for (const d of devices) {
+  await Promise.all(devices.map(async d => {
     const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, { method: 'POST', headers: { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: msgFor(d.token) }) });
     // Máy đã gỡ app / mã hết hạn → xoá để lần sau khỏi gửi.
     if (r.status === 404 || r.status === 400) { const e = await r.text(); if (/UNREGISTERED|INVALID_ARGUMENT/.test(e)) await db(`push_devices?token=eq.${encodeURIComponent(d.token)}`, { method: 'DELETE' }).catch(() => {}); }
-  }
+  }));
 }
 
-async function onMessaging(pageId, token, settings, ev, noBot = false) {
+// later: việc chạy song song (thông báo điện thoại) mà handle() chờ ở cuối, để bot trả lời khách không phải đợi.
+async function onMessaging(pageId, token, settings, ev, noBot = false, later = []) {
   // Khách đã xem tin của Page (message_reads): chỉ lưu mốc thời gian, không chạy bot.
   if (ev.read?.watermark) {
     const psid = String(ev.sender?.id || ''), at = new Date(Number(ev.read.watermark));
@@ -476,7 +479,7 @@ async function onMessaging(pageId, token, settings, ev, noBot = false) {
   const now = new Date().toISOString();
   await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pageId, psid, mid: ev.message?.mid || null, text: shown, payload: payload ? { payload } : null } });
   await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: shown, last_at: now, last_customer_at: now, unread: (conv.unread || 0) + 1 } });
-  await pushNewMessage(pageId, psid, conv.name, shown, conv.pic).catch(e => log(pageId, 'error', { where: 'push', message: e.message }));
+  later.push(pushNewMessage(pageId, psid, conv.name, shown, conv.pic).catch(e => log(pageId, 'error', { where: 'push', message: e.message })));
 
   if (noBot || !settings.bot_enabled) return;
   // Nhân viên vừa trả lời tay → bot im lặng; riêng nút bấm (menu, câu hỏi gợi ý, Bắt đầu, nút trả lời nhanh) là khách tự yêu cầu nên vẫn trả lời.
@@ -673,10 +676,14 @@ async function runFlowFor({ pageId, psid, flowId, stepId }) {
 async function handle(body) {
   if (body.object === 'run_flow') return runFlowFor(body);
   if (body.object !== 'page') return;
+  const later = [];
+  try { await handleEntries(body, later); } finally { await Promise.all(later); }
+}
+async function handleEntries(body, later) {
   for (const entry of body.entry || []) {
     const { token, settings } = await pageContext(String(entry.id));
     if (!token) { await log(entry.id, 'error', { message: 'Page chưa kết nối với máy chủ (thiếu token).' }); continue; }
-    for (const ev of entry.messaging || []) await onMessaging(String(entry.id), token, settings, ev).catch(dropTokenOn(entry.id)).catch(e => log(entry.id, 'error', { where: 'message', message: e.message }));
+    for (const ev of entry.messaging || []) await onMessaging(String(entry.id), token, settings, ev, false, later).catch(dropTokenOn(entry.id)).catch(e => log(entry.id, 'error', { where: 'message', message: e.message }));
     // App không phải ứng dụng nhận tin mặc định → Facebook chỉ gửi bản "standby". Thử lấy quyền hội thoại (Facebook cho phép khi
     // hội thoại đang rảnh); được thì xử lý như tin thường, không được thì ghi Nhật ký một lần.
     // Hội thoại đang do app khác giữ (vd AI của Meta trả lời): vẫn lưu tin + báo điện thoại; bot bật thì thử lấy quyền để tự trả lời.
@@ -693,7 +700,7 @@ async function handle(body) {
       if (ev.read || ev.delivery) { await onMessaging(String(entry.id), token, settings, ev, true).catch(() => {}); continue; }
       if (!(ev.message || ev.postback) || !ev.sender?.id) continue;
       const took = settings.bot_enabled && await fb(`/${entry.id}/take_thread_control`, token, { recipient: { id: ev.sender.id }, metadata: BOT_TAG }).then(() => true, () => false);
-      await onMessaging(String(entry.id), token, settings, ev, !took).catch(dropTokenOn(entry.id)).catch(e => log(entry.id, 'error', { where: 'message', message: e.message }));
+      await onMessaging(String(entry.id), token, settings, ev, !took, later).catch(dropTokenOn(entry.id)).catch(e => log(entry.id, 'error', { where: 'message', message: e.message }));
       if (!took && settings.bot_enabled && !standbyWarned.has(String(entry.id))) {
         standbyWarned.add(String(entry.id));
         await log(entry.id, 'error', { where: 'standby', message: 'Hội thoại đang do ứng dụng khác (vd AI của Meta) giữ nên bot không trả lời; tin vẫn được lưu và báo điện thoại. Muốn bot trả lời: đặt VNPAGE làm ứng dụng nhận tin mặc định ở facebook.com/settings?tab=msgr_conversation_routing.' });

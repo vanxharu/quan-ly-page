@@ -203,6 +203,7 @@ class _PostScreenState extends State<PostScreen> {
   Uint8List? get image => images.firstOrNull?.bytes;
   String get imageName => images.firstOrNull?.name ?? 'bai-viet.jpg';
   bool button = true, busy = false, viaBs = false;
+  String step = ''; // đăng nhiều Page: "2/4" trên nút đăng
   DateTime? at; // hẹn giờ đăng (Đăng từ app), null = đăng ngay
   String bsPage = ''; // Page đã chuyển Business Suite sang (bước 1), '' = chưa
   String gptBusy = ''; // "" | "text" | "image" | "both"
@@ -606,7 +607,8 @@ class _PostScreenState extends State<PostScreen> {
     }
     setState(() => busy = true);
     final results = <String>[], done = <String, String>{}; // Page đã đăng → mã bài
-    for (final p in pages) {
+    for (final (i, p) in pages.indexed) {
+      if (pages.length > 1 && mounted) setState(() => step = ' ${i + 1}/${pages.length}');
       // Hộp thoại xác nhận / các Page trước có thể làm giờ hẹn không còn hợp lệ (dưới 10 phút): kiểm lại trước mỗi Page.
       final late = when == null ? null : scheduleTimeError(when);
       if (late != null) {
@@ -631,6 +633,7 @@ class _PostScreenState extends State<PostScreen> {
     final ok = done.length;
     setState(() {
       busy = false;
+      step = '';
       // Đăng lỗi một phần: bỏ chọn các Page đã đăng, bấm Đăng lại chỉ đăng Page lỗi (không đăng trùng).
       if (ok < pages.length) chosen.removeAll(done.keys);
       if (ok == pages.length) at = null;
@@ -964,7 +967,7 @@ class _PostScreenState extends State<PostScreen> {
                   : Icon(at == null ? Icons.send_rounded : Icons.schedule_send_outlined),
               label: Text(
                 busy
-                    ? (at == null ? 'Đang đăng…' : 'Đang hẹn giờ…')
+                    ? (at == null ? 'Đang đăng$step…' : 'Đang hẹn giờ$step…')
                     : '${at == null ? 'Đăng' : 'Hẹn giờ'} ${chosen.length > 1 ? 'lên ${chosen.length} Page' : 'bài'}',
               ),
             ),
