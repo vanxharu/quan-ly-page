@@ -4,6 +4,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -267,7 +268,9 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
   Map<String, dynamic>? msg;
   List<Review>? reviews;
   ({List<AdWeek> ads, String currency})? ads;
-  String postErr = '', msgErr = '', reviewErr = '', adsErr = '';
+  List<Reel>? reels;
+  List<Tagged>? tagged;
+  String postErr = '', msgErr = '', reviewErr = '', adsErr = '', reelErr = '', taggedErr = '';
 
   FbPage get p => widget.page;
 
@@ -292,6 +295,12 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
       loadReviews(p)
           .then((l) => mounted ? setState(() => reviews = l) : null)
           .catchError((Object e) => mounted ? setState(() => reviewErr = friendlyError(e)) : null),
+      loadReels(p)
+          .then((l) => mounted ? setState(() => reels = l) : null)
+          .catchError((Object e) => mounted ? setState(() => reelErr = friendlyError(e)) : null),
+      loadTagged(p)
+          .then((l) => mounted ? setState(() => tagged = l) : null)
+          .catchError((Object e) => mounted ? setState(() => taggedErr = friendlyError(e)) : null),
       loadAdsWeek(p)
           .then((a) => mounted ? setState(() => ads = a) : null)
           .catchError((Object e) => mounted ? setState(() => adsErr = friendlyError(e)) : null),
@@ -516,6 +525,131 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
     ),
   ];
 
+  Future<void> postReel() async {
+    final f = await ImagePicker().pickVideo(source: ImageSource.gallery, maxDuration: const Duration(seconds: 90));
+    if (f == null || !mounted) return;
+    final box = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Đăng reel lên ${p.name}?'),
+        content: TextField(
+          controller: box,
+          minLines: 2,
+          maxLines: 5,
+          decoration: const InputDecoration(hintText: 'Nội dung reel (có thể thêm #hashtag)', helperText: 'Video dọc 9:16, dài 3–90 giây.'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Đăng reel')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final m = ScaffoldMessenger.of(context);
+    m.showSnackBar(const SnackBar(content: Text('Đang tải video lên…')));
+    try {
+      await publishReel(p, await f.readAsBytes(), box.text.trim());
+      m.showSnackBar(const SnackBar(content: Text('Đã gửi reel, Facebook xử lý video vài phút rồi reel mới hiện.')));
+      if (mounted) load();
+    } catch (e) {
+      m.showSnackBar(SnackBar(content: Text('Chưa đăng được reel: ${friendlyError(e)}')));
+    }
+  }
+
+  List<Widget> reelGroup() => [
+    const SectionHeader('Reels'),
+    BsGroup(
+      children: [
+        if (reels == null)
+          note(reelErr.isEmpty ? 'Đang tải…' : reelErr)
+        else if (reels!.isEmpty)
+          note('Page chưa có reel nào.')
+        else
+          for (final r in reels!.take(5))
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.movie_outlined),
+              title: Text(r.text.isEmpty ? '(Reel không có nội dung)' : r.text.split('\n').first, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(
+                '${r.at.day}/${r.at.month}${r.plays >= 0 ? ' · ${compactCount(r.plays)} lượt phát' : ''}${r.viewers >= 0 ? ' · ${compactCount(r.viewers)} người xem' : ''}',
+              ),
+              onTap: () => launchUrl(Uri.parse(r.link), mode: LaunchMode.externalApplication),
+            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+          child: OutlinedButton.icon(onPressed: postReel, icon: const Icon(Icons.video_call_outlined, size: 18), label: const Text('Đăng reel')),
+        ),
+      ],
+    ),
+  ];
+
+  List<Widget> taggedGroup() => [
+    const SectionHeader('Bài nhắc tới Page'),
+    BsGroup(
+      children: [
+        if (tagged == null)
+          note(taggedErr.isEmpty ? 'Đang tải…' : taggedErr)
+        else if (tagged!.isEmpty)
+          note('Chưa có ai gắn thẻ Page gần đây.')
+        else
+          for (final t in tagged!.take(5))
+            ListTile(
+              dense: true,
+              title: Text('${t.who.isEmpty ? 'Ai đó' : t.who} · ${t.at.day}/${t.at.month}', style: const TextStyle(color: Bs.text2)),
+              subtitle: Text(t.text.isEmpty ? '(Không có nội dung)' : t.text, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Bs.text)),
+              trailing: const Icon(Icons.open_in_new, size: 18),
+              onTap: () => launchUrl(Uri.parse(t.link), mode: LaunchMode.externalApplication),
+            ),
+      ],
+    ),
+  ];
+
+  Future<void> editInfo() async {
+    final m = ScaffoldMessenger.of(context);
+    final Map<String, String> old;
+    try {
+      old = await loadPageInfo(p);
+    } catch (e) {
+      m.showSnackBar(SnackBar(content: Text('Không đọc được thông tin Page: ${friendlyError(e)}')));
+      return;
+    }
+    if (!mounted) return;
+    final boxes = {for (final e in old.entries) e.key: TextEditingController(text: e.value)};
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Sửa thông tin Page'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final e in pageInfoFields.entries)
+                TextField(
+                  controller: boxes[e.key],
+                  minLines: 1,
+                  maxLines: e.key == 'about' ? 4 : 1,
+                  keyboardType: e.key == 'phone' ? TextInputType.phone : e.key == 'website' ? TextInputType.url : TextInputType.text,
+                  decoration: InputDecoration(labelText: e.value),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lưu')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await savePageInfo(p, old, {for (final e in boxes.entries) e.key: e.value.text});
+      m.showSnackBar(const SnackBar(content: Text('Đã lưu thông tin Page.')));
+    } catch (e) {
+      m.showSnackBar(SnackBar(content: Text('Chưa lưu được: ${friendlyError(e)}')));
+    }
+  }
+
   List<Widget> adsGroup() {
     final a = ads;
     final total = a?.ads.fold<double>(0, (s, x) => s + x.spend) ?? 0;
@@ -609,6 +743,7 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
           ),
         ],
       ),
+      actions: [IconButton(tooltip: 'Sửa thông tin Page', icon: const Icon(Icons.edit_outlined), onPressed: editInfo)],
     ),
     body: RefreshIndicator(
       onRefresh: load,
@@ -626,6 +761,8 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
           ),
           ...contentGroup(),
           ...msgGroup(),
+          ...reelGroup(),
+          ...taggedGroup(),
           ...reviewGroup(),
           ...adsGroup(),
           ...orderGroup(),

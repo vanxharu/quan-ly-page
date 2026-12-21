@@ -1,6 +1,8 @@
-/// Đánh giá Page (/{page}/ratings, trả lời được) và quảng cáo tuần này (/{act}/ads kèm insights)
-/// cho màn Chi tiết Page.
+/// Dữ liệu Graph thêm cho màn Chi tiết Page: đánh giá (trả lời được), quảng cáo tuần này, reels (xem lượt phát, đăng reel),
+/// bài người khác gắn thẻ Page, thông tin Page (sửa được).
 library;
+
+import 'dart:typed_data';
 
 import 'api.dart';
 import 'baostar.dart' show money;
@@ -67,3 +69,89 @@ Future<({List<AdWeek> ads, String currency})> loadAdsWeek(FbPage p) async {
 }
 
 String spendText(double v, String currency) => currency.isEmpty || currency == 'VND' ? money(v) : '${v.toStringAsFixed(2)} $currency';
+
+typedef Reel = ({String id, String text, DateTime at, int plays, int viewers, String link});
+
+int _videoMetric(Map j, String name) {
+  for (final m in ((j['video_insights'] is Map ? j['video_insights']['data'] : null) as List? ?? const []).whereType<Map>()) {
+    final v = m['values'] is List && (m['values'] as List).isNotEmpty ? (m['values'] as List).first : null;
+    if (m['name'] == name && v is Map && v['value'] is num) return (v['value'] as num).toInt();
+  }
+  return -1;
+}
+
+List<Reel> parseReels(Map r) => [
+  for (final j in (r['data'] as List? ?? const []).whereType<Map>())
+    (
+      id: '${j['id'] ?? ''}',
+      text: '${j['description'] ?? ''}'.trim(),
+      at: graphTime(j['created_time'] ?? j['updated_time']) ?? DateTime(2000),
+      plays: _videoMetric(j, 'blue_reels_play_count'),
+      viewers: _videoMetric(j, 'post_impressions_unique'),
+      link: '${j['permalink_url'] ?? ''}'.isEmpty
+          ? 'https://www.facebook.com/reel/${j['id']}'
+          : '${j['permalink_url']}'.startsWith('http')
+          ? '${j['permalink_url']}'
+          : 'https://www.facebook.com${j['permalink_url']}',
+    ),
+];
+
+/// Reel gần đây của Page kèm lượt phát; Page không cho đọc số (thiếu quyền) thì đọc lại không kèm số (-1).
+Future<List<Reel>> loadReels(FbPage p) async {
+  const base = 'id,description,created_time,updated_time,permalink_url';
+  for (final f in ['$base,video_insights.metric(blue_reels_play_count,post_impressions_unique)', base]) {
+    try {
+      return parseReels(await fbGet('/${p.id}/video_reels', p.token, {'fields': f, 'limit': '10'}));
+    } on ApiError catch (e) {
+      if (e.tokenExpired || f == base) rethrow;
+    }
+  }
+  return const [];
+}
+
+/// Đăng reel (video dọc 3–90 giây) lên Page: khởi tạo, tải tệp lên rupload, rồi đăng. Trả mã video.
+Future<String> publishReel(FbPage p, Uint8List bytes, String text) async {
+  final start = await fbPost('/${p.id}/video_reels', p.token, {'upload_phase': 'start'});
+  final id = '${start['video_id'] ?? ''}';
+  if (id.isEmpty) throw ApiError('Facebook không trả mã video.');
+  final up = await client
+      .post(
+        Uri.parse('https://rupload.facebook.com/video-upload/${graph.split('/').last}/$id'),
+        headers: {'Authorization': 'OAuth ${p.token}', 'offset': '0', 'file_size': '${bytes.length}', 'content-type': 'application/octet-stream'},
+        body: bytes,
+      )
+      .timeout(const Duration(minutes: 5));
+  graphResult(up);
+  await fbPost('/${p.id}/video_reels', p.token, {'upload_phase': 'finish', 'video_id': id, 'video_state': 'PUBLISHED', 'description': text});
+  return id;
+}
+
+typedef Tagged = ({String who, String text, DateTime at, String link});
+
+List<Tagged> parseTagged(Map r) => [
+  for (final j in (r['data'] as List? ?? const []).whereType<Map>())
+    (
+      who: '${j['from'] is Map ? j['from']['name'] ?? '' : ''}',
+      text: '${j['message'] ?? ''}'.trim(),
+      at: DateTime.tryParse('${j['created_time'] ?? ''}')?.toLocal() ?? DateTime(2000),
+      link: '${j['permalink_url'] ?? ''}'.isNotEmpty ? '${j['permalink_url']}' : 'https://www.facebook.com/${j['id']}',
+    ),
+];
+
+/// Bài người khác gắn thẻ / nhắc tới Page (cần quyền pages_read_user_content).
+Future<List<Tagged>> loadTagged(FbPage p) async =>
+    parseTagged(await fbGet('/${p.id}/tagged', p.token, {'fields': 'id,message,from{name},created_time,permalink_url', 'limit': '10'}));
+
+/// Thông tin Page sửa được trong app: giới thiệu, điện thoại, website.
+const pageInfoFields = {'about': 'Giới thiệu', 'phone': 'Số điện thoại', 'website': 'Website'};
+
+Future<Map<String, String>> loadPageInfo(FbPage p) async {
+  final r = await fbGet('/${p.id}', p.token, {'fields': pageInfoFields.keys.join(',')});
+  return {for (final k in pageInfoFields.keys) k: '${r[k] ?? ''}'};
+}
+
+/// Chỉ gửi ô đã đổi (Facebook từ chối cả lần sửa nếu một ô không hợp lệ).
+Future<void> savePageInfo(FbPage p, Map<String, String> old, Map<String, String> now) async {
+  final changed = {for (final k in now.keys) if (now[k]!.trim() != (old[k] ?? '').trim()) k: now[k]!.trim()};
+  if (changed.isNotEmpty) await fbPost('/${p.id}', p.token, changed);
+}

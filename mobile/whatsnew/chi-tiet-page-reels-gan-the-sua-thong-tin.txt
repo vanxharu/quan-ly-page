@@ -1,0 +1,4 @@
+TÍNH NĂNG MỚI
+• Chi tiết Page › **Reels**: 5 reel gần nhất kèm lượt phát và số người xem, bấm để mở reel. Nút **Đăng reel**: chọn video dọc (3–90 giây) trong máy, viết nội dung rồi đăng thẳng lên Page.
+• Chi tiết Page › **Bài nhắc tới Page**: các bài người khác gắn thẻ Page gần đây, bấm để mở và trả lời.
+• Chi tiết Page › nút bút chì góc trên: **sửa thông tin Page** (giới thiệu, số điện thoại, website) ngay trong app.
