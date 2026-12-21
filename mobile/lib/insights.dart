@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -10,6 +11,7 @@ import 'dashboard.dart';
 import 'inbox.dart' show hm;
 import 'main.dart';
 import 'msgbutton.dart' show adAccount;
+import 'pageapi.dart' show publishPhotoStory;
 import 'post.dart';
 import 'posts.dart';
 import 'theme.dart';
@@ -612,11 +614,40 @@ class _InsightsScreenState extends State<InsightsScreen> {
     return switch (t.id) {
       'ad' => ('Tạo quảng cáo', () => web('https://adsmanager.facebook.com/adsmanager/manage/campaigns')),
       'post' => ('Tạo bài viết', () => open(const PostScreen())),
-      'story' => ('Tạo tin', () => web('https://business.facebook.com/latest/home?asset_id=$id')),
+      'story' => ('Tạo tin', postStory),
       'ig' => ('Kết nối tài khoản', () => web('https://business.facebook.com/latest/settings/instagram_account?asset_id=$id')),
       'reply' => ('Cài trả lời tự động', () => open(const BotSettingsScreen())),
       _ => null,
     };
+  }
+
+  /// Đăng tin ảnh ngay từ app (chọn ảnh trong máy), xong thì tải lại để nhiệm vụ "Đăng một tin" cập nhật.
+  Future<void> postStory() async {
+    final p = page;
+    if (p == null) return;
+    final f = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 90, maxWidth: 1440);
+    if (f == null || !mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Đăng tin lên ${p.name}?'),
+        content: const Text('Ảnh đã chọn sẽ lên tin của Page ngay, hiện 24 giờ.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Đăng tin')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final msg = ScaffoldMessenger.of(context);
+    msg.showSnackBar(const SnackBar(content: Text('Đang đăng tin…')));
+    try {
+      await publishPhotoStory(p, await f.readAsBytes(), f.name);
+      msg.showSnackBar(const SnackBar(content: Text('Đã đăng tin lên Page.')));
+      if (mounted) load();
+    } catch (e) {
+      msg.showSnackBar(SnackBar(content: Text('Chưa đăng được tin: ${friendlyError(e)}')));
+    }
   }
 
   Widget _taskRow(PlanTask t) {

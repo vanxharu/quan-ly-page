@@ -1,0 +1,3 @@
+TÍNH NĂNG MỚI
+• Kế hoạch hàng tuần › **Tạo tin: đăng tin ảnh ngay trong app** (chọn ảnh trong máy, xác nhận là lên tin của Page), xong nhiệm vụ "Đăng một tin" tự cập nhật.
+• **Bài hẹn đăng lỗi thì có thông báo về điện thoại** ("Bài hẹn chưa đăng được" kèm lý do), mở app › Bài viết › Đã lên lịch để đổi giờ hoặc đăng ngay.

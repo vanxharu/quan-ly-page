@@ -108,6 +108,20 @@ void main() {
       expect(feedBody!.containsKey('published'), isFalse);
     });
 
+    test('đăng tin ảnh: tải ảnh chưa đăng rồi photo_stories với photo_id', () async {
+      final calls = <String>[];
+      Map? story;
+      client = MockClient((r) async {
+        calls.add(r.url.path);
+        if (r.url.path.endsWith('/photos')) return http.Response(jsonEncode({'id': 'ph1'}), 200);
+        story = jsonDecode(r.body) as Map;
+        return http.Response(jsonEncode({'success': true, 'post_id': 'P_7'}), 200);
+      });
+      expect(await publishPhotoStory(FbPage('P', 'Shop', 'tok', ''), [1, 2], 'a.jpg'), 'P_7');
+      expect(calls, ['/v25.0/P/photos', '/v25.0/P/photo_stories']);
+      expect(story, {'photo_id': 'ph1'});
+    });
+
     test('hẹn giờ: ảnh tạm (temporary=true), bài published=false', () async {
       Map<String, String>? feedBody;
       client = MockClient((r) async {
