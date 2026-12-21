@@ -300,7 +300,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final q = search.toLowerCase(), labels = Crm.all();
+    final q = foldVi(search), labels = Crm.all();
     // Nhãn đang lọc vừa bị gỡ khỏi khách cuối cùng: không còn chip để bỏ chọn, bỏ lọc luôn (không kẹt danh sách trống).
     if (labelFilter != null && !labels.contains(labelFilter)) labelFilter = null;
     final shown = convs
@@ -309,7 +309,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
               (pageFilter == null || c.page.id == pageFilter) &&
               _modeOk(c) &&
               (labelFilter == null || Crm.of(c).labels.contains(labelFilter)) &&
-              (q.isEmpty || '${c.customerName} ${c.snippet}'.toLowerCase().contains(q)),
+              (q.isEmpty || foldVi('${c.customerName} ${c.snippet}').contains(q)),
         )
         .toList();
     final unread = convs.where((c) => c.unread > 0).length;
@@ -1816,11 +1816,11 @@ class _ChatScreenState extends State<ChatScreen> {
           ValueListenableBuilder(
             valueListenable: box,
             builder: (_, v, _) {
-              final slash = v.text.startsWith('/') && !v.text.contains('\n') ? v.text.substring(1).toLowerCase() : null;
+              final slash = v.text.startsWith('/') && !v.text.contains('\n') ? foldVi(v.text.substring(1)) : null;
               if (slash == null) return const SizedBox.shrink();
               return Column(
                 children: [
-                  for (final t in _templates.where((t) => '${t.shortcut} ${t.title}'.toLowerCase().contains(slash)).take(5))
+                  for (final t in _templates.where((t) => foldVi('${t.shortcut} ${t.title}').contains(slash)).take(5))
                     ListTile(
                       dense: true,
                       leading: tplThumb(t, size: 36) ?? const Icon(Icons.bolt),
@@ -1942,9 +1942,9 @@ class TemplatePickerState extends State<TemplatePicker> {
   String q = '';
   @override
   Widget build(BuildContext context) {
-    final list = widget.all.where((t) => '${t.title} ${t.shortcut} ${t.content}'.toLowerCase().contains(q)).toList();
+    final list = widget.all.where((t) => foldVi('${t.title} ${t.shortcut} ${t.content}').contains(q)).toList();
     return SizedBox(
-      height: MediaQuery.of(context).size.height * .7,
+      height: MediaQuery.sizeOf(context).height * .7,
       child: Column(
         children: [
           Padding(
@@ -1952,7 +1952,7 @@ class TemplatePickerState extends State<TemplatePicker> {
             child: TextField(
               autofocus: true,
               decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Tìm tin mẫu'),
-              onChanged: (v) => setState(() => q = v.toLowerCase()),
+              onChanged: (v) => setState(() => q = foldVi(v)),
             ),
           ),
           Expanded(

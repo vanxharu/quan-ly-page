@@ -1,0 +1,5 @@
+CẢI TIẾN
+• Tìm hội thoại trong Hộp thư không cần gõ dấu: gõ "lan" ra cả "Lân", "Lan".
+• Tìm tin mẫu (nút tin mẫu và gõ "/" trong khung chat) cũng không cần gõ dấu.
+• Tìm khách, tìm đơn nhanh hơn khi danh sách dài.
+• Khung chọn khách / tin mẫu không bị vẽ lại liên tục lúc bàn phím bật lên, mở mượt hơn.
