@@ -196,7 +196,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final hasId = o['providerOrderId'] != null, conv = customerConv(o), refills = (o['refills'] as List? ?? []).whereType<Map>();
     return Scaffold(
       appBar: AppBar(title: Text(hasId ? 'Đơn #${o['providerOrderId']}' : 'Chi tiết đơn'), bottom: loadingBar(busy)),
-      body: ListView(
+      // Kéo xuống để cập nhật trạng thái đơn (như nút Cập nhật trạng thái).
+      body: RefreshIndicator(
+        notificationPredicate: (n) => hasId && n.depth == 0,
+        onRefresh: () => busy ? Future<void>.value() : run(updateStatus),
+        child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
           _who(o, widget.pic),
@@ -229,12 +234,15 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           const SizedBox(height: 8),
           Row(
             children: [
-              Container(
+              // Đổi trạng thái thì màu nhãn chuyển dần, không nháy.
+              AnimatedContainer(
+                duration: Motion.off(context) ? Duration.zero : Motion.normal,
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                 decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(12)),
-                child: Text(
-                  statusVi(st),
+                child: AnimatedDefaultTextStyle(
+                  duration: Motion.off(context) ? Duration.zero : Motion.normal,
                   style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                  child: Text(statusVi(st)),
                 ),
               ),
               const SizedBox(width: 8),
@@ -263,6 +271,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             OutlinedButton.icon(onPressed: busy ? null : refill, icon: const Icon(Icons.shield_outlined), label: const Text('Bảo hành (refill)')),
           ],
         ],
+      ),
       ),
     );
   }

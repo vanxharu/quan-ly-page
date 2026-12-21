@@ -15,6 +15,7 @@ import 'package:quanlypage/goldtime.dart';
 import 'package:quanlypage/insights.dart';
 import 'package:quanlypage/main.dart';
 import 'package:quanlypage/more.dart';
+import 'package:quanlypage/orderdetail.dart';
 import 'package:quanlypage/pagestats.dart';
 import 'package:quanlypage/post.dart';
 import 'package:quanlypage/posts.dart';
@@ -56,6 +57,7 @@ void main() {
     'comments': () => const CommentsScreen(),
     'orders': () => const OrdersScreen(),
     'more': () => const MoreScreen(),
+    'order detail': () => const OrderDetailScreen({'providerOrderId': 5, 'svcStatus': 'In progress', 'refillable': true}, ''),
     'page detail': () => PageDetailScreen(page: p, unread: 2),
     'page detail nums': () => PageDetailScreen(
       page: p,
