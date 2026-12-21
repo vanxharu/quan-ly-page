@@ -1,0 +1,4 @@
+SỬA LỖI
+• Thông tin chi tiết: tỷ lệ phản hồi ở Kế hoạch tuần và mục Nhắn tin trông như mâu thuẫn
+Trước: mục Nhắn tin báo 50% nhưng nhiệm vụ "Duy trì tỷ lệ phản hồi từ 90%" vẫn "Đã hoàn tất", không rõ vì sao.
+Sau: nhiệm vụ ghi rõ số của tuần này (vd "Tuần này: 100%" hoặc "Tuần này chưa có cuộc trò chuyện mới"), mục Nhắn tin ghi rõ kỳ tính "Tỷ lệ phản hồi (28 ngày)".
