@@ -165,6 +165,11 @@ class Push {
   }
 
   static void _foreground(RemoteMessage m) {
+    // Thông báo thường của máy chủ (vd bài hẹn đăng lỗi): app đang mở thì Android không tự hiện, hiện giúp.
+    if (m.notification case final n? when m.data['psid'] == null) {
+      plainAlert(n.title ?? '', n.body ?? '').catchError((_) {});
+      return;
+    }
     incoming.value = Map.of(m.data);
     if (ChatOpen.key == '${m.data['pageId']}_${m.data['psid']}') return; // đang mở đúng khách: tin đã hiện trong khung chat
     // Đang mở app nhưng ở màn khác: vẫn hiện thông báo nổi (có ô Trả lời) như khi app chạy nền.
