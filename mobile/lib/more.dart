@@ -7,7 +7,6 @@ import 'api.dart';
 import 'assets.dart';
 import 'baostar.dart';
 import 'botsettings.dart';
-import 'flows.dart';
 import 'crm.dart';
 import 'dashboard.dart';
 import 'inbox.dart';
@@ -112,19 +111,9 @@ class MoreScreen extends StatelessWidget {
               ],
             ),
           ),
-          const SectionHeader('Tự động hoá'),
-          FadeSlideIn(
-            index: 2,
-            child: BsGroup(
-              children: [
-                item(Icons.smart_toy_outlined, Bs.green, 'Cài đặt bot', 'Bật/tắt, trả lời theo từ khoá, menu Messenger', const BotSettingsScreen()),
-                item(Icons.account_tree_outlined, Bs.blue, 'Kịch bản bot', 'Thẻ bảng giá có ảnh, khách tự đặt đơn', const FlowsScreen()),
-              ],
-            ),
-          ),
           const SectionHeader('Cài đặt'),
           FadeSlideIn(
-            index: 3,
+            index: 2,
             child: BsGroup(children: [item(Icons.settings_outlined, Bs.text2, 'Cài đặt', 'Baostar, thông báo, cập nhật, tài khoản', const SettingsScreen())]),
           ),
         ],
