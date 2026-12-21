@@ -126,7 +126,7 @@ async function schedule_post({ pageId, postId, at }) {
 }
 // App Android: lịch đăng của MỌI bài hẹn giờ (app tạo bài ẩn published=false hoặc bài ẩn từ mẫu quảng cáo; app không dùng lịch
 // hẹn của Facebook vì Graph hay trả thiếu). Xác minh bằng token Facebook, chỉ Page của đúng tài khoản.
-// op add: giữ lịch (Page chưa nối máy chủ thì tự nối, bot tắt) · list: bài đang chờ / lỗi · update: đổi giờ · cancel: bỏ lịch (app tự xoá bài ẩn).
+// op add: giữ lịch (Page chưa nối máy chủ thì tự nối, bot tắt) · list: bài đang chờ / lỗi · update: đổi giờ · cancel: bỏ lịch (app tự xoá bài ẩn; dòng giữ lại với status cancelled).
 async function post_schedule({ userToken, op, pageId, postId, at }) {
   const ids = await userPages(userToken);
   if (op === 'list') {
@@ -151,17 +151,23 @@ async function post_schedule({ userToken, op, pageId, postId, at }) {
     return { ok: true };
   }
   if (op === 'cancel') {
-    await db(`scheduled_posts?post_id=eq.${postId}`, { method: 'DELETE' });
+    // Giữ dòng với trạng thái cancelled (không xoá): đơn tự lên cho bài này biết lịch đã bỏ, hỏi Facebook bài còn không rồi mới lên đơn.
+    await db(`scheduled_posts?post_id=eq.${postId}`, { method: 'PATCH', body: { status: 'cancelled', done_at: new Date().toISOString() } });
     return { ok: true };
   }
   throw new Error('Thiếu thao tác.');
 }
 async function publish_due() {
-  const due = await db(`scheduled_posts?status=eq.pending&publish_at=lte.${new Date().toISOString()}&select=post_id,page_id&limit=20`);
+  const due = await db(`scheduled_posts?status=eq.pending&publish_at=lte.${new Date().toISOString()}&select=post_id,page_id,error&limit=20`);
   for (const p of due || []) {
     let patch = { status: 'published', error: '', done_at: new Date().toISOString() };
     try { await fb(`/${p.post_id}`, await pageToken(p.page_id), { is_published: true }); }
-    catch (e) { patch = { ...patch, status: 'error', error: e.message }; }
+    catch (e) {
+      // Facebook lỗi tạm (mạng, "unexpected error… retry"): thử lại 1 lần sau 3 phút; lần hai mới báo lỗi.
+      patch = !p.error && /unexpected|retry|temporar|timeout|try again|fetch|network/i.test(e.message)
+        ? { status: 'pending', error: `Thử lại: ${e.message}`.slice(0, 300), publish_at: new Date(Date.now() + 180e3).toISOString() }
+        : { ...patch, status: 'error', error: e.message };
+    }
     await db(`scheduled_posts?post_id=eq.${p.post_id}`, { method: 'PATCH', body: patch });
     if (patch.status === 'error') await pushScheduleError(p.page_id, patch.error).catch(() => {});
   }
@@ -424,6 +430,17 @@ function placedText(q, made) {
     ...(paid > 0 ? [`💰 Đã nhận: ${vn(paid)}đ${q.payCode ? ` (mã ${q.payCode})` : ''}`] : []),
     '⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️'].join('\n');
 }
+// Trạng thái bài hẹn (scheduled_posts) mà đơn tự lên trỏ tới; null = không phải bài hẹn của app.
+async function postStateOf(q) {
+  const m = String(linesOfQ(q)[0]?.link || '').match(/facebook\.com\/(\d+)\/posts\/(\d+)/);
+  const row = m ? (await db(`scheduled_posts?post_id=eq.${m[1]}_${m[2]}&select=status,publish_at,error`))?.[0] || null : null;
+  // Bỏ lịch vì bấm "Đăng ngay" thì bài đã công khai, vẫn lên đơn; bỏ lịch vì xoá bài (Facebook báo không còn bài) thì không.
+  if (row?.status === 'cancelled') {
+    const live = await fb(`/${m[1]}_${m[2]}?fields=is_published`, await pageToken(m[1])).then(j => j.is_published === true, () => false);
+    if (live) row.status = 'published';
+  }
+  return row;
+}
 async function scheduledOrders(now = Date.now()) {
   const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,quotes:data->quotes,orders:data->orders&data->quotes->>value=like.*scheduleAt*`);
   const out = { scheduled: 0, scheduleErrors: 0 };
@@ -434,6 +451,18 @@ async function scheduledOrders(now = Date.now()) {
       && now - Number(q.creatingAt || 0) >= 180e3 && /^[\w-]{1,80}$/.test(String(q.id)));
     for (const q0 of due) {
       if (out.scheduled + out.scheduleErrors >= 10) return out;
+      // Đơn tự lên cho bài hẹn giờ: bài chưa đăng (hoặc đăng lỗi) thì chưa tạo đơn, tránh mất tiền cho bài đang ẩn.
+      const post = q0.auto ? await postStateOf(q0) : null;
+      if (post?.status === 'pending') {
+        const at = Math.max((Date.parse(post.publish_at) || 0) + 180e3, now + 120e3);
+        await saveScheduled(uid, { ...q0, scheduleAt: at }, [], false, now).catch(() => {});
+        continue;
+      }
+      if (post?.status === 'cancelled') { await saveScheduled(uid, q0, [], true, now).catch(() => {}); continue; }
+      if (post?.status === 'error') {
+        await saveScheduled(uid, { ...q0, scheduleAt: 0, lastError: `Bài hẹn chưa đăng được (${post.error || 'lỗi'}) nên chưa lên đơn.`.slice(0, 300) }, [], false, now).catch(() => {});
+        out.scheduleErrors++; continue;
+      }
       const claimed = await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { key: `sch:${q0.id}:${q0.scheduleAt}`, value: String(now) } });
       if (!claimed?.length) continue;
       const q = JSON.parse(JSON.stringify(q0)), multi = !!q.lines?.length, made = [], errs = [];

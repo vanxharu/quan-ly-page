@@ -1,5 +1,7 @@
 // fb-admin "inbox": app Android đọc hội thoại từ CSDL, chỉ Page của đúng tài khoản Facebook (xác minh token).
 const assert=require('assert');
+// Tin mẫu luôn là hôm qua (thống kê chỉ đọc 7 ngày gần nhất), để test không hỏng theo ngày chạy.
+const D=new Date(Date.now()-864e5).toISOString().slice(0,10);
 (async()=>{
   process.env.SUPABASE_URL='db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';process.env.FB_APP_SECRET='s';
   const req=[],bodies={};
@@ -7,7 +9,7 @@ const assert=require('assert');
     if(url.includes('debug_token'))out={data:{is_valid:true,app_id:'1062977306762250',user_id:'77'}};
     else if(url.includes('/rest/v1/push_devices'))out=[{page_ids:['1','2']},{page_ids:['2']}];
     else if(url.includes('/rest/v1/conversations'))out=[{page_id:'1',psid:'9',name:'Lan',read_watermark:'2026-12-14T05:00:00Z'}];
-    else if(url.includes('/rest/v1/messages')&&url.includes('created_at=gte'))out=[{page_id:'1',psid:'9',from_page:false,created_at:'2026-12-14T02:10:00Z'},{page_id:'1',psid:'9',from_page:false,created_at:'2026-12-14T02:20:00Z'},{page_id:'1',psid:'8',from_page:true,created_at:'2026-12-14T03:00:00Z'}];
+    else if(url.includes('/rest/v1/messages')&&url.includes('created_at=gte'))out=[{page_id:'1',psid:'9',from_page:false,created_at:`${D}T02:10:00Z`},{page_id:'1',psid:'9',from_page:false,created_at:`${D}T02:20:00Z`},{page_id:'1',psid:'8',from_page:true,created_at:`${D}T03:00:00Z`}];
     else if(url.includes('/rest/v1/messages'))out=[{from_page:false,text:'hi'}];
     else if(url.includes('/rest/v1/page_settings'))out=[{page_id:'1',bot_enabled:false}];
     return {ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out};};
@@ -39,7 +41,7 @@ const assert=require('assert');
   assert.match((await call({action:'bot_settings',pageId:'5',set:{bot_enabled:false}})).error,/Không có quyền/);
   assert.match((await call({action:'bot',pageId:'5',enabled:true})).error,/Không có quyền/);
   const st=await call({action:'stats'});
-  assert.deepEqual(st.pages['1'],{inbound:2,outbound:1,customers:1});
+  const p1=st.pages['1'];assert.deepEqual({inbound:p1.inbound,outbound:p1.outbound,customers:p1.customers},{inbound:2,outbound:1,customers:1});
   assert.equal(st.hours[9],2,'02:xx UTC counts as 9h Vietnam time');assert.ok(req.some(u=>u.includes('limit=1000&offset=0')),'stats read in 1000-row pages (Supabase max rows)');
   assert.equal(req.filter(u=>u.includes('debug_token')).length,1,'Facebook token checked once, then cached (polling must not burn the Graph limit)');
   assert.ok(req.some(u=>u.includes('conversations?page_id=eq.2&psid=eq.9&unread=gt.0')),'opening a chat clears unread');

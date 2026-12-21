@@ -1,0 +1,10 @@
+CẢI TIẾN
+• Chi tiết Page có nút **"Kế hoạch hàng tuần & Thông tin chi tiết"** mở đúng Page đó.
+
+SỬA LỖI
+• Tổng quan: câu báo "chưa có bài lên lịch" còn nhắc Business Suite
+Trước: báo "bài hẹn đặt trong Business Suite app không đọc được", dù giờ app tự giữ lịch hẹn.
+Sau: báo "Chưa có bài hẹn giờ… (hẹn ở màn Đăng bài)".
+• Kế hoạch tuần: nhiệm vụ "Đăng một quảng cáo" có thể luôn báo "chưa đọc được"
+Trước: app lọc quảng cáo theo ngày ngay trên Facebook, Facebook có thể không nhận kiểu lọc này.
+Sau: app đọc danh sách quảng cáo rồi tự lọc theo Page và theo tuần.

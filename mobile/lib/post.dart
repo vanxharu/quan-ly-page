@@ -946,7 +946,7 @@ class _PostScreenState extends State<PostScreen> {
               const Padding(
                 padding: EdgeInsets.only(top: 4),
                 child: Text(
-                  'Facebook tự đăng đúng giờ, kể cả khi tắt app. Xem, đổi giờ hoặc huỷ ở Bài đã lên lịch.',
+                  'Máy chủ của app tự đăng đúng giờ, kể cả khi tắt điện thoại. Xem, đổi giờ hoặc huỷ ở Bài đã lên lịch.',
                   style: TextStyle(color: Bs.text2, fontSize: 13),
                 ),
               ),

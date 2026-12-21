@@ -12,10 +12,10 @@ import 'assets.dart';
 import 'baostar.dart';
 import 'cloud.dart';
 import 'inbox.dart' show convsFromCache;
-import 'msgbutton.dart' show serverScheduleRows;
-import 'insights.dart' show dayKey, insightSeries, responseRate;
+import 'insights.dart' show InsightsScreen, dayKey, insightSeries, responseRate;
 import 'main.dart';
-import 'pageapi.dart' show isTokenError;
+import 'msgbutton.dart' show serverScheduleRows;
+import 'pageapi.dart' show isTokenError, serverScheduledAt;
 import 'posts.dart' show compactCount;
 import 'theme.dart';
 
@@ -262,6 +262,7 @@ class PageDetailScreen extends StatefulWidget {
 class _PageDetailScreenState extends State<PageDetailScreen> {
   PageNums? nums;
   List<PagePost>? posts;
+  List<DateTime>? scheduled; // giờ các bài đã hẹn (lịch máy chủ)
   Map<String, dynamic>? msg;
   String postErr = '', msgErr = '';
 
@@ -277,6 +278,8 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
   Future<void> load() async {
     await Future.wait([
       loadPageNums(p).then((n) => mounted ? setState(() => nums = n) : null),
+      serverScheduledAt(p.id)
+          .then((l) => mounted ? setState(() => scheduled = l) : null),
       loadPagePosts(p, limit: 30)
           .then((l) => mounted ? setState(() => posts = l) : null)
           .catchError(
@@ -376,6 +379,11 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
             postErr.isEmpty ? note('Đang tải…') : note(postErr)
           else ...[
             row('Bài đã đăng', '${l.length}'),
+            if (scheduled != null)
+              row(
+                'Bài đã hẹn sắp đăng',
+                '${scheduled!.where((t) => t.isAfter(DateTime.now())).length}',
+              ),
             row('Cảm xúc', compactCount(sum((x) => x.reactions))),
             row('Bình luận', compactCount(sum((x) => x.comments))),
             row('Chia sẻ', compactCount(sum((x) => x.shares))),
@@ -524,6 +532,14 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           ...pageGroup(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+            child: OutlinedButton.icon(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => InsightsScreen(page: p))),
+              icon: const Icon(Icons.insights_outlined, size: 18),
+              label: const Text('Kế hoạch hàng tuần & Thông tin chi tiết'),
+            ),
+          ),
           ...contentGroup(),
           ...msgGroup(),
           ...orderGroup(),

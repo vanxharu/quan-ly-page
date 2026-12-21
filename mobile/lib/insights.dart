@@ -160,14 +160,15 @@ class _Data {
 /// Kế hoạch hàng tuần (thanh có vạch mục tiêu), Nhắn tin, Nội dung, Đối tượng, Đề xuất.
 /// Số liệu Facebook: Page Insights. Nhắn tin: tự tính từ tin nhắn máy chủ bot đã lưu (Graph không còn cho lấy).
 class InsightsScreen extends StatefulWidget {
-  const InsightsScreen({super.key});
+  const InsightsScreen({super.key, this.page});
+  final FbPage? page; // mở sẵn Page này (từ Chi tiết Page), null = Page đầu tiên
   @override
   State<InsightsScreen> createState() => _InsightsScreenState();
 }
 
 class _InsightsScreenState extends State<InsightsScreen> {
   int weekGoal = 6; // mục tiêu số bài mỗi tuần (Business Suite: "Đăng 6 bài viết"), sửa được, lưu trên máy
-  FbPage? page = session.pages.firstOrNull;
+  late FbPage? page = widget.page ?? session.pages.firstOrNull;
   int days = 28;
   _Data? data;
   bool loading = false, byViews = true;
@@ -279,12 +280,12 @@ class _InsightsScreenState extends State<InsightsScreen> {
     ];
   }
 
-  /// Quảng cáo của Page tạo trong 5 tuần qua, đọc từ tài khoản quảng cáo app dùng (cần quyền ads_management).
+  /// Quảng cáo của Page (200 quảng cáo mới nhất của tài khoản quảng cáo app dùng, cần quyền ads_management).
+  /// shortcut: không lọc theo ngày trên Facebook (không chắc edge /ads nhận lọc created_time), tài khoản có >200 quảng cáo thì tuần cũ có thể thiếu.
   Future<List<DateTime>> _ads(FbPage p, DateTime now) async {
     final act = await adAccount(session.token ?? '');
     final r = await fbGet('/$act/ads', session.token ?? '', {
       'fields': 'created_time,creative{effective_object_story_id,object_story_spec}',
-      'filtering': '[{"field":"created_time","operator":"GREATER_THAN","value":${unixSeconds(now.subtract(const Duration(days: 36)))}}]',
       'limit': '200',
     });
     return [

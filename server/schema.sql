@@ -134,7 +134,7 @@ create table if not exists scheduled_posts (
   post_id text primary key,
   page_id text not null,
   publish_at timestamptz not null,
-  status text not null default 'pending',   -- pending | published | error
+  status text not null default 'pending',   -- pending | published | error | cancelled
   error text not null default '',
   done_at timestamptz,
   created_at timestamptz not null default now()
