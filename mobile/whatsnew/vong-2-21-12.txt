@@ -1,0 +1,7 @@
+CẢI TIẾN
+• Quay lại app khi đang mở khung chat: tin mới tải ngay, không phải đợi vài giây.
+• Hộp thư: gõ ô tìm kiếm mượt hơn khi có nhiều khách gắn nhãn.
+
+SỬA LỖI
+• Trước: đăng tin hoặc video xong, báo "Đã đăng" phải đợi dòng "Đang đăng…" tự tắt mới hiện.
+• Sau: báo kết quả hiện ngay khi đăng xong.

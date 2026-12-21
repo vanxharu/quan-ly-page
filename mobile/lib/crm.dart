@@ -44,11 +44,21 @@ class Crm {
     return Crm([for (final l in v['labels'] as List? ?? const []) '$l'], (v['notes'] as List? ?? const []).whereType<Map>().toList(), v);
   }
 
-  /// Mọi nhãn đã dùng, để gợi ý.
-  static List<String> all() => {
-    for (final v in _all.values)
-      for (final l in v['labels'] as List? ?? const []) '$l',
-  }.toList()..sort();
+  static Object? _allOf;
+  static List<String> _allLabels = const [];
+
+  /// Mọi nhãn đã dùng, để gợi ý. Nhớ kết quả tới khi kho đổi: hộp thư gọi mỗi lần vẽ lại (mỗi phím gõ ô tìm).
+  static List<String> all() {
+    final m = _all;
+    if (!identical(_allOf, m)) {
+      _allOf = m;
+      _allLabels = List.unmodifiable({
+        for (final v in m.values)
+          for (final l in v['labels'] as List? ?? const []) '$l',
+      }.toList()..sort());
+    }
+    return _allLabels;
+  }
 
   /// Lưu nhãn + ghi chú vào kho chung rồi gắn / gỡ nhãn tương ứng trên Meta (Hộp thư Business Suite).
   /// [auto]: nhãn app tự gắn (không tính là gắn tay, PC được tự gỡ khi lời khách không còn khớp).

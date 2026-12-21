@@ -634,6 +634,8 @@ class _ChatScreenState extends State<ChatScreen> {
     ChatOpen.key = c.key;
     _fromCache();
     load();
+    // Quay lại app khi đang mở khung chat: tải tin ngay, không đợi lượt hỏi 10 giây (tin khách gửi lúc app ở nền hiện liền).
+    _life = AppLifecycleListener(onResume: () => mounted && pending.isEmpty ? load() : null);
     // Phòng khi thông báo không tới: 10 giây hỏi máy chủ bot một lần, có tin mới hơn thì tải lại.
     _poll = Timer.periodic(const Duration(seconds: 10), (_) async {
       // Chỉ chờ khi đang gửi; tin gửi lỗi (vẫn nằm trong pending để chạm gửi lại) không được chặn việc tải tin mới.
@@ -675,6 +677,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   List<Message> srv = []; // tin máy chủ bot trả lần trước: có chữ + tên nút của tin bot gửi dạng nút / thẻ
+  AppLifecycleListener? _life;
   String? _serverMark; // tin cuối máy chủ trả lần trước
   String _mark(List<Message> m) => '${m.length}|${m.last.at.millisecondsSinceEpoch}|${m.last.text}';
 
@@ -802,6 +805,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void dispose() {
     Push.incoming.removeListener(_onIncoming);
+    _life?.dispose();
     _poll?.cancel();
     _orderPoll?.cancel();
     if (ChatOpen.key == c.key) ChatOpen.key = null;

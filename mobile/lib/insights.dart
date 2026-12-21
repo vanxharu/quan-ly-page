@@ -920,14 +920,18 @@ Future<bool> pickAndPostStory(BuildContext context, FbPage p) async {
   );
   if (ok != true || !context.mounted) return false;
   final msg = ScaffoldMessenger.of(context);
-  msg.showSnackBar(const SnackBar(content: Text('Đang đăng tin…')));
+  msg.showSnackBar(const SnackBar(content: Text('Đang đăng tin…'), duration: Duration(minutes: 15)));
   try {
     final bytes = await f.readAsBytes();
     video ? await publishVideoStory(p, bytes) : await publishPhotoStory(p, bytes, f.name);
-    msg.showSnackBar(SnackBar(content: Text(video ? 'Đã gửi tin video, Facebook xử lý vài phút rồi tin mới hiện.' : 'Đã đăng tin lên Page.')));
+    msg
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(video ? 'Đã gửi tin video, Facebook xử lý vài phút rồi tin mới hiện.' : 'Đã đăng tin lên Page.')));
     return true;
   } catch (e) {
-    msg.showSnackBar(SnackBar(content: Text('Chưa đăng được tin: ${friendlyError(e)}')));
+    msg
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text('Chưa đăng được tin: ${friendlyError(e)}')));
     return false;
   }
 }
