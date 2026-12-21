@@ -118,7 +118,16 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   String? pageFilter, labelFilter;
   String mode = 'all'; // all | unread | unanswered | open24
   String search = '';
+  final _searchBox = TextEditingController();
   bool loading = false;
+
+  bool get _filtered => search.isNotEmpty || mode != 'all' || labelFilter != null || pageFilter != null;
+  void _clearFilters() => setState(() {
+    _searchBox.clear();
+    search = '';
+    mode = 'all';
+    labelFilter = pageFilter = null;
+  });
 
   @override
   void initState() {
@@ -153,6 +162,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     Push.incoming.removeListener(_onIncoming);
     WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
+    _searchBox.dispose();
     if (_saveTimer != null) _writeCache();
     super.dispose();
   }
@@ -347,8 +357,20 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
                 child: SearchBar(
+                  controller: _searchBox,
                   hintText: 'Tìm khách hoặc nội dung',
                   leading: const Icon(Icons.search, color: Bs.text2, size: 20),
+                  trailing: [
+                    if (search.isNotEmpty)
+                      IconButton(
+                        tooltip: 'Xoá tìm kiếm',
+                        icon: const Icon(Icons.close, size: 20),
+                        onPressed: () => setState(() {
+                          _searchBox.clear();
+                          search = '';
+                        }),
+                      ),
+                  ],
                   onChanged: (v) => setState(() => search = v),
                 ),
               ),
@@ -406,6 +428,20 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
             // Lần đầu tải (chưa có hội thoại nào): khung xương thay cho chữ "Đang tải…".
             if (shown.isEmpty && loading && convs.isEmpty)
               const SkeletonList(count: 9, sliver: true)
+            else if (shown.isEmpty && convs.isNotEmpty && _filtered)
+              // Có hội thoại nhưng bộ lọc / tìm kiếm không khớp: không bảo "Chưa có hội thoại".
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const EmptyState(icon: Icons.search_off, text: 'Không có hội thoại khớp bộ lọc.'),
+                      TextButton.icon(onPressed: _clearFilters, icon: const Icon(Icons.filter_alt_off_outlined), label: const Text('Bỏ lọc')),
+                    ],
+                  ),
+                ),
+              )
             else if (shown.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,

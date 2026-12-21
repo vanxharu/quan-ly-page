@@ -1,0 +1,4 @@
+CẢI TIẾN
+• Hộp thư: ô tìm kiếm có nút ✕ để xoá nhanh. Lọc / tìm không ra hội thoại nào thì app báo "Không có hội thoại khớp bộ lọc" kèm nút Bỏ lọc, thay vì báo "Chưa có hội thoại".
+• Đăng bài lên nhiều Page: nút đăng hiện đang tới Page nào (vd "Đang đăng 2/4…").
+• Bot trả lời khách nhanh hơn: máy chủ gửi thông báo về điện thoại song song với câu trả lời của bot, không bắt bot chờ. Có nhiều điện thoại thì các máy nhận thông báo cùng lúc.
