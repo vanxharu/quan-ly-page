@@ -1,0 +1,4 @@
+SỬA LỖI
+• "Chạy lại báo giá lỗi" có thể lên đơn cho bài hẹn chưa đăng
+Trước: đơn tự lên cho bài hẹn chưa đăng được cũng nằm trong nút chạy lại hàng loạt, bấm là mất tiền cho bài đang ẩn.
+Sau: nút chạy lại hàng loạt bỏ qua các đơn này; đăng bài xong thì mở từng báo giá để tạo đơn.
