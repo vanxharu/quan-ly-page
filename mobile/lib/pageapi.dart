@@ -264,6 +264,13 @@ Future<String> uploadUnpublishedPhoto(
   return id;
 }
 
+/// Đăng tin (story) ảnh lên Page: tải ảnh dạng chưa đăng rồi `POST /{page}/photo_stories`. Trả mã bài tin.
+Future<String> publishPhotoStory(FbPage p, List<int> bytes, String filename) async {
+  final photo = await uploadUnpublishedPhoto(p, bytes, filename);
+  final r = await fbPost('/${p.id}/photo_stories', p.token, {'photo_id': photo});
+  return '${r['post_id'] ?? r['id'] ?? ''}';
+}
+
 /// Đăng một bài nhiều ảnh: tải từng ảnh (chưa đăng) rồi tạo bài `/{page}/feed` gắn các ảnh. [at] khác null: tạo bài ẩn
 /// (người gọi nhờ máy chủ bot đăng đúng giờ, xem guardDuplicate). Trả mã bài.
 Future<String> publishMultiPhotoPost(FbPage p, String message, List<PostImage> images, {DateTime? at}) async {

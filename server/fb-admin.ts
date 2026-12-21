@@ -163,8 +163,37 @@ async function publish_due() {
     try { await fb(`/${p.post_id}`, await pageToken(p.page_id), { is_published: true }); }
     catch (e) { patch = { ...patch, status: 'error', error: e.message }; }
     await db(`scheduled_posts?post_id=eq.${p.post_id}`, { method: 'PATCH', body: patch });
+    if (patch.status === 'error') await pushScheduleError(p.page_id, patch.error).catch(() => {});
   }
   return { published: (due || []).length };
+}
+
+// Bài hẹn máy chủ đăng lỗi: báo về điện thoại người quản lý Page (thông báo thường, Android tự hiện, bấm mở app).
+// Chưa có secret FCM_SERVICE_ACCOUNT thì bỏ qua. Cách lấy mã truy cập FCM giống fb-webhook.ts (fcmToken).
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function fcmAccess(sa) {
+  const now = Math.floor(Date.now() / 1000), enc = o => b64url(new TextEncoder().encode(JSON.stringify(o)));
+  const head = `${enc({ alg: 'RS256', typ: 'JWT' })}.${enc({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })}`;
+  const der = Uint8Array.from(atob(sa.private_key.replace(/-----[^-]+-----|\s/g, '')), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const jwt = `${head}.${b64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(head)))}`;
+  const r = await (await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}` })).json();
+  if (!r.access_token) throw new Error('FCM: ' + (r.error_description || r.error || 'không lấy được token'));
+  return r.access_token;
+}
+async function pushScheduleError(pageId, error) {
+  const raw = env('FCM_SERVICE_ACCOUNT'); if (!raw) return 0;
+  const devices = await db(`push_devices?page_ids=cs.%7B${pageId}%7D&select=token`);
+  if (!devices?.length) return 0;
+  const sa = JSON.parse(raw), auth = await fcmAccess(sa), page = (await db(`pages?id=eq.${pageId}&select=name`))?.[0];
+  const notification = { title: `⚠️ Bài hẹn chưa đăng được · ${page?.name || 'Page'}`, body: `Lỗi: ${String(error || '').slice(0, 150)}. Mở app › Bài viết › Đã lên lịch để đổi giờ đăng lại.` };
+  let n = 0;
+  for (const d of devices) {
+    const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, { method: 'POST', headers: { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: { token: d.token.replace(/^d:/, ''), notification, android: { priority: 'HIGH', notification: { channel_id: 'messages' } } } }) });
+    if (r.ok) n++;
+  }
+  return n;
 }
 
 // ── Nhắc khách đã báo giá mà chưa chuyển khoản (pg_cron, 5 phút/lần) ──
@@ -834,4 +863,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, post_schedule, publish_due, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };
+if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };
