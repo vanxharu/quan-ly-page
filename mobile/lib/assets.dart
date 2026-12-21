@@ -320,11 +320,32 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
                           ),
                         ),
                         title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
-                        subtitle: Text(
-                          '${p.page.name} · ${compactCount(p.reactions)} cảm xúc · ${compactCount(p.comments)} bình luận',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              child: Wrap(
+                                spacing: 12,
+                                children: [
+                                  for (final (icon, n) in [
+                                    (Icons.thumb_up_alt_outlined, p.reactions),
+                                    (Icons.mode_comment_outlined, p.comments),
+                                    (Icons.share_outlined, p.shares),
+                                    if (p.views >= 0) (Icons.visibility_outlined, p.views),
+                                  ])
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(icon, size: 14, color: Bs.text2),
+                                        Text(' ${compactCount(n)}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Bs.text)),
+                                      ],
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Text(p.page.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                          ],
                         ),
                       );
                     },
