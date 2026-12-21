@@ -277,6 +277,12 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
 
   FbPage get p => widget.page;
 
+  /// Lỗi một khối: Facebook từ chối (thiếu quyền / không hỗ trợ) thì nói rõ bằng tiếng Việt thay cho lời Facebook tiếng Anh.
+  static String sectionError(Object e, String what) =>
+      e is ApiError && !e.tokenExpired && const {3, 10, 100, 200}.contains(e.code)
+          ? 'Facebook chưa cho app đọc $what của Page này (mã ${e.code}).'
+          : friendlyError(e);
+
   // Lần mở trước của từng Page: mở lại hiện ngay các khối cũ, số mới về thì thay từng khối (mất mạng vẫn thấy số cũ).
   static final _memo = <String, List<Object?>>{};
 
@@ -316,19 +322,19 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
           ),
       loadReviews(p)
           .then((l) => mounted ? setState(() => reviews = l) : null)
-          .catchError((Object e) => mounted ? setState(() => reviewErr = friendlyError(e)) : null),
+          .catchError((Object e) => mounted ? setState(() => reviewErr = sectionError(e, 'đánh giá')) : null),
       loadReels(p)
           .then((l) => mounted ? setState(() => reels = l) : null)
-          .catchError((Object e) => mounted ? setState(() => reelErr = friendlyError(e)) : null),
+          .catchError((Object e) => mounted ? setState(() => reelErr = sectionError(e, 'danh sách reel')) : null),
       loadLives(p)
           .then((l) => mounted ? setState(() => lives = l) : null)
-          .catchError((Object e) => mounted ? setState(() => liveErr = friendlyError(e)) : null),
+          .catchError((Object e) => mounted ? setState(() => liveErr = sectionError(e, 'video Live')) : null),
       loadTagged(p)
           .then((l) => mounted ? setState(() => tagged = l) : null)
-          .catchError((Object e) => mounted ? setState(() => taggedErr = friendlyError(e)) : null),
+          .catchError((Object e) => mounted ? setState(() => taggedErr = sectionError(e, 'bài nhắc tới Page')) : null),
       loadAdsWeek(p)
           .then((a) => mounted ? setState(() => ads = a) : null)
-          .catchError((Object e) => mounted ? setState(() => adsErr = friendlyError(e)) : null),
+          .catchError((Object e) => mounted ? setState(() => adsErr = sectionError(e, 'quảng cáo')) : null),
       server('msg_insights', {
             'userToken': session.token,
             'pageId': p.id,

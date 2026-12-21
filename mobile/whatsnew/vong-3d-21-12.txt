@@ -1,0 +1,3 @@
+SỬA LỖI
+• Trước: khối Reels, Video Live, Đánh giá, Quảng cáo, Bài nhắc tới Page trong Chi tiết Page hiện lời lỗi tiếng Anh của Facebook khi Page không cho đọc.
+• Sau: báo rõ bằng tiếng Việt "Facebook chưa cho app đọc … của Page này".
