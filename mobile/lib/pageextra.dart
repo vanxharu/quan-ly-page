@@ -113,8 +113,15 @@ Future<List<Reel>> loadReels(FbPage p) async {
 }
 
 /// Đăng reel (video dọc 3–90 giây) lên Page: khởi tạo, tải tệp lên rupload, rồi đăng. Trả mã video.
-Future<String> publishReel(FbPage p, Uint8List bytes, String text) async {
-  final start = await fbPost('/${p.id}/video_reels', p.token, {'upload_phase': 'start'});
+Future<String> publishReel(FbPage p, Uint8List bytes, String text) =>
+    _uploadVideo(p, 'video_reels', bytes, {'video_state': 'PUBLISHED', 'description': text});
+
+/// Đăng tin (story) video lên Page: video dọc, 3–60 giây. Cùng cách tải lên như reel.
+Future<String> publishVideoStory(FbPage p, Uint8List bytes) => _uploadVideo(p, 'video_stories', bytes, const {});
+
+/// Tải video kiểu "start → rupload → finish" (reel và tin video dùng chung).
+Future<String> _uploadVideo(FbPage p, String edge, Uint8List bytes, Map<String, String> finish) async {
+  final start = await fbPost('/${p.id}/$edge', p.token, {'upload_phase': 'start'});
   final id = '${start['video_id'] ?? ''}';
   if (id.isEmpty) throw ApiError('Facebook không trả mã video.');
   final up = await client
@@ -125,7 +132,7 @@ Future<String> publishReel(FbPage p, Uint8List bytes, String text) async {
       )
       .timeout(const Duration(minutes: 5));
   graphResult(up);
-  await fbPost('/${p.id}/video_reels', p.token, {'upload_phase': 'finish', 'video_id': id, 'video_state': 'PUBLISHED', 'description': text});
+  await fbPost('/${p.id}/$edge', p.token, {'upload_phase': 'finish', 'video_id': id, ...finish});
   return id;
 }
 
@@ -201,4 +208,61 @@ Future<String> publishVideo(FbPage p, String path, String text) async {
     ..files.add(await http.MultipartFile.fromPath('source', path));
   final j = graphResult(await http.Response.fromStream(await client.send(req).timeout(const Duration(minutes: 15))));
   return '${j['id'] ?? ''}';
+}
+
+typedef Live = ({String id, String title, String status, DateTime at, int liveViews, int views, int comments, String link});
+
+String _fbLink(Object? u, String fallback) {
+  final s = '${u ?? ''}';
+  return s.isEmpty ? fallback : (s.startsWith('http') ? s : 'https://www.facebook.com$s');
+}
+
+List<Live> parseLives(Map r) => [
+  for (final j in (r['data'] as List? ?? const []).whereType<Map>())
+    (
+      id: '${j['id'] ?? ''}',
+      title: '${j['title'] ?? ''}'.trim().isNotEmpty ? '${j['title']}'.trim() : '${j['description'] ?? ''}'.trim(),
+      status: '${j['status'] ?? ''}',
+      at: graphTime(j['broadcast_start_time'] ?? j['creation_time']) ?? DateTime(2000),
+      liveViews: j['live_views'] is num ? (j['live_views'] as num).toInt() : -1,
+      views: j['video'] is Map ? _videoMetric(j['video'] as Map, 'total_video_views') : -1,
+      comments: j['comments'] is Map && j['comments']['summary'] is Map && j['comments']['summary']['total_count'] is num
+          ? (j['comments']['summary']['total_count'] as num).toInt()
+          : -1,
+      link: _fbLink(j['permalink_url'], 'https://www.facebook.com/${j['id']}'),
+    ),
+];
+
+/// Video Live của Page (đang phát, đã phát, đã hẹn) kèm người đang xem, lượt xem sau khi phát và số bình luận.
+/// Facebook không cho đọc số lượt xem video thì đọc lại không kèm (-1).
+Future<List<Live>> loadLives(FbPage p) async {
+  const base = 'id,title,description,status,live_views,creation_time,broadcast_start_time,permalink_url,comments.limit(0).summary(true)';
+  for (final f in ['$base,video{video_insights.metric(total_video_views)}', base]) {
+    try {
+      return parseLives(await fbGet('/${p.id}/live_videos', p.token, {'fields': f, 'limit': '10'}));
+    } on ApiError catch (e) {
+      if (e.tokenExpired || f == base) rethrow;
+    }
+  }
+  return const [];
+}
+
+String liveStatus(String s) => switch (s) {
+  'LIVE' => '🔴 Đang phát',
+  'VOD' => 'Đã phát',
+  'SCHEDULED_UNPUBLISHED' || 'SCHEDULED_LIVE' => 'Đã hẹn',
+  'UNPUBLISHED' => 'Chưa phát',
+  'PROCESSING' => 'Đang xử lý',
+  _ => s,
+};
+
+typedef LiveComment = ({String who, String text, DateTime at});
+
+/// Bình luận của một video Live, mới nhất trước.
+Future<List<LiveComment>> loadLiveComments(FbPage p, String liveId) async {
+  final r = await fbGet('/$liveId/comments', p.token, {'fields': 'from{name},message,created_time', 'order': 'reverse_chronological', 'limit': '50'});
+  return [
+    for (final j in (r['data'] as List? ?? const []).whereType<Map>())
+      (who: '${j['from'] is Map ? j['from']['name'] ?? '' : ''}', text: '${j['message'] ?? ''}', at: graphTime(j['created_time']) ?? DateTime(2000)),
+  ];
 }

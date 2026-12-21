@@ -234,6 +234,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
       pause = TextEditingController(),
       greeting = TextEditingController(),
       typing = TextEditingController(text: '2'),
+      words = TextEditingController(),
       tryText = TextEditingController(),
       tryComment = TextEditingController();
   List<Map> menu = [], ice = [];
@@ -257,6 +258,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
     if (has('fallback_text')) fallback.text = '${s['fallback_text'] ?? ''}';
     if (has('pause_minutes')) pause.text = '${s['pause_minutes'] ?? 30}';
     if (has('typing_seconds')) typing.text = '${s['typing_seconds'] ?? 2}';
+    if (has('hide_words')) words.text = [for (final w in s['hide_words'] as List? ?? const []) '$w'].join('\n');
     if (has('greeting')) greeting.text = '${s['greeting'] ?? ''}';
     if (has('welcome_flow_id')) welcome = s['welcome_flow_id'] == null ? null : '${s['welcome_flow_id']}';
     if (has('persistent_menu')) menu = [for (final m in s['persistent_menu'] as List? ?? []) Map.of(m as Map)];
@@ -358,7 +360,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
             'pageId': p.id,
             'set': {
               if (general) ...{
-                for (final k in ['bot_enabled', 'pause_minutes', 'fallback_text', 'hide_phone', 'hide_link', 'like_comments'])
+                for (final k in ['bot_enabled', 'pause_minutes', 'fallback_text', 'hide_phone', 'hide_link', 'hide_words', 'like_comments'])
                   if (s.containsKey(k)) k: s[k],
               },
               if (menuToo) ...{
@@ -450,6 +452,27 @@ class _PageBotScreenState extends State<PageBotScreen> {
       _toggle('like_comments', 'Tự thích bình luận', 'Thích mọi bình luận mới của khách'),
       _toggle('hide_phone', 'Ẩn bình luận có số điện thoại', 'Tránh đối thủ lấy số khách'),
       _toggle('hide_link', 'Ẩn bình luận có link', 'Chặn spam link'),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: words,
+                minLines: 1,
+                maxLines: 5,
+                decoration: const InputDecoration(labelText: 'Ẩn bình luận có từ cấm', helperText: 'Mỗi dòng một từ hoặc cụm từ, không phân biệt hoa thường. Để trống = tắt'),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Lưu từ cấm',
+              icon: const Icon(Icons.save_outlined),
+              onPressed: saving ? null : () => save({'set': {'hide_words': words.text}}),
+            ),
+          ],
+        ),
+      ),
       Padding(
         padding: const EdgeInsets.all(16),
         child: Column(

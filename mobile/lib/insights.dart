@@ -12,6 +12,7 @@ import 'inbox.dart' show hm;
 import 'main.dart';
 import 'msgbutton.dart' show adAccount;
 import 'pageapi.dart' show publishPhotoStory;
+import 'pageextra.dart' show publishVideoStory;
 import 'post.dart';
 import 'posts.dart';
 import 'theme.dart';
@@ -605,33 +606,10 @@ class _InsightsScreenState extends State<InsightsScreen> {
     };
   }
 
-  /// Đăng tin ảnh ngay từ app (chọn ảnh trong máy), xong thì tải lại để nhiệm vụ "Đăng một tin" cập nhật.
+  /// Đăng tin ngay từ app, xong thì tải lại để nhiệm vụ "Đăng một tin" cập nhật.
   Future<void> postStory() async {
     final p = page;
-    if (p == null) return;
-    final f = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 90, maxWidth: 1440);
-    if (f == null || !mounted) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text('Đăng tin lên ${p.name}?'),
-        content: const Text('Ảnh đã chọn sẽ lên tin của Page ngay, hiện 24 giờ.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Đăng tin')),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    final msg = ScaffoldMessenger.of(context);
-    msg.showSnackBar(const SnackBar(content: Text('Đang đăng tin…')));
-    try {
-      await publishPhotoStory(p, await f.readAsBytes(), f.name);
-      msg.showSnackBar(const SnackBar(content: Text('Đã đăng tin lên Page.')));
-      if (mounted) load();
-    } catch (e) {
-      msg.showSnackBar(SnackBar(content: Text('Chưa đăng được tin: ${friendlyError(e)}')));
-    }
+    if (p != null && await pickAndPostStory(context, p) && mounted) load();
   }
 
   Widget _taskRow(PlanTask t) {
@@ -907,5 +885,49 @@ class _InsightsScreenState extends State<InsightsScreen> {
         ),
       ),
     ];
+  }
+}
+
+/// Chọn ảnh hoặc video trong máy rồi đăng thành tin (story) của Page, hiện 24 giờ. Trả true khi đăng xong.
+Future<bool> pickAndPostStory(BuildContext context, FbPage p) async {
+  final video = await showModalBottomSheet<bool>(
+    context: context,
+    builder: (c) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(leading: const Icon(Icons.photo_outlined), title: const Text('Tin ảnh'), onTap: () => Navigator.pop(c, false)),
+          ListTile(leading: const Icon(Icons.videocam_outlined), title: const Text('Tin video'), subtitle: const Text('Video dọc, 3–60 giây'), onTap: () => Navigator.pop(c, true)),
+        ],
+      ),
+    ),
+  );
+  if (video == null || !context.mounted) return false;
+  final f = video
+      ? await ImagePicker().pickVideo(source: ImageSource.gallery, maxDuration: const Duration(seconds: 60))
+      : await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 90, maxWidth: 1440);
+  if (f == null || !context.mounted) return false;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text('Đăng tin lên ${p.name}?'),
+      content: Text('${video ? 'Video' : 'Ảnh'} đã chọn sẽ lên tin của Page ngay, hiện 24 giờ.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Đăng tin')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return false;
+  final msg = ScaffoldMessenger.of(context);
+  msg.showSnackBar(const SnackBar(content: Text('Đang đăng tin…')));
+  try {
+    final bytes = await f.readAsBytes();
+    video ? await publishVideoStory(p, bytes) : await publishPhotoStory(p, bytes, f.name);
+    msg.showSnackBar(SnackBar(content: Text(video ? 'Đã gửi tin video, Facebook xử lý vài phút rồi tin mới hiện.' : 'Đã đăng tin lên Page.')));
+    return true;
+  } catch (e) {
+    msg.showSnackBar(SnackBar(content: Text('Chưa đăng được tin: ${friendlyError(e)}')));
+    return false;
   }
 }

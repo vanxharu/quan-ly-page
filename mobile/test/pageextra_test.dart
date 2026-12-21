@@ -66,4 +66,29 @@ void main() {
     });
     expect(l.map((x) => (x.who, x.text, x.link)), [('Hà', 'Mua ở shop này', 'https://www.facebook.com/U_1')]);
   });
+
+  test('video Live: đang phát, đã phát, thiếu số', () {
+    final l = parseLives({
+      'data': [
+        {'id': 'L1', 'title': 'Live sale', 'status': 'LIVE', 'live_views': 42, 'creation_time': '2026-12-20T03:00:00+0000', 'permalink_url': '/P/videos/1/', 'comments': {'summary': {'total_count': 7}}},
+        {
+          'id': 'L2',
+          'description': ' Mô tả ',
+          'status': 'VOD',
+          'video': {
+            'video_insights': {
+              'data': [
+                {'name': 'total_video_views', 'values': [{'value': 1300}]},
+              ],
+            },
+          },
+        },
+      ],
+    });
+    expect(l.map((x) => (x.title, x.status, x.liveViews, x.views, x.comments, x.link)), [
+      ('Live sale', 'LIVE', 42, -1, 7, 'https://www.facebook.com/P/videos/1/'),
+      ('Mô tả', 'VOD', -1, 1300, -1, 'https://www.facebook.com/L2'),
+    ]);
+    expect(liveStatus('VOD'), 'Đã phát');
+  });
 }
