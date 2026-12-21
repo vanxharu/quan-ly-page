@@ -1,0 +1,3 @@
+TÍNH NĂNG MỚI
+• Chi tiết Page › **Đánh giá mới**: xem 5 đánh giá gần nhất (đề xuất hay không, số sao, người viết, nội dung) và bấm **Trả lời** để trả lời bằng tên Page.
+• Chi tiết Page › **Quảng cáo tuần này**: tổng tiền đã tiêu, số tin nhắn mới từ quảng cáo, và từng quảng cáo đang chạy hoặc đã tiêu tiền trong tuần (tính từ Chủ nhật như Business Suite).

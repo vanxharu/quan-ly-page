@@ -16,6 +16,7 @@ import 'insights.dart' show InsightsScreen, dayKey, insightSeries, responseRate;
 import 'main.dart';
 import 'msgbutton.dart' show serverScheduleRows;
 import 'pageapi.dart' show isTokenError, serverScheduledAt;
+import 'pageextra.dart';
 import 'posts.dart' show compactCount;
 import 'theme.dart';
 
@@ -264,7 +265,9 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
   List<PagePost>? posts;
   List<DateTime>? scheduled; // giờ các bài đã hẹn (lịch máy chủ)
   Map<String, dynamic>? msg;
-  String postErr = '', msgErr = '';
+  List<Review>? reviews;
+  ({List<AdWeek> ads, String currency})? ads;
+  String postErr = '', msgErr = '', reviewErr = '', adsErr = '';
 
   FbPage get p => widget.page;
 
@@ -286,6 +289,12 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
             (Object e) =>
                 mounted ? setState(() => postErr = friendlyError(e)) : null,
           ),
+      loadReviews(p)
+          .then((l) => mounted ? setState(() => reviews = l) : null)
+          .catchError((Object e) => mounted ? setState(() => reviewErr = friendlyError(e)) : null),
+      loadAdsWeek(p)
+          .then((a) => mounted ? setState(() => ads = a) : null)
+          .catchError((Object e) => mounted ? setState(() => adsErr = friendlyError(e)) : null),
       server('msg_insights', {
             'userToken': session.token,
             'pageId': p.id,
@@ -461,6 +470,81 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
     ];
   }
 
+  Future<void> reply(Review r) async {
+    final box = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Trả lời ${r.who.isEmpty ? 'đánh giá' : r.who}'),
+        content: TextField(controller: box, autofocus: true, minLines: 2, maxLines: 5, decoration: const InputDecoration(hintText: 'Cảm ơn bạn đã ủng hộ shop…')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(c, box.text.trim()), child: const Text('Gửi')),
+        ],
+      ),
+    );
+    if (text == null || text.isEmpty || !mounted) return;
+    final m = ScaffoldMessenger.of(context);
+    try {
+      await replyReview(p, r, text);
+      m.showSnackBar(const SnackBar(content: Text('Đã trả lời đánh giá.')));
+    } catch (e) {
+      m.showSnackBar(SnackBar(content: Text(friendlyError(e))));
+    }
+  }
+
+  List<Widget> reviewGroup() => [
+    const SectionHeader('Đánh giá mới'),
+    BsGroup(
+      children: [
+        if (reviews == null)
+          note(reviewErr.isEmpty ? 'Đang tải…' : reviewErr)
+        else if (reviews!.isEmpty)
+          note('Chưa có đánh giá nào.')
+        else
+          for (final r in reviews!.take(5))
+            ListTile(
+              leading: Icon(r.positive ? Icons.thumb_up_alt_outlined : Icons.thumb_down_alt_outlined, color: r.positive ? Bs.green : Bs.red),
+              title: Text(
+                '${r.who.isEmpty ? 'Ẩn danh' : r.who}${r.stars == null ? '' : ' · ${r.stars} ★'} · ${r.at.day}/${r.at.month}',
+                style: const TextStyle(fontSize: 13, color: Bs.text2),
+              ),
+              subtitle: Text(r.text.isEmpty ? (r.positive ? 'Đề xuất Page' : 'Không đề xuất Page') : r.text, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Bs.text)),
+              trailing: r.story.isEmpty ? null : TextButton(onPressed: () => reply(r), child: const Text('Trả lời')),
+            ),
+      ],
+    ),
+  ];
+
+  List<Widget> adsGroup() {
+    final a = ads;
+    final total = a?.ads.fold<double>(0, (s, x) => s + x.spend) ?? 0;
+    return [
+      const SectionHeader('Quảng cáo tuần này'),
+      BsGroup(
+        children: [
+          if (a == null)
+            note(adsErr.isEmpty ? 'Đang tải…' : adsErr)
+          else if (a.ads.isEmpty)
+            note('Tuần này Page chưa có quảng cáo nào chạy.')
+          else ...[
+            row('Đã tiêu', spendText(total, a.currency)),
+            row('Tin nhắn mới từ quảng cáo', '${a.ads.fold<int>(0, (s, x) => s + x.messages)}'),
+            for (final x in a.ads)
+              ListTile(
+                dense: true,
+                title: Text(x.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                  '${x.status == 'ACTIVE' ? 'Đang chạy' : 'Đã dừng'} · ${compactCount(x.reach)} người tiếp cận · ${x.messages} tin nhắn',
+                ),
+                trailing: Text(spendText(x.spend, a.currency), style: const TextStyle(fontWeight: FontWeight.w700)),
+              ),
+          ],
+        ],
+      ),
+    ];
+  }
+
   List<Widget> orderGroup() {
     final all = ownOrdersOf(p),
         t = DateTime.now(),
@@ -542,6 +626,8 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
           ),
           ...contentGroup(),
           ...msgGroup(),
+          ...reviewGroup(),
+          ...adsGroup(),
           ...orderGroup(),
         ],
       ),
