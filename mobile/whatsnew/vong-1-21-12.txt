@@ -1,0 +1,8 @@
+CẢI TIẾN
+• Các khối thông tin (Chi tiết Page, Kế hoạch tuần, Thêm…) giãn ra mượt khi tải xong, không còn nhảy cả trang.
+
+SỬA LỖI
+• Trước: bảng "Số liệu chi tiết" của bài có thể gọi Facebook lại mỗi lần bảng vẽ lại (xoay máy, bật bàn phím), số nhấp nháy.
+• Sau: chỉ tải một lần mỗi lần mở bảng.
+• Trước: bấm xác nhận tạo đơn rồi thoát ngay màn hình Đơn hàng có thể làm app báo lỗi.
+• Sau: thoát màn hình thì app bỏ qua, không lỗi.
