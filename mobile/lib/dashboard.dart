@@ -100,11 +100,14 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  final stats = <String, PageStats>{};
+  // Giữ số lần mở trước: mở lại hiện ngay thẻ cũ, số mới về thì thay (không trắng màn hình mỗi lần vào).
+  static final _stats = <String, PageStats>{};
+  static MsgReport? _report;
+  final stats = _stats;
   final errors = <String, Object>{};
   final loadingIds = <String>{};
   int _gen = 0; // lần tải: kết quả của lần tải cũ đến muộn thì bỏ
-  MsgReport? report;
+  MsgReport? report = _report;
   String reportError = '';
   bool reportLoading = false;
   Metric metric = Metric.inbound;
@@ -141,7 +144,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() {
       reportLoading = false;
       reportError = err;
-      if (r != null) report = r;
+      if (r != null) report = _report = r;
     });
   }
 
