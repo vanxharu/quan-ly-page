@@ -444,6 +444,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     _profile = customerProfileLink(c);
     _profile.then((l) => mounted ? setState(() => _link = l) : null);
     _load();
+    MetaLabels.pageLabels(c.page); // tải sẵn nhãn Business Suite: bấm "Áp dụng nhãn" mở bảng ngay
   }
 
   @override
@@ -521,7 +522,8 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   }
 
   Future<void> _labels() async {
-    final meta = await MetaLabels.pageLabels(c.page);
+    // Chờ nhãn Business Suite tối đa 1,5 giây: mạng chậm thì mở bảng ngay, lần sau đã có sẵn.
+    final meta = await MetaLabels.pageLabels(c.page).timeout(const Duration(milliseconds: 1500), onTimeout: () => const <String>[]);
     if (!mounted) return;
     final before = crm.labels, v = await pickLabels(context, before, meta: meta);
     if (v != null) await _save((f) => Crm(applyLabelEdit(f.labels, before, v), f.notes, f.raw)).catchError((_) {});

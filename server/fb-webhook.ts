@@ -592,12 +592,24 @@ function hasBannedWord(text, words) {
   });
 }
 
+// Từ cấm đọc lại tối đa mỗi phút một lần mỗi Page (Page đông bình luận không hỏi CSDL từng bình luận).
+const wordsCache = new Map();
+async function bannedWords(pageId) {
+  const hit = wordsCache.get(pageId);
+  if (hit && Date.now() - hit.at < 60e3) return hit.words;
+  const row = await one(`app_config?key=eq.hidewords:${pageId}&select=value`).catch(() => undefined);
+  if (row === undefined && hit) return hit.words; // CSDL lỗi: dùng danh sách cũ
+  const words = String(row?.value || '').split('\n').filter(Boolean);
+  wordsCache.set(pageId, { at: Date.now(), words });
+  return words;
+}
+
 async function onComment(pageId, token, settings, v) {
   await storeComment(pageId, v).catch(e => log(pageId, 'error', { where: 'comment_store', message: e.message }));
   if (v.item !== 'comment' || v.verb !== 'add' || !v.comment_id || v.from?.id === pageId) return;
   const text = v.message || '', cid = v.comment_id, done = [];
   // Từ cấm do Văn đặt trong Cài đặt bot (app_config hidewords:<page>, mỗi dòng một từ).
-  const words = String((await one(`app_config?key=eq.hidewords:${pageId}&select=value`).catch(() => null))?.value || '').split('\n').filter(Boolean);
+  const words = await bannedWords(pageId);
   if ((settings.hide_phone && PHONE.test(text)) || (settings.hide_link && LINK.test(text)) || hasBannedWord(text, words)) {
     await fb(`/${cid}`, token, { is_hidden: true }).then(() => done.push('ẩn')).catch(e => done.push('ẩn lỗi: ' + e.message));
   }

@@ -1,0 +1,5 @@
+CẢI TIẾN
+• Chi tiết Page: mở lại hiện ngay các khối lần trước (bài, tin nhắn, reels, Live, đánh giá, quảng cáo), số mới về thì tự thay; mất mạng vẫn thấy số cũ.
+• Chi tiết Page: các khối hiện dần lần lượt từ trên xuống lần đầu mở.
+• Chọn nhãn khách: bảng mở ngay, không phải chờ tải nhãn Business Suite (app tải sẵn khi mở chi tiết khách).
+• Ẩn bình luận theo từ cấm: máy chủ đọc danh sách từ ít lần hơn, Page đông bình luận xử lý nhanh hơn. Từ mới lưu có hiệu lực sau khoảng 1 phút.
