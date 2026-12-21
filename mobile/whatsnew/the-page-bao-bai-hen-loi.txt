@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Tài sản của tôi › thẻ Page và Chi tiết Page: phần tình trạng Page hiện chữ đỏ "N bài hẹn đăng lỗi" khi máy chủ chưa đăng được bài hẹn của Page đó (trước đây vẫn ghi "Hoạt động tốt").
