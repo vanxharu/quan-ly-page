@@ -553,17 +553,21 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
     );
     if (ok != true || !mounted) return;
     final m = ScaffoldMessenger.of(context);
-    m.showSnackBar(const SnackBar(content: Text('Đang tải video lên…')));
+    m.showSnackBar(const SnackBar(content: Text('Đang tải video lên…'), duration: Duration(minutes: 15)));
     try {
       if (long) {
         await publishVideo(p, f.path, box.text.trim());
       } else {
         await publishReel(p, await f.readAsBytes(), box.text.trim());
       }
-      m.showSnackBar(SnackBar(content: Text('Đã gửi $kind, Facebook xử lý video vài phút rồi mới hiện.')));
+      m
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text('Đã gửi $kind, Facebook xử lý video vài phút rồi mới hiện.')));
       if (mounted) load();
     } catch (e) {
-      m.showSnackBar(SnackBar(content: Text('Chưa đăng được $kind: ${friendlyError(e)}')));
+      m
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text('Chưa đăng được $kind: ${friendlyError(e)}')));
     }
   }
 
