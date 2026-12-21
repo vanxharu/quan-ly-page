@@ -89,6 +89,7 @@ class PageStats {
   final String lastText;
   final int comments24h;
   final int? followers;
+  final int scheduleErrors; // bài hẹn máy chủ đăng lỗi
   const PageStats({
     required this.scheduledCount,
     this.scheduled24h = 0,
@@ -97,11 +98,12 @@ class PageStats {
     this.lastText = '',
     this.comments24h = 0,
     this.followers,
+    this.scheduleErrors = 0,
   });
 }
 
 /// Tổng hợp số liệu từ giờ các bài hẹn, các bài gần đây và số người theo dõi.
-PageStats buildStats({required List<DateTime> scheduledAt, required List<RecentPost> recent, int? followers, required DateTime now}) {
+PageStats buildStats({required List<DateTime> scheduledAt, required List<RecentPost> recent, int? followers, required DateTime now, int scheduleErrors = 0}) {
   final future = scheduledAt.where((t) => t.isAfter(now)).toList()..sort();
   RecentPost? last;
   for (final p in recent) {
@@ -120,6 +122,7 @@ PageStats buildStats({required List<DateTime> scheduledAt, required List<RecentP
     lastText: last?.text ?? '',
     comments24h: n,
     followers: followers,
+    scheduleErrors: scheduleErrors,
   );
 }
 
@@ -151,6 +154,9 @@ List<DashAlert> pageAlerts(PageStats? s, Object? error, DateTime now) {
   if (last == null || now.difference(last) >= const Duration(days: 3)) {
     out.add(DashAlert(AlertKind.stale, last == null ? 'Chưa thấy bài đăng nào.' : 'Đã ${now.difference(last).inDays} ngày chưa đăng bài.'));
   }
+  if (s.scheduleErrors > 0) {
+    out.add(DashAlert(AlertKind.error, '${s.scheduleErrors} bài hẹn giờ đăng lỗi: mở Bài viết › Đã lên lịch để xem lý do và đăng lại.'));
+  }
   return out;
 }
 
@@ -180,12 +186,17 @@ Future<List<DateTime>> serverScheduledAt(String pageId) => serverScheduleRows(se
         ])
     .catchError((_) => <DateTime>[]);
 
+/// Số bài hẹn của Page mà máy chủ đăng lỗi. Lỗi tải → 0.
+Future<int> serverScheduleErrors(String pageId) => serverScheduleRows(session.token ?? '')
+    .then((rows) => rows.where((r) => '${r['page_id']}' == pageId && r['status'] == 'error').length)
+    .catchError((_) => 0);
+
 /// Tải số liệu một Page: thử một request gộp; Facebook từ chối (không phải lỗi token) thì tải riêng từng phần như cũ.
 Future<PageStats> loadPageStats(FbPage page, {DateTime? now}) async {
   try {
-    final sched = serverScheduledAt(page.id);
+    final sched = serverScheduledAt(page.id), errs = serverScheduleErrors(page.id);
     final r = await fbGet('/${page.id}', page.token, {'fields': combinedStatsFields});
-    return parseCombinedStats(r, now ?? DateTime.now(), scheduled: await sched);
+    return parseCombinedStats(r, now ?? DateTime.now(), scheduled: await sched, scheduleErrors: await errs);
   } on ApiError catch (e) {
     if (isTokenError(e)) rethrow;
   }
@@ -195,9 +206,9 @@ Future<PageStats> loadPageStats(FbPage page, {DateTime? now}) async {
 /// Cách cũ: bài hẹn + bài gần đây (bắt buộc), người theo dõi (đọc được thì có) — 3 request.
 Future<PageStats> loadPageStatsSeparate(FbPage page, {DateTime? now}) async {
   final followers = pageFollowers(page).then<int?>((v) => v).catchError((_) => null);
-  final sched = serverScheduledAt(page.id);
+  final sched = serverScheduledAt(page.id), errs = serverScheduleErrors(page.id);
   final recent = await loadRecentPosts(page);
-  return buildStats(scheduledAt: await sched, recent: recent, followers: await followers, now: now ?? DateTime.now());
+  return buildStats(scheduledAt: await sched, recent: recent, followers: await followers, now: now ?? DateTime.now(), scheduleErrors: await errs);
 }
 
 /// Tổng của cả bảng tổng quan (dòng đầu màn): bài lên lịch trong 24h tới, bình luận 24h, số Page cần chú ý.
@@ -219,9 +230,9 @@ DashTotals dashTotals(Iterable<String> pageIds, Map<String, PageStats> stats, Ma
 }
 
 /// Đọc kết quả gộp `/{page}?fields=followers_count,published_posts…` thành số liệu; [scheduled] = giờ bài hẹn (máy chủ bot).
-PageStats parseCombinedStats(Map r, DateTime now, {List<DateTime> scheduled = const []}) {
+PageStats parseCombinedStats(Map r, DateTime now, {List<DateTime> scheduled = const [], int scheduleErrors = 0}) {
   Map edge(String k) => r[k] is Map ? r[k] as Map : const {};
-  return buildStats(scheduledAt: scheduled, recent: parseRecentPosts(edge('published_posts')), followers: (r['followers_count'] as num?)?.toInt(), now: now);
+  return buildStats(scheduledAt: scheduled, recent: parseRecentPosts(edge('published_posts')), followers: (r['followers_count'] as num?)?.toInt(), now: now, scheduleErrors: scheduleErrors);
 }
 
 // ── Đăng nhiều ảnh trong một bài ──

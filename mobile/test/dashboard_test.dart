@@ -53,6 +53,13 @@ void main() {
       expect(a.last.text, contains('3 ngày'));
       expect(a.any((e) => e.severe), isFalse);
     });
+    test('bài hẹn máy chủ đăng lỗi là cảnh báo nặng', () {
+      final s = PageStats(scheduledCount: 1, nextScheduled: now.add(const Duration(hours: 3)), lastPublished: now.subtract(const Duration(days: 1)), scheduleErrors: 2);
+      final a = pageAlerts(s, null, now).single;
+      expect(a.kind, AlertKind.error);
+      expect(a.severe, isTrue);
+      expect(a.text, startsWith('2 bài hẹn giờ đăng lỗi'));
+    });
     test('chưa có bài nào', () {
       final a = pageAlerts(const PageStats(scheduledCount: 0), null, now);
       expect(a.map((e) => e.kind), [AlertKind.noSchedule, AlertKind.stale]);

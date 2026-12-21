@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Tổng quan: Page có bài hẹn giờ mà máy chủ đăng lỗi hiện cảnh báo đỏ "N bài hẹn giờ đăng lỗi", kèm chỗ xem lý do và đăng lại (Bài viết › Đã lên lịch). Page đó cũng được tính vào số Page cần chú ý.
