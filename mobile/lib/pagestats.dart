@@ -277,11 +277,30 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
 
   FbPage get p => widget.page;
 
+  // Lần mở trước của từng Page: mở lại hiện ngay các khối cũ, số mới về thì thay từng khối (mất mạng vẫn thấy số cũ).
+  static final _memo = <String, List<Object?>>{};
+
   @override
   void initState() {
     super.initState();
     nums = widget.nums;
+    if (_memo[p.id] case [final List<PagePost>? a, final List<DateTime>? b, final Map<String, dynamic>? c, final List<Review>? d, final ({List<AdWeek> ads, String currency})? e, final List<Reel>? f, final List<Tagged>? g, final List<Live>? h]) {
+      posts = a;
+      scheduled = b;
+      msg = c;
+      reviews = d;
+      ads = e;
+      reels = f;
+      tagged = g;
+      lives = h;
+    }
     load();
+  }
+
+  @override
+  void dispose() {
+    _memo[p.id] = [posts, scheduled, msg, reviews, ads, reels, tagged, lives];
+    super.dispose();
   }
 
   Future<void> load() async {
@@ -854,6 +873,9 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
     ];
   }
 
+  // Các khối hiện dần lần lượt từ trên xuống lần đầu mở Page này (cuộn / mở lại không chạy lại).
+  List<Widget> fade(List<Widget> l, int i) => [for (final (j, w) in l.indexed) FadeSlideIn(id: 'pd${p.id}|$i|$j', index: i, child: w)];
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -893,14 +915,14 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
               label: const Text('Kế hoạch hàng tuần & Thông tin chi tiết'),
             ),
           ),
-          ...contentGroup(),
-          ...msgGroup(),
-          ...reelGroup(),
-          ...liveGroup(),
-          ...taggedGroup(),
-          ...reviewGroup(),
-          ...adsGroup(),
-          ...orderGroup(),
+          ...fade(contentGroup(), 1),
+          ...fade(msgGroup(), 2),
+          ...fade(reelGroup(), 3),
+          ...fade(liveGroup(), 4),
+          ...fade(taggedGroup(), 5),
+          ...fade(reviewGroup(), 6),
+          ...fade(adsGroup(), 7),
+          ...fade(orderGroup(), 8),
         ],
       ),
     ),

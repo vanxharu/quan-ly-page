@@ -468,7 +468,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
           maxLines: 5,
           decoration: const InputDecoration(
             labelText: 'Ẩn bình luận có từ cấm',
-            helperText: 'Mỗi dòng một từ hoặc cụm từ, không phân biệt hoa thường. Để trống = tắt. Bấm Lưu bên dưới',
+            helperText: 'Mỗi dòng một từ hoặc cụm từ, không phân biệt hoa thường. Để trống = tắt. Bấm Lưu bên dưới, có hiệu lực sau khoảng 1 phút',
           ),
         ),
       ),
