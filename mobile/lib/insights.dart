@@ -86,7 +86,8 @@ int daysLeftInWeek(DateTime now) => 7 - now.weekday % 7;
 int weeklyTarget(int tasks) => (tasks * 2 / 3).ceil().clamp(1, tasks);
 
 /// Một nhiệm vụ của Kế hoạch hàng tuần. [known] = false: Facebook không cho app đọc số này.
-typedef PlanTask = ({String id, String title, int done, int goal, String unit, bool known});
+/// [note]: dòng giải thích dưới tên nhiệm vụ (vd tỷ lệ phản hồi thật của tuần).
+typedef PlanTask = ({String id, String title, int done, int goal, String unit, bool known, String note});
 bool taskDone(PlanTask t) => t.known && t.done >= t.goal;
 
 /// Tỷ lệ phản hồi các cuộc trò chuyện bắt đầu trong tuần [from] từ msg_insights (mảng theo ngày 'days').
@@ -117,12 +118,21 @@ List<PlanTask> weekTasks({
   final to = from.add(const Duration(days: 7));
   int inWeek(Iterable<DateTime> l) => l.where((t) => !t.isBefore(from) && t.isBefore(to)).length;
   return [
-    (id: 'ad', title: 'Đăng một quảng cáo', done: inWeek(ads ?? const []), goal: 1, unit: 'quảng cáo', known: ads != null),
-    (id: 'post', title: 'Đăng $postGoal bài viết trên Facebook', done: inWeek((posts ?? const []).map((p) => p.at)), goal: postGoal, unit: 'bài viết', known: posts != null),
-    (id: 'story', title: 'Đăng một tin trên Facebook', done: inWeek(stories ?? const []), goal: 1, unit: 'tin', known: stories != null),
-    (id: 'ig', title: 'Kết nối với Instagram', done: instagram == true ? 1 : 0, goal: 1, unit: '', known: instagram != null),
-    (id: 'reply', title: 'Duy trì tỷ lệ phản hồi từ 90%', done: reply.rate == null || reply.rate! >= 90 ? 1 : 0, goal: 1, unit: '', known: reply.known),
-    (id: 'visit', title: 'Truy cập vào phần thông tin chi tiết', done: visited ? 1 : 0, goal: 1, unit: '', known: true),
+    (id: 'ad', title: 'Đăng một quảng cáo', done: inWeek(ads ?? const []), goal: 1, unit: 'quảng cáo', known: ads != null, note: ''),
+    (id: 'post', title: 'Đăng $postGoal bài viết trên Facebook', done: inWeek((posts ?? const []).map((p) => p.at)), goal: postGoal, unit: 'bài viết', known: posts != null, note: ''),
+    (id: 'story', title: 'Đăng một tin trên Facebook', done: inWeek(stories ?? const []), goal: 1, unit: 'tin', known: stories != null, note: ''),
+    (id: 'ig', title: 'Kết nối với Instagram', done: instagram == true ? 1 : 0, goal: 1, unit: '', known: instagram != null, note: ''),
+    (
+      id: 'reply',
+      title: 'Duy trì tỷ lệ phản hồi từ 90%',
+      done: reply.rate == null || reply.rate! >= 90 ? 1 : 0,
+      goal: 1,
+      unit: '',
+      known: reply.known,
+      // Chỉ tính cuộc trò chuyện bắt đầu trong tuần này, nên có thể khác số ở mục Nhắn tin (cả kỳ 7 / 28 ngày).
+      note: reply.rate == null ? 'Tuần này chưa có cuộc trò chuyện mới' : 'Tuần này: ${reply.rate!.round()}%',
+    ),
+    (id: 'visit', title: 'Truy cập vào phần thông tin chi tiết', done: visited ? 1 : 0, goal: 1, unit: '', known: true, note: ''),
   ];
 }
 
@@ -622,6 +632,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(t.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                if (t.known && t.note.isNotEmpty) Text(t.note, style: const TextStyle(fontSize: 12, color: Bs.text2)),
                 if (!t.known)
                   const Text('Facebook chưa cho app đọc số này', style: TextStyle(fontSize: 12, color: Bs.text3))
                 else if (!ok && t.unit.isNotEmpty) ...[
@@ -781,7 +792,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
       [
         _row('Người liên hệ nhắn tin', _contacts(d), _shown(_msgList(d, 'contacts'))),
         _row(
-          'Tỷ lệ phản hồi',
+          'Tỷ lệ phản hồi ($days ngày)',
           null,
           const [],
           text: r?.cur == null ? '–' : _pct(r!.cur!),
