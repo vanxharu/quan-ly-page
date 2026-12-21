@@ -249,6 +249,14 @@ class _PageBotScreenState extends State<PageBotScreen> {
     load();
   }
 
+  @override
+  void dispose() {
+    for (final c in [fallback, pause, greeting, typing, words, tryText, tryComment]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
   /// only: chỉ nạp lại ô nhập của phần vừa lưu (null = tất cả), không xoá chữ đang gõ dở ở thẻ khác.
   void _take(Map<String, dynamic> r, [Iterable? only]) {
     bool has(String k) => only == null || only.contains(k);

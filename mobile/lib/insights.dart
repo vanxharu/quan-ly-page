@@ -566,6 +566,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
               : Image.network(
                   x.picture,
                   fit: BoxFit.cover,
+                  cacheWidth: (MediaQuery.sizeOf(context).width / 2 * MediaQuery.devicePixelRatioOf(context)).round(), // ô lưới 3 cột
                   errorBuilder: (_, _, _) => const Icon(Icons.image_outlined, color: Bs.text2),
                 ),
           Align(

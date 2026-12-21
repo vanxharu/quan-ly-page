@@ -134,13 +134,15 @@ Future<void> showMessage(Map<String, dynamic> d) async {
   await initNotify();
   final text = '${d['text'] ?? ''}', name = '${d['name'] ?? ''}'.isEmpty ? 'Khách' : '${d['name']}';
   final page = '${d['pageName'] ?? ''}', title = page.isEmpty ? name : 'Đến $page';
-  final pic = await _avatar(d), id = notifId(d);
+  final id = notifId(d), cached = _avatars['${d['pageId']}_${d['psid']}'];
+  Future<bool> isOpen() => _plugin.getActiveNotifications().then((l) => l.any((n) => n.id == id), onError: (_) => false);
   // Thông báo cũ đã bị vuốt/đọc → bắt đầu lại, không nối tin đã xem.
-  final open = await _plugin.getActiveNotifications().then((l) => l.any((n) => n.id == id), onError: (_) => false);
+  final open = await isOpen();
   final lines = _recent[id] = [if (open) ...?_recent[id], text];
   if (lines.length > 5) lines.removeAt(0);
   final big = lines.map((t) => _esc(t).replaceAll('\n', '<br>')).join('<br>');
-  await _plugin.show(
+  // Báo ngay (ảnh khách đã có thì kèm luôn); chưa có ảnh thì tải xong mới gắn vào, cập nhật lặng lẽ không kêu lần hai.
+  Future<void> post(Uint8List? pic, {bool quiet = false}) => _plugin.show(
     id: id,
     title: title,
     body: page.isEmpty ? text : '$name\n$text',
@@ -153,6 +155,7 @@ Future<void> showMessage(Map<String, dynamic> d) async {
         priority: Priority.high,
         category: AndroidNotificationCategory.message,
         largeIcon: pic == null ? null : ByteArrayAndroidBitmap(pic),
+        onlyAlertOnce: quiet,
         styleInformation: BigTextStyleInformation(
           page.isEmpty ? big : '<b>${_esc(name)}</b><br>$big',
           htmlFormatBigText: true,
@@ -163,6 +166,11 @@ Future<void> showMessage(Map<String, dynamic> d) async {
       ),
     ),
   );
+  await post(cached);
+  if (cached != null) return;
+  final pic = await _avatar(d);
+  // Khách vừa nhắn thêm (thông báo mới đã hiện) hoặc đã vuốt / đọc: không gắn ảnh vào nội dung cũ.
+  if (pic != null && identical(_recent[id], lines) && await isOpen()) await post(pic, quiet: true);
 }
 
 void _onResponse(NotificationResponse r) {

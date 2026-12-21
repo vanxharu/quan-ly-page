@@ -188,8 +188,9 @@ class CommentsScreenState extends State<CommentsScreen> {
     final done = await act(
       c,
       () async {
-        await deleteComment(c);
+        // Chặn trước: chặn lỗi thì chưa xoá gì (bấm lại được); xoá lỗi thì chặn lại lần nữa cũng không sao.
         if (block) await blockOnPage(c.page, userId: c.fromId);
+        await deleteComment(c);
       },
       block ? 'Đã xoá bình luận và chặn ${c.fromName}' : 'Đã xoá bình luận',
       log: ('delete', '${block ? 'Xoá + chặn' : 'Xoá bình luận của'} ${c.fromName}: ${short(c.message)}'),

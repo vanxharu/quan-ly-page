@@ -1,0 +1,8 @@
+CẢI TIẾN
+• Thông báo tin nhắn khách mới hiện ngay, không chờ tải ảnh khách (ảnh gắn vào sau, không kêu lần hai).
+• Chi tiết Page: lúc đang tải hiện khung xương nhấp nháy thay cho chữ "Đang tải…".
+• Ảnh nhỏ trong danh sách bài (Tài sản của tôi, Nội dung hàng đầu) giải mã đúng cỡ hiển thị: cuộn mượt hơn, đỡ tốn bộ nhớ.
+
+SỬA LỖI
+• Trước: "Xoá + chặn" mà chặn lỗi thì bình luận đã bị xoá nhưng app báo lỗi và vẫn hiện bình luận.
+• Sau: app chặn trước rồi mới xoá; lỗi thì chưa xoá gì, bấm lại được.

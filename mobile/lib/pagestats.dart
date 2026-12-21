@@ -343,7 +343,10 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
         ),
       );
 
-  Widget note(String t) => Padding(
+  // Đang tải: khung xương nhấp nháy thay cho dòng chữ (thấy rõ đang tải, khối không nhảy cao khi có số).
+  Widget note(String t) => t == 'Đang tải…'
+      ? const SkeletonList(count: 2)
+      : Padding(
     padding: const EdgeInsets.all(16),
     child: Text(t, style: const TextStyle(color: Bs.text3, fontSize: 13)),
   );

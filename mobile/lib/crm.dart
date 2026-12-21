@@ -446,6 +446,12 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     _load();
   }
 
+  @override
+  void dispose() {
+    note.dispose();
+    super.dispose();
+  }
+
   late Future<String> _profile; // link trang cá nhân của khách (Facebook chỉ trả cho một số khách / Page)
 
   /// Như Meta Business Suite: mở trang cá nhân Facebook của khách (app Facebook nếu có cài).
