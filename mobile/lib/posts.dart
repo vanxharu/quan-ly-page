@@ -524,11 +524,13 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   }
 
   /// Số liệu sâu một bài: lượt xem, người xem, bấm theo loại, cảm xúc theo loại.
-  void stats(PagePost p) => showModalBottomSheet<void>(
+  void stats(PagePost p) {
+    final detail = loadPostDetail(p); // tạo một lần: bảng vẽ lại (xoay máy, bàn phím) không gọi Facebook lại
+    showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     builder: (c) => FutureBuilder(
-      future: loadPostDetail(p),
+      future: detail,
       builder: (c, snap) {
         final d = snap.data;
         Widget line(String k, int v) => ListTile(dense: true, title: Text(k), trailing: Text(compactCount(v), style: const TextStyle(fontWeight: FontWeight.w700)));
@@ -556,6 +558,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       },
     ),
   );
+  }
 
   Widget menu(PagePost p) => PopupMenuButton<String>(
     onSelected: (v) => switch (v) {

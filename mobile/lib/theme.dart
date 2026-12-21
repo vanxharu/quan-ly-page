@@ -342,11 +342,17 @@ class BsGroup extends StatelessWidget {
     ),
     child: Material(
       type: MaterialType.transparency,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < children.length; i++) ...[if (i > 0 && padding == null) const Divider(indent: 16, endIndent: 0), children[i]],
-        ],
+      // Khối đổi cao (đang tải → danh sách) thì giãn mượt thay vì nhảy cả trang.
+      child: AnimatedSize(
+        duration: Motion.off(context) ? Duration.zero : Motion.normal,
+        curve: Motion.curve,
+        alignment: Alignment.topCenter,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < children.length; i++) ...[if (i > 0 && padding == null) const Divider(indent: 16, endIndent: 0), children[i]],
+          ],
+        ),
       ),
     ),
   );

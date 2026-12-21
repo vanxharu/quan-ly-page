@@ -1016,7 +1016,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           ? 'Báo giá đang hẹn lên lúc ${whenText(scheduleOf(q))}. Tạo đơn ngay bây giờ, không chờ giờ hẹn?'
           : 'App sẽ tạo đơn Baostar cho báo giá ${q['payCode']}.',
     );
-    if (!ok) return;
+    if (!ok || !mounted) return;
     setState(() => busy.add('${q['id']}'));
     try {
       final ids = await placeWithProgress(context, q, onProgress: (d, n) => mounted ? setState(() => prog['${q['id']}'] = (d, n)) : null);
