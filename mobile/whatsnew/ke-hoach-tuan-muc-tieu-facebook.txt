@@ -1,0 +1,4 @@
+SỬA LỖI
+• Kế hoạch hàng tuần: số bài mục tiêu do app tự đặt, không khớp Facebook
+Trước: nhiệm vụ ghi "Đăng 6 bài viết" và có nút bút chì để tự đổi số, trong khi số bài là do Facebook giao (vd 17 bài) và không chọn được.
+Sau: bỏ nút bút chì. Nhiệm vụ ghi "Đăng bài viết trên Facebook" kèm số bài đã đăng tuần này. Facebook không cho app đọc số bài mục tiêu nên app ghi rõ là xem số đó trong Business Suite.
