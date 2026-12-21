@@ -1,0 +1,37 @@
+// Đơn tự lên cho bài hẹn giờ: bài còn chờ đăng thì dời giờ lên đơn, bài đăng lỗi thì báo lỗi, không tạo đơn Baostar.
+const assert=require('assert');
+(async()=>{
+  process.env.SUPABASE_URL='db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';process.env.FB_APP_SECRET='s';
+  const M=60e3,now=Date.parse('2026-12-21T10:00:00Z'),cfg=new Map(),adds=[];
+  const line=(link)=>({id:'l1',serviceId:'11',serviceName:'S',displayName:'Like',link,qty:100,sell:0,cost:1,comments:''});
+  const base={state:'paid',auto:true,own:true,customerKey:'own',paidAmount:0,sell:0,scheduleAt:now-M};
+  let quotes={at:1,value:{gone:{},items:[
+    {...base,id:'a',lines:[line('https://www.facebook.com/1/posts/10')]}, // bài còn chờ đăng
+    {...base,id:'b',lines:[line('https://www.facebook.com/1/posts/20')]}, // bài đăng lỗi
+    {...base,id:'c',lines:[line('https://www.facebook.com/1/posts/30')]}, // bài đã đăng
+  ]}};
+  let orders={at:1,value:{gone:{},items:[]}};
+  const posts={'1_10':{status:'pending',publish_at:new Date(now+10*M).toISOString(),error:''},'1_20':{status:'error',publish_at:new Date(now-5*M).toISOString(),error:'Token hết hạn'},'1_30':{status:'done',publish_at:new Date(now-5*M).toISOString(),error:''}};
+  const res=out=>({ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out});
+  global.fetch=async(url,o={})=>{url=String(url);
+    if(url.includes('baostar')){const b=JSON.parse(o.body);adds.push(b.link);return res({success:true,data:{order:7000+adds.length}});}
+    const sp=url.match(/scheduled_posts\?post_id=eq\.(\w+)&/);if(sp)return res(posts[sp[1]]?[posts[sp[1]]]:[]);
+    if(url.includes('user_vault?select=fb_user_id'))return res([{fb_user_id:'77',svc:{value:{apiKey:'K'}},quotes,orders}]);
+    if(url.includes('user_vault?fb_user_id=eq.77'))return res([{data:{quotes,orders}}]);
+    if(url.includes('user_vault?on_conflict')){const d=JSON.parse(o.body).data;quotes=d.quotes;orders=d.orders;return res(null);}
+    if(url.endsWith('/rest/v1/app_config')){const b=JSON.parse(o.body);if(cfg.has(b.key))return res([]);cfg.set(b.key,b.value);return res([b]);}
+    return res([]);};
+  const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const {scheduledOrders}=require('../../server/fb-admin.ts');require.extensions['.ts']=ext;
+  const q=id=>quotes.value.items.find(x=>x.id===id);
+  const r=await scheduledOrders(now);
+  assert.deepEqual(adds,['https://www.facebook.com/1/posts/30'],'only the published post gets an order');
+  assert.equal(r.scheduled,1);assert.equal(r.scheduleErrors,1);
+  assert.equal(q('a').scheduleAt,now+13*M,'pending post: order moved to publish time + 3 min');assert.ok(!q('a').lastError);
+  assert.equal(q('b').scheduleAt,0);assert.match(q('b').lastError,/Bài hẹn chưa đăng được \(Token hết hạn\)/);
+  assert.ok(!q('c'));
+  // Bài a đăng xong, tới giờ mới thì lên đơn.
+  posts['1_10'].status='done';
+  await scheduledOrders(now+14*M);
+  assert.deepEqual(adds,['https://www.facebook.com/1/posts/30','https://www.facebook.com/1/posts/10']);assert.ok(!q('a'));
+  console.log('schedule-orders-hidden-post ok');
+})().catch(e=>{console.error(e);process.exit(1);});

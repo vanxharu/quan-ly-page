@@ -395,6 +395,11 @@ function placedText(q, made) {
     ...(paid > 0 ? [`💰 Đã nhận: ${vn(paid)}đ${q.payCode ? ` (mã ${q.payCode})` : ''}`] : []),
     '⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️'].join('\n');
 }
+// Trạng thái bài hẹn (scheduled_posts) mà đơn tự lên trỏ tới; null = không phải bài hẹn của app.
+async function postStateOf(q) {
+  const m = String(linesOfQ(q)[0]?.link || '').match(/facebook\.com\/(\d+)\/posts\/(\d+)/);
+  return m ? (await db(`scheduled_posts?post_id=eq.${m[1]}_${m[2]}&select=status,publish_at,error`))?.[0] || null : null;
+}
 async function scheduledOrders(now = Date.now()) {
   const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,quotes:data->quotes,orders:data->orders&data->quotes->>value=like.*scheduleAt*`);
   const out = { scheduled: 0, scheduleErrors: 0 };
@@ -405,6 +410,17 @@ async function scheduledOrders(now = Date.now()) {
       && now - Number(q.creatingAt || 0) >= 180e3 && /^[\w-]{1,80}$/.test(String(q.id)));
     for (const q0 of due) {
       if (out.scheduled + out.scheduleErrors >= 10) return out;
+      // Đơn tự lên cho bài hẹn giờ: bài chưa đăng (hoặc đăng lỗi) thì chưa tạo đơn, tránh mất tiền cho bài đang ẩn.
+      const post = q0.auto ? await postStateOf(q0) : null;
+      if (post?.status === 'pending') {
+        const at = Math.max((Date.parse(post.publish_at) || 0) + 180e3, now + 120e3);
+        await saveScheduled(uid, { ...q0, scheduleAt: at }, [], false, now).catch(() => {});
+        continue;
+      }
+      if (post?.status === 'error') {
+        await saveScheduled(uid, { ...q0, scheduleAt: 0, lastError: `Bài hẹn chưa đăng được (${post.error || 'lỗi'}) nên chưa lên đơn.`.slice(0, 300) }, [], false, now).catch(() => {});
+        out.scheduleErrors++; continue;
+      }
       const claimed = await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { key: `sch:${q0.id}:${q0.scheduleAt}`, value: String(now) } });
       if (!claimed?.length) continue;
       const q = JSON.parse(JSON.stringify(q0)), multi = !!q.lines?.length, made = [], errs = [];
