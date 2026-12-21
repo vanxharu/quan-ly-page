@@ -1,0 +1,7 @@
+CẢI TIẾN
+• Chọn nhãn khách: nhãn trùng chỉ khác chữ hoa thường (vd "khách quen" trên Business Suite và "Khách quen" trong app) chỉ hiện một lần; gõ lại nhãn đã có thì dùng nhãn sẵn có, không tạo nhãn trùng.
+• Cài đặt bot: ghi rõ ẩn bình luận có link / từ cấm thì không tự thích và bot không trả lời; ẩn bình luận có số điện thoại thì bot vẫn trả lời khách.
+
+SỬA LỖI
+• Trước: bình luận spam (có link hoặc từ cấm) bị ẩn nhưng app vẫn tự thích và bot vẫn trả lời công khai / nhắn riêng.
+• Sau: bình luận spam chỉ bị ẩn, không thích, không trả lời.

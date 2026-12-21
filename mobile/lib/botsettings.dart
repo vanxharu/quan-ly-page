@@ -458,8 +458,8 @@ class _PageBotScreenState extends State<PageBotScreen> {
     children: [
       _toggle('bot_enabled', 'Bot trả lời tự động', 'Trả lời tin nhắn theo từ khoá và trả lời bình luận (thẻ Bình luận)'),
       _toggle('like_comments', 'Tự thích bình luận', 'Thích mọi bình luận mới của khách'),
-      _toggle('hide_phone', 'Ẩn bình luận có số điện thoại', 'Tránh đối thủ lấy số khách'),
-      _toggle('hide_link', 'Ẩn bình luận có link', 'Chặn spam link'),
+      _toggle('hide_phone', 'Ẩn bình luận có số điện thoại', 'Tránh đối thủ lấy số khách; bot vẫn trả lời khách'),
+      _toggle('hide_link', 'Ẩn bình luận có link', 'Chặn spam link: ẩn, không tự thích, bot không trả lời'),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
         child: TextField(
@@ -468,7 +468,8 @@ class _PageBotScreenState extends State<PageBotScreen> {
           maxLines: 5,
           decoration: const InputDecoration(
             labelText: 'Ẩn bình luận có từ cấm',
-            helperText: 'Mỗi dòng một từ hoặc cụm từ, không phân biệt hoa thường. Để trống = tắt. Bấm Lưu bên dưới, có hiệu lực sau khoảng 1 phút',
+            helperText: 'Mỗi dòng một từ hoặc cụm từ, không phân biệt hoa thường. Bình luận bị ẩn, không tự thích, bot không trả lời. Để trống = tắt. Bấm Lưu bên dưới, có hiệu lực sau khoảng 1 phút',
+            helperMaxLines: 3,
           ),
         ),
       ),
