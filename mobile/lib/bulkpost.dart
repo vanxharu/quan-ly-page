@@ -465,7 +465,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Hẹn ${todo.length} bài lên Facebook?'),
-        content: Text('Page: $names\nFacebook sẽ tự đăng đúng giờ đã chọn. Xem, đổi giờ hoặc huỷ ở Bài đã lên lịch.'),
+        content: Text('Page: $names\nMáy chủ của app tự đăng đúng giờ đã chọn, kể cả khi tắt điện thoại. Xem, đổi giờ hoặc huỷ ở Bài đã lên lịch.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Hẹn tất cả')),
@@ -547,7 +547,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         title: Text(ok == todo.length ? 'Đã hẹn $ok bài' : 'Hẹn được $ok/${todo.length} bài'),
         content: Text(
           [
-            ok == todo.length ? 'Facebook sẽ tự đăng đúng giờ.' : 'Bài lỗi vẫn ở danh sách kèm lý do: sửa rồi bấm Hẹn tất cả lần nữa.',
+            ok == todo.length ? 'Máy chủ của app sẽ tự đăng đúng giờ.' : 'Bài lỗi vẫn ở danh sách kèm lý do: sửa rồi bấm Hẹn tất cả lần nữa.',
             if (notes.isNotEmpty) '\n⚠️ ${notes.length} bài chưa gắn được nút Gửi tin nhắn (đã thêm dòng link nhắn tin):\n${notes.toSet().take(3).join('\n')}',
             if (imgNotes.isNotEmpty) '\n⚠️ ${imgNotes.length} bài Facebook chưa thấy ảnh, mở Bài đã lên lịch kiểm tra:\n${imgNotes.take(5).join('\n')}',
             if (autoNotes.isNotEmpty) '\n${autoNotes.take(5).join('\n')}${autoNotes.length > 5 ? '\n… và ${autoNotes.length - 5} bài nữa' : ''}',

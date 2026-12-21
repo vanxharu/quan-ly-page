@@ -1,0 +1,13 @@
+TÍNH NĂNG MỚI
+• Chi tiết Page: nhóm Nội dung có thêm dòng "Bài đã hẹn sắp đăng" (số bài đang chờ máy chủ đăng).
+
+SỬA LỖI
+• Tự lên đơn cho bài hẹn giờ có thể mất tiền cho bài chưa hiện
+Trước: tới giờ máy chủ vẫn lên đơn dù bài hẹn chưa đăng được (bài vẫn ẩn), tiền đơn bị mất.
+Sau: bài chưa đăng thì máy chủ chờ bài đăng xong mới lên đơn; bài đăng lỗi thì không lên đơn và báo "Bài hẹn chưa đăng được … nên chưa lên đơn".
+• Xoá bài hẹn giờ mà đơn tự lên cho bài đó vẫn chạy
+Trước: xoá bài đã hẹn trong app, tới giờ máy chủ vẫn lên đơn cho bài không còn nữa.
+Sau: xoá bài hẹn thì đơn tự lên đi kèm cũng được bỏ, không mất tiền.
+• Lời nhắc khi hẹn giờ ghi sai
+Trước: màn Đăng bài và Đăng nhiều bài ghi "Facebook sẽ tự đăng", trong khi bài do app tự đăng.
+Sau: ghi đúng "Máy chủ của app tự đăng đúng giờ, kể cả khi tắt điện thoại".
