@@ -1,0 +1,530 @@
+// Số liệu từng Page cho màn Tài sản của tôi: thẻ Page (2 dòng số) và màn Chi tiết Page (4 nhóm).
+// Theo dõi / thích / sao đọc từ Graph; ▲▼ so với hôm qua nhờ ảnh chụp số mỗi ngày lưu trên máy (Graph không trả
+// lượt thích theo ngày). Tăng theo dõi trong tháng lấy từ Page Insights (page_follows), không được thì từ ảnh chụp.
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'api.dart';
+import 'assets.dart';
+import 'baostar.dart';
+import 'cloud.dart';
+import 'inbox.dart' show convsFromCache;
+import 'insights.dart' show insightSeries, responseRate;
+import 'main.dart';
+import 'pageapi.dart' show isTokenError;
+import 'posts.dart' show compactCount;
+import 'theme.dart';
+
+const orange = Color(0xFFF57C00); // tin chưa đọc (Văn chọn màu cam)
+
+/// Số liệu một Page. null = Facebook không trả / chưa có.
+class PageNums {
+  int? followers, fans, ratings, followDay, fanDay, followMonth;
+  double? stars;
+  String error = '';
+  bool tokenBad = false;
+}
+
+String dayKey(DateTime t) =>
+    '${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
+
+/// Ghi số hôm nay vào [hist] (ngày → [theo dõi, thích], giữ 40 ngày) rồi tính chênh lệch với ngày gần nhất trước hôm nay,
+/// và tăng theo dõi trong tháng (so với ngày cuối tháng trước, chưa có thì ngày sớm nhất trong tháng).
+({int? followDay, int? fanDay, int? followMonth}) snapshotDeltas(
+  Map<String, dynamic> hist,
+  DateTime now,
+  int? followers,
+  int? fans,
+) {
+  final today = dayKey(now), monthStart = dayKey(DateTime(now.year, now.month));
+  hist[today] = [followers, fans];
+  final days = hist.keys.toList()..sort();
+  while (days.length > 40) {
+    hist.remove(days.removeAt(0));
+  }
+  int? at(String d, int i) => (hist[d] is List && (hist[d] as List).length > i)
+      ? ((hist[d] as List)[i] as num?)?.toInt()
+      : null;
+  int? diff(int? cur, int? old) =>
+      cur == null || old == null ? null : cur - old;
+  final before = days.where((d) => d.compareTo(today) < 0).toList();
+  final y = before.isEmpty ? null : before.last;
+  final base =
+      before.where((d) => d.compareTo(monthStart) < 0).lastOrNull ??
+      days.where((d) => d.compareTo(monthStart) >= 0 && d != today).firstOrNull;
+  return (
+    followDay: y == null ? null : diff(followers, at(y, 0)),
+    fanDay: y == null ? null : diff(fans, at(y, 1)),
+    followMonth: base == null ? null : diff(followers, at(base, 0)),
+  );
+}
+
+/// Tải số liệu thẻ của một Page. Không ném lỗi: lỗi ghi vào [PageNums.error] / [PageNums.tokenBad].
+Future<PageNums> loadPageNums(FbPage p, {DateTime? now}) async {
+  final n = PageNums(), t = now ?? DateTime.now();
+  try {
+    final r = await fbGet('/${p.id}', p.token, {
+      'fields': 'followers_count,fan_count,overall_star_rating,rating_count',
+    });
+    n.followers = (r['followers_count'] as num?)?.toInt();
+    n.fans = (r['fan_count'] as num?)?.toInt();
+    n.stars = (r['overall_star_rating'] as num?)?.toDouble();
+    n.ratings = (r['rating_count'] as num?)?.toInt();
+  } catch (e) {
+    n.tokenBad = isTokenError(e);
+    n.error = friendlyError(e);
+    return n;
+  }
+  try {
+    final prefs = await SharedPreferences.getInstance(),
+        key = 'pageSnap_${p.id}';
+    final hist = Map<String, dynamic>.from(
+      jsonDecode(prefs.getString(key) ?? '{}') as Map,
+    );
+    final d = snapshotDeltas(hist, t, n.followers, n.fans);
+    await prefs.setString(key, jsonEncode(hist));
+    n
+      ..followDay = d.followDay
+      ..fanDay = d.fanDay
+      ..followMonth = d.followMonth;
+  } catch (_) {}
+  try {
+    // page_follows (period day) = tổng người theo dõi mỗi ngày, từ ngày cuối tháng trước đến nay.
+    final since = DateTime(t.year, t.month).subtract(const Duration(days: 1));
+    final s = insightSeries(
+      'page_follows',
+      await fbGet('/${p.id}/insights', p.token, {
+        'metric': 'page_follows',
+        'period': 'day',
+        'since': '${unixSeconds(since)}',
+        'until': '${unixSeconds(t)}',
+      }),
+    );
+    if (s.length >= 2) {
+      n.followMonth = s.last - s.first;
+      n.followDay ??= s.last - s[s.length - 2];
+    }
+  } catch (_) {}
+  return n;
+}
+
+/// Đơn tài sản đã lên cho Page (mới nhất trước).
+List<Map> ownOrdersOf(FbPage p) => [
+  for (final o in Cloud.items('orders'))
+    if (isOwnOrder(o) && '${o['pageKey'] ?? ''}' == p.id) o,
+]..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
+bool orderRunning(Map o) => o['status'] == 'new' || o['status'] == 'shipping';
+
+/// Số hội thoại chưa đọc theo Page, từ danh sách hộp thư lưu trên máy.
+Future<Map<String, int>> unreadByPage() async {
+  final raw = (await SharedPreferences.getInstance()).getString('convCache');
+  final convs = raw == null
+      ? null
+      : convsFromCache(raw, {for (final p in session.allPages) p.id: p});
+  final out = <String, int>{};
+  for (final c in convs ?? const []) {
+    if (c.unread > 0) out[c.page.id] = (out[c.page.id] ?? 0) + 1;
+  }
+  return out;
+}
+
+String _num(int? v) => v == null ? '—' : compactCount(v);
+
+/// ▲12 xanh / ▼3 đỏ / không đổi thì không hiện.
+Widget delta(int? d, {double size = 12}) => d == null || d == 0
+    ? const SizedBox.shrink()
+    : Text(
+        ' ${d > 0 ? '▲' : '▼'}${compactCount(d.abs())}',
+        style: TextStyle(
+          fontSize: size,
+          fontWeight: FontWeight.w700,
+          color: d > 0 ? Bs.green : Bs.red,
+        ),
+      );
+
+/// Trạng thái Page: chữ + màu (token hết hạn đỏ, lỗi khác vàng, ổn xanh).
+(String, Color) pageState(PageNums? n) => n == null
+    ? ('Đang tải…', Bs.text3)
+    : n.tokenBad
+    ? ('Token hết hạn', Bs.red)
+    : n.error.isNotEmpty
+    ? ('Lỗi tải số liệu', Bs.amberDark)
+    : ('Hoạt động tốt', Bs.green);
+
+/// 2 dòng số liệu dưới tên Page trên thẻ.
+Widget pageNumsLines(FbPage p, PageNums? n, int unread) {
+  const s = TextStyle(fontSize: 12.5, color: Bs.text2),
+      b = TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w700,
+        color: Bs.text,
+      );
+  Widget item(IconData i, String v, String label, [int? d]) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(i, size: 14, color: Bs.text2),
+      Text(' $v', style: b),
+      Text(' $label', style: s),
+      delta(d),
+    ],
+  );
+  final running = ownOrdersOf(p).where(orderRunning).length;
+  final (state, stateColor) = pageState(n);
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 14,
+          runSpacing: 4,
+          children: [
+            item(
+              Icons.people_alt_outlined,
+              _num(n?.followers),
+              'follow',
+              n?.followDay,
+            ),
+            item(Icons.thumb_up_alt_outlined, _num(n?.fans), 'like', n?.fanDay),
+            item(
+              Icons.star_rounded,
+              n?.stars == null
+                  ? '—'
+                  : n!.stars!.toStringAsFixed(1).replaceAll('.', ','),
+              n?.ratings == null ? 'sao' : 'sao (${compactCount(n!.ratings!)})',
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              n?.followMonth == null
+                  ? 'Tháng này: —'
+                  : 'Tháng này ${n!.followMonth! >= 0 ? '+' : ''}${compactCount(n.followMonth!)} follow',
+              style: s,
+            ),
+            const Text('·', style: s),
+            Text('$running đơn đang chạy', style: s),
+            const Text('·', style: s),
+            Text(
+              '$unread tin chưa đọc',
+              style: unread > 0
+                  ? const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: orange,
+                    )
+                  : s,
+            ),
+            const Text('·', style: s),
+            Text(
+              state,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: stateColor,
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+}
+
+// ── Màn Chi tiết Page ──
+
+class PageDetailScreen extends StatefulWidget {
+  const PageDetailScreen({
+    super.key,
+    required this.page,
+    this.nums,
+    this.unread = 0,
+  });
+  final FbPage page;
+  final PageNums? nums;
+  final int unread;
+  @override
+  State<PageDetailScreen> createState() => _PageDetailScreenState();
+}
+
+class _PageDetailScreenState extends State<PageDetailScreen> {
+  PageNums? nums;
+  List<PagePost>? posts;
+  Map<String, dynamic>? msg;
+  String postErr = '', msgErr = '';
+
+  FbPage get p => widget.page;
+
+  @override
+  void initState() {
+    super.initState();
+    nums = widget.nums;
+    load();
+  }
+
+  Future<void> load() async {
+    await Future.wait([
+      loadPageNums(p).then((n) => mounted ? setState(() => nums = n) : null),
+      loadPagePosts(p, limit: 30)
+          .then((l) => mounted ? setState(() => posts = l) : null)
+          .catchError(
+            (Object e) =>
+                mounted ? setState(() => postErr = friendlyError(e)) : null,
+          ),
+      server('msg_insights', {
+            'userToken': session.token,
+            'pageId': p.id,
+            'days': 7,
+          })
+          .then((r) => mounted ? setState(() => msg = r) : null)
+          .catchError(
+            (Object e) =>
+                mounted ? setState(() => msgErr = friendlyError(e)) : null,
+          ),
+    ]);
+  }
+
+  Widget row(String label, String value, {Widget? extra, Color? color}) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(label, style: const TextStyle(color: Bs.text2)),
+            ),
+            Text(
+              value,
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: color ?? Bs.text,
+              ),
+            ),
+            ?extra,
+          ],
+        ),
+      );
+
+  Widget note(String t) => Padding(
+    padding: const EdgeInsets.all(16),
+    child: Text(t, style: const TextStyle(color: Bs.text3, fontSize: 13)),
+  );
+
+  List<Widget> pageGroup() {
+    final n = nums;
+    final (state, color) = pageState(n);
+    return [
+      const SectionHeader('Chỉ số Page'),
+      BsGroup(
+        children: [
+          row(
+            'Người theo dõi',
+            _num(n?.followers),
+            extra: delta(n?.followDay, size: 13),
+          ),
+          row('Lượt thích', _num(n?.fans), extra: delta(n?.fanDay, size: 13)),
+          row(
+            'Đánh giá',
+            n?.stars == null
+                ? '—'
+                : '${n!.stars!.toStringAsFixed(1).replaceAll('.', ',')} ★ · ${compactCount(n.ratings ?? 0)} lượt',
+          ),
+          row(
+            'Tăng follow tháng này',
+            n?.followMonth == null
+                ? '—'
+                : '${n!.followMonth! >= 0 ? '+' : ''}${compactCount(n.followMonth!)}',
+          ),
+          row('Tình trạng', state, color: color),
+          if (n != null && n.error.isNotEmpty) note(n.error),
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> contentGroup() {
+    final from = DateTime.now().subtract(const Duration(days: 7));
+    final l = posts?.where((x) => x.at.isAfter(from)).toList();
+    int sum(int Function(PagePost) f) => l!.fold(0, (s, x) => s + f(x));
+    final views = l == null || l.every((x) => x.views < 0)
+        ? null
+        : sum((x) => x.views < 0 ? 0 : x.views);
+    final best = l == null || l.isEmpty
+        ? null
+        : (l.toList()..sort(
+                (a, b) => (b.reactions + b.comments + b.shares).compareTo(
+                  a.reactions + a.comments + a.shares,
+                ),
+              ))
+              .first;
+    return [
+      const SectionHeader('Nội dung 7 ngày'),
+      BsGroup(
+        children: [
+          if (l == null)
+            postErr.isEmpty ? note('Đang tải…') : note(postErr)
+          else ...[
+            row('Bài đã đăng', '${l.length}'),
+            row('Cảm xúc', compactCount(sum((x) => x.reactions))),
+            row('Bình luận', compactCount(sum((x) => x.comments))),
+            row('Chia sẻ', compactCount(sum((x) => x.shares))),
+            if (views != null) row('Lượt xem', compactCount(views)),
+            if (best != null)
+              ListTile(
+                dense: true,
+                title: const Text(
+                  'Bài nổi bật nhất',
+                  style: TextStyle(color: Bs.text2),
+                ),
+                subtitle: Text(
+                  best.message.trim().isEmpty
+                      ? '(Bài chỉ có ảnh)'
+                      : best.message.trim().split('\n').first,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Bs.text),
+                ),
+                trailing: Text(
+                  '👍 ${compactCount(best.reactions)}  💬 ${compactCount(best.comments)}',
+                ),
+                onTap: () => launchUrl(
+                  Uri.parse(postUrl(best)),
+                  mode: LaunchMode.externalApplication,
+                ),
+              ),
+          ],
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> msgGroup() {
+    List<int> ints(Object? v) => [
+      for (final x in (v is List ? v : const [])) (x as num? ?? 0).toInt(),
+    ];
+    final started = ints(msg?['started']), replied = ints(msg?['replied']);
+    final rate = responseRate(
+      started,
+      replied,
+      started.length - 7,
+      started.length,
+    );
+    final newConvs = started.length < 7
+        ? null
+        : started.sublist(started.length - 7).fold<int>(0, (s, x) => s + x);
+    return [
+      const SectionHeader('Tin nhắn'),
+      BsGroup(
+        children: [
+          row(
+            'Tin chưa đọc',
+            '${widget.unread}',
+            color: widget.unread > 0 ? orange : null,
+          ),
+          if (msg == null)
+            msgErr.isEmpty ? note('Đang tải…') : note(msgErr)
+          else ...[
+            row(
+              'Người liên hệ nhắn tin (7 ngày)',
+              compactCount((msg!['contactsCur'] as num? ?? 0).toInt()),
+            ),
+            row(
+              'Cuộc trò chuyện mới',
+              newConvs == null ? '—' : compactCount(newConvs),
+            ),
+            row(
+              'Tỷ lệ phản hồi trong 24 giờ',
+              rate == null ? '—' : '${rate.round()}%',
+            ),
+          ],
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> orderGroup() {
+    final all = ownOrdersOf(p),
+        t = DateTime.now(),
+        month = DateTime(t.year, t.month).millisecondsSinceEpoch;
+    final m = all
+        .where(
+          (o) => ((o['at'] ?? 0) as num) >= month && o['status'] != 'cancelled',
+        )
+        .toList();
+    return [
+      SectionHeader(
+        'Đơn đã lên',
+        trailing: TextButton.icon(
+          onPressed: () => openOwnOrder(context, page: p, links: [pageUrl(p)]),
+          icon: const Icon(Icons.rocket_launch_outlined, size: 16),
+          label: const Text('Lên đơn'),
+        ),
+      ),
+      BsGroup(
+        children: [
+          row(
+            'Tháng này',
+            '${m.length} đơn · gốc ${money(m.fold<num>(0, (s, o) => s + orderCost(o)))}',
+          ),
+          row('Đang chạy', '${all.where(orderRunning).length}', color: Bs.blue),
+          row(
+            'Hoàn thành',
+            '${all.where((o) => o['status'] == 'done').length}',
+            color: Bs.green,
+          ),
+          for (final o in all.take(5))
+            ListTile(
+              dense: true,
+              title: Text(
+                '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                '${shortDate(o['at'])} · gốc ${money(orderCost(o))}${o['providerOrderId'] == null ? '' : ' · #${o['providerOrderId']}'}',
+              ),
+              trailing: BsTag(
+                statusVi('${o['status'] ?? ''}'),
+                color: statusColor('${o['status'] ?? ''}'),
+              ),
+            ),
+          if (all.isEmpty) note('Chưa lên đơn nào cho Page này.'),
+        ],
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Row(
+        children: [
+          avatar(p.picture, p.name, r: 15),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        ],
+      ),
+    ),
+    body: RefreshIndicator(
+      onRefresh: load,
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 24),
+        children: [
+          ...pageGroup(),
+          ...contentGroup(),
+          ...msgGroup(),
+          ...orderGroup(),
+        ],
+      ),
+    ),
+  );
+}
