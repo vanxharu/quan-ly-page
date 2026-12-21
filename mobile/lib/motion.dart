@@ -11,6 +11,11 @@ abstract final class Motion {
   static const curve = Curves.easeOutCubic;
 
   static bool off(BuildContext context) => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  /// frameBuilder cho Image.network: ảnh tải xong thì hiện dần thay vì bật ra; ảnh đã có trong bộ nhớ hiện ngay.
+  static Widget fadeInFrame(BuildContext context, Widget child, int? frame, bool sync) => sync || off(context)
+      ? child
+      : AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: normal, curve: curve, child: child);
 }
 
 /// Chuyển màn: màn mới trượt nhẹ từ phải và hiện dần, màn cũ lùi sang trái một chút (mượt, không loá như mặc định).

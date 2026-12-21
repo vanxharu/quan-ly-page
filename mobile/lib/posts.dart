@@ -629,6 +629,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                         fit: BoxFit.cover,
                         // Giải mã ở cỡ gần cỡ hiện (rộng gấp đôi ô để ảnh ngang vẫn phủ kín, không mờ), không phải ảnh gốc vài nghìn px.
                         cacheWidth: (128 * MediaQuery.devicePixelRatioOf(context)).round(),
+                        frameBuilder: Motion.fadeInFrame,
                         errorBuilder: (_, _, _) => const Icon(Icons.image_outlined, color: Bs.text3),
                       ),
               ),
@@ -774,6 +775,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                 fit: BoxFit.cover,
                 // Giải mã theo bề ngang màn hình, không phải ảnh gốc: cuộn danh sách bài mượt, đỡ tốn bộ nhớ.
                 cacheWidth: (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round(),
+                frameBuilder: Motion.fadeInFrame,
                 errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
             ),

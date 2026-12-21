@@ -1,0 +1,3 @@
+CẢI TIẾN
+• Ảnh bài viết trong danh sách bài và ảnh thẻ trong kịch bản bot giờ hiện dần mềm mại khi tải xong, không còn bật ra đột ngột. Máy bật "Giảm chuyển động" thì ảnh hiện ngay như cũ.
+• Ảnh thẻ trong kịch bản bot được giải mã theo cỡ màn hình, đỡ tốn bộ nhớ, cuộn mượt hơn.
