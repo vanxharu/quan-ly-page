@@ -1,0 +1,4 @@
+SỬA LỖI
+• Thông báo "Bài hẹn chưa đăng được" không hiện khi đang mở app
+Trước: đang dùng app thì thông báo máy chủ gửi về (vd bài hẹn đăng lỗi) bị bỏ qua, không thấy gì.
+Sau: đang mở app vẫn hiện thông báo như lúc app chạy nền.

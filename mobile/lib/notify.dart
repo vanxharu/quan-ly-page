@@ -318,7 +318,10 @@ Future<bool> sendAsPage(String pageId, String psid, String text) async {
 }
 
 /// Thông báo cho chủ shop về tiền vào (kênh riêng "Chuyển khoản").
-Future<void> bankAlert(String title, String body) async {
+Future<void> bankAlert(String title, String body) => plainAlert(title, body, channel: 'bank', channelName: 'Chuyển khoản');
+
+/// Thông báo chữ thường (không mở hội thoại khi bấm), vd máy chủ báo bài hẹn đăng lỗi lúc app đang mở.
+Future<void> plainAlert(String title, String body, {String channel = 'messages', String channelName = 'Tin nhắn khách'}) async {
   await initNotify();
   await _plugin.show(
     id: '$title$body'.hashCode & 0x7fffffff,
@@ -326,8 +329,8 @@ Future<void> bankAlert(String title, String body) async {
     body: body,
     notificationDetails: NotificationDetails(
       android: AndroidNotificationDetails(
-        'bank',
-        'Chuyển khoản',
+        channel,
+        channelName,
         importance: Importance.high,
         priority: Priority.high,
         styleInformation: BigTextStyleInformation(body),
