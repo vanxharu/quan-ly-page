@@ -9,9 +9,10 @@ const assert=require('assert');
     {...base,id:'a',lines:[line('https://www.facebook.com/1/posts/10')]}, // bài còn chờ đăng
     {...base,id:'b',lines:[line('https://www.facebook.com/1/posts/20')]}, // bài đăng lỗi
     {...base,id:'c',lines:[line('https://www.facebook.com/1/posts/30')]}, // bài đã đăng
+    {...base,id:'d',lines:[line('https://www.facebook.com/1/posts/40')]}, // bài đã huỷ (xoá trong app)
   ]}};
   let orders={at:1,value:{gone:{},items:[]}};
-  const posts={'1_10':{status:'pending',publish_at:new Date(now+10*M).toISOString(),error:''},'1_20':{status:'error',publish_at:new Date(now-5*M).toISOString(),error:'Token hết hạn'},'1_30':{status:'done',publish_at:new Date(now-5*M).toISOString(),error:''}};
+  const posts={'1_10':{status:'pending',publish_at:new Date(now+10*M).toISOString(),error:''},'1_20':{status:'error',publish_at:new Date(now-5*M).toISOString(),error:'Token hết hạn'},'1_40':{status:'cancelled',publish_at:new Date(now-5*M).toISOString(),error:''},'1_30':{status:'published',publish_at:new Date(now-5*M).toISOString(),error:''}};
   const res=out=>({ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out});
   global.fetch=async(url,o={})=>{url=String(url);
     if(url.includes('baostar')){const b=JSON.parse(o.body);adds.push(b.link);return res({success:true,data:{order:7000+adds.length}});}
@@ -28,7 +29,7 @@ const assert=require('assert');
   assert.equal(r.scheduled,1);assert.equal(r.scheduleErrors,1);
   assert.equal(q('a').scheduleAt,now+13*M,'pending post: order moved to publish time + 3 min');assert.ok(!q('a').lastError);
   assert.equal(q('b').scheduleAt,0);assert.match(q('b').lastError,/Bài hẹn chưa đăng được \(Token hết hạn\)/);
-  assert.ok(!q('c'));
+  assert.ok(!q('c'));assert.ok(!q('d')&&quotes.value.gone.d,'cancelled post: auto order dropped');
   // Bài a đăng xong, tới giờ mới thì lên đơn.
   posts['1_10'].status='done';
   await scheduledOrders(now+14*M);

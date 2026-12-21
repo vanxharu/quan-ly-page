@@ -126,7 +126,7 @@ async function schedule_post({ pageId, postId, at }) {
 }
 // App Android: lịch đăng của MỌI bài hẹn giờ (app tạo bài ẩn published=false hoặc bài ẩn từ mẫu quảng cáo; app không dùng lịch
 // hẹn của Facebook vì Graph hay trả thiếu). Xác minh bằng token Facebook, chỉ Page của đúng tài khoản.
-// op add: giữ lịch (Page chưa nối máy chủ thì tự nối, bot tắt) · list: bài đang chờ / lỗi · update: đổi giờ · cancel: bỏ lịch (app tự xoá bài ẩn).
+// op add: giữ lịch (Page chưa nối máy chủ thì tự nối, bot tắt) · list: bài đang chờ / lỗi · update: đổi giờ · cancel: bỏ lịch (app tự xoá bài ẩn; dòng giữ lại với status cancelled).
 async function post_schedule({ userToken, op, pageId, postId, at }) {
   const ids = await userPages(userToken);
   if (op === 'list') {
@@ -151,7 +151,8 @@ async function post_schedule({ userToken, op, pageId, postId, at }) {
     return { ok: true };
   }
   if (op === 'cancel') {
-    await db(`scheduled_posts?post_id=eq.${postId}`, { method: 'DELETE' });
+    // Giữ dòng với trạng thái cancelled (không xoá): đơn tự lên cho bài này biết bài đã bị huỷ mà bỏ, không lên đơn cho bài đã xoá.
+    await db(`scheduled_posts?post_id=eq.${postId}`, { method: 'PATCH', body: { status: 'cancelled', done_at: new Date().toISOString() } });
     return { ok: true };
   }
   throw new Error('Thiếu thao tác.');
@@ -417,6 +418,7 @@ async function scheduledOrders(now = Date.now()) {
         await saveScheduled(uid, { ...q0, scheduleAt: at }, [], false, now).catch(() => {});
         continue;
       }
+      if (post?.status === 'cancelled') { await saveScheduled(uid, q0, [], true, now).catch(() => {}); continue; }
       if (post?.status === 'error') {
         await saveScheduled(uid, { ...q0, scheduleAt: 0, lastError: `Bài hẹn chưa đăng được (${post.error || 'lỗi'}) nên chưa lên đơn.`.slice(0, 300) }, [], false, now).catch(() => {});
         out.scheduleErrors++; continue;

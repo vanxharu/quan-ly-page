@@ -30,7 +30,7 @@ const assert=require('assert');
   await M.post_schedule({userToken:'u',op:'update',postId:'1_99',at:'2026-12-19T01:00:00Z'});
   assert.equal(rows.get('1_99').publish_at,'2026-12-19T01:00:00.000Z');
   await M.post_schedule({userToken:'u',op:'cancel',postId:'1_99'});
-  assert.ok(!rows.has('1_99'));
-  await assert.rejects(M.post_schedule({userToken:'u',op:'cancel',postId:'1_99'}),/Không tìm thấy/);
+  assert.equal(rows.get('1_99').status,'cancelled');                                                     // giữ dòng để đơn tự lên biết bài đã huỷ
+  await assert.rejects(M.post_schedule({userToken:'u',op:'cancel',postId:'1_77'}),/Không tìm thấy/);
   console.log('post-schedule ok');
 })().catch(e=>{console.error(e);process.exit(1);});
