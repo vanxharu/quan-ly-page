@@ -65,7 +65,6 @@ void main() {
     test('đếm trong tuần, không tính tuần trước; số không đọc được thì known = false', () {
       final t = weekTasks(
         from: from,
-        postGoal: 2,
         posts: [post(DateTime(2026, 12, 19, 23)), post(DateTime(2026, 12, 20, 8)), post(DateTime(2026, 12, 21, 9))],
         stories: [DateTime(2026, 12, 13)],
         instagram: false,
@@ -73,9 +72,11 @@ void main() {
         visited: true,
       );
       expect(t.map((x) => x.id), ['ad', 'post', 'story', 'ig', 'reply', 'visit']);
+      expect(t[1].goal, 0);
+      expect(t[1].note, startsWith('Đã đăng 2 bài'));
       expect([for (final x in t) (x.done, x.known, taskDone(x))], [
         (0, false, false), // quảng cáo: không đọc được
-        (2, true, true),
+        (2, true, false), // đăng bài: mục tiêu do Facebook giao, app không đọc được nên không tính xong
         (0, true, false),
         (0, true, false),
         (1, true, true), // không có cuộc trò chuyện nào: coi như đạt

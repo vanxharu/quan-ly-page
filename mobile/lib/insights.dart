@@ -90,7 +90,8 @@ int weeklyTarget(int tasks) => (tasks * 2 / 3).ceil().clamp(1, tasks);
 /// Một nhiệm vụ của Kế hoạch hàng tuần. [known] = false: Facebook không cho app đọc số này.
 /// [note]: dòng giải thích dưới tên nhiệm vụ (vd tỷ lệ phản hồi thật của tuần).
 typedef PlanTask = ({String id, String title, int done, int goal, String unit, bool known, String note});
-bool taskDone(PlanTask t) => t.known && t.done >= t.goal;
+/// goal 0 = mục tiêu do Facebook đặt mà app không đọc được: không tính là xong hay chưa.
+bool taskDone(PlanTask t) => t.known && t.goal > 0 && t.done >= t.goal;
 
 /// Tỷ lệ phản hồi các cuộc trò chuyện bắt đầu trong tuần [from] từ msg_insights (mảng theo ngày 'days').
 /// known = false khi chưa có số liệu nhắn tin; rate null = tuần đó không có cuộc nào (coi như đạt, như Business Suite).
@@ -109,7 +110,6 @@ String dayKey(DateTime t) => '${t.year}-${t.month.toString().padLeft(2, '0')}-${
 /// 6 nhiệm vụ của tuần bắt đầu [from], theo thứ tự Business Suite. [ads] / [stories] null = không đọc được.
 List<PlanTask> weekTasks({
   required DateTime from,
-  required int postGoal,
   required List<PagePost>? posts,
   List<DateTime>? ads,
   List<DateTime>? stories,
@@ -121,7 +121,16 @@ List<PlanTask> weekTasks({
   int inWeek(Iterable<DateTime> l) => l.where((t) => !t.isBefore(from) && t.isBefore(to)).length;
   return [
     (id: 'ad', title: 'Đăng một quảng cáo', done: inWeek(ads ?? const []), goal: 1, unit: 'quảng cáo', known: ads != null, note: ''),
-    (id: 'post', title: 'Đăng $postGoal bài viết trên Facebook', done: inWeek((posts ?? const []).map((p) => p.at)), goal: postGoal, unit: 'bài viết', known: posts != null, note: ''),
+    // Số bài mục tiêu do Facebook giao (Business Suite), Graph API không có chỗ đọc: chỉ đếm bài đã đăng.
+    (
+      id: 'post',
+      title: 'Đăng bài viết trên Facebook',
+      done: inWeek((posts ?? const []).map((p) => p.at)),
+      goal: 0,
+      unit: 'bài viết',
+      known: posts != null,
+      note: 'Đã đăng ${inWeek((posts ?? const []).map((p) => p.at))} bài · số bài mục tiêu do Facebook giao, xem trong Business Suite',
+    ),
     (id: 'story', title: 'Đăng một tin trên Facebook', done: inWeek(stories ?? const []), goal: 1, unit: 'tin', known: stories != null, note: ''),
     (id: 'ig', title: 'Kết nối với Instagram', done: instagram == true ? 1 : 0, goal: 1, unit: '', known: instagram != null, note: ''),
     (
@@ -167,7 +176,6 @@ class InsightsScreen extends StatefulWidget {
 }
 
 class _InsightsScreenState extends State<InsightsScreen> {
-  int weekGoal = 6; // mục tiêu số bài mỗi tuần (Business Suite: "Đăng 6 bài viết"), sửa được, lưu trên máy
   late FbPage? page = widget.page ?? session.pages.firstOrNull;
   int days = 28;
   _Data? data;
@@ -178,31 +186,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
   @override
   void initState() {
     super.initState();
-    SharedPreferences.getInstance().then((pr) => mounted ? setState(() => weekGoal = pr.getInt('insightsWeekGoal') ?? 6) : null);
     load();
-  }
-
-  Future<void> editGoal() async {
-    final box = TextEditingController(text: '$weekGoal');
-    final v = await showDialog<int>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Mục tiêu đăng bài mỗi tuần'),
-        content: TextField(
-          controller: box,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(suffixText: 'bài / tuần'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
-          FilledButton(onPressed: () => Navigator.pop(c, int.tryParse(box.text.trim())), child: const Text('Lưu')),
-        ],
-      ),
-    );
-    if (v == null || v < 1 || v > 100 || !mounted) return;
-    setState(() => weekGoal = v);
-    (await SharedPreferences.getInstance()).setInt('insightsWeekGoal', v);
   }
 
   Future<void> load() async {
@@ -599,7 +583,6 @@ class _InsightsScreenState extends State<InsightsScreen> {
 
   List<PlanTask> _tasksFor(_Data d, DateTime from, {required bool current}) => weekTasks(
     from: from,
-    postGoal: weekGoal,
     posts: d.postsLoaded && d.errors.every((e) => !e.startsWith('Bài viết')) ? d.posts : null,
     ads: d.ads,
     stories: d.stories,
@@ -667,7 +650,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 if (t.known && t.note.isNotEmpty) Text(t.note, style: const TextStyle(fontSize: 12, color: Bs.text2)),
                 if (!t.known)
                   const Text('Facebook chưa cho app đọc số này', style: TextStyle(fontSize: 12, color: Bs.text3))
-                else if (!ok && t.unit.isNotEmpty) ...[
+                else if (!ok && t.unit.isNotEmpty && t.goal > 0) ...[
                   const SizedBox(height: 4),
                   Row(
                     children: [
@@ -678,7 +661,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                       ),
                     ],
                   ),
-                ] else if (!ok)
+                ] else if (!ok && t.goal > 0)
                   const Text('Đã hoàn tất 0/1', style: TextStyle(fontSize: 12, color: Bs.text2)),
               ],
             ),
@@ -709,13 +692,6 @@ class _InsightsScreenState extends State<InsightsScreen> {
             const Text('Kế hoạch hàng tuần', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
             const SizedBox(width: 8),
             BsTag('Còn ${daysLeftInWeek(now)} ngày', color: Bs.text, bg: Bs.bg),
-            const Spacer(),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip: 'Đổi mục tiêu số bài',
-              icon: const Icon(Icons.edit_outlined, size: 18),
-              onPressed: editGoal,
-            ),
           ],
         ),
         Text('Hãy hoàn thành ít nhất $target nhiệm vụ để hoàn tất kế hoạch này.', style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -797,11 +773,11 @@ class _InsightsScreenState extends State<InsightsScreen> {
                                 const Spacer(),
                                 Row(
                                   children: [
-                                    Text(t.known ? '${t.done}/${t.goal}' : '—', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                                    Text(!t.known ? '—' : t.goal > 0 ? '${t.done}/${t.goal}' : '${t.done}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                                     const Spacer(),
                                     taskDone(t)
                                         ? const BsTag('Đã hoàn tất', color: Bs.greenDark, bg: Bs.greenSoft)
-                                        : BsTag(t.known ? 'Chưa hoàn tất' : 'Không rõ', color: Bs.text2, bg: Bs.bg),
+                                        : BsTag(t.known && t.goal > 0 ? 'Chưa hoàn tất' : 'Không rõ', color: Bs.text2, bg: Bs.bg),
                                   ],
                                 ),
                               ],
@@ -871,7 +847,6 @@ class _InsightsScreenState extends State<InsightsScreen> {
   );
 
   List<Widget> _tips(_Data d) {
-    final now = DateTime.now(), posted = d.posts.where((x) => !x.at.isBefore(weekStart(now))).length;
     final eng = _sum(d, 'page_post_engagements'), rate = _rate(d)?.cur;
     final tips = <(IconData, String, String, VoidCallback)>[
       if (eng?.pct != null)
@@ -881,8 +856,6 @@ class _InsightsScreenState extends State<InsightsScreen> {
           'Đăng bài mới',
           () => open(const PostScreen()),
         ),
-      if (d.postsLoaded && posted < weekGoal)
-        (Icons.edit_calendar, 'Đăng thêm ${weekGoal - posted} bài nữa để đạt mục tiêu $weekGoal bài tuần này.', 'Đăng bài', () => open(const PostScreen())),
       if (rate != null && rate < 90)
         (
           Icons.forum_outlined,
