@@ -20,11 +20,11 @@ void main() {
         'attached_media[2]': '{"media_fbid":"33"}',
       });
     });
-    test('hẹn giờ: published=false + scheduled_publish_time (giây)', () {
+    test('hẹn giờ: bài ẩn published=false, không dùng lịch hẹn Facebook', () {
       final at = DateTime.fromMillisecondsSinceEpoch(1800000000 * 1000);
       final p = multiPhotoFeedParams(['1'], '', at: at);
       expect(p['published'], 'false');
-      expect(p['scheduled_publish_time'], '1800000000');
+      expect(p.containsKey('scheduled_publish_time'), isFalse);
     });
   });
 
@@ -121,7 +121,7 @@ void main() {
       final at = DateTime.now().add(const Duration(hours: 2));
       await publishMultiPhotoPost(FbPage('P', 'Shop', 'tok', ''), 'x', [(bytes: Uint8List(1), name: 'a.jpg'), (bytes: Uint8List(1), name: 'b.jpg')], at: at);
       expect(feedBody!['published'], 'false');
-      expect(feedBody!['scheduled_publish_time'], '${at.millisecondsSinceEpoch ~/ 1000}');
+      expect(feedBody!.containsKey('scheduled_publish_time'), isFalse);
     });
 
     test('lỗi tải ảnh: không tạo bài', () async {
@@ -197,13 +197,8 @@ void main() {
             },
           ],
         },
-        'scheduled_posts': {
-          'data': [
-            {'id': 'P_2', 'scheduled_publish_time': now.add(const Duration(hours: 3)).millisecondsSinceEpoch ~/ 1000},
-          ],
-        },
       };
-      final s = parseCombinedStats(r, now);
+      final s = parseCombinedStats(r, now, scheduled: [now.add(const Duration(hours: 3))]);
       expect(s.followers, 1234);
       expect(s.scheduledCount, 1);
       expect(s.scheduled24h, 1);

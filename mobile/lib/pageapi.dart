@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'api.dart';
+import 'main.dart' show session;
+import 'msgbutton.dart' show serverScheduleRows;
 
 /// Câu lỗi để hiện cho người dùng: không lộ access_token, lỗi mạng thành câu dễ hiểu.
 /// (Tạm thời; Tech Lead sẽ hợp nhất với friendlyError trong api.dart.)
@@ -164,22 +166,26 @@ Future<void> runLimited<T>(Iterable<T> items, int limit, Future<void> Function(T
   await Future.wait([for (var i = 0; i < (limit < 1 ? 1 : limit); i++) worker()]);
 }
 
-/// Trường cho request gộp: người theo dõi + 5 bài gần nhất (kèm giờ bình luận) + bài hẹn, một lần gọi Graph (field expansion).
+/// Trường cho request gộp: người theo dõi + 5 bài gần nhất (kèm giờ bình luận), một lần gọi Graph (field expansion).
 const combinedStatsFields =
     'followers_count,'
-    'published_posts.limit(5){id,message,created_time,comments.order(reverse_chronological).limit(50){created_time}},'
-    'scheduled_posts.limit(50){id,scheduled_publish_time}';
+    'published_posts.limit(5){id,message,created_time,comments.order(reverse_chronological).limit(50){created_time}}';
+
+/// Giờ các bài hẹn của Page theo lịch máy chủ bot (app không đọc lịch hẹn của Facebook). Lỗi → rỗng.
+Future<List<DateTime>> serverScheduledAt(String pageId) => serverScheduleRows(session.token ?? '')
+    .then((rows) => [
+          for (final r in rows)
+            if ('${r['page_id']}' == pageId && r['status'] == 'pending')
+              if (DateTime.tryParse('${r['publish_at']}') case final t?) t.toLocal(),
+        ])
+    .catchError((_) => <DateTime>[]);
 
 /// Tải số liệu một Page: thử một request gộp; Facebook từ chối (không phải lỗi token) thì tải riêng từng phần như cũ.
 Future<PageStats> loadPageStats(FbPage page, {DateTime? now}) async {
   try {
+    final sched = serverScheduledAt(page.id);
     final r = await fbGet('/${page.id}', page.token, {'fields': combinedStatsFields});
-    // Bài app đã hẹn mà scheduled_posts không trả về (Facebook có lúc trả rỗng): đọc thêm theo mã đã nhớ.
-    final edge = r['scheduled_posts'] is Map ? r['scheduled_posts']['data'] : null;
-    final have = {for (final j in (edge is List ? edge : const []).whereType<Map>()) '${j['id']}'};
-    final ids = (await ScheduledMemo.forPage(page.id)).where((id) => !have.contains(id)).toList();
-    final extra = ids.isEmpty ? const <PagePost>[] : await loadRememberedScheduled(page, ids);
-    return parseCombinedStats(r, now ?? DateTime.now(), extraScheduled: [for (final p in extra) p.at]);
+    return parseCombinedStats(r, now ?? DateTime.now(), scheduled: await sched);
   } on ApiError catch (e) {
     if (isTokenError(e)) rethrow;
   }
@@ -189,9 +195,9 @@ Future<PageStats> loadPageStats(FbPage page, {DateTime? now}) async {
 /// Cách cũ: bài hẹn + bài gần đây (bắt buộc), người theo dõi (đọc được thì có) — 3 request.
 Future<PageStats> loadPageStatsSeparate(FbPage page, {DateTime? now}) async {
   final followers = pageFollowers(page).then<int?>((v) => v).catchError((_) => null);
-  final r = await Future.wait([loadPagePosts(page, scheduled: true, limit: 50), loadRecentPosts(page)]);
-  final sched = r[0] as List<PagePost>;
-  return buildStats(scheduledAt: [for (final p in sched) p.at], recent: r[1] as List<RecentPost>, followers: await followers, now: now ?? DateTime.now());
+  final sched = serverScheduledAt(page.id);
+  final recent = await loadRecentPosts(page);
+  return buildStats(scheduledAt: await sched, recent: recent, followers: await followers, now: now ?? DateTime.now());
 }
 
 /// Tổng của cả bảng tổng quan (dòng đầu màn): bài lên lịch trong 24h tới, bình luận 24h, số Page cần chú ý.
@@ -212,15 +218,10 @@ DashTotals dashTotals(Iterable<String> pageIds, Map<String, PageStats> stats, Ma
   return (scheduled24h: s24, comments24h: c24, warnPages: warn, loadedPages: loaded);
 }
 
-/// Đọc kết quả gộp `/{page}?fields=followers_count,published_posts…,scheduled_posts…` thành số liệu.
-PageStats parseCombinedStats(Map r, DateTime now, {List<DateTime> extraScheduled = const []}) {
+/// Đọc kết quả gộp `/{page}?fields=followers_count,published_posts…` thành số liệu; [scheduled] = giờ bài hẹn (máy chủ bot).
+PageStats parseCombinedStats(Map r, DateTime now, {List<DateTime> scheduled = const []}) {
   Map edge(String k) => r[k] is Map ? r[k] as Map : const {};
-  final sched = <DateTime>[
-    ...extraScheduled,
-    for (final j in (edge('scheduled_posts')['data'] as List? ?? []).whereType<Map>())
-      if (graphTime(j['scheduled_publish_time']) case final t?) t,
-  ];
-  return buildStats(scheduledAt: sched, recent: parseRecentPosts(edge('published_posts')), followers: (r['followers_count'] as num?)?.toInt(), now: now);
+  return buildStats(scheduledAt: scheduled, recent: parseRecentPosts(edge('published_posts')), followers: (r['followers_count'] as num?)?.toInt(), now: now);
 }
 
 // ── Đăng nhiều ảnh trong một bài ──
@@ -237,11 +238,11 @@ typedef PostImage = ({Uint8List bytes, String name});
   return all.length <= max ? (list: all, dropped: 0) : (list: all.sublist(0, max), dropped: all.length - max);
 }
 
-/// Tham số dạng form cho `POST /{page}/feed` kèm nhiều ảnh: attached_media[i]={"media_fbid":"…"} + message (+ hẹn giờ).
+/// Tham số dạng form cho `POST /{page}/feed` kèm nhiều ảnh: attached_media[i]={"media_fbid":"…"} + message (+ bài ẩn khi hẹn giờ).
 Map<String, String> multiPhotoFeedParams(List<String> mediaIds, String message, {DateTime? at}) => {
   'message': message,
   for (final (i, id) in mediaIds.indexed) 'attached_media[$i]': jsonEncode({'media_fbid': id}),
-  if (at != null) ...{'published': 'false', 'scheduled_publish_time': '${at.millisecondsSinceEpoch ~/ 1000}'},
+  if (at != null) 'published': 'false', // bài ẩn, máy chủ bot đăng đúng giờ
 };
 
 /// Tải một ảnh lên Page ở dạng chưa đăng (published=false) để gắn vào bài nhiều ảnh. Trả mã ảnh (media_fbid).
@@ -263,7 +264,8 @@ Future<String> uploadUnpublishedPhoto(
   return id;
 }
 
-/// Đăng một bài nhiều ảnh: tải từng ảnh (chưa đăng) rồi tạo bài `/{page}/feed` gắn các ảnh. [at]: hẹn giờ. Trả mã bài.
+/// Đăng một bài nhiều ảnh: tải từng ảnh (chưa đăng) rồi tạo bài `/{page}/feed` gắn các ảnh. [at] khác null: tạo bài ẩn
+/// (người gọi nhờ máy chủ bot đăng đúng giờ, xem guardDuplicate). Trả mã bài.
 Future<String> publishMultiPhotoPost(FbPage p, String message, List<PostImage> images, {DateTime? at}) async {
   final ids = <String>[];
   for (final img in images.take(maxPostImages)) {

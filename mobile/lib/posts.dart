@@ -67,19 +67,6 @@ String pageLabel(FbPage p, List<FbPage> all) {
   return same.length > 1 ? '${p.name} · …${p.id.substring(p.id.length > 5 ? p.id.length - 5 : 0)}' : p.name;
 }
 
-/// Lịch nội dung Business Suite của một Page (chỗ thấy cả bài hẹn đặt trong Business Suite, app không đọc được).
-String businessSuiteCalendar(String pageId) => 'https://business.facebook.com/latest/content_calendar?asset_id=${Uri.encodeComponent(pageId)}';
-
-/// Đếm bài hẹn theo Page và theo nơi giữ lịch: trên lịch Facebook (Business Suite thấy) / máy chủ bot giữ (bài có nút nhắn tin).
-/// Có đủ mọi Page; Page chưa có bài hẹn lên đầu để dễ thấy Page nào thiếu bài.
-List<({FbPage page, int facebook, int server})> scheduleBreakdown(List<PagePost> l, List<FbPage> pages) {
-  final rows = [
-    for (final pg in pages)
-      (page: pg, facebook: l.where((p) => p.page.id == pg.id && !p.viaServer).length, server: l.where((p) => p.page.id == pg.id && p.viaServer).length),
-  ];
-  return [...rows.where((r) => r.facebook + r.server == 0), ...rows.where((r) => r.facebook + r.server > 0)];
-}
-
 /// Số gọn: 1234 → 1,2K; 2500000 → 2,5Tr.
 String compactCount(int n) {
   String f(double v) => (v >= 100 ? v.toStringAsFixed(0) : v.toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '')).replaceAll('.', ',');
@@ -300,10 +287,9 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     await Future.wait([
       for (final p in pages) ...[
         loadPagePosts(p, limit: limit).then(pub.addAll).catchError((e) => errs.add('${p.name}: ${friendlyError(e)}')),
-        loadPagePosts(p, scheduled: true, limit: 100).then(sch.addAll).catchError((e) => errs.add('${p.name} (lên lịch): ${friendlyError(e)}')),
       ],
-      // Bài có nút Gửi tin nhắn do máy chủ bot đăng đúng giờ (Facebook không liệt kê ở trên).
-      loadServerScheduled(session.token ?? '', pages).then(sch.addAll).catchError((e) => errs.add('Bài có nút nhắn tin (máy chủ bot): ${friendlyError(e)}')),
+      // Bài hẹn giờ: lịch app giữ trên máy chủ bot (không đọc lịch hẹn của Facebook).
+      loadServerScheduled(session.token ?? '', pages).then(sch.addAll).catchError((e) => errs.add('Bài đã lên lịch: ${friendlyError(e)}')),
     ]);
     pub.sort((a, b) => b.at.compareTo(a.at));
     sch.sort((a, b) => a.at.compareTo(b.at));
@@ -445,13 +431,10 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   Future<void> changeTime(PagePost p) async {
     final at = await pickPostTime(context, p.at.isAfter(DateTime.now()) ? p.at : null);
     if (at == null || !mounted) return;
-    await act(p, () => p.viaServer ? serverReschedule(session.token ?? '', p, at) : reschedulePost(p, at), 'Đã đổi giờ đăng: ${fmtWhen(at)}', log: 'post_time');
+    await act(p, () => serverReschedule(session.token ?? '', p, at), 'Đã đổi giờ đăng: ${fmtWhen(at)}', log: 'post_time');
   }
 
-  void open(PagePost p) => launchUrl(
-    Uri.parse(p.scheduled ? 'https://business.facebook.com/latest/posts/scheduled_posts?asset_id=${Uri.encodeComponent(p.page.id)}' : p.link),
-    mode: LaunchMode.externalApplication,
-  );
+  void open(PagePost p) => launchUrl(Uri.parse(p.link), mode: LaunchMode.externalApplication);
 
   int pickedTab = 0;
   List<PagePost> get current => visible(tabs.index == 1 ? scheduled : published);
@@ -556,7 +539,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       const PopupMenuItem(value: 'edit', child: Text('Sửa nội dung')),
       const PopupMenuItem(value: 'copy', child: Text('Chép nội dung')),
       if (!p.scheduled) const PopupMenuItem(value: 'order', child: Text('Lên đơn Baostar')),
-      PopupMenuItem(value: 'open', child: Text(p.scheduled ? 'Mở Business Suite' : 'Xem trên Facebook')),
+      if (!p.scheduled) const PopupMenuItem(value: 'open', child: Text('Xem trên Facebook')),
       const PopupMenuItem(value: 'pick', child: Text('Chọn nhiều bài')),
       PopupMenuItem(
         value: 'delete',
@@ -643,7 +626,6 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                       Text(fmtWhen(p.at), style: small),
                       if (p.scheduled && !late) Text(untilLabel(p.at), style: small),
                       if (dupes.contains(p.id)) const BsTag('Đăng trùng?', color: Bs.amberDark, bg: Bs.amberSoft),
-                      if (p.viaServer) const BsTag('Nút nhắn tin', color: Bs.greenDark, bg: Bs.greenSoft),
                       if (p.serverError.isNotEmpty) BsTag('Máy chủ đăng lỗi: ${p.serverError}', color: Bs.red, bg: Bs.redSoft),
                     ],
                   ),
@@ -716,9 +698,8 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                           ),
                           if (p.scheduled) ...[
                             const SizedBox(width: 6),
-                            late ? const BsTag('Quá giờ, Facebook chưa đăng', color: Bs.amberDark, bg: Bs.amberSoft) : BsTag(untilLabel(p.at)),
+                            late ? const BsTag('Quá giờ, chưa đăng', color: Bs.amberDark, bg: Bs.amberSoft) : BsTag(untilLabel(p.at)),
                           ],
-                          if (p.viaServer) ...[const SizedBox(width: 6), const BsTag('Nút nhắn tin', color: Bs.greenDark, bg: Bs.greenSoft)],
                           if (p.serverError.isNotEmpty) ...[const SizedBox(width: 6), const BsTag('Máy chủ đăng lỗi', color: Bs.red, bg: Bs.redSoft)],
                           if (dupes.contains(p.id)) ...[const SizedBox(width: 6), const BsTag('Đăng trùng?', color: Bs.amberDark, bg: Bs.amberSoft)],
                         ],
@@ -813,70 +794,6 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     );
   }
 
-  /// Bảng đối chiếu với Business Suite: mỗi Page bao nhiêu bài trên lịch Facebook, bao nhiêu bài máy chủ bot giữ.
-  Widget scheduleSummary(List<PagePost> shown) {
-    final rows = scheduleBreakdown(shown, pageFilter == null ? pages : pages.where((p) => p.id == pageFilter).toList());
-    const small = TextStyle(color: Bs.text2, fontSize: 13);
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(color: Bs.surface, borderRadius: BorderRadius.circular(12)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '${shown.length} bài hẹn app đọc được${rows.any((r) => r.facebook + r.server == 0) ? ' · ${rows.where((r) => r.facebook + r.server == 0).length} Page app chưa thấy bài' : ''}',
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
-          for (final r in rows)
-            InkWell(
-              // Chạm Page → mở lịch Business Suite của Page để đối chiếu (bài hẹn tạo trong Business Suite app không đọc được).
-              onTap: () => launchUrl(Uri.parse(businessSuiteCalendar(r.page.id)), mode: LaunchMode.externalApplication),
-              child: Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    avatar(r.page.picture, r.page.name, r: 9),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: '${pageLabel(r.page, pages)}: ',
-                              style: const TextStyle(fontWeight: FontWeight.w600, color: Bs.text),
-                            ),
-                            if (r.facebook + r.server == 0)
-                              const TextSpan(
-                                text: 'APP CHƯA THẤY BÀI HẸN',
-                                style: TextStyle(color: Bs.amberDark, fontWeight: FontWeight.w700),
-                              )
-                            else
-                              TextSpan(text: '${r.facebook} trên lịch Facebook'),
-                            if (r.server > 0) TextSpan(text: ' · ${r.server} có nút nhắn tin (máy chủ bot đăng)'),
-                          ],
-                        ),
-                        style: small,
-                      ),
-                    ),
-                    const Icon(Icons.open_in_new, size: 14, color: Bs.text3),
-                  ],
-                ),
-              ),
-            ),
-          const SizedBox(height: 6),
-          const Text(
-            'Bài hẹn đặt thẳng trong Business Suite: Facebook không cho app đọc, nên app có thể báo 0 dù lịch Business Suite có bài. '
-            'Chạm tên Page để mở lịch Business Suite kiểm tra. Bài có nút nhắn tin do máy chủ bot giữ, tới giờ mới đăng nên Business Suite chưa thấy.',
-            style: TextStyle(color: Bs.text3, fontSize: 12),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget list(List<PagePost> all, {required bool sched}) {
     final shown = visible(all);
     final more = !sched && limit < 100 && pages.any((pg) => all.where((p) => p.page.id == pg.id).length >= limit);
@@ -907,12 +824,11 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                 ],
               ),
             ),
-          if (sched && loaded && pages.isNotEmpty) () => scheduleSummary(shown),
           if (!loaded) () => const SkeletonList(count: 4, card: true),
           if (loaded && shown.isEmpty)
             () => EmptyState(
               icon: sched ? Icons.event_available_outlined : Icons.article_outlined,
-              text: sched ? 'Chưa có bài nào đang hẹn giờ.\nHẹn giờ ở màn Đăng bài hoặc Business Suite.' : 'Chưa có bài đã đăng.',
+              text: sched ? 'Chưa có bài nào đang hẹn giờ.\nHẹn giờ ở màn Đăng bài.' : 'Chưa có bài đã đăng.',
             ),
           // Dạng gọn: mỗi hàng một mục riêng (vẫn liền một khối bo góc), dựng dần như dạng thẻ.
           if (compact)

@@ -1,0 +1,7 @@
+CẢI TIẾN
+• Hẹn giờ đăng bài: **app tự giữ lịch, tới giờ máy chủ của app đăng bài** (kể cả khi tắt điện thoại), không dùng lịch hẹn của Facebook nữa. Mục "Đã lên lịch", số bài hẹn ở Tổng quan đều đọc từ lịch của app nên luôn đủ bài.
+
+SỬA LỖI
+• Danh sách bài đã lên lịch thiếu bài
+Trước: app đọc lịch hẹn từ Facebook, Facebook hay trả thiếu nên có bài hẹn rồi mà app báo không có.
+Sau: app đọc lịch do chính app lưu, hẹn bài nào là thấy bài đó; đổi giờ, đăng ngay, huỷ hẹn đều làm trên lịch của app.

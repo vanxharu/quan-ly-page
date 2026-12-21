@@ -1054,159 +1054,23 @@ class PagePost {
   }
 }
 
-/// Bài đã đăng ([scheduled] = false) hoặc đã lên lịch của một Page, mới/gần nhất trước.
+/// Bài đã đăng của một Page, mới nhất trước. Bài hẹn giờ không đọc từ Facebook (Graph hay trả thiếu):
+/// app giữ lịch trên máy chủ bot, xem [loadServerScheduled].
 /// Kèm số tương tác, lượt xem, tiếp cận; Page không cho đọc (thiếu quyền) thì đọc lại không kèm số.
-Future<List<PagePost>> loadPagePosts(FbPage page, {bool scheduled = false, int limit = 25}) async {
+Future<List<PagePost>> loadPagePosts(FbPage page, {int limit = 25}) async {
   const base = 'id,message,full_picture,permalink_url,created_time';
-  Future<Map<String, dynamic>> get(String fields) =>
-      fbGet('/${page.id}/${scheduled ? 'scheduled_posts' : 'published_posts'}', page.token, {'fields': fields, 'limit': '$limit'});
-  Map<String, dynamic> r;
-  if (scheduled) {
-    r = await get('$base,scheduled_publish_time');
-    final got = [for (final j in (r['data'] as List? ?? []).whereType<Map>()) PagePost.fromJson(page, j, scheduled: true)];
-    if (got.isEmpty) got.addAll(await loadUnpublishedScheduled(page, limit));
-    // Facebook có lúc trả danh sách bài hẹn rỗng dù bài vẫn nằm trên lịch: đọc thêm từng bài app đã hẹn theo mã đã nhớ.
-    final have = {for (final p in got) p.id};
-    final extra = (await ScheduledMemo.forPage(page.id)).where((id) => !have.contains(id)).toList();
-    if (extra.isNotEmpty) got.addAll(await loadRememberedScheduled(page, extra));
-    return got;
-  } else {
-    const stats = '$base,shares,reactions.summary(true).limit(0),comments.summary(true).limit(0)';
-    // Lượt xem / tiếp cận cần quyền read_insights; thiếu quyền thì đọc lại không kèm, rồi không kèm cả số tương tác.
-    r = {};
-    for (final f in ['$stats,insights.metric(post_media_view,post_total_media_view_unique)', stats, base]) {
-      try {
-        r = await get(f);
-        break;
-      } on ApiError catch (e) {
-        if (e.tokenExpired || f == base) rethrow;
-      }
-    }
-  }
-  return [for (final j in (r['data'] as List? ?? []).whereType<Map>()) PagePost.fromJson(page, j, scheduled: scheduled)];
-}
-
-/// Mã các bài app đã hẹn giờ (theo Page), lưu trong máy. Graph `/{page}/scheduled_posts` có lúc trả rỗng dù bài vẫn
-/// nằm trên lịch Business Suite, nên app đọc lại từng bài theo mã. Bài đã qua giờ hẹn hơn 1 ngày thì tự bỏ.
-class ScheduledMemo {
-  static const prefsKey = 'scheduled_memo_v1';
-
-  /// Danh sách {page, id, at (giây)} → bỏ bài quá hạn.
-  static List<Map<String, dynamic>> prune(List<Map<String, dynamic>> l, DateTime now) {
-    final cut = unixSeconds(now.subtract(const Duration(days: 1)));
-    return [
-      for (final e in l)
-        if ((e['at'] as num? ?? 0) >= cut && '${e['id'] ?? ''}'.isNotEmpty) e,
-    ];
-  }
-
-  static Future<List<Map<String, dynamic>>> _read() async {
+  const stats = '$base,shares,reactions.summary(true).limit(0),comments.summary(true).limit(0)';
+  // Lượt xem / tiếp cận cần quyền read_insights; thiếu quyền thì đọc lại không kèm, rồi không kèm cả số tương tác.
+  var r = <String, dynamic>{};
+  for (final f in ['$stats,insights.metric(post_media_view,post_total_media_view_unique)', stats, base]) {
     try {
-      final raw = (await SharedPreferences.getInstance()).getString(prefsKey);
-      final l = raw == null ? const [] : jsonDecode(raw) as List;
-      return [for (final e in l.whereType<Map>()) Map<String, dynamic>.from(e)];
-    } catch (_) {
-      return [];
-    }
-  }
-
-  // Ghi lỗi (bộ nhớ máy) thì bỏ qua: chỉ mất phần đọc dự phòng, không làm hỏng việc đăng bài.
-  static Future<void> _write(List<Map<String, dynamic>> l) async {
-    try {
-      await (await SharedPreferences.getInstance()).setString(prefsKey, jsonEncode(prune(l, DateTime.now())));
-    } catch (_) {}
-  }
-
-  /// Nhớ một bài vừa hẹn giờ.
-  static Future<void> add(String pageId, String postId, DateTime at) async {
-    if (postId.isEmpty) return;
-    final l = await _read();
-    l.removeWhere((e) => e['id'] == postId);
-    l.add({'page': pageId, 'id': postId, 'at': unixSeconds(at)});
-    await _write(l);
-  }
-
-  /// Quên các bài (đã đăng, đã xoá / huỷ).
-  static Future<void> remove(Iterable<String> ids) async {
-    final drop = ids.toSet();
-    if (drop.isEmpty) return;
-    final l = await _read();
-    l.removeWhere((e) => drop.contains(e['id']));
-    await _write(l);
-  }
-
-  static Future<List<String>> forPage(String pageId) async => [
-    for (final e in prune(await _read(), DateTime.now()))
-      if (e['page'] == pageId) '${e['id']}',
-  ];
-}
-
-/// Đường dự phòng khi scheduled_posts trả rỗng: bài chưa đăng của Page (`promotable_posts?is_published=false`),
-/// chỉ giữ bài còn giờ hẹn. Facebook không hỗ trợ / từ chối thì trả rỗng, không báo lỗi.
-Future<List<PagePost>> loadUnpublishedScheduled(FbPage page, int limit, {DateTime? now}) async {
-  try {
-    final r = await fbGet('/${page.id}/promotable_posts', page.token, {
-      'is_published': 'false',
-      'fields': 'id,message,full_picture,permalink_url,created_time,scheduled_publish_time,is_published',
-      'limit': '$limit',
-    });
-    return [
-      for (final j in (r['data'] as List? ?? []).whereType<Map>())
-        if (rememberedScheduledPost(page, j, now ?? DateTime.now()) case final p?) p,
-    ];
-  } on ApiError catch (e) {
-    if (e.tokenExpired) rethrow;
-    return [];
-  }
-}
-
-/// Đọc các bài app đã hẹn theo mã (`/?ids=…`). Bài đã đăng hoặc không còn (đã xoá) thì bỏ và quên mã.
-Future<List<PagePost>> loadRememberedScheduled(FbPage page, List<String> ids, {DateTime? now}) async {
-  final out = <PagePost>[], gone = <String>[];
-  for (var i = 0; i < ids.length; i += 50) {
-    final chunk = ids.sublist(i, min(i + 50, ids.length));
-    Map<String, dynamic> r;
-    try {
-      r = await fbGet('/', page.token, {
-        'ids': chunk.join(','),
-        'fields': 'id,message,full_picture,permalink_url,created_time,scheduled_publish_time,is_published',
-      });
+      r = await fbGet('/${page.id}/published_posts', page.token, {'fields': f, 'limit': '$limit'});
+      break;
     } on ApiError catch (e) {
-      if (e.tokenExpired) rethrow;
-      // Một mã hỏng (bài đã xoá) làm cả lượt lỗi: đọc từng bài.
-      r = {};
-      for (final id in chunk) {
-        try {
-          r[id] = await fbGet('/$id', page.token, {
-            'fields': 'id,message,full_picture,permalink_url,created_time,scheduled_publish_time,is_published',
-          });
-        } on ApiError catch (e) {
-          if (e.tokenExpired) rethrow;
-          gone.add(id);
-        }
-      }
-    }
-    for (final id in chunk) {
-      final j = r[id];
-      if (j is! Map) continue;
-      final p = rememberedScheduledPost(page, j, now ?? DateTime.now());
-      if (p == null) {
-        gone.add(id);
-      } else {
-        out.add(p);
-      }
+      if (e.tokenExpired || f == base) rethrow;
     }
   }
-  if (gone.isNotEmpty) unawaited(ScheduledMemo.remove(gone));
-  return out;
-}
-
-/// Một bài đọc theo mã còn là bài hẹn (chưa đăng, giờ hẹn chưa qua quá 1 giờ): trả bài, không thì null.
-PagePost? rememberedScheduledPost(FbPage page, Map j, DateTime now) {
-  if (j['is_published'] == true) return null;
-  final at = graphTime(j['scheduled_publish_time']);
-  if (at == null || at.isBefore(now.subtract(const Duration(hours: 1)))) return null;
-  return PagePost.fromJson(page, j, scheduled: true);
+  return [for (final j in (r['data'] as List? ?? []).whereType<Map>()) PagePost.fromJson(page, j, scheduled: false)];
 }
 
 /// Facebook chỉ nhận giờ hẹn từ 10 phút đến 75 ngày kể từ lúc gửi. Trả câu lỗi, null nếu hợp lệ.
@@ -1232,4 +1096,3 @@ DateTime? graphTime(Object? v) {
 Future<void> editPostText(PagePost p, String text) => fbPost('/${p.id}', p.page.token, {'message': text});
 Future<void> deletePagePost(PagePost p) => fbDelete('/${p.id}', p.page.token);
 Future<void> publishScheduledNow(PagePost p) => fbPost('/${p.id}', p.page.token, {'is_published': true});
-Future<void> reschedulePost(PagePost p, DateTime at) => fbPost('/${p.id}', p.page.token, {'scheduled_publish_time': unixSeconds(at)});
