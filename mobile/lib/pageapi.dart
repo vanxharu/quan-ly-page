@@ -145,7 +145,7 @@ List<DashAlert> pageAlerts(PageStats? s, Object? error, DateTime now) {
   final out = <DashAlert>[];
   final next = s.nextScheduled;
   if (next == null || next.isAfter(now.add(const Duration(hours: 24)))) {
-    out.add(const DashAlert(AlertKind.noSchedule, 'App không thấy bài lên lịch trong 24 giờ tới (bài hẹn đặt trong Business Suite app không đọc được, xem lịch Business Suite).'));
+    out.add(const DashAlert(AlertKind.noSchedule, 'Chưa có bài hẹn giờ trong 24 giờ tới (hẹn ở màn Đăng bài).'));
   }
   final last = s.lastPublished;
   if (last == null || now.difference(last) >= const Duration(days: 3)) {

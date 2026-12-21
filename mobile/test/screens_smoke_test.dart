@@ -52,6 +52,7 @@ void main() {
     'diag': () => const DiagScreen(),
     'dashboard': () => const DashboardScreen(),
     'insights': () => const InsightsScreen(),
+    'insights page': () => InsightsScreen(page: p),
     'comments': () => const CommentsScreen(),
     'orders': () => const OrdersScreen(),
     'more': () => const MoreScreen(),
