@@ -6,7 +6,6 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 
 const graph = 'https://graph.facebook.com/v25.0';
 const fbAdmin = 'https://kpzkokyndacmzuvyaxsc.supabase.co/functions/v1/fb-admin';

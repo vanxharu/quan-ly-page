@@ -195,8 +195,24 @@ class CommentsScreenState extends State<CommentsScreen> {
       block ? 'Đã xoá bình luận và chặn ${c.fromName}' : 'Đã xoá bình luận',
       log: ('delete', '${block ? 'Xoá + chặn' : 'Xoá bình luận của'} ${c.fromName}: ${short(c.message)}'),
     );
-    if (done && mounted) setState(() => list.remove(c));
+    if (!done || !mounted) return;
+    // Thẻ thu lại mượt rồi mới bỏ khỏi danh sách (không giật cả danh sách lên).
+    setState(() => _gone.add(c.id));
+    await Future<void>.delayed(Motion.normal);
+    if (mounted) setState(() => list.remove(c));
   }
+
+  final _gone = <String>{}; // bình luận vừa xoá: đang thu lại
+
+  Widget _collapse(FbComment c, Widget card) => AnimatedSize(
+    duration: Motion.off(context) ? Duration.zero : Motion.normal,
+    curve: Motion.curve,
+    child: AnimatedOpacity(
+      opacity: _gone.contains(c.id) ? 0 : 1,
+      duration: Motion.fast,
+      child: _gone.contains(c.id) ? const SizedBox(width: double.infinity) : card,
+    ),
+  );
 
   static String short(String s) => cutText(s, 80);
 
@@ -337,7 +353,7 @@ class CommentsScreenState extends State<CommentsScreen> {
             () => FadeSlideIn(
                 id: 'cmt${c.id}',
                 index: i < 10 ? i : 0,
-                child: Card(
+                child: _collapse(c, Card(
                   margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(14, 12, 6, 4),
@@ -454,7 +470,7 @@ class CommentsScreenState extends State<CommentsScreen> {
                       ],
                     ),
                   ),
-                ),
+                )),
               ),
         ]),
       ),

@@ -1,0 +1,3 @@
+CẢI TIẾN
+• Bình luận: xoá bình luận thì thẻ thu lại mượt rồi mới biến mất, danh sách không còn giật lên.
+• Dọn mã: app không còn cảnh báo nào khi kiểm tra mã (chuẩn bị cho các bản sau ổn định hơn).
