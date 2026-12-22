@@ -456,3 +456,28 @@ class LazyListView extends StatelessWidget {
   Widget build(BuildContext context) =>
       ListView.builder(padding: padding, physics: physics, itemCount: rows.length, itemBuilder: (_, i) => rows[i]());
 }
+
+/// Ô tìm trong danh sách đang hiện, có nút xoá chữ.
+Widget searchBox(TextEditingController box, String hint, VoidCallback onChanged) => Padding(
+  padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+  child: TextField(
+    controller: box,
+    onChanged: (_) => onChanged(),
+    textInputAction: TextInputAction.search,
+    decoration: InputDecoration(
+      isDense: true,
+      prefixIcon: const Icon(Icons.search, size: 20),
+      hintText: hint,
+      suffixIcon: box.text.isEmpty
+          ? null
+          : IconButton(
+              tooltip: 'Xoá chữ tìm',
+              icon: const Icon(Icons.close, size: 18),
+              onPressed: () {
+                box.clear();
+                onChanged();
+              },
+            ),
+    ),
+  ),
+);

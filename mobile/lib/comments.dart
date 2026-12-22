@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'activity.dart';
 import 'api.dart';
+import 'baostar.dart' show foldVi;
 import 'inbox.dart';
 import 'main.dart';
 import 'pageapi.dart';
@@ -45,9 +47,21 @@ class CommentsScreenState extends State<CommentsScreen> {
     // Bình luận máy chủ bot lưu qua webhook: thấy cả bình luận ở bài cũ mà app không đọc tới. Máy chủ lỗi / chưa kết nối thì bỏ qua.
     final tok = session.token;
     final saved = tok == null ? Future.value(<FbComment>[]) : serverComments(tok, session.pages).catchError((_) => <FbComment>[]);
-    await Future.wait(session.pages.map((p) => loadComments(p).then(all.addAll).catchError((e) => errors.add('${p.name}: ${cleanErr(e)}'))));
+    await Future.wait(
+      session.pages.map(
+        (p) => loadComments(p).then(all.addAll).catchError((e) {
+          errors.add('${p.name}: ${cleanErr(e)}');
+          all.addAll(list.where((c) => c.page.id == p.id)); // rớt mạng: giữ bình luận đang hiện của Page đó
+        }),
+      ),
+    );
     final have = {for (final c in all) c.id};
-    all.addAll(await withPostTexts([for (final c in await saved) if (!have.contains(c.id)) c]));
+    all.addAll(await withPostTexts(await withCommentState([for (final c in await saved) if (!have.contains(c.id)) c])));
+    // Bình luận đã nhắn riêng từ app: tải lại vẫn nhớ, không quay về "Chưa trả lời".
+    final sent = {...?(await SharedPreferences.getInstance()).getStringList(_privateKey)};
+    for (final c in all) {
+      if (sent.contains(c.id)) c.privateSent = true;
+    }
     all.sort((a, b) => b.at.compareTo(a.at));
     if (mounted) {
       setState(() {
@@ -63,6 +77,24 @@ class CommentsScreenState extends State<CommentsScreen> {
       _again = false;
       refresh();
     }
+  }
+
+  static const _privateKey = 'commentsPrivateSent';
+
+  /// Nhớ bình luận đã nhắn riêng (500 bình luận gần nhất).
+  Future<void> _markPrivate(FbComment c) async {
+    c.privateSent = true;
+    final prefs = await SharedPreferences.getInstance();
+    final l = [...?prefs.getStringList(_privateKey)?.where((x) => x != c.id), c.id];
+    await prefs.setStringList(_privateKey, l.length > 500 ? l.sublist(l.length - 500) : l);
+  }
+
+  final search = TextEditingController();
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
   }
 
   String lastError = ''; // lỗi lần gửi trước, hiện trong bảng trả lời mở lại (bảng che mất snack)
@@ -222,6 +254,8 @@ class CommentsScreenState extends State<CommentsScreen> {
   /// Nhắn riêng gửi được thì trả PSID khách ('' nếu Facebook không trả), còn lại trả null.
   Future<String?> reply(FbComment c, {bool private = false, String? initial, String? error}) async {
     final box = TextEditingController(text: initial ?? (private ? 'Chào ${c.fromName}, shop nhắn riêng cho bạn nè ❤️' : ''));
+    // Chỉ mẫu có chữ: bình luận gửi chữ, không kèm ảnh của mẫu.
+    final tpls = [...?session.vault?.templates.where((t) => t.content.trim().isNotEmpty)];
     final text = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -232,7 +266,20 @@ class CommentsScreenState extends State<CommentsScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(private ? 'Nhắn riêng cho ${c.fromName}' : 'Trả lời ${c.fromName}', style: Theme.of(ctx).textTheme.titleMedium),
+            Row(
+              children: [
+                Expanded(child: Text(private ? 'Nhắn riêng cho ${c.fromName}' : 'Trả lời ${c.fromName}', style: Theme.of(ctx).textTheme.titleMedium)),
+                if (tpls.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: () async {
+                      final t = await showModalBottomSheet<Template>(context: ctx, isScrollControlled: true, showDragHandle: true, builder: (_) => TemplatePicker(tpls));
+                      if (t != null) box.text = fillTemplate(t.content, c.fromName, session.vault?.vars ?? const {}, pageName: c.page.name);
+                    },
+                    icon: const Icon(Icons.bolt, size: 18),
+                    label: const Text('Tin mẫu'),
+                  ),
+              ],
+            ),
             const SizedBox(height: 8),
             TextField(
               controller: box,
@@ -258,10 +305,10 @@ class CommentsScreenState extends State<CommentsScreen> {
               } on ApiError catch (e) {
                 // Facebook chỉ cho nhắn riêng 1 lần mỗi bình luận.
                 if (e.code != 10900 && !e.message.contains('already')) rethrow;
-                c.privateSent = true;
+                await _markPrivate(c);
                 throw ApiError('Mỗi bình luận chỉ nhắn riêng được 1 lần', e.code);
               }
-              c.privateSent = true;
+              await _markPrivate(c);
             },
             'Đã nhắn riêng cho ${c.fromName}',
             log: ('private', 'Nhắn riêng ${c.fromName}: $text'),
@@ -292,7 +339,10 @@ class CommentsScreenState extends State<CommentsScreen> {
     final visible = {for (final p in session.pages) p.id};
     // Page đang lọc vừa bỏ khỏi Page đang quản lý (còn 1 Page thì nút lọc ẩn): bỏ lọc, không kẹt danh sách trống.
     if (pageFilter != null && !visible.contains(pageFilter)) pageFilter = null;
-    final inPages = list.where((c) => visible.contains(c.page.id) && (pageFilter == null || c.page.id == pageFilter)).toList();
+    final q = foldVi(search.text.trim());
+    final inPages = list
+        .where((c) => visible.contains(c.page.id) && (pageFilter == null || c.page.id == pageFilter) && (q.isEmpty || foldVi('${c.fromName} ${c.message} ${c.postText}').contains(q)))
+        .toList();
     final waiting = inPages.where(needsReply).length;
     final shown = onlyUnanswered ? inPages.where(needsReply).toList() : inPages;
     return Scaffold(
@@ -327,7 +377,10 @@ class CommentsScreenState extends State<CommentsScreen> {
         // Dựng dần theo chỗ đang cuộn tới: hàng trăm bình luận không dựng (và không hỏi ảnh người bình luận) cùng lúc.
         child: LazyListView([
           for (final e in errors) () => errorBanner(e),
-          if (loaded && inPages.isEmpty && session.pages.isNotEmpty && errors.length >= session.pages.length)
+          if (loaded && list.isNotEmpty) () => searchBox(search, 'Tìm tên khách, chữ trong bình luận, bài viết', () => setState(() {})),
+          if (loaded && q.isNotEmpty && inPages.isEmpty)
+            () => const EmptyState(icon: Icons.search_off, text: 'Không có bình luận khớp.')
+          else if (loaded && inPages.isEmpty && session.pages.isNotEmpty && errors.length >= session.pages.length)
             () => const EmptyState(icon: Icons.cloud_off_outlined, text: 'Không tải được bình luận. Kéo xuống để thử lại.')
           else if (loaded && inPages.isEmpty)
             () => const EmptyState(icon: Icons.mode_comment_outlined, text: 'Chưa có bình luận mới.'),

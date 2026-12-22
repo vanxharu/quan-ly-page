@@ -20,6 +20,7 @@ import 'gptaccounts.dart';
 import 'gptweb.dart';
 import 'main.dart';
 import 'msgbutton.dart';
+import 'notify.dart' show plainAlert;
 import 'pageapi.dart';
 import 'posts.dart';
 import 'theme.dart';
@@ -191,7 +192,8 @@ Future<String> shareToBusinessSuite(String text, Uint8List? image, {bool fallbac
 bool isPng(List<int> b) => b.length > 4 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47;
 
 class PostScreen extends StatefulWidget {
-  const PostScreen({super.key});
+  const PostScreen({super.key, this.page});
+  final FbPage? page; // chọn sẵn Page này (mở từ Thông tin chi tiết), null = Page đầu tiên
   @override
   State<PostScreen> createState() => _PostScreenState();
 }
@@ -214,7 +216,7 @@ class _PostScreenState extends State<PostScreen> {
   @override
   void initState() {
     super.initState();
-    if (session.pages.isNotEmpty) chosen.add(session.pages.first.id);
+    if (widget.page ?? session.pages.firstOrNull case final p?) chosen.add(p.id);
     GptSettings.load().then((g) => mounted ? setState(() => gpt = g) : null);
     refreshAccount();
     SharedPreferences.getInstance().then((p) => mounted ? setState(() => viaBs = p.getBool('postViaBs') ?? false) : null);
@@ -575,7 +577,7 @@ class _PostScreenState extends State<PostScreen> {
   void openPosts({bool scheduled = false}) => Navigator.push(context, MaterialPageRoute(builder: (_) => PostsScreen(scheduled: scheduled)));
 
   Future<void> chooseTime() async {
-    final t = await pickPostTime(context, at);
+    final t = await pickPostTime(context, at, pageIds: chosen);
     if (t != null && mounted) setState(() => at = t);
   }
 
@@ -605,6 +607,7 @@ class _PostScreenState extends State<PostScreen> {
       );
       if (go != true || !mounted || busy) return;
     }
+    final sent = text.text;
     setState(() => busy = true);
     final results = <String>[], done = <String, String>{}; // Page đã đăng → mã bài
     for (final (i, p) in pages.indexed) {
@@ -629,7 +632,23 @@ class _PostScreenState extends State<PostScreen> {
         results.add('❌ ${p.name}: ${postError(e)}');
       }
     }
-    if (!mounted) return;
+    if (!mounted) {
+      // Rời màn khi đang đăng: báo kết quả bằng thông báo, và bỏ nháp đã đăng xong (không thì mở lại tưởng chưa đăng, bấm ra 2 bài).
+      if (done.length == pages.length) {
+        final prefs = await SharedPreferences.getInstance();
+        if ((prefs.getString('postDraft') ?? '') == sent) {
+          await prefs.remove('postDraft');
+          await writeDraftImages(await _draftDir(), const []);
+        }
+      }
+      await plainAlert(
+        '${when == null ? 'Đăng' : 'Hẹn'} xong ${done.length}/${pages.length} Page',
+        results.join('\n'),
+        channel: 'postRemind',
+        channelName: 'Nhắc lên bài',
+      ).catchError((_) {});
+      return;
+    }
     final ok = done.length;
     setState(() {
       busy = false;

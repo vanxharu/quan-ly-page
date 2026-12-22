@@ -9,7 +9,8 @@ const root=__dirname+'/../../';
     const u=new URL(url),method=opt.method||'GET';
     if(u.hostname==='graph.facebook.com'){if(u.pathname.endsWith('/messages'))sent++;return {json:async()=>(u.pathname.endsWith('/messages')?{message_id:'m'}:{name:'Lan'})};}
     const table=u.pathname.split('/').pop();let out=[];
-    if(table==='page_tokens')out=[{token:'pt'}];
+    if(table==='messages'&&method==='POST')out=[{id:1}];
+    else if(table==='page_tokens')out=[{token:'pt'}];
     else if(table==='page_settings')out=[{bot_enabled:true}];
     else if(table==='conversations'&&method==='GET')out=[{page_id:'P',psid:'U',name:'Lan',unread:0}];
     else if(table==='rules'&&method==='GET')out=[{id:'r1',enabled:true,keywords:['giá'],reply:'Bảng giá'},{id:'r2',enabled:true,keywords:['bảo hành'],reply:'Bảo hành'}];

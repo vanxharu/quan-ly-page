@@ -155,7 +155,7 @@ class TestSend {
       await send(me);
       show('Đã gửi thử tới ${me.customerName}. Mở Messenger để xem.');
     } catch (e) {
-      final outside = e is ApiError && (e.code == 10 || e.code == 551 || friendlyError(e).contains('outside'));
+      final outside = e is ApiError && (e.code == 10 || e.code == 551 || e.message.contains('outside'));
       show(
         outside
             ? 'Không gửi được tới ${me?.customerName ?? 'bạn'}: Facebook chỉ cho Page nhắn trong 24 giờ kể từ tin cuối người đó nhắn. Nhắn Page 1 tin rồi thử lại, hoặc đổi người nhận.'

@@ -49,6 +49,7 @@ async function webhookTest(){
     const table=u.pathname.split('/').pop();let out=[];
     if(table==='page_tokens'){tokenReads++;out=[{token:'pt'}];}
     else if(table==='page_settings')out=[{bot_enabled:true}];
+    else if(table==='messages'&&method==='POST')out=[{id:1}];
     else if(table==='conversations'&&method==='GET')out=[{page_id:'P',psid:'U',name:'Lan',unread:0}];
     else if(table==='rules'&&method==='GET')out=[{id:'r1',enabled:true,keywords:['giá'],priority:null,reply:'Giá chung'},{id:'r2',enabled:true,keywords:['giá'],priority:5,reply:'Giá ưu tiên'}];
     return {ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out};

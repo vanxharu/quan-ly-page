@@ -141,7 +141,8 @@ class _BulkScreenState extends State<BulkScreen> {
   Template? image; // tin mẫu có ảnh: gửi ảnh sau chữ
   String status = '';
   bool loading = false, sending = false, stop = false, showList = true;
-  int done = 0;
+  int done = 0, total = 0; // đã xử lý / tổng khách của lượt đang gửi
+  final _got = <String>{}; // khách đã nhận (hoặc có thể đã nhận) trong màn này: tải lại danh sách không tự tick lại
 
   @override
   void initState() {
@@ -157,6 +158,7 @@ class _BulkScreenState extends State<BulkScreen> {
   }
 
   Future<void> load() async {
+    if (sending) return;
     setState(() => loading = true);
     try {
       all = (await serverConversations(session.token!, session.pages)).where(_open).toList();
@@ -178,7 +180,7 @@ class _BulkScreenState extends State<BulkScreen> {
       all.where((c) => _open(c) && (pageId == null || c.page.id == pageId) && (label == null || Crm.of(c).labels.contains(label))).toList();
   void _selectAll() => picked
     ..clear()
-    ..addAll(_list.map((c) => c.key));
+    ..addAll(_list.map((c) => c.key).where((k) => !_got.contains(k)));
 
   final _textSent = <String, String>{}; // khách → chữ đã gửi được trong màn này
 
@@ -191,6 +193,7 @@ class _BulkScreenState extends State<BulkScreen> {
       sending = true;
       stop = false;
       done = 0;
+      total = targets.length;
       result.clear();
       showList = true;
     });
@@ -201,13 +204,14 @@ class _BulkScreenState extends State<BulkScreen> {
       try {
         // Chữ đã tới khách ở lần trước (lần đó ảnh lỗi): gửi lại chỉ gửi ảnh, khách không nhận chữ 2 lần.
         if (text.isNotEmpty && _textSent[c.key] != text) {
-          await sendToPsid(c.page, c.customerId, fillTemplate(text, c.customerName, session.vault?.vars ?? const {}), test: true);
+          await sendToPsid(c.page, c.customerId, fillTemplate(text, c.customerName, session.vault?.vars ?? const {}, pageName: c.page.name), test: true);
           _textSent[c.key] = text;
         }
         // Gắn mã bot (test: true) để máy chủ không coi là nhân viên chat tay rồi cho bot im lặng với cả danh sách.
         if (bytes != null) await sendImage(c, bytes, 'mau.jpg', test: true);
         ok++;
         result[c.key] = true;
+        _got.add(c.key);
         picked.remove(c.key); // bấm gửi lại (sau Dừng) không nhắn trùng khách đã nhận
       } on ApiError catch (e) {
         fail++;
@@ -224,6 +228,7 @@ class _BulkScreenState extends State<BulkScreen> {
         // muốn gửi lại thì mở hội thoại xem tin đã tới chưa rồi tick lại.
         if (isNetworkError(e)) {
           unsure++;
+          _got.add(c.key);
           picked.remove(c.key);
         }
       }
@@ -327,7 +332,7 @@ class _BulkScreenState extends State<BulkScreen> {
     final labels = {for (final c in all.where((c) => pageId == null || c.page.id == pageId)) ...Crm.of(c).labels}.toList()..sort();
     final cs = Theme.of(context).colorScheme;
     final sample = list.where((c) => picked.contains(c.key)).firstOrNull;
-    final preview = fillTemplate(box.text, sample?.customerName ?? 'Khách', session.vault?.vars ?? const {});
+    final preview = fillTemplate(box.text, sample?.customerName ?? 'Khách', session.vault?.vars ?? const {}, pageName: sample?.page.name ?? '');
     return Scaffold(
       appBar: AppBar(title: const Text('Gửi hàng loạt'), actions: [if (session.pages.length > 1) _pagePill()], bottom: loadingBar(loading)),
       bottomNavigationBar: Container(
@@ -342,7 +347,7 @@ class _BulkScreenState extends State<BulkScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (sending || status.isNotEmpty) ...[
-                  if (sending) LinearProgressIndicator(value: n == 0 ? null : done / n, minHeight: 6, borderRadius: BorderRadius.circular(3)),
+                  if (sending) LinearProgressIndicator(value: total == 0 ? null : done / total, minHeight: 6, borderRadius: BorderRadius.circular(3)),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     child: Text(status, style: const TextStyle(fontSize: 13)),
@@ -452,7 +457,7 @@ class _BulkScreenState extends State<BulkScreen> {
                     Row(
                       children: [
                         TextButton(
-                          onPressed: sending ? null : () => setState(() => n == list.length ? picked.clear() : _selectAll()),
+                          onPressed: sending ? null : () => setState(() => n == list.length ? picked.clear() : picked.addAll(list.map((c) => c.key))),
                           child: Text(n == list.length ? 'Bỏ chọn hết' : 'Chọn hết'),
                         ),
                         const Spacer(),

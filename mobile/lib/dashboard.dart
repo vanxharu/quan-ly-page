@@ -288,7 +288,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Card(
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
         child: InkWell(
-          onTap: () => open(const PostsScreen()),
+          onTap: () => open(PostsScreen(pageId: p.id)),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 12, 10, 10),
             child: Column(
@@ -353,11 +353,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   _row(
                     Icons.schedule,
                     Bs.blue,
-                    s.scheduledCount == 0
+                    !s.scheduleKnown
+                        ? 'Chưa đọc được bài hẹn giờ, kéo xuống để thử lại'
+                        : s.scheduledCount == 0
                         ? 'Chưa có bài hẹn giờ nào (hẹn ở màn Đăng bài)'
                         : '${s.scheduledCount} bài đã lên lịch'
                               '${s.nextScheduled == null ? '' : ' · kế tiếp ${fmtWhen(s.nextScheduled!, now)} (${untilLabel(s.nextScheduled!, now)})'}',
-                    onTap: () => open(const PostsScreen(scheduled: true)),
+                    onTap: () => open(PostsScreen(scheduled: true, pageId: p.id)),
                   ),
                   _row(
                     Icons.article_outlined,
@@ -366,7 +368,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ? 'Chưa có bài đã đăng'
                         : 'Bài gần nhất: ${agoLabel(s.lastPublished!, now)}'
                               '${s.lastText.trim().isEmpty ? '' : ' · ${s.lastText.trim().replaceAll(RegExp(r'\s+'), ' ')}'}',
-                    onTap: () => open(const PostsScreen()),
+                    onTap: () => open(PostsScreen(pageId: p.id)),
                   ),
                   _row(Icons.mode_comment_outlined, Bs.cyan, '${s.comments24h} bình luận trong 24 giờ (5 bài gần nhất)'),
                 ],

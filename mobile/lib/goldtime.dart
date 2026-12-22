@@ -54,6 +54,10 @@ List<DateTime> nextGoldenSlots(List<int> golden, int count, {DateTime? now, Dura
   return out;
 }
 
+/// Khung giờ vàng thứ [k] của [slots] (từ giờ vàng đó tới trước giờ vàng kế tiếp) đã có bài nào trong [times] chưa.
+bool slotTaken(List<DateTime> slots, int k, Iterable<DateTime> times) =>
+    times.any((t) => !t.isBefore(slots[k]) && (k + 1 >= slots.length || t.isBefore(slots[k + 1])));
+
 /// "Hôm nay 19:30", "Mai 07:00", "T7 20/12 11:30".
 String slotLabel(DateTime t, [DateTime? now]) {
   final n = now ?? DateTime.now();

@@ -606,7 +606,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
     void web(String u) => launchUrl(Uri.parse(u), mode: LaunchMode.externalApplication);
     return switch (t.id) {
       'ad' => ('Tạo quảng cáo', () => web('https://adsmanager.facebook.com/adsmanager/manage/campaigns')),
-      'post' => ('Tạo bài viết', () => open(const PostScreen())),
+      'post' => ('Tạo bài viết', () => open(PostScreen(page: page))),
       'story' => ('Tạo tin', postStory),
       'ig' => ('Kết nối tài khoản', () => web('https://business.facebook.com/latest/settings/instagram_account?asset_id=$id')),
       'reply' => ('Cài trả lời tự động', () => open(const BotSettingsScreen())),
@@ -840,7 +840,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
           Icons.auto_graph,
           'Lượt tương tác với nội dung của bạn ${eng!.pct! >= 0 ? 'tăng' : 'giảm'} ${_pct(eng.pct!)} trong $days ngày qua.',
           'Đăng bài mới',
-          () => open(const PostScreen()),
+          () => open(PostScreen(page: page)),
         ),
       if (rate != null && rate < 90)
         (

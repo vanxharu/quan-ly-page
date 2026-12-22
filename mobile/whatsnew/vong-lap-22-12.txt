@@ -1,0 +1,60 @@
+TÍNH NĂNG MỚI
+• Khung chat: tin đang gõ dở được giữ riêng cho **từng khách**, thoát ra hay tắt app vẫn còn. Hộp thư ghi "Tin nháp:" ở khách đó.
+• Khung chat: kéo lên trên cùng bấm **Xem tin cũ hơn** để đọc tiếp; có mốc ngày giữa các tin; chạm ảnh để phóng to; bấm giữ tin có link để mở link.
+• Bình luận và Bài viết: có **ô tìm kiếm** theo tên khách, chữ trong bình luận, chữ trong bài.
+• Bình luận: khi trả lời có nút **Tin mẫu**, tên khách và tên Page tự điền.
+• Kịch bản bot: nút bấm chọn được "kịch bản khác" để chuyển sang; thoát khi chưa lưu thì app hỏi lại.
+• Chi tiết đơn: bấm Cập nhật trạng thái là biết luôn **bảo hành** đã bù tới đâu.
+• Đơn hàng: có nút **Xem thêm** để xem các đơn cũ hơn 100 đơn gần nhất. Chạm đơn trong lịch sử của khách để mở chi tiết.
+
+CẢI TIẾN
+• Chọn giờ đăng: giờ vàng mà Page đã có bài hẹn được ghi **đã có bài**; Tạo nhiều bài tự né các giờ đó.
+• Tổng quan: chạm thẻ Page để mở đúng bài viết, lịch hẹn của Page đó. Bấm Đăng bài khi đang lọc một Page thì Page đó được chọn sẵn.
+• Bot tự đặt đơn: hiểu "1k5", "1tr2"; khách gửi link kèm số lượng trong một tin hoặc bấm Chia sẻ bài viết đều nhận được.
+• Nút Back của điện thoại: đang ở thẻ khác thì về Hộp thư trước, không thoát app ngay.
+• Lỗi hay gặp khi gửi tin (quá 24 giờ, khách chặn Page, Facebook tạm khoá thao tác) nay báo bằng tiếng Việt.
+• Tài khoản ChatGPT hết lượt: ghi đúng số giờ còn phải chờ.
+
+SỬA LỖI
+• Đơn hẹn giờ: tránh **tạo trùng đơn**
+Trước: máy chủ mất kết nối với Baostar đúng lúc tạo đơn thì báo lỗi thường, bấm tạo lại có thể bị trừ tiền 2 lần.
+Sau: đơn được ghi "chưa rõ" và nhắc xem Lịch sử đơn trên Baostar trước khi tạo lại. Bạn bấm Tạo đơn cùng lúc máy chủ đang tạo cũng không ra 2 đơn.
+• Đơn chạy một phần: báo khách đúng số
+Trước: đơn chỉ chạy được một phần vẫn nhắn khách là đã hoàn thành đủ số lượng.
+Sau: app không tự báo hoàn thành cho đơn chạy thiếu; tin nhắn khách ghi đúng số đã lên.
+• Bảo hành đơn: hết kẹt "chưa xong"
+Trước: chỉ dùng điện thoại thì yêu cầu bảo hành cũ luôn báo chưa xong, không gửi được yêu cầu mới.
+Sau: bấm Cập nhật trạng thái là app hỏi lại Baostar, bù xong thì gửi yêu cầu mới được.
+• Nhận tiền ngân hàng: không bỏ sót khi mạng yếu
+Trước: mất mạng đúng lúc ghi nhận tiền thì lần sau app tưởng đã thu và **bỏ qua khoản tiền** đó.
+Sau: chỉ ghi đã thu khi lưu xong; lỗi thì vẫn còn trong Lịch sử nhận tiền để gán tay.
+• Đăng bài: hết nguy cơ đăng trùng
+Trước: thoát màn hình khi bài đang đăng, mở lại vẫn thấy bài đó trong ô soạn như chưa đăng.
+Sau: đăng xong bản nháp được xoá và có **thông báo kết quả**.
+• Tin dài: gửi được trọn vẹn
+Trước: tin dài hơn 2000 ký tự (báo giá nhiều link) bị Facebook từ chối.
+Sau: app tự chia thành nhiều tin.
+• Bình luận: đếm đúng "Chưa trả lời"
+Trước: bình luận ở bài cũ đã trả lời hoặc đã nhắn riêng vẫn bị đếm là chưa trả lời.
+Sau: app đọc lại từ Facebook và nhớ bình luận đã nhắn riêng.
+• Gửi hàng loạt: không gửi lặp
+Trước: tải lại danh sách sau khi gửi thì khách đã nhận lại được tick sẵn.
+Sau: khách **đã nhận rồi** không tự tick lại; có số đã gửi trên tổng.
+• Bot trả lời từ khoá: điền tên khách
+Trước: câu trả lời có {tên} gửi nguyên chữ {tên} cho khách.
+Sau: khách thấy tên của mình. Facebook gửi lại một tin cũ thì bot cũng không trả lời lần hai.
+• Nhãn "Có SĐT": không nhận nhầm
+Trước: khách gửi link trang cá nhân có dãy số dài thì bị coi là để lại số điện thoại.
+Sau: chỉ số điện thoại thật mới được gắn nhãn.
+• Mất mạng: không mất danh sách, không báo sai
+Trước: một Page tải lỗi thì bài viết, bình luận của Page đó biến mất, Tổng quan báo nhầm "Chưa có bài hẹn".
+Sau: giữ danh sách đang hiện và ghi rõ là chưa đọc được, kéo xuống để thử lại.
+• Sửa bài, cài đặt bot, tin mẫu: lưu lỗi không **mất chữ**
+Trước: bấm Lưu lúc mạng yếu thì mất hết nội dung vừa gõ.
+Sau: ô soạn mở lại với đúng chữ vừa gõ để lưu lại.
+• Kịch bản bot: xoá bước đúng chỗ
+Trước: xoá một bước thì ô nhập của bước sau hiện chữ của bước vừa xoá.
+Sau: mỗi bước giữ đúng nội dung của nó.
+• Chữ hướng dẫn: chỉ đúng chỗ
+Trước: app bảo vào "Thêm › Kịch bản bot" nhưng không còn thẻ Thêm.
+Sau: ghi đúng Tự động › Kịch bản bot và Menu › Cài đặt.

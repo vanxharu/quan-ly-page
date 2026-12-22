@@ -91,24 +91,29 @@ class AutomationScreenState extends State<AutomationScreen> {
   bool isOn(FbPage p, String key) => settings[p.id] != null && settings[p.id]![key] != false;
 
   Future<void> set(FbPage p, String key, bool v) async {
-    final id = '${p.id}|$key', old = settings[p.id];
+    final id = '${p.id}|$key', had = settings.containsKey(p.id), old = settings[p.id]?[key];
     setState(() {
       _saving.add(id);
-      settings[p.id] = {...?old, key: v};
+      settings[p.id] = {...?settings[p.id], key: v};
     });
     try {
       final r = await botSettings({
         'pageId': p.id,
         'set': {key: v},
       });
-      settings = {for (final s in (r['settings'] as List? ?? []).whereType<Map>()) '${s['page_id']}': s};
+      final fresh = {for (final s in (r['settings'] as List? ?? []).whereType<Map>()) '${s['page_id']}': s};
+      // Công tắc khác đang lưu dở: giữ giá trị vừa bấm, không để trả lời này kéo nó về cũ.
+      for (final x in _saving.where((x) => x != id)) {
+        final [pid, k] = x.split('|');
+        fresh[pid] = {...?fresh[pid], k: settings[pid]?[k]};
+      }
+      settings = fresh;
       _last = (session.token, settings, logs);
     } catch (e) {
-      if (old == null) {
-        settings.remove(p.id);
-      } else {
-        settings[p.id] = old;
-      }
+      // Chỉ trả lại đúng công tắc vừa lỗi, không đụng công tắc khác của Page.
+      final row = {...?settings[p.id]};
+      old == null ? row.remove(key) : row[key] = old;
+      !had && row.isEmpty ? settings.remove(p.id) : settings[p.id] = row;
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa lưu được: ${friendlyError(e)}')));
     }
     if (mounted) setState(() => _saving.remove(id));
@@ -124,7 +129,7 @@ class AutomationScreenState extends State<AutomationScreen> {
     title: Text(title),
     subtitle: Text(sub),
     value: isOn(p, key),
-    onChanged: _saving.contains('${p.id}|$key') || (loading && settings.isEmpty) ? null : (v) => set(p, key, v),
+    onChanged: _saving.contains('${p.id}|$key') || loadedAt == null && settings.isEmpty ? null : (v) => set(p, key, v),
   );
 
   Widget _page(FbPage p, int i) {
@@ -140,7 +145,7 @@ class AutomationScreenState extends State<AutomationScreen> {
             ListTile(
               leading: avatar(p.picture, p.name),
               title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: Text('$on/5 việc đang bật'),
+              subtitle: Text(loadedAt == null && settings.isEmpty ? 'Chưa tải được cài đặt, kéo xuống để thử lại' : '$on/5 việc đang bật'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => open(PageBotScreen(p)),
             ),

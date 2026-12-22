@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'activity.dart';
 import 'api.dart';
+import 'baostar.dart' show foldVi;
 import 'assets.dart';
 import 'bulkpost.dart';
 import 'goldtime.dart';
@@ -83,15 +84,18 @@ String shortPostId(String id) {
 }
 
 /// Chọn giờ đăng: giờ vàng sắp tới (điền sẵn, bấm là chọn) hoặc "Giờ khác…" chọn ngày + giờ tuỳ ý. Huỷ → null.
-Future<DateTime?> pickPostTime(BuildContext context, DateTime? initial) async {
-  final g = await GoldenHours.load();
+/// [pageIds]: Page sẽ đăng, giờ vàng nào Page đã có bài hẹn thì ghi rõ (vẫn chọn được).
+Future<DateTime?> pickPostTime(BuildContext context, DateTime? initial, {Set<String> pageIds = const {}}) async {
+  final booked = bookedTimes(session.token ?? '').timeout(const Duration(seconds: 2)).catchError((_) => <String, List<DateTime>>{}); // mạng chậm: vẫn mở bảng ngay
+  final g = await GoldenHours.load(), times = [for (final e in (await booked).entries) if (pageIds.contains(e.key)) ...e.value.where((t) => t != initial)];
   if (!context.mounted) return null;
-  final slots = nextGoldenSlots(g.minutes, 8);
+  final slots = nextGoldenSlots(g.minutes, 9); // khung cuối chỉ để biết khung thứ 8 kết thúc lúc nào
   final pick = await showModalBottomSheet<Object>(
     context: context,
     showDragHandle: true,
+    isScrollControlled: true, // màn nhỏ / chữ to: cuộn được, không bị cắt nút
     builder: (c) => SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -105,10 +109,12 @@ Future<DateTime?> pickPostTime(BuildContext context, DateTime? initial) async {
               spacing: 6,
               runSpacing: 6,
               children: [
-                for (final t in slots)
+                for (final (k, t) in slots.take(8).indexed)
                   ChoiceChip(
-                    avatar: const Icon(Icons.local_fire_department_outlined, size: 18, color: Bs.amberDark),
-                    label: Text(slotLabel(t)),
+                    avatar: slotTaken(slots, k, times)
+                        ? const Icon(Icons.event_busy_outlined, size: 18, color: Bs.text3)
+                        : const Icon(Icons.local_fire_department_outlined, size: 18, color: Bs.amberDark),
+                    label: Text('${slotLabel(t)}${slotTaken(slots, k, times) ? ' · đã có bài' : ''}'),
                     selected: initial != null && initial.isAtSameMomentAs(t),
                     onSelected: (_) => Navigator.pop(c, t),
                   ),
@@ -125,7 +131,7 @@ Future<DateTime?> pickPostTime(BuildContext context, DateTime? initial) async {
   if (pick is DateTime || pick == null || !context.mounted) return pick as DateTime?;
   if (pick == 'edit') {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const GoldenHoursScreen()));
-    return context.mounted ? pickPostTime(context, initial) : null;
+    return context.mounted ? pickPostTime(context, initial, pageIds: pageIds) : null;
   }
   return pickCustomTime(context, initial);
 }
@@ -161,7 +167,8 @@ Future<DateTime?> pickCustomTime(BuildContext context, DateTime? initial) async 
 
 /// Thêm › Bài viết: bài đã đăng và bài đã lên lịch của mọi Page. Sửa chữ, xoá, đăng ngay, đổi giờ, huỷ hẹn.
 class PostsScreen extends StatefulWidget {
-  const PostsScreen({super.key, this.scheduled = false, this.asTab = false});
+  const PostsScreen({super.key, this.scheduled = false, this.asTab = false, this.pageId});
+  final String? pageId; // mở sẵn bộ lọc Page này
   final bool scheduled; // mở sẵn thẻ Đã lên lịch
   /// Thẻ "Đăng bài" ở thanh dưới: gom Đăng bài, Tạo nhiều bài, Giờ vàng vào nút Tạo bài; chỉ tải khi mở thẻ lần đầu.
   final bool asTab;
@@ -180,7 +187,8 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   final expanded = <String>{};
   bool loading = false, loaded = false;
   int limit = 25; // số bài đã đăng mỗi Page, Tải thêm thì tăng
-  String? pageFilter;
+  late String? pageFilter = widget.pageId;
+  final search = TextEditingController();
   Set<String> dupes = {};
   bool compact = false; // kiểu xem gọn (như Business Suite) thay cho thẻ lớn
   Set<String>? picked; // đang chọn nhiều bài để xoá hàng loạt (null = không chọn)
@@ -261,7 +269,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     if (!mounted || pick == null) return;
     switch (pick) {
       case 0:
-        await openThen(const PostScreen());
+        await openThen(PostScreen(page: session.pages.where((p) => p.id == pageFilter).firstOrNull));
       case 1:
         await openThen(const BulkPostScreen(), toScheduled: true);
       default:
@@ -272,6 +280,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   @override
   void dispose() {
     tabs.dispose();
+    search.dispose();
     super.dispose();
   }
 
@@ -287,10 +296,17 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     final errs = <String>[], pub = <PagePost>[], sch = <PagePost>[];
     await Future.wait([
       for (final p in pages) ...[
-        loadPagePosts(p, limit: limit).then(pub.addAll).catchError((e) => errs.add('${p.name}: ${friendlyError(e)}')),
+        // Page tải lỗi (rớt mạng…): giữ bài đang hiện của Page đó, không để danh sách trống.
+        loadPagePosts(p, limit: limit).then(pub.addAll).catchError((e) {
+          errs.add('${p.name}: ${friendlyError(e)}');
+          pub.addAll(published.where((x) => x.page.id == p.id));
+        }),
       ],
       // Bài hẹn giờ: lịch app giữ trên máy chủ bot (không đọc lịch hẹn của Facebook).
-      loadServerScheduled(session.token ?? '', pages).then(sch.addAll).catchError((e) => errs.add('Bài đã lên lịch: ${friendlyError(e)}')),
+      loadServerScheduled(session.token ?? '', pages).then(sch.addAll).catchError((e) {
+        errs.add('Bài đã lên lịch: ${friendlyError(e)}');
+        sch.addAll(scheduled);
+      }),
     ]);
     pub.sort((a, b) => b.at.compareTo(a.at));
     sch.sort((a, b) => a.at.compareTo(b.at));
@@ -351,8 +367,10 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       ) ==
       true;
 
+  final _unsavedEdits = <String, String>{}; // sửa bài mà lưu lỗi: mở Sửa lại vẫn còn chữ vừa gõ
+
   Future<void> edit(PagePost p) async {
-    final box = TextEditingController(text: p.message);
+    final box = TextEditingController(text: _unsavedEdits[p.id] ?? p.message);
     final t = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -380,11 +398,17 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       ),
     );
     box.dispose();
-    if (t == null || t == p.message.trim()) return;
+    if (t == null) return;
+    if (t == p.message.trim()) {
+      _unsavedEdits.remove(p.id);
+      return;
+    }
+    _unsavedEdits[p.id] = t;
     await act(
       p,
       () async {
         await editPostText(p, t);
+        _unsavedEdits.remove(p.id);
         p.message = t;
       },
       'Đã sửa nội dung bài.',
@@ -430,7 +454,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   }
 
   Future<void> changeTime(PagePost p) async {
-    final at = await pickPostTime(context, p.at.isAfter(DateTime.now()) ? p.at : null);
+    final at = await pickPostTime(context, p.at.isAfter(DateTime.now()) ? p.at : null, pageIds: {p.page.id});
     if (at == null || !mounted) return;
     await act(p, () => serverReschedule(session.token ?? '', p, at), 'Đã đổi giờ đăng: ${fmtWhen(at)}', log: 'post_time');
   }
@@ -452,8 +476,8 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     final l = current.where((p) => picked?.contains(p.id) ?? false).toList();
     if (l.isEmpty) return;
     final pages = l.map((p) => p.page.id).toSet();
-    await openOwnOrder(context, page: pages.length == 1 ? l.first.page : null, links: l.map(postUrl).toList());
-    if (mounted) setState(() => picked = null);
+    final done = await openOwnOrder(context, page: pages.length == 1 ? l.first.page : null, links: l.map(postUrl).toList());
+    if (done && mounted) setState(() => picked = null);
   }
 
   /// Xoá / huỷ hẹn hàng loạt các bài đã chọn (hỏi lại một lần, xoá lần lượt, báo bài lỗi).
@@ -520,7 +544,8 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
     final ids = {for (final p in session.pages) p.id};
     // Page đang lọc vừa bỏ ở Cài đặt (còn 1 Page thì hàng chip ẩn): bỏ lọc, không kẹt danh sách trống.
     if (pageFilter != null && !ids.contains(pageFilter)) pageFilter = null;
-    return l.where((p) => ids.contains(p.page.id) && (pageFilter == null || p.page.id == pageFilter)).toList();
+    final q = foldVi(search.text.trim());
+    return l.where((p) => ids.contains(p.page.id) && (pageFilter == null || p.page.id == pageFilter) && (q.isEmpty || foldVi(p.message).contains(q))).toList();
   }
 
   /// Số liệu sâu một bài: lượt xem, người xem, bấm theo loại, cảm xúc theo loại.
@@ -867,7 +892,10 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
               ),
             ),
           if (!loaded) () => const SkeletonList(count: 4, card: true),
-          if (loaded && shown.isEmpty)
+          if (loaded && all.isNotEmpty) () => searchBox(search, 'Tìm chữ trong bài', () => setState(() {})),
+          if (loaded && shown.isEmpty && search.text.trim().isNotEmpty)
+            () => const EmptyState(icon: Icons.search_off, text: 'Không có bài khớp trong các bài đã tải.')
+          else if (loaded && shown.isEmpty)
             () => EmptyState(
               icon: sched ? Icons.event_available_outlined : Icons.article_outlined,
               text: sched ? 'Chưa có bài nào đang hẹn giờ.\nHẹn giờ ở màn Đăng bài.' : 'Chưa có bài đã đăng.',

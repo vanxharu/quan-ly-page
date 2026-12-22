@@ -21,6 +21,12 @@ void main() {
     expect(slotLabel(DateTime(2026, 12, 18, 7), now), 'Mai 07:00');
     expect(slotLabel(DateTime(2026, 12, 20, 11, 30), now), 'CN 20/12 11:30');
   });
+  test('goldenTimesFor: bỏ khung giờ vàng Page đã hẹn bài trên máy chủ, Page khác không ảnh hưởng', () {
+    const golden = [7 * 60, 19 * 60 + 30, 21 * 60];
+    final free = goldenTimesFor(['a', 'a', 'a'], golden, now: now);
+    final t = goldenTimesFor(['a', 'a', 'b'], golden, now: now, booked: {'a': [free[0].add(const Duration(minutes: 9))]});
+    expect(t, [free[1], free[2], free[0]]);
+  });
   test('goldenTimesFor: n-th post of each Page goes to n-th golden slot', () {
     final t = goldenTimesFor(['a', 'b', 'a', 'b', 'a'], [7 * 60, 19 * 60 + 30, 21 * 60], now: now);
     expect(t, [

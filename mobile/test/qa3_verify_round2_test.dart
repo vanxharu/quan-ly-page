@@ -53,8 +53,8 @@ void main() {
   test('QA-204: ghi nháp qua tmp, đọc lại đúng, .old dự phòng, rỗng thì xoá cả 3', () async {
     final base = await Directory.systemTemp.createTemp('qa3d');
     final dir = Directory('${base.path}/bulk-draft');
-    await writeDraftDir(dir, [(page: 'p1', text: 'a', image: Uint8List.fromList([1, 2]), at: null)]);
-    await writeDraftDir(dir, [(page: 'p2', text: 'b', image: null, at: DateTime(2030))]);
+    await writeDraftDir(dir, [(page: 'p1', text: 'a', image: Uint8List.fromList([1, 2]), at: null, want: false)]);
+    await writeDraftDir(dir, [(page: 'p2', text: 'b', image: null, at: DateTime(2030), want: false)]);
     expect(Directory('${dir.path}.old').existsSync(), isFalse);
     expect(Directory('${dir.path}.tmp').existsSync(), isFalse);
     var rows = await readDraftDir(dir);
@@ -63,7 +63,7 @@ void main() {
     dir.renameSync('${dir.path}.old');
     rows = await readDraftDir(dir);
     expect(rows.single.text, 'b');
-    await writeDraftDir(dir, [(page: 'p3', text: 'c', image: null, at: null)]);
+    await writeDraftDir(dir, [(page: 'p3', text: 'c', image: null, at: null, want: false)]);
     expect((await readDraftDir(dir)).single.page, 'p3');
     expect(Directory('${dir.path}.old').existsSync(), isFalse);
     await writeDraftDir(dir, []);

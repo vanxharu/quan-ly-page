@@ -8,7 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'api.dart' show friendlyError;
+import 'api.dart' show ApiError, friendlyError;
 import 'baostar.dart';
 import 'cloud.dart';
 import 'notify.dart';
@@ -29,7 +29,8 @@ final _intlPhone = RegExp(r'\+\s*84[\s.\-]?[1-9](?:[\s.\-]?\d){7,9}(?![\d.,]*\d)
 num? bankAmount(String text) {
   final m = RegExp(r'\+\s*(\d[\d.,]*)').firstMatch(text.replaceAll(_intlPhone, ' '));
   if (m == null) return null;
-  final raw = m[1]!.replaceFirst(RegExp(r'[.,]\d{2}$'), '').replaceAll(RegExp(r'[.,]'), ''); // bỏ phần lẻ "10,000.00"
+  // "+50,000.00.": dấu chấm cuối câu không phải của số tiền.
+  final raw = m[1]!.replaceFirst(RegExp(r'[.,]+$'), '').replaceFirst(RegExp(r'[.,]\d{2}$'), '').replaceAll(RegExp(r'[.,]'), ''); // bỏ phần lẻ "10,000.00"
   return num.tryParse(raw);
 }
 
@@ -98,12 +99,9 @@ BankResult classifyBank(String text, List<Map> quotes) {
 
 /// Ghi báo giá đã nhận tiền qua ngân hàng (luồng nền và gán tay trong Lịch sử nhận tiền dùng chung).
 Future<void> markBankPaid(Map q) async {
-  q
-    ..['state'] = 'paid'
-    ..['paidAmount'] = q['sell']
-    ..['paidAt'] = now()
-    ..['paidVia'] = 'bank';
-  await Cloud.saveList('quotes', upsert: [q]);
+  final p = paidQuote(q)..['paidVia'] = 'bank';
+  await Cloud.saveList('quotes', upsert: [p]);
+  q.addAll(p); // chỉ đổi sau khi lưu được: lưu lỗi mà đã đổi thì lần thử lại tưởng "đã thu từ trước" và bỏ qua khoản tiền
 }
 
 /// Lịch sử nhận tiền: 50 thông báo ngân hàng gần nhất trên máy, mới nhất trước.
@@ -195,9 +193,9 @@ Future<void> _process() async {
   if (items.isEmpty) return;
   await initNotify();
   final user = await const FlutterSecureStorage().read(key: 'fbToken') ?? '';
-  if (user.isEmpty) return bankAlert('Có tiền vào nhưng app chưa đăng nhập', 'Mở app đăng nhập để tự nhận chuyển khoản.');
   Object? loadError;
   try {
+    if (user.isEmpty) throw ApiError('App chưa đăng nhập, mở app đăng nhập để tự nhận chuyển khoản.');
     await Cloud.load(user);
   } catch (e) {
     loadError = e; // không có báo giá để khớp: từng mục vào Lịch sử nhận tiền dạng lỗi, không bỏ mất
@@ -309,7 +307,7 @@ class _BankLogScreenState extends State<BankLogScreen> {
     try {
       await Cloud.load(Cloud.token!);
     } catch (err) {
-      return snack('Không đọc được báo giá: $err');
+      return snack('Không đọc được báo giá: ${friendlyError(err)}');
     }
     if (!mounted) return;
     final waiting = Cloud.items('quotes').where((q) => (q['state'] ?? 'quote') == 'quote').toList()
@@ -348,7 +346,7 @@ class _BankLogScreenState extends State<BankLogScreen> {
     try {
       await markBankPaid(q);
     } catch (err) {
-      return snack('Lỗi ghi đã nhận tiền: $err');
+      return snack('Chưa ghi được, thử lại: ${friendlyError(err)}');
     }
     final l = await readBankLog(), i = l.indexWhere((x) => x['at'] == e['at'] && x['pkg'] == e['pkg']);
     if (i >= 0) l[i] = {...l[i], 'kind': 'ok', 'label': 'Đã gán tay cho báo giá $name · ${q['payCode']}'};

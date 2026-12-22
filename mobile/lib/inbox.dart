@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'baostar.dart';
@@ -70,6 +71,57 @@ Future<int> fillPics(
   }
   return got;
 }
+
+/// Tin đang gõ dở của từng khách (khoá Conversation.key): thoát khung chat hay tắt app rồi mở lại vẫn còn.
+/// Khoá lưu bắt đầu bằng chatx_ nên đăng xuất xoá cùng dữ liệu chat.
+class ChatDrafts {
+  static final all = <String, String>{};
+  static const prefsKey = 'chatx_drafts';
+
+  static Future<void> load() async {
+    try {
+      final m = jsonDecode((await SharedPreferences.getInstance()).getString(prefsKey) ?? '{}') as Map;
+      m.forEach((k, v) => all.putIfAbsent('$k', () => '$v'));
+    } catch (_) {}
+  }
+
+  static void put(String key, String text) {
+    if ((all[key] ?? '') == text.trim()) return;
+    text.trim().isEmpty ? all.remove(key) : all[key] = text.trim();
+    final raw = jsonEncode(all);
+    SharedPreferences.getInstance().then((p) => p.setString(prefsKey, raw)).catchError((_) => false);
+  }
+}
+
+/// Mốc ngày giữa các tin: "Hôm nay", "Hôm qua", "T2 14/12" (khác năm thì thêm năm).
+String dayLabel(DateTime t, [DateTime? today]) {
+  final n = today ?? DateTime.now();
+  final days = DateTime.utc(n.year, n.month, n.day).difference(DateTime.utc(t.year, t.month, t.day)).inDays;
+  if (days == 0) return 'Hôm nay';
+  if (days == 1) return 'Hôm qua';
+  return '${t.weekday == 7 ? 'CN' : 'T${t.weekday + 1}'} ${t.day}/${t.month}${t.year == n.year ? '' : '/${t.year}'}';
+}
+
+/// Xem ảnh to (bill chuyển khoản, ảnh chụp bài…): kéo hai ngón để phóng, chạm để đóng.
+void showImageFull(BuildContext context, String url) => showDialog<void>(
+  context: context,
+  barrierColor: Colors.black87,
+  builder: (c) => GestureDetector(
+    onTap: () => Navigator.pop(c),
+    child: SafeArea(
+      child: InteractiveViewer(
+        maxScale: 6,
+        child: Center(
+          child: Image.network(
+            url,
+            errorBuilder: (_, _, _) => const Text('Ảnh đã hết hạn, kéo xuống để tải lại tin.', style: TextStyle(color: Colors.white, fontSize: 15, decoration: TextDecoration.none)),
+            loadingBuilder: (_, w, p) => p == null ? w : const CircularProgressIndicator(),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
 
 /// App đang hiện trên màn hình. Ở nền (tắt màn hình / sang app khác) thì thôi hỏi máy chủ định kỳ cho đỡ tốn pin, 4G:
 /// tin mới vẫn báo qua thông báo đẩy, quay lại app thì hộp thư tải lại ngay.
@@ -138,6 +190,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     // Bộ nhớ đệm hỏng / lỗi đọc vẫn phải tự tải hộp thư (trước đây lỗi làm then() không chạy).
     _loadCache().whenComplete(refresh);
+    ChatDrafts.load().then((_) => mounted ? setState(() {}) : null);
     // Đang mở app: hỏi máy chủ bot mỗi 15 giây (một lời gọi CSDL, không tốn hạn mức Facebook).
     _poll = Timer.periodic(const Duration(seconds: 15), (_) {
       if (appVisible && session.token != null && !loading) serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
@@ -539,8 +592,13 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       subtitle: Row(
         children: [
           Expanded(
-            child: Text(
-              c.snippet,
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  if (!bold && ChatDrafts.all[c.key] != null) const TextSpan(text: 'Tin nháp: ', style: TextStyle(color: Bs.red)),
+                  TextSpan(text: bold ? c.snippet : ChatDrafts.all[c.key] ?? c.snippet),
+                ],
+              ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontWeight: bold ? FontWeight.w600 : null, color: bold ? Bs.text : Bs.text2),
@@ -561,6 +619,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       onTap: () async {
         setState(() => c.unread = 0);
         await Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(c)));
+        if (mounted) setState(() {}); // tin nháp, tin vừa gửi
         _saveCache();
       },
     );
@@ -625,6 +684,10 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   List<Message> msgs = [];
+  List<Message> older = []; // tin cũ hơn đã bấm xem (trước msgs)
+  String? _olderNext; // link trang tin cũ hơn (null: hết)
+  bool _loadingOlder = false;
+  final _sentImages = <Message>{}; // ảnh vừa gửi xong, chưa tải lại từ Facebook (chưa có link ảnh để hiện)
   final pending = <Message>[]; // tin đang gửi: hiện ngay
   final failed = <Message, Future<void> Function()>{}; // gửi lỗi: chạm để gửi lại
   DateTime? readAt, lastCustomer, deliveredAt; // khách đã xem tới mốc nào / lần cuối khách nhắn
@@ -668,10 +731,14 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     Push.incoming.addListener(_onIncoming);
     ChatOpen.key = c.key;
+    box.text = ChatDrafts.all[c.key] ?? '';
     _fromCache();
     load();
     // Quay lại app khi đang mở khung chat: tải tin ngay, không đợi lượt hỏi 10 giây (tin khách gửi lúc app ở nền hiện liền).
-    _life = AppLifecycleListener(onResume: () => mounted && pending.isEmpty ? load() : null);
+    _life = AppLifecycleListener(
+      onResume: () => mounted && pending.every(failed.containsKey) ? load() : null,
+      onPause: () => ChatDrafts.put(c.key, box.text), // sắp vào nền: máy có thể tắt app
+    );
     // Phòng khi thông báo không tới: 10 giây hỏi máy chủ bot một lần, có tin mới hơn thì tải lại.
     _poll = Timer.periodic(const Duration(seconds: 10), (_) async {
       // Chỉ chờ khi đang gửi; tin gửi lỗi (vẫn nằm trong pending để chạm gửi lại) không được chặn việc tải tin mới.
@@ -802,6 +869,13 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             if (ok && cur != null) ListTile(leading: const Icon(Icons.close), title: Text('Gỡ cảm xúc $cur'), onTap: () => Navigator.pop(ctx, 'unreact')),
             if (ok) ListTile(leading: const Icon(Icons.reply), title: const Text('Trả lời'), onTap: () => Navigator.pop(ctx, 'reply')),
+            if (linksIn(m.text).firstOrNull case final l?)
+              ListTile(
+                leading: const Icon(Icons.open_in_new),
+                title: const Text('Mở link'),
+                subtitle: Text(l, maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: () => Navigator.pop(ctx, 'link'),
+              ),
             if (m.text.isNotEmpty) ListTile(leading: const Icon(Icons.copy), title: const Text('Sao chép'), onTap: () => Navigator.pop(ctx, 'copy')),
           ],
         ),
@@ -810,6 +884,13 @@ class _ChatScreenState extends State<ChatScreen> {
     if (v == null || !mounted) return;
     if (v == 'reply') return startReply(m);
     if (v == 'unreact') return react(m, null);
+    if (v == 'link') {
+      final l = linksIn(m.text).first;
+      final fb = RegExp(r'(facebook\.com|fb\.com|fb\.watch|fb\.me)').hasMatch(Uri.tryParse(l)?.host ?? '');
+      final ok = fb ? await openInFacebook(l) : await launchUrl(Uri.parse(l), mode: LaunchMode.externalApplication).catchError((_) => false);
+      if (!ok && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Không mở được link')));
+      return;
+    }
     if (v == 'copy') {
       await Clipboard.setData(ClipboardData(text: m.text));
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã sao chép')));
@@ -845,6 +926,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _poll?.cancel();
     _orderPoll?.cancel();
     if (ChatOpen.key == c.key) ChatOpen.key = null;
+    ChatDrafts.put(c.key, box.text);
     box.dispose();
     boxFocus.dispose();
     super.dispose();
@@ -880,12 +962,15 @@ class _ChatScreenState extends State<ChatScreen> {
           .catchError((_) {});
     }
     try {
-      final m = withBotText(await loadMessages(c), srv, c.page.id);
+      final (page, next) = await loadMessages(c);
+      final m = withBotText(page, srv, c.page.id);
       if (gen < _graphApplied) return; // đã áp kết quả của lần tải mới hơn
       _graphApplied = gen;
       if (mounted)
         setState(() {
           _settleUnsure(m);
+          if (older.isEmpty) _olderNext = next;
+          older = keepOlder(older, msgs, m);
           msgs = m;
           fromGraph = true;
           loaded = true;
@@ -899,6 +984,36 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) setState(() => error = friendlyError(e));
       _settle();
     }
+  }
+
+  Future<void> loadOlder() async {
+    final next = _olderNext;
+    if (next == null || _loadingOlder) return;
+    setState(() => _loadingOlder = true);
+    try {
+      final (page, more) = await loadMessages(c, next: next);
+      if (!mounted) return;
+      final have = {for (final m in [...older, ...msgs]) if (m.id.isNotEmpty) m.id};
+      setState(() {
+        older = [...withBotText(page, srv, c.page.id).where((m) => !have.contains(m.id)), ...older];
+        _olderNext = more;
+      });
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa tải được tin cũ: ${friendlyError(e)}')));
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
+  }
+
+  /// Bấm giữ tin gửi lỗi: bỏ tin đó, chữ trả về ô nhập để sửa rồi gửi lại.
+  void _dropFailed(Message m) {
+    if (box.text.trim().isEmpty) box.text = m.text;
+    setState(() {
+      failed.remove(m);
+      pending.remove(m);
+      _unsure.remove(m);
+      error = '';
+    });
   }
 
   Future<void> _send(Message shown, Future<void> Function() action) async {
@@ -916,6 +1031,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) {
         setState(() {
           msgs = [...msgs, shown];
+          if (shown.text.isEmpty) _sentImages.add(shown);
           pending.remove(shown);
         });
       }
@@ -1054,7 +1170,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   List<Template> get _templates => session.vault?.templates ?? const [];
 
-  String _fill(Template t) => fillTemplate(t.content, c.customerName, session.vault?.vars ?? const {});
+  String _fill(Template t) => fillTemplate(t.content, c.customerName, session.vault?.vars ?? const {}, pageName: c.page.name);
 
   void _useTemplate(Template t) {
     setState(() => tplImage = t.imageBytes != null ? t : null);
@@ -1086,7 +1202,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     if (!mounted) return;
     if (list.isEmpty) {
-      messenger.showSnackBar(const SnackBar(content: Text('Chưa có kịch bản. Tạo ở Thêm › Kịch bản bot.')));
+      messenger.showSnackBar(const SnackBar(content: Text('Chưa có kịch bản. Tạo ở Tự động › Kịch bản bot.')));
       return;
     }
     // Chọn cả kịch bản (chạy từ bước đầu) hoặc một block con bên trong.
@@ -1178,12 +1294,7 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() => payStep = 'Đang ghi nhận…');
     try {
       if (later) {
-        q
-          ..['state'] = 'paid'
-          ..['paidAmount'] = q['sell']
-          ..['paidAt'] = now()
-          ..['updatedAt'] = now();
-        await Cloud.saveList('quotes', upsert: [q]);
+        await Cloud.saveList('quotes', upsert: [paidQuote(q)]);
         say('Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}');
       } else {
         final ids = await placeWithProgress(context, q, onProgress: (d, n) => mounted ? setState(() => payStep = 'Đang tạo đơn $d/$n…') : null);
@@ -1556,8 +1667,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final all = [...msgs, ...pending];
-    _markNew(all);
+    final all = [...older, ...msgs, ...pending];
+    _markNew([...msgs, ...pending]);
     final primary = Theme.of(context).colorScheme.primary, maxW = MediaQuery.sizeOf(context).width * .78;
     final imgH = (200 * MediaQuery.devicePixelRatioOf(context)).round();
     // Tính một lần thay vì quét cả danh sách cho từng bong bóng (cuộn khung chat dài khỏi giật).
@@ -1633,8 +1744,16 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: ListView.builder(
                       reverse: true,
                       padding: const EdgeInsets.all(12),
-                      itemCount: all.length,
+                      itemCount: all.length + (_olderNext == null ? 0 : 1),
                       itemBuilder: (_, i) {
+                        if (i == all.length) {
+                          return Center(
+                            child: TextButton(
+                              onPressed: _loadingOlder ? null : loadOlder,
+                              child: Text(_loadingOlder ? 'Đang tải tin cũ…' : 'Xem tin cũ hơn'),
+                            ),
+                          );
+                        }
                         final m = all[all.length - 1 - i], mine = m.fromId == c.page.id, sending = pending.contains(m), bad = failed.containsKey(m);
                         // Tin mới nhất khách đã xem: hiện ảnh nhỏ của khách bên dưới như Messenger.
                         final seenHere = mine && !sending && seenAt != null && m.at == seenAt;
@@ -1675,15 +1794,18 @@ class _ChatScreenState extends State<ChatScreen> {
                                       padding: const EdgeInsets.only(bottom: 4),
                                       child: ClipRRect(
                                         borderRadius: BorderRadius.circular(12),
-                                        child: Image.network(
-                                          u,
-                                          height: 200,
-                                          cacheHeight: imgH, // giải mã ở cỡ hiển thị, không phải ảnh gốc vài nghìn px
-                                          // Link ảnh Facebook hết hạn sau vài ngày (tin lưu trên máy): hiện chỗ trống nhỏ thay vì ảnh vỡ.
-                                          errorBuilder: (_, _, _) => Text('[ảnh]', style: TextStyle(color: mine && !bare ? Colors.white70 : Bs.text3)),
-                                          loadingBuilder: (_, w, p) => p == null
-                                              ? w
-                                              : const SizedBox(width: 150, height: 200, child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
+                                        child: GestureDetector(
+                                          onTap: () => showImageFull(context, u),
+                                          child: Image.network(
+                                            u,
+                                            height: 200,
+                                            cacheHeight: imgH, // giải mã ở cỡ hiển thị, không phải ảnh gốc vài nghìn px
+                                            // Link ảnh Facebook hết hạn sau vài ngày (tin lưu trên máy): hiện chỗ trống nhỏ thay vì ảnh vỡ.
+                                            errorBuilder: (_, _, _) => Text('[ảnh]', style: TextStyle(color: mine && !bare ? Colors.white70 : Bs.text3)),
+                                            loadingBuilder: (_, w, p) => p == null
+                                                ? w
+                                                : const SizedBox(width: 150, height: 200, child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -1783,7 +1905,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                   // Tin bot gửi dạng nút bấm / thẻ: Facebook không trả chữ → ghi nhãn thay vì bong bóng trống.
                                   if (!sending && m.text.isEmpty && m.images.isEmpty)
                                     Text(
-                                      '🔘 Tin có nút bấm / thẻ',
+                                      _sentImages.contains(m) ? 'Đã gửi ảnh' : '🔘 Tin có nút bấm / thẻ',
                                       style: TextStyle(color: mine ? Colors.white70 : Colors.black54, fontStyle: FontStyle.italic),
                                     ),
                                   const SizedBox(height: 2),
@@ -1791,7 +1913,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Text(
-                                        bad ? 'Chưa gửi được · chạm để gửi lại' : (sending ? 'Đang gửi…' : hm(m.at)),
+                                        bad ? 'Chưa gửi được · chạm để gửi lại, giữ để bỏ' : (sending ? 'Đang gửi…' : hm(m.at)),
                                         style: TextStyle(fontSize: 11, color: mine && !bare ? Colors.white70 : Bs.text2),
                                       ),
                                       if (mine) ...[const SizedBox(width: 4), _status(m, onBlue: !bare)],
@@ -1805,8 +1927,15 @@ class _ChatScreenState extends State<ChatScreen> {
                         final item = Column(
                           crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                           children: [
+                            if (i == all.length - 1 || !DateUtils.isSameDay(m.at, all[all.length - 2 - i].at))
+                              Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 8),
+                                  child: Text(dayLabel(m.at), style: const TextStyle(fontSize: 12, color: Bs.text3)),
+                                ),
+                              ),
                             bad
-                                ? GestureDetector(onTap: () => _send(m, failed[m]!), child: bubble)
+                                ? GestureDetector(onTap: () => _send(m, failed[m]!), onLongPress: () => _dropFailed(m), child: bubble)
                                 : sending
                                 ? bubble
                                 : GestureDetector(onLongPress: () => messageActions(m), child: bubble),
@@ -1988,9 +2117,10 @@ class TemplatePickerState extends State<TemplatePicker> {
             child: TextField(
               autofocus: true,
               decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Tìm tin mẫu'),
-              onChanged: (v) => setState(() => q = foldVi(v)),
+              onChanged: (v) => setState(() => q = foldVi(v.trim())),
             ),
           ),
+          if (list.isEmpty) const EmptyState(icon: Icons.search_off, text: 'Không có tin mẫu khớp.'),
           Expanded(
             child: ListView.builder(
               itemCount: list.length,

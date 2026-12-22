@@ -109,17 +109,18 @@ Future<String> autoOrderNewPost(FbPage p, String postId, DateTime? at, {Future<L
 
 // ── Màn Tài sản của tôi: Page + bài viết, lên đơn, tự lên đơn bài mới ──
 
-/// Mở màn tạo đơn cho tài sản của mình (điền sẵn các link, mỗi link một dòng).
-Future<void> openOwnOrder(BuildContext context, {FbPage? page, required List<String> links}) async {
+/// Mở màn tạo đơn cho tài sản của mình (điền sẵn các link, mỗi link một dòng). false = quay ra, chưa tạo gì.
+Future<bool> openOwnOrder(BuildContext context, {FbPage? page, required List<String> links}) async {
   final r = await Navigator.push<OrderResult>(
     context,
     MaterialPageRoute(
       builder: (_) => NewOrderScreen(ownPage: page, own: true, link: links.join('\n')),
     ),
   );
-  if (r == null || !context.mounted) return;
+  if (r == null || !context.mounted) return false;
   ScaffoldMessenger.of(context)
       .showSnackBar(SnackBar(content: Text(r.error ?? r.note ?? (r.orderId?.isNotEmpty == true ? 'Đã tạo đơn ${r.orderId}' : 'Đã lưu'))));
+  return true;
 }
 
 class AssetsScreen extends StatefulWidget {
@@ -171,6 +172,7 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
       for (final p in session.pages)
         loadPagePosts(p, limit: 15).then(out.addAll).catchError((e) {
           errs.add('${p.name}: ${friendlyError(e)}');
+          out.addAll(posts.where((x) => x.page.id == p.id)); // rớt mạng: giữ bài đang hiện (và bài đã tick) của Page này
         }),
     ]);
     out.sort((a, b) => b.at.compareTo(a.at));
@@ -388,7 +390,7 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
                     context,
                     page: pages.length == 1 ? sel.first.page : null,
                     links: sel.map(postUrl).toList(),
-                  ).then((_) => mounted ? setState(picked.clear) : null);
+                  ).then((done) => done && mounted ? setState(picked.clear) : null);
                 },
                 icon: const Icon(Icons.rocket_launch_outlined),
                 label: Text('Lên đơn cho ${picked.length} bài'),
