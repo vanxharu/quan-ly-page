@@ -21,6 +21,7 @@ const assert=require('assert');
     if(url.includes('user_vault?fb_user_id=eq.77'))return res([{data:{quotes,orders,tpl:{at:5}}}]);
     if(url.includes('user_vault?on_conflict')){const d=JSON.parse(o.body).data;quotes=d.quotes;orders=d.orders;assert.deepEqual(d.tpl,{at:5});return res(null);}
     if(url.endsWith('/rest/v1/app_config')){const b=JSON.parse(o.body);if(cfg.has(b.key))return res([]);cfg.set(b.key,b.value);return res([b]);}
+    if(url.includes('app_config?key=eq.')){const k=decodeURIComponent(url.split('key=eq.')[1].split('&')[0]);return res(cfg.has(k)?[{value:cfg.get(k)}]:[]);}
     if(url.includes('conversations?page_id=eq.1&psid=eq.9'))return res([{psid:'9',last_customer_at:new Date(now-2*H).toISOString()}]);
     if(url.includes('page_tokens'))return res([{token:'pt'}]);
     return res([]);};
@@ -42,5 +43,10 @@ const assert=require('assert');
   r=await scheduledOrders(now+M);assert.equal(adds.length,3);assert.equal(r.scheduled,0);
   // Tới giờ q2.
   r=await scheduledOrders(now+H+M);assert.equal(r.scheduled,1);assert.equal(adds.length,4);assert.ok(!q('q2'));
+  // Lượt trước nhận lần hẹn rồi đứt giữa chừng (có khoá, báo giá vẫn hẹn): 3 phút sau trả về "chưa rõ", không tự tạo lại, không kẹt.
+  const at5=now+2*H;quotes.value.items.push({...base,id:'q5',payCode:'KL90',scheduleAt:at5,lines:[line('l1','11','https://fb.com/p/5',1000,100)]});cfg.set('sch:q5:'+at5,String(at5));
+  await scheduledOrders(at5+M);assert.equal(q('q5').scheduleAt,at5);
+  q('q5').creatingAt=0;r=await scheduledOrders(at5+5*M);assert.equal(adds.length,4);assert.equal(r.scheduleErrors,1);
+  assert.equal(q('q5').scheduleAt,0);assert.equal(q('q5').creatingAt,0);assert.ok(q('q5').lines[0].uncertain);assert.match(q('q5').lastError,/Chưa rõ/);
   console.log('schedule-orders ok');
 })().catch(e=>{console.error(e);process.exit(1);});

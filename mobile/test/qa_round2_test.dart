@@ -48,8 +48,9 @@ void main() {
       expect(postError(e), contains('Chưa có quyền đăng bài'));
       expect(postsError(ApiError('(#10) Requires pages_read_engagement', 10)), contains('Thiếu quyền quản lý bài'));
     });
-    test('testsend: chữ "outside" của ApiError vẫn được nhận ra sau friendlyError', () {
-      expect(friendlyError(ApiError('This message is sent outside of allowed window.', 10)).contains('outside'), isTrue);
+    test('quá 24 giờ / khách chặn Page: câu tiếng Việt', () {
+      expect(friendlyError(ApiError('This message is sent outside of allowed window.', 10)), contains('quá 24 giờ'));
+      expect(friendlyError(ApiError("This person isn't available right now.", 551)), contains('không nhận được tin'));
     });
     test('postError: lỗi mạng không bị nhầm thành thiếu quyền', () {
       expect(postError(http.ClientException('x', Uri.parse('https://g/?access_token=permission'))), net);

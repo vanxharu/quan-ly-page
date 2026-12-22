@@ -271,9 +271,11 @@ function svcName(o) {
 }
 const vn = n => Number(n || 0).toLocaleString('vi-VN');
 async function smmCall(svc, action, params) {
-  const r = await fetch(svc.apiUrl || 'https://smm.baostar.net/api/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: svc.apiKey, action, ...params }) });
+  // unsure: đã gửi lệnh mà không đọc được trả lời → không biết Baostar đã làm hay chưa (tạo đơn thì không được tự tạo lại).
+  const r = await fetch(svc.apiUrl || 'https://smm.baostar.net/api/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: svc.apiKey, action, ...params }) })
+    .catch(e => { throw Object.assign(new Error('Mất kết nối tới API dịch vụ: ' + e.message), { unsure: true }); });
   const j = await r.json().catch(() => null);
-  if (!j) throw new Error(`API dịch vụ trả lỗi HTTP ${r.status}`);
+  if (!j) throw Object.assign(new Error(`API dịch vụ trả lỗi HTTP ${r.status}`), { unsure: true });
   if (j.error) throw new Error('API dịch vụ: ' + j.error);
   // Baostar bọc kết quả { success, message, data }; API SMM chuẩn trả thẳng (như callRaw của PC).
   if (typeof j === 'object' && !Array.isArray(j) && 'success' in j) {
@@ -313,10 +315,12 @@ function statusPatch(o, st, now) {
 // Tin báo hoàn thành. Mặc định giống gợi ý "Báo hoàn thành" của PC; tin riêng: {tên}, {đơn} (danh sách dịch vụ), {mã}.
 function doneMessage(group, text, name) {
   const ok = group.filter(o => o.status === 'done');
-  const line = o => `• ${svcName(o)} · +${vn(qtyOfOrder(o))}${o.link ? ` · ${o.link}` : ''}`;
+  // Đơn chạy một phần (partial): ghi đúng số đã lên, không báo đủ số lượng.
+  const part = o => /^partial$/i.test(o.svcStatus || ''), rem = o => Math.min(qtyOfOrder(o), Math.max(0, Number(o.remains) || 0));
+  const line = o => `• ${svcName(o)} · +${part(o) ? `${vn(qtyOfOrder(o) - rem(o))}/${vn(qtyOfOrder(o))} (chạy được một phần)` : vn(qtyOfOrder(o))}${o.link ? ` · ${o.link}` : ''}`;
   if (String(text || '').trim()) return String(text).replace(/\{tên\}/g, String(name || '').trim().split(/\s+/).pop() || 'bạn')
     .replace(/\{đơn\}/g, ok.map(line).join('\n')).replace(/\{mã\}/g, group[0]?.payCode || group[0]?.providerOrderId || '');
-  if (ok.length > 1) return ['Dạ đơn của mình đã HOÀN THÀNH hết rồi ạ ✅', ...ok.map(line), '', 'Mình kiểm tra giúp shop nha. Cảm ơn mình đã tin tưởng và ủng hộ shop ạ 🙏❤️'].join('\n');
+  if (ok.length > 1) return [ok.some(part) ? 'Dạ đơn của mình đã chạy xong ạ ✅ Phần còn thiếu shop sẽ xử lý cho mình nhé:' : 'Dạ đơn của mình đã HOÀN THÀNH hết rồi ạ ✅', ...ok.map(line), '', 'Mình kiểm tra giúp shop nha. Cảm ơn mình đã tin tưởng và ủng hộ shop ạ 🙏❤️'].join('\n');
   const o = ok[0], q = qtyOfOrder(o), start = o.startCount != null && o.startCount !== '' ? Number(o.startCount) : null;
   return `Dạ đơn ${svcName(o)} của mình đã HOÀN THÀNH ✅${o.link ? `\n• Link: ${o.link}` : ''}\n• Đã tăng: ${vn(q)}${Number.isFinite(start) && start != null ? ` (từ ${vn(start)} → ${vn(start + q)})` : ''}\nMình kiểm tra giúp shop nha. Cảm ơn mình đã tin tưởng và ủng hộ shop ạ 🙏❤️`;
 }
@@ -395,6 +399,7 @@ async function orderWatch(now = Date.now()) {
 // Báo giá đã thu tiền có scheduleAt (app Android hẹn giờ): tới giờ máy chủ tạo đơn Baostar cho từng dòng như PC/app,
 // ghi đơn vào phần 'orders' (cùng dạng orderRecord của app), bỏ báo giá, nhắn khách nếu còn trong 24 giờ. Chạy cả khi PC và điện thoại tắt.
 // Mỗi lần hẹn chạy đúng 1 lần (khoá app_config 'sch:<id>:<giờ hẹn>'); dòng lỗi → bỏ hẹn giờ, ghi lỗi: báo giá ở "Đã thu, chưa tạo đơn" để tạo tay.
+const UNSURE = 'Chưa rõ Baostar đã tạo đơn chưa, xem Lịch sử đơn trên Baostar trước khi tạo lại';
 const linesOfQ = q => q.lines?.length ? q.lines : [{ id: 'l1', serviceId: q.serviceId, serviceName: q.serviceName, displayName: q.displayName, packageId: q.packageId, link: q.link, qty: q.qty, sell: q.sell, cost: q.cost, comments: q.comments || '' }];
 const rid = p => `${p}_${Date.now().toString(36)}${Math.floor(Math.random() * 2 ** 30).toString(36)}`;
 function orderRec(providerOrderId, provider, l, q, now) {
@@ -441,6 +446,16 @@ async function postStateOf(q) {
   }
   return row;
 }
+// Khoá báo giá ngay trước khi tạo đơn (creatingAt, app và PC đều tôn trọng): đọc bản mới nhất, vì chủ shop có thể vừa bấm Tạo đơn,
+// huỷ hoặc đổi giờ. Trả báo giá mới nhất đã khoá, null = không được tạo lúc này.
+async function lockQuote(uid, q0, now) {
+  const items = (await db(`user_vault?fb_user_id=eq.${uid}&select=data`))?.[0]?.data?.quotes?.value?.items || [];
+  const q = items.find(x => x?.id === q0.id);
+  if (!q || q.state !== 'paid' || Number(q.scheduleAt) !== Number(q0.scheduleAt) || now - Number(q.creatingAt || 0) < 180e3) return null;
+  q.creatingAt = now;
+  await saveScheduled(uid, q, [], false, now);
+  return q;
+}
 async function scheduledOrders(now = Date.now()) {
   const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,quotes:data->quotes,orders:data->orders&data->quotes->>value=like.*scheduleAt*`);
   const out = { scheduled: 0, scheduleErrors: 0 };
@@ -463,9 +478,20 @@ async function scheduledOrders(now = Date.now()) {
         await saveScheduled(uid, { ...q0, scheduleAt: 0, lastError: `Bài hẹn chưa đăng được (${post.error || 'lỗi'}) nên chưa lên đơn.`.slice(0, 300) }, [], false, now).catch(() => {});
         out.scheduleErrors++; continue;
       }
+      const locked = await lockQuote(uid, q0, now);
+      if (!locked) continue;
       const claimed = await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { key: `sch:${q0.id}:${q0.scheduleAt}`, value: String(now) } });
-      if (!claimed?.length) continue;
-      const q = JSON.parse(JSON.stringify(q0)), multi = !!q.lines?.length, made = [], errs = [];
+      if (!claimed?.length) {
+        // Lượt trước đã nhận lần hẹn này mà đứt giữa chừng: không biết dòng nào đã tạo → đánh dấu "chưa rõ" cho chủ shop xem lại, không kẹt mãi.
+        const at = Number((await db(`app_config?key=eq.${encodeURIComponent(`sch:${q0.id}:${q0.scheduleAt}`)}&select=value`))?.[0]?.value || 0);
+        if (at && now - at >= 180e3) {
+          const lines = linesOfQ(locked).map(l => l.done?.providerOrderId ? l : { ...l, uncertain: now, error: UNSURE });
+          await saveScheduled(uid, { ...locked, lines, creatingAt: 0, scheduleAt: 0, lastError: UNSURE }, [], false, now).catch(() => {});
+          out.scheduleErrors++;
+        }
+        continue;
+      }
+      const q = JSON.parse(JSON.stringify(locked)), multi = !!q.lines?.length, made = [], errs = [];
       q.lines = linesOfQ(q);
       if (now - Number(q.scheduleAt) > 2 * 864e5) errs.push('Quá giờ hẹn hơn 2 ngày nên máy chủ không tự tạo.');
       else if (!svc.apiKey) errs.push('Chưa có API key dịch vụ trong kho chung (nhập ở PC, tab Dịch vụ).');
@@ -475,16 +501,19 @@ async function scheduledOrders(now = Date.now()) {
           if (l.done?.providerOrderId) continue;
           const dup = orders.find(o => q.payCode && o.payCode === q.payCode && (!multi || o.quoteLineId === l.id));
           if (dup) { l.done = { orderId: dup.id, providerOrderId: dup.providerOrderId }; l.providerOrderId = dup.providerOrderId; continue; }
+          // Lần trước mất kết nối lúc tạo (app hoặc máy chủ ghi): có thể đã trừ tiền, để chủ shop kiểm tra rồi bấm tạo lại trên app.
+          if (l.uncertain) { errs.push(UNSURE); continue; }
           try {
             const res = await smmCall(svc, 'add', { service: Number(l.serviceId), link: l.link, quantity: Number(l.qty), ...(String(l.comments || '').trim() ? { comments: l.comments } : {}) });
             const id = res?.order ?? res?.order_id ?? res?.orderId ?? res?.id;
             if (!id) throw new Error('Web dịch vụ không trả mã đơn.');
             const rec = orderRec(id, provider, l, q, now);
             made.push(rec); l.done = { orderId: rec.id, providerOrderId: String(id) }; l.providerOrderId = String(id); l.error = '';
-          } catch (e) { l.error = e.message; errs.push(e.message); }
+          } catch (e) { l.error = e.unsure ? `${e.message} · ${UNSURE}` : e.message; if (e.unsure) l.uncertain = now; errs.push(l.error); }
         }
       }
       const done = !errs.length;
+      q.creatingAt = 0;
       if (!done) Object.assign(q, { scheduleAt: 0, lastError: `Hẹn giờ lên đơn lỗi: ${[...new Set(errs)].join('; ')}`.slice(0, 300) });
       try { await saveScheduled(uid, q, made, done, now); }
       catch (e) { await db('logs', { method: 'POST', body: { kind: 'error', detail: { where: 'schedule_save', user: uid, quote: q.id, made: made.map(o => o.providerOrderId), message: e.message } } }).catch(() => {}); }

@@ -23,6 +23,7 @@ global.fetch=async(url,opt={})=>{
   if(table==='push_devices')return ok([{fb_user_id:'42'}]);
   if(table==='flows')return ok([flowRow]);
   if(table==='rules'){ruleQs.push(u.search);return ok(rules);}
+  if(table==='messages'&&method==='POST')return ok([{id:1}]); // tin mới: PostgREST trả dòng vừa ghi
   if(table==='pages')return ok([{name:'Shop',picture:''}]);
   if(table==='conversations'){if(method==='GET')return ok([state.conv]);if(method==='PATCH')Object.assign(state.conv,JSON.parse(opt.body));return ok([]);}
   if(table==='user_vault'){

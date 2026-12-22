@@ -197,6 +197,7 @@ Future<List<String>> placeQuote(
   }
   final noServer = lines.where((l) => '${l['serviceId']}'.isEmpty).map((l) => l['displayName'] ?? l['serviceName']).toList();
   if (noServer.isNotEmpty) throw ApiError('Gói ${noServer.join(', ')} chưa chọn máy chủ. Vào Cài đặt › Bảng giá bán chọn máy chủ rồi tạo đơn.');
+  final before = Map<String, dynamic>.of(q.cast<String, dynamic>());
   q['lines'] = lines;
   if (q['state'] != 'paid') {
     q['state'] = 'paid';
@@ -204,7 +205,15 @@ Future<List<String>> placeQuote(
     q['paidAt'] = now();
   }
   q['creatingAt'] = now(); // khoá như PC: PC không tạo đơn cùng lúc
-  await Cloud.saveList('quotes', upsert: [q]);
+  try {
+    await Cloud.saveList('quotes', upsert: [q]);
+  } catch (_) {
+    // Chưa lưu được khoá, chưa tạo đơn nào: trả báo giá trong bộ nhớ về như cũ, không thì bấm lại bị báo "đang tạo đơn" suốt 3 phút.
+    q
+      ..clear()
+      ..addAll(before);
+    rethrow;
+  }
   if (!Cloud.items('quotes').any((x) => x['id'] == q['id'])) throw ApiError(quoteBlock(null, 0)!); // bị huỷ đúng lúc lưu
   final ids = <String>[], errors = <String>[];
   String? orderIdOf(String pid) => Cloud.items('orders').where((o) => '${o['providerOrderId']}' == pid).firstOrNull?['id']?.toString();
@@ -762,11 +771,18 @@ String custLabel(Map o) {
   return emo == null ? base : '$base $emo';
 }
 
+/// Đơn Baostar chỉ chạy được một phần rồi dừng (status chung vẫn là 'done').
+bool isPartial(Map o) => '${o['svcStatus'] ?? ''}'.toLowerCase() == 'partial';
+
 /// Tin báo khách trạng thái một đơn.
 String orderStatusMsg(Map o) {
   final id = o['providerOrderId'] != null ? ' #${o['providerOrderId']}' : '';
   final what = 'Dạ đơn$id (${custLabel(o)}) của mình';
   final qty = orderQty(o), rem = num.tryParse('${o['remains'] ?? ''}');
+  if (o['status'] == 'done' && isPartial(o)) {
+    final p = orderProgress(o);
+    return '$what chỉ chạy được một phần ạ ⚠️${p == null ? '' : ' Đã lên ${count(p.$1)}/${count(p.$2)}.'} Shop sẽ chạy bù hoặc hoàn phần còn thiếu, bạn chờ shop chút nhé.';
+  }
   return switch (o['status']) {
     'done' => '$what đã HOÀN THÀNH rồi ạ ✅ Bạn kiểm tra giúp shop nhé, cần gì thêm cứ nhắn shop ạ ❤️',
     'cancelled' => '$what bị hệ thống huỷ ạ ⛔ Shop sẽ chạy lại hoặc hoàn tiền cho bạn, bạn chờ shop chút nhé.',
@@ -804,6 +820,9 @@ String quoteText(Map q) {
 
 /// Tab Đơn hàng: số liệu hôm nay/tháng, báo giá chờ thanh toán, đơn gần đây (chung với PC).
 final _cancelled = RegExp('cancel|refund', caseSensitive: false);
+
+/// Báo giá đã thu đủ tiền (bản sao: lưu lỗi thì báo giá đang hiện không bị đổi thành "đã thu" trong khi máy chủ chưa biết).
+Map<String, dynamic> paidQuote(Map q) => {...q, 'state': 'paid', 'paidAmount': q['sell'], 'paidAt': now()};
 
 class OrdersScreen extends StatefulWidget {
   const OrdersScreen({super.key});
@@ -1002,14 +1021,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
       )) {
         return;
       }
-      q
-        ..['state'] = 'paid'
-        ..['paidAmount'] = q['sell']
-        ..['paidAt'] = now()
-        ..['updatedAt'] = now();
       await Cloud.saveList(
         'quotes',
-        upsert: [q],
+        upsert: [paidQuote(q)],
       ).then((_) => snack('Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}')).catchError((e) => snack(friendlyError(e)));
       return reload();
     }
@@ -1043,8 +1057,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   /// Như PC: báo giá hết hạn mà khách vẫn chuyển → gia hạn thêm 24h.
   Future<void> extend(Map q) async {
-    q['expiresAt'] = now() + 24 * 3600000;
-    await Cloud.saveList('quotes', upsert: [q]).catchError((e) => snack(friendlyError(e)));
+    await Cloud.saveList('quotes', upsert: [{...q, 'expiresAt': now() + 24 * 3600000}]).catchError((e) => snack(friendlyError(e)));
     reload();
   }
 
@@ -1060,6 +1073,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
     await Cloud.saveList('quotes', remove: ['${q['id']}']).catchError((e) => snack(friendlyError(e)));
     reload();
   }
+
+  int maxShown = 100; // số đơn đang hiện, bấm Xem thêm để tăng
 
   Future<void> refreshStatus(List<Map> orders) async {
     if (syncing) return;
@@ -1077,10 +1092,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
     // Dùng bản mới tải để không nhắn khách "đơn xong" lần 2 và không ghi đè doneSentAt của máy chủ bằng bản cũ.
     orders = await freshOrders(orders);
     final changed = <Map>[];
+    Object? err;
+    var failed = 0;
     for (final o in orders.where((o) => o['providerOrderId'] != null && !_final.hasMatch('${o['svcStatus']}')).take(20)) {
       try {
         if (applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) changed.add(o);
-      } catch (_) {}
+      } catch (e) {
+        failed++;
+        err = e;
+      }
     }
     // Đơn bản cũ của app chỉ ghi svcStatus (PC không xem lại đơn đã xong) → sửa trạng thái chung cho đúng.
     for (final o in orders.where((o) => (o['status'] ?? 'new') == 'new' && _final.hasMatch('${o['svcStatus']}') && !changed.contains(o))) {
@@ -1108,7 +1128,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           // Đã báo khách nhưng chưa lưu "đã báo": nói rõ, tránh tưởng chưa báo rồi nhắn tay thêm lần nữa.
           ? 'Chưa lưu được trạng thái đơn ($saveErr).${told > 0 ? ' Đã báo khách $told đơn xong.' : ''} Kéo xuống để thử lại.'
           : changed.isEmpty
-          ? 'Trạng thái đơn chưa đổi.'
+          ? (err == null ? 'Trạng thái đơn chưa đổi.' : 'Chưa hỏi được Baostar $failed đơn: ${friendlyError(err)}')
           : 'Đã cập nhật ${changed.length} đơn${told > 0 ? ', đã báo khách $told đơn xong' : ''}.',
     );
     reload();
@@ -1394,7 +1414,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   () => loading && orders.isEmpty
                       ? const SkeletonList(count: 4, card: true)
                       : const EmptyState(icon: Icons.receipt_long_outlined, text: 'Không có đơn.'),
-                for (final o in shown.take(100))
+                for (final o in shown.take(maxShown))
                   () => _card(
                     o,
                     // Đơn tài sản của mình: không bán, hiện tiền gốc đã chi thay cho tiền khách trả / lãi.
@@ -1408,6 +1428,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       if (mounted) setState(() {});
                     },
                   ),
+                if (shown.length > maxShown)
+                  () => TextButton(onPressed: () => setState(() => maxShown += 100), child: Text('Xem thêm (${shown.length - maxShown} đơn cũ hơn)')),
               ]),
             ),
           ],
@@ -1740,11 +1762,15 @@ Future<int> syncOrderStatus(List<Map> orders) async {
   final b = await BaostarStore.load();
   // Lấy bản mới nhất trên máy chủ trước: máy chủ bot có thể đã báo khách đơn xong (không nhắn lần 2).
   final fresh = await freshOrders(todo), changed = <Map>[];
+  Object? err;
   for (final o in fresh.take(10)) {
     try {
       if (applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) changed.add(o);
-    } catch (_) {}
+    } catch (e) {
+      err = e;
+    }
   }
+  if (changed.isEmpty && err != null) throw err;
   if (changed.isEmpty) return 0;
   await tellDoneOrders(changed).catchError((_) => 0);
   await Cloud.saveList('orders', upsert: changed);
@@ -1930,7 +1956,8 @@ Future<List<Map>> freshOrders(List<Map> orders) async {
 Future<int> tellDoneOrders(List<Map> orders, {Map<String, String> psids = const {}, Future<bool> Function(Map o, String text)? send}) async {
   final groups = <String, List<Map>>{};
   for (final o in orders) {
-    if (o['status'] != 'done' || ((o['doneSentAt'] ?? 0) as num) > 0 || o['warrantyFor'] != null) continue;
+    // Đơn chạy thiếu: không tự nhắn "hoàn thành" (máy chủ cũng vậy), chủ shop xem rồi nhắn tay.
+    if (o['status'] != 'done' || isPartial(o) || ((o['doneSentAt'] ?? 0) as num) > 0 || o['warrantyFor'] != null) continue;
     final psid = '${o['psid'] ?? ''}'.isNotEmpty ? '${o['psid']}' : psids['${o['customerKey'] ?? ''}'] ?? '';
     if (psid.isEmpty) continue;
     groups.putIfAbsent('${o['pageKey']}|$psid', () => []).add({...o, 'psid': psid});
@@ -3553,7 +3580,7 @@ class _CustomerPickerState extends State<_CustomerPicker> {
             ),
             Expanded(
               child: shown.isEmpty
-                  ? Center(child: Text(widget.list.isEmpty ? 'Mở tab Tin nhắn một lần để app nhớ danh sách khách.' : 'Không tìm thấy khách.'))
+                  ? Center(child: Text(widget.list.isEmpty ? 'Mở tab Hộp thư một lần để app nhớ danh sách khách.' : 'Không tìm thấy khách.'))
                   : ListView(
                       children: [
                         for (final c in shown)
@@ -3614,6 +3641,7 @@ Future<void> showCustomerHistory(BuildContext context, Conversation c) async {
                             final name = '${x['displayName'] ?? x['serviceName'] ?? (x['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
                             return ListTile(
                               leading: platformLogo('$name ${x['serviceName'] ?? ''} ${x['link'] ?? ''}'),
+                              onTap: quote ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(x, c.pic))),
                               title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
                               subtitle: Padding(
                                 padding: const EdgeInsets.only(top: 4),

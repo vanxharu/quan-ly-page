@@ -1,5 +1,6 @@
 // Tạo nhiều bài cho nhiều Page một lần (ChatGPT hoặc soạn tay), tự xếp vào giờ vàng rồi hẹn tất cả lên Facebook.
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -17,6 +18,7 @@ import 'gpt.dart';
 import 'gptweb.dart';
 import 'inbox.dart' show hm;
 import 'main.dart';
+import 'msgbutton.dart' show bookedTimes;
 import 'post.dart';
 import 'posts.dart';
 import 'theme.dart';
@@ -28,7 +30,6 @@ class BulkItem {
   DateTime? at;
   String error = '';
   // Bài tạo khi bật "Tạo ảnh": chưa có ảnh (tạo ảnh lỗi) thì không cho hẹn, tránh lên bài thiếu ảnh.
-  // shortcut: không lưu vào bản nháp, mở lại màn hình thì mất cờ này.
   bool wantImage = false;
   BulkItem(this.page, String t, {this.image, this.at}) : text = TextEditingController(text: t);
 }
@@ -85,16 +86,26 @@ String bulkTopic(List<String> topics, int k, int nth, int perPage) {
   return base.isEmpty ? hint : '$base. $hint';
 }
 
-/// Giờ vàng cho từng bài: bài thứ n của mỗi Page vào giờ vàng thứ n sắp tới (các Page đăng cùng khung giờ).
-List<DateTime> goldenTimesFor(List<String> pageIds, List<int> golden, {DateTime? now}) {
+/// Giờ vàng cho từng bài: bài thứ n của mỗi Page vào giờ vàng trống thứ n sắp tới (các Page đăng cùng khung giờ).
+/// [booked]: bài đã hẹn trên máy chủ theo Page, khung đã có bài của Page đó thì bỏ qua.
+List<DateTime> goldenTimesFor(List<String> pageIds, List<int> golden, {DateTime? now, Map<String, List<DateTime>> booked = const {}}) {
   final count = <String, int>{};
   for (final id in pageIds) {
     count[id] = (count[id] ?? 0) + 1;
   }
   final most = count.values.fold(0, (a, b) => a > b ? a : b);
-  final slots = nextGoldenSlots(golden, most, now: now);
+  final busy = booked.values.fold(0, (a, l) => max(a, l.length));
+  final slots = nextGoldenSlots(golden, most + busy + 1, now: now);
   final seen = <String, int>{};
-  return [for (final id in pageIds) slots[seen[id] = (seen[id] ?? -1) + 1]];
+  int next(String id) {
+    var k = (seen[id] ?? -1) + 1;
+    while (k < slots.length - 1 && slotTaken(slots, k, booked[id] ?? const [])) {
+      k++;
+    }
+    return seen[id] = k;
+  }
+
+  return [for (final id in pageIds) slots[next(id)]];
 }
 
 /// Giờ ngẫu nhiên trong khung giờ vàng: bài rơi vào một phút bất kỳ trong [goldenWindow] phút kể từ giờ vàng
@@ -123,10 +134,10 @@ DateTime randomInWindow(DateTime slot, Iterable<DateTime> others, Random rng) {
 
 /// Như [goldenTimesFor] (bài thứ n của mỗi Page vào giờ vàng thứ n) nhưng mỗi bài một phút ngẫu nhiên trong khung giờ vàng,
 /// các bài cách nhau ít nhất [postGap] phút, thứ tự các Page trong mỗi khung cũng ngẫu nhiên. Bấm lại là ra giờ khác.
-List<DateTime> randomGoldenTimesFor(List<String> pageIds, List<int> golden, {DateTime? now, Random? rng}) {
+List<DateTime> randomGoldenTimesFor(List<String> pageIds, List<int> golden, {DateTime? now, Random? rng, Map<String, List<DateTime>> booked = const {}}) {
   final r = rng ?? Random();
-  final base = goldenTimesFor(pageIds, golden, now: now);
-  final out = List<DateTime?>.filled(pageIds.length, null), placed = <DateTime>[];
+  final base = goldenTimesFor(pageIds, golden, now: now, booked: booked);
+  final out = List<DateTime?>.filled(pageIds.length, null), placed = <DateTime>[for (final l in booked.values) ...l];
   // Xếp theo khung giờ, trong mỗi khung đảo thứ tự Page.
   final order = [for (var i = 0; i < base.length; i++) i]..shuffle(r);
   order.sort((a, b) => base[a].compareTo(base[b]));
@@ -260,6 +271,15 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     GptSettings.load().then((g) => mounted ? setState(() => gpt = g) : null);
     GoldenHours.load().then((g) => mounted ? setState(() => golden = g) : null);
     loadDraft();
+    loadBooked();
+  }
+
+  /// Giờ các bài đã hẹn trên máy chủ theo Page: xếp bài mới tránh khung giờ vàng đã có bài. Lỗi mạng thì giữ như cũ.
+  Map<String, List<DateTime>> _booked = {};
+  Future<void> loadBooked() async {
+    try {
+      _booked = await bookedTimes(session.token ?? '');
+    } catch (_) {}
   }
 
   @override
@@ -291,7 +311,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
 
   Future<void> saveDraft() {
     if (!_draftLoaded) return bulkDraftSaving;
-    final snap = <DraftRow>[for (final i in items) (page: i.page.id, text: i.text.text, image: i.image, at: i.at), ..._otherPages];
+    final snap = <DraftRow>[for (final i in items) (page: i.page.id, text: i.text.text, image: i.image, at: i.at, want: i.wantImage), ..._otherPages];
     return bulkDraftSaving = bulkDraftSaving.then((_) async => writeDraftDir(await _dir(), snap, keep: session.token != null));
   }
 
@@ -305,7 +325,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         if (page == null) {
           _otherPages.add(r);
         } else {
-          out.add(BulkItem(page, r.text, image: r.image, at: r.at));
+          out.add(BulkItem(page, r.text, image: r.image, at: r.at)..wantImage = r.want);
         }
       }
       if (mounted && out.isNotEmpty) setState(() => items.insertAll(0, out));
@@ -319,26 +339,27 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
 
   /// Giờ vàng sắp tới mà Page này chưa có bài nào trong danh sách.
   DateTime nextFreeSlot(String pageId) {
-    final used = {
+    final used = [
       for (final i in items)
-        if (i.page.id == pageId && i.at != null) i.at!.millisecondsSinceEpoch,
-    };
+        if (i.page.id == pageId && i.at != null) i.at!,
+      ...?_booked[pageId],
+    ];
     final slots = nextGoldenSlots(golden.minutes, used.length + 1 + 50);
     // Khung giờ vàng đã có bài của Page này (giờ ngẫu nhiên nằm từ giờ vàng tới trước giờ vàng kế tiếp) thì sang khung sau.
-    bool taken(int k) => used.any((u) => u >= slots[k].millisecondsSinceEpoch && (k + 1 >= slots.length || u < slots[k + 1].millisecondsSinceEpoch));
     var k = 0;
-    while (k < slots.length - 1 && taken(k)) {
+    while (k < slots.length - 1 && slotTaken(slots, k, used)) {
       k++;
     }
     return randomInWindow(slots[k], [
       for (final i in items)
         if (i.at != null) i.at!,
+      for (final l in _booked.values) ...l,
     ], Random());
   }
 
   /// Xếp lại giờ vàng cho mọi bài trong danh sách.
   void arrangeGolden() {
-    final times = randomGoldenTimesFor([for (final i in items) i.page.id], golden.minutes);
+    final times = randomGoldenTimesFor([for (final i in items) i.page.id], golden.minutes, booked: _booked);
     setState(() {
       for (final (n, i) in items.indexed) {
         i.at = times[n];
@@ -534,6 +555,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
       },
     );
     await saveDraft();
+    unawaited(loadBooked());
     // Xong: đóng bảng tiến trình (nếu chưa Ẩn) rồi hiện kết quả.
     if (shown && mounted) {
       await Future.delayed(const Duration(milliseconds: 600));
@@ -617,7 +639,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                   onPressed: lock
                       ? null
                       : () async {
-                          final t = await pickPostTime(context, i.at);
+                          final t = await pickPostTime(context, i.at, pageIds: {i.page.id});
                           if (t == null || !mounted) return;
                           setState(() {
                             i.at = t;
@@ -676,7 +698,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                   icon: const Icon(Icons.image_outlined, size: 18),
                   label: Text(i.image == null ? 'Thêm ảnh' : 'Đổi ảnh'),
                 ),
-                if (i.image != null)
+                if (i.image != null || i.wantImage)
                   TextButton(
                     onPressed: lock
                         ? null
@@ -857,7 +879,8 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
   }
 }
 
-typedef DraftRow = ({String page, String text, Uint8List? image, DateTime? at});
+/// want: bài bật "Tạo ảnh" (chưa có ảnh thì chưa cho hẹn).
+typedef DraftRow = ({String page, String text, Uint8List? image, DateTime? at, bool want});
 
 /// Ghi bản nháp an toàn khi app bị tắt giữa chừng: ghi hết vào thư mục tạm rồi mới đổi tên thay bản cũ
 /// (lúc nào trên máy cũng còn một bản đầy đủ). [keep] = false (đã đăng xuất) hoặc danh sách rỗng → xoá nháp.
@@ -875,7 +898,7 @@ Future<void> writeDraftDir(Directory dir, List<DraftRow> snap, {bool keep = true
     final list = [];
     for (final (n, i) in snap.indexed) {
       if (i.image != null) await File('${tmp.path}/$n.img').writeAsBytes(i.image!);
-      list.add({'page': i.page, 'text': i.text, 'img': i.image != null, 'at': i.at?.millisecondsSinceEpoch});
+      list.add({'page': i.page, 'text': i.text, 'img': i.image != null, 'want': i.want, 'at': i.at?.millisecondsSinceEpoch});
     }
     await File('${tmp.path}/items.json').writeAsString(jsonEncode(list), flush: true);
     if (await old.exists()) await old.delete(recursive: true);
@@ -901,7 +924,7 @@ Future<List<DraftRow>> readDraftDir(Directory dir) async {
     if (j is! Map) continue;
     final img = j['img'] == true ? await File('${d.path}/$n.img').readAsBytes() : null;
     final at = j['at'] is int ? DateTime.fromMillisecondsSinceEpoch(j['at']) : null;
-    out.add((page: '${j['page']}', text: '${j['text'] ?? ''}', image: img, at: at));
+    out.add((page: '${j['page']}', text: '${j['text'] ?? ''}', image: img, at: at, want: j['want'] == true));
   }
   return out;
 }

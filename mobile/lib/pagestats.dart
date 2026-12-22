@@ -17,6 +17,7 @@ import 'inbox.dart' show convsFromCache;
 import 'insights.dart' show InsightsScreen, dayKey, pickAndPostStory, insightSeries, responseRate;
 import 'main.dart';
 import 'msgbutton.dart' show serverScheduleRows;
+import 'orderdetail.dart' show OrderDetailScreen;
 import 'pageapi.dart' show isTokenError, serverScheduledAt;
 import 'pageextra.dart';
 import 'posts.dart' show compactCount;
@@ -313,7 +314,7 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
     await Future.wait([
       loadPageNums(p).then((n) => mounted ? setState(() => nums = n) : null),
       serverScheduledAt(p.id)
-          .then((l) => mounted ? setState(() => scheduled = l) : null),
+          .then((l) => mounted ? setState(() => scheduled = l ?? scheduled) : null),
       loadPagePosts(p, limit: 30)
           .then((l) => mounted ? setState(() => posts = l) : null)
           .catchError(
@@ -868,6 +869,7 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
               subtitle: Text(
                 '${shortDate(o['at'])} · gốc ${money(orderCost(o))}${o['providerOrderId'] == null ? '' : ' · #${o['providerOrderId']}'}',
               ),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(o, p.picture))).then((_) => mounted ? setState(() {}) : null),
               trailing: BsTag(
                 statusVi('${o['status'] ?? ''}'),
                 color: statusColor('${o['status'] ?? ''}'),

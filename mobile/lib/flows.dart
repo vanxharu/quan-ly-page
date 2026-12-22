@@ -160,6 +160,12 @@ String stepLabel(Map s) {
   return label.isEmpty ? 'Bước ${s['id']}' : label;
 }
 
+/// Link Facebook nhận cho nút: http(s) có tên miền. Link sai thì Messenger từ chối cả tin của bước đó.
+bool validBtnUrl(String s) {
+  final u = Uri.tryParse(s.trim());
+  return u != null && (u.scheme == 'https' || u.scheme == 'http') && u.host.contains('.');
+}
+
 String? flowProblem(Map f) {
   final steps = (f['steps'] as List? ?? []).whereType<Map>().toList();
   if ('${f['name'] ?? ''}'.trim().isEmpty) return 'Đặt tên kịch bản.';
@@ -174,6 +180,8 @@ String? flowProblem(Map f) {
     for (final b in btns) {
       if ('${b['title'] ?? ''}'.trim().isEmpty) return 'Bước ${s['id']} có nút chưa có chữ.';
       if (b['next'] != null && !ids.contains('${b['next']}')) return 'Nút "${b['title']}" ở bước ${s['id']} trỏ tới bước đã xoá.';
+      if (b['url'] != null && !validBtnUrl('${b['url']}')) return 'Nút "${b['title']}" ở bước ${s['id']} có link chưa đúng (cần dạng https://…).';
+      if (b['flow'] != null && '${b['flow']}'.isEmpty) return 'Nút "${b['title']}" ở bước ${s['id']} chưa chọn kịch bản.';
       if (b['next'] == null && b['url'] == null && b['flow'] == null && b['order'] != true) return 'Nút "${b['title']}" ở bước ${s['id']} chưa chọn làm gì.';
     }
     if (s['next'] != null && !ids.contains('${s['next']}')) return 'Bước ${s['id']} trỏ tới bước đã xoá.';
@@ -345,6 +353,38 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
         },
   );
   bool saving = false;
+  late final String _start = _content; // bản lúc mở, để biết đã sửa gì chưa
+  String get _content => _canon(_noEmpty(f));
+
+  /// Bỏ danh sách nút / thẻ rỗng mà màn này tự thêm khi vẽ: không tính là đã sửa.
+  static Object? _noEmpty(Object? v) => v is Map
+      ? {
+          for (final e in v.entries)
+            if (e.value is! List || (e.value as List).isNotEmpty) e.key: _noEmpty(e.value),
+        }
+      : v is List
+      ? [for (final x in v) _noEmpty(x)]
+      : v;
+
+  @override
+  void initState() {
+    super.initState();
+    _start;
+  }
+
+  /// Kịch bản khác của tài khoản (danh sách màn trước vừa tải) để nút trỏ sang.
+  List<Map> get others => [
+    if (_FlowsScreenState._last case (final tok, final l) when tok == session.token)
+      for (final x in l)
+        if ('${x['id']}' != '${f['id']}') x,
+  ];
+
+  Future<void> _back() async {
+    if (_content == _start || await confirm(context, 'Bỏ thay đổi chưa lưu?', 'Nội dung vừa sửa trong kịch bản này sẽ mất.')) {
+      if (mounted) Navigator.pop(context);
+    }
+  }
+
   List<String> get ids => [for (final s in steps) '${s['id']}'];
   List<Map> get steps => (f['steps'] as List).cast<Map>();
   List<String> get tpls => [
@@ -412,7 +452,10 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
   void _snack(String m) => mounted ? ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m))) : null;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    onPopInvokedWithResult: (did, _) => did ? null : _back(),
+    child: Scaffold(
     appBar: AppBar(
       title: Text(widget.flow == null ? 'Kịch bản mới' : 'Sửa kịch bản'),
       actions: [
@@ -450,12 +493,13 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
         ),
       ],
     ),
-  );
+  ));
 
   Widget _step(Map s) {
     final buttons = (s['buttons'] ??= <Map>[]) as List;
     final cards = (s['cards'] ??= <Map>[]) as List;
     return Card(
+      key: ObjectKey(s), // xoá một bước không làm ô nhập của bước sau hiện chữ của bước vừa xoá
       margin: const EdgeInsets.only(top: 12),
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -549,8 +593,10 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
       }
       if (k == 'order') b['order'] = true;
       if (k == 'url') b['url'] = 'https://';
+      if (k == 'flow') b['flow'] = '';
     });
     return Padding(
+      key: ObjectKey(b),
       padding: const EdgeInsets.only(top: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -576,7 +622,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
                 const DropdownMenuItem(value: 'step', child: Text('sang bước')),
                 const DropdownMenuItem(value: 'order', child: Text('Đặt đơn')),
                 const DropdownMenuItem(value: 'url', child: Text('mở link')),
-                if (kind == 'flow') const DropdownMenuItem(value: 'flow', child: Text('kịch bản khác')),
+                if (kind == 'flow' || others.isNotEmpty) const DropdownMenuItem(value: 'flow', child: Text('kịch bản khác')),
               ],
               onChanged: setKind,
             ),
@@ -600,7 +646,13 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
                 ],
                 onChanged: (v) => setState(() => v == null || v.isEmpty ? b.remove('platform') : b['platform'] = v),
               ),
-              _ => const Text('kịch bản khác', style: TextStyle(color: Bs.text2)),
+              _ => DropdownButtonFormField<String>(
+                initialValue: others.any((x) => '${x['id']}' == '${b['flow']}') ? '${b['flow']}' : null,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Kịch bản'),
+                items: [for (final x in others) DropdownMenuItem(value: '${x['id']}', child: Text('${x['name']}', overflow: TextOverflow.ellipsis))],
+                onChanged: (v) => setState(() => b['flow'] = v ?? ''),
+              ),
             },
           ),
           IconButton(onPressed: remove, icon: const Icon(Icons.close, size: 18)),
@@ -614,6 +666,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
     const images = ['facebook', 'tiktok', 'instagram', 'youtube', 'combo', 'live', 'support', 'order'];
     final img = '${c['image'] ?? ''}';
     return Container(
+      key: ObjectKey(c),
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(

@@ -165,6 +165,7 @@ class Session extends ChangeNotifier {
     }
     clearPicCache();
     if (wipe) {
+      ChatDrafts.all.clear();
       await ActivityLog.clear(); // xếp sau các lần ghi nhật ký đang chờ, không bị ghi lại
       await clearAccountFiles();
       await prefs.remove(bankLogKey); // luồng nghe thông báo ngân hàng có thể vừa ghi ở isolate khác
@@ -416,7 +417,7 @@ class _LoginScreenState extends State<LoginScreen> {
         'business_management',
         'pages_manage_engagement',
         'pages_read_user_content',
-        'pages_manage_posts', // Đăng bài lên Page (Thêm › Đăng bài)
+        'pages_manage_posts', // Đăng bài lên Page (tab Đăng bài)
         'read_insights', // Lượt xem / tiếp cận của bài đã đăng
         'ads_management', // Bài ảnh / hẹn giờ có nút Gửi tin nhắn thật (tạo qua tài khoản quảng cáo, như bản PC)
       ],
@@ -558,7 +559,15 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => PopScope(
+    // Nút Back ở thẻ khác: về Hộp thư trước, ở Hộp thư mới thoát app.
+    canPop: tab == 0,
+    onPopInvokedWithResult: (did, _) {
+      if (did || tab == 0) return;
+      if (tab == 2 && postsKey.currentState?.picked != null) return; // đang chọn nhiều bài: Back chỉ thôi chọn
+      setState(() => tab = 0);
+    },
+    child: Scaffold(
     body: AnimatedBuilder(
       animation: fade,
       builder: (_, child) {
@@ -616,6 +625,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
           NavigationDestination(icon: Icon(Icons.grid_view_rounded), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Menu'),
         ],
       ),
+    ),
     ),
   );
 }

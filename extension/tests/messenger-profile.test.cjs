@@ -23,7 +23,7 @@ function caller(fail){const calls=[];return {calls,call:async(path,params,method
   // Webhook standby
   process.env.SUPABASE_URL='https://db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';const logs=[];
   global.fetch=async(url,opt={})=>{const u=new URL(url),t=u.pathname.split('/').pop();if(u.hostname==='graph.facebook.com')return {json:async()=>({error:{message:'(#10) take_thread_control not allowed'}})};if(t==='logs'){logs.push(JSON.parse(opt.body));}
-    const out=t==='page_tokens'?[{token:'pt'}]:t==='page_settings'?[{bot_enabled:true}]:[];return {ok:true,text:async()=>JSON.stringify(out),json:async()=>out};};
+    const out=t==='messages'&&opt.method==='POST'?[{id:1}]:t==='page_tokens'?[{token:'pt'}]:t==='page_settings'?[{bot_enabled:true}]:[];return {ok:true,text:async()=>JSON.stringify(out),json:async()=>out};};
   const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const wh=require('../../server/fb-webhook.ts');require.extensions['.ts']=ext;
   const ev={object:'page',entry:[{id:'P',standby:[{sender:{id:'U'},recipient:{id:'P'},message:{mid:'m',text:'giá'}}]}]};
   await wh.handle(ev);await wh.handle(ev);
@@ -31,7 +31,7 @@ function caller(fail){const calls=[];return {calls,call:async(path,params,method
   // Nút "Trả lời" (REPLY:) gửi đúng chữ, kể cả khi bot đang im lặng vì nhân viên vừa chat tay; tin khách gõ thì vẫn im lặng.
   const sent=[];global.fetch=async(url,opt={})=>{const u=new URL(url),t=u.pathname.split('/').pop();
     if(u.hostname==='graph.facebook.com'){if(t==='messages')sent.push(JSON.parse(opt.body));return {json:async()=>({message_id:'mid'})};}
-    const out=t==='page_tokens'?[{token:'pt'}]:t==='page_settings'?[{bot_enabled:true}]:t==='conversations'&&opt.method==='GET'?[{psid:'U',name:'Lan Anh',unread:0,bot_paused_until:new Date(Date.now()+6e5).toISOString()}]:[];
+    const out=t==='messages'&&opt.method==='POST'?[{id:1}]:t==='page_tokens'?[{token:'pt'}]:t==='page_settings'?[{bot_enabled:true}]:t==='conversations'&&opt.method==='GET'?[{psid:'U',name:'Lan Anh',unread:0,bot_paused_until:new Date(Date.now()+6e5).toISOString()}]:[];
     return {ok:true,text:async()=>JSON.stringify(out),json:async()=>out};};
   await wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'U'},recipient:{id:'P'},postback:{title:'Giá',payload:'REPLY:Chào {tên}, giá 100k'}}]}]});
   assert.equal(sent.length,1);assert.equal(sent[0].message.text,'Chào Anh, giá 100k');assert.equal(sent[0].message.metadata,'mabot');
@@ -45,7 +45,7 @@ function caller(fail){const calls=[];return {calls,call:async(path,params,method
   global.fetch=async(url,opt={})=>{const u=new URL(url),t=u.pathname.split('/').pop();
     if(u.hostname==='graph.facebook.com'){if(t==='messages')sent.push(JSON.parse(opt.body));return {json:async()=>({message_id:'mid'+sent.length})};}
     if(opt.method==='PATCH')patches.push([u.pathname+u.search,JSON.parse(opt.body)]);if(opt.method==='POST'&&t==='messages')dbPosts.push({...JSON.parse(opt.body),_q:u.search,_prefer:opt.headers?.Prefer});
-    const out=t==='page_tokens'?[{token:'pt'}]:t==='page_settings'?[setOut]:t==='rules'?rulesOut:t==='conversations'&&opt.method==='GET'?[{psid:'U',name:'Lan Anh',unread:0}]:[];
+    const out=t==='messages'&&opt.method==='POST'?[{id:1}]:t==='page_tokens'?[{token:'pt'}]:t==='page_settings'?[setOut]:t==='rules'?rulesOut:t==='conversations'&&opt.method==='GET'?[{psid:'U',name:'Lan Anh',unread:0}]:[];
     return {ok:true,text:async()=>JSON.stringify(out),json:async()=>out};};
   const tap=p=>wh.handle({object:'page',entry:[{id:'P',messaging:[{sender:{id:'U'},recipient:{id:'P'},postback:{title:'x',payload:p}}]}]});
   sent.length=0;await tap('TEXT:cho mình xin bảng giá');assert.equal(sent[0].message.text,'Bảng giá: 50k','PC "như khách gõ" phrase runs the keyword rule, not echoed back');

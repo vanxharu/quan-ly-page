@@ -237,7 +237,8 @@ const _defaultRules = [
   },
   {'label': 'Có SĐT', 'phone': true},
 ];
-final _phone = RegExp(r'(?:\+?84|0)(?:[\s.-]?\d){9}\b');
+// (?<!\d): UID trong link trang cá nhân (100012345678901…) không phải số điện thoại.
+final _phone = RegExp(r'(?<!\d)(?:\+?84|0)(?:[\s.-]?\d){9}\b');
 
 /// Nhãn nên gắn theo lời khách (không xét tin của shop), như InboxRules.detectAutoLabels trên PC.
 List<String> detectAutoLabels(Iterable<String> customerTexts, [List? rules]) {
@@ -414,9 +415,7 @@ Future<List<String>?> pickLabels(BuildContext context, List<String> current, {Li
                 width: double.infinity,
                 child: FilledButton(
                   onPressed: () {
-                    // Nhãn gõ dở chưa bấm Enter vẫn được áp dụng.
-                    final t = add.text.trim();
-                    if (t.isNotEmpty && !labels.contains(t)) labels.add(t);
+                    addTyped(set); // nhãn gõ dở chưa bấm Enter vẫn được áp dụng
                     Navigator.pop(ctx, labels);
                   },
                   child: const Text('Áp dụng'),
@@ -673,7 +672,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
               ),
               if (c.lastCustomer case final t?)
                 _row(Icons.schedule_rounded, Text('Tin cuối của khách: ${ago(t) == 'vừa xong' ? 'vừa xong' : '${ago(t)} trước'}')),
-              _row(Icons.smart_toy_rounded, Text(paused ? 'Bot tạm dừng tới ${hm(c.botPaused!)}' : 'Bot đang bật với khách này')),
+              _row(Icons.smart_toy_rounded, Text(paused ? 'Bot tạm dừng tới ${hm(c.botPaused!)}' : 'Bot không bị tạm dừng với khách này')),
               _row(
                 Icons.shopping_bag_rounded,
                 Text(orders.isEmpty ? 'Chưa có đơn nào' : '${orders.length} đơn · đã mua ${money(spent)}'),

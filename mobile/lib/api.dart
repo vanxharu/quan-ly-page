@@ -25,6 +25,12 @@ class ApiError implements Exception {
 /// → câu chung; chuỗi khác thì che giá trị access_token để không lộ token lên màn hình / thông báo.
 String friendlyError(Object e) {
   if (e is SocketException || e is http.ClientException || e is TimeoutException) return 'Mất kết nối mạng, thử lại.';
+  // Lỗi gửi tin hay gặp: nói bằng tiếng Việt việc cần làm. #200 giữ nguyên vì nhiều màn dò chữ này để mời cấp quyền.
+  if (e is ApiError) {
+    if (e.code == 10 && e.message.contains('outside')) return 'Đã quá 24 giờ từ tin cuối của khách, Facebook không cho nhắn. Chờ khách nhắn lại.';
+    if (e.code == 551) return 'Khách này hiện không nhận được tin (đã chặn Page hoặc khoá tài khoản).';
+    if (e.code == 368) return 'Facebook đang tạm chặn thao tác này của Page. Nghỉ vài giờ rồi thử lại.';
+  }
   return '$e'.replaceAll(RegExp(r'access_token=[^&\s]+'), 'access_token=***');
 }
 
@@ -351,11 +357,17 @@ List<String> orderLinksIn(String text) {
   ];
 }
 
-Future<List<Message>> loadMessages(Conversation c) async {
+/// Một trang 40 tin (cũ trước, mới sau) + link trang cũ hơn (null: hết). [next]: link trang cũ hơn của lần tải trước.
+Future<(List<Message>, String?)> loadMessages(Conversation c, {String? next}) async {
   if (c.id.isEmpty) c.id = (await findConversation(c.page, c.customerId))?.id ?? '';
-  if (c.id.isEmpty) return [];
-  final r = await fbGet('/${c.id}/messages', c.page.token, {'fields': 'id,message,from,created_time,attachments{image_data,name},shares{link}', 'limit': '40'});
-  return (r['data'] as List? ?? [])
+  if (c.id.isEmpty) return (<Message>[], null);
+  final r = await fbGet(
+    next ?? '/${c.id}/messages',
+    c.page.token,
+    {'fields': 'id,message,from,created_time,attachments{image_data,name},shares{link}', 'limit': '40'},
+  );
+  final older = r['paging'] is Map ? r['paging']['next'] : null;
+  final list = (r['data'] as List? ?? [])
       .map((m) {
         final atts = (m['attachments']?['data'] as List? ?? []);
         final imgs = atts.map((a) => a['image_data']?['url']).whereType<String>().toList();
@@ -372,6 +384,15 @@ Future<List<Message>> loadMessages(Conversation c) async {
       .toList()
       .reversed
       .toList();
+  return (list, older is String && older.isNotEmpty && list.isNotEmpty ? older : null);
+}
+
+/// Đang xem tin cũ ([older]) mà trang mới nhất đổi từ [was] sang [fresh] (có tin mới nên tin đầu trang bị đẩy ra ngoài):
+/// tin bị đẩy ra được chuyển sang phần tin cũ, khung chat không bị hụt tin ở giữa.
+List<Message> keepOlder(List<Message> older, List<Message> was, List<Message> fresh) {
+  if (older.isEmpty || fresh.isEmpty) return older;
+  final have = {for (final m in [...older, ...fresh]) m.id};
+  return [...older, ...was.where((m) => m.id.isNotEmpty && !have.contains(m.id) && !m.at.isAfter(fresh.first.at))];
 }
 
 /// Page chỉ nhắn được trong 24 giờ kể từ tin cuối của khách (chính sách Messenger).
@@ -436,11 +457,21 @@ Future<void> sendImage(Conversation c, List<int> bytes, String filename, {bool t
   _graphResult(await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 60))));
 }
 
-/// Tin mẫu: {tên_khách}/{name} = tên khách, các biến khác lấy từ "biến mẫu tin" của web.
-String fillTemplate(String text, String customer, Map vars) => text.replaceAllMapped(RegExp(r'\{([^{}\s]+)\}'), (m) {
-  final k = m[1]!;
-  if (const ['tên_khách', 'tên', 'name'].contains(k)) return customer;
-  final v = vars[k];
+/// Tên biến tiếng Việt trong tin mẫu → khoá PC lưu trong "biến mẫu tin".
+const _tplVars = {
+  'tên_page': 'pageName', 'page_name': 'pageName', 'sản_phẩm': 'product', 'giá': 'price', 'sdt': 'phone', 'địa_chỉ': 'address', //
+  'đơn_vị_ship': 'shipper', 'mã_vận_đơn': 'trackingCode', 'link_tra_cứu': 'trackingLink',
+};
+
+/// Tin mẫu, thay biến như PC (App.resolveVars): {tên_khách}/{name} = họ tên khách, {tên} = tên gọi (chữ cuối),
+/// {tên_page} = [pageName], còn lại lấy từ "biến mẫu tin". Biến chưa đặt thì để nguyên cho người gửi thấy.
+String fillTemplate(String text, String customer, Map vars, {String pageName = ''}) => text.replaceAllMapped(RegExp(r'\{([^{}\s]+)\}'), (m) {
+  final k = m[1]!, name = customer.trim().isEmpty || customer == 'Khách' ? '${vars['name'] ?? ''}'.trim() : customer.trim();
+  if (const ['tên_khách', 'full_name', 'name'].contains(k)) return name.isEmpty ? 'bạn' : name;
+  if (const ['tên', 'first_name'].contains(k)) return name.isEmpty ? 'bạn' : name.split(RegExp(r'\s+')).last;
+  if (const ['danh_xưng', 'gender'].contains(k)) return 'Anh/Chị';
+  if (pageName.isNotEmpty && _tplVars[k] == 'pageName') return pageName;
+  final v = vars[_tplVars[k] ?? k];
   return v == null || '$v'.isEmpty ? m[0]! : '$v';
 });
 
@@ -594,7 +625,7 @@ class Baostar {
 
   /// [timeout] chỉ cho lệnh chỉ đọc (status/balance); 'add' không đặt giới hạn.
   Future<dynamic> call(String action, [Map<String, dynamic> params = const {}, Duration? timeout]) async {
-    if (key.isEmpty) throw ApiError('Chưa nhập API key Baostar (Thêm › Cài đặt).');
+    if (key.isEmpty) throw ApiError('Chưa nhập API key Baostar (Menu › Cài đặt).');
     final req = client.post(
       Uri.parse(url),
       headers: {'content-type': 'application/json', 'accept': 'application/json'},
@@ -652,6 +683,12 @@ class Baostar {
     return '${j['status'] ?? '?'}$rem';
   }
 
+  /// Trạng thái yêu cầu bảo hành như refreshRefills của PC: action=refill_status&refill=ID ('' khi Baostar không ghi).
+  Future<String> refillStatus(String id) async {
+    final j = await call('refill_status', {'refill': int.tryParse(id) ?? id}, httpTimeout), r = j is List ? j.firstOrNull : j;
+    return r is Map && r['error'] == null ? '${r['status'] ?? ''}' : '';
+  }
+
   /// Bảo hành (bù số lượng tụt) như requestRefill của PC: action=refill&order=ID → mã yêu cầu.
   Future<String> refill(String order) async {
     final j = await call('refill', {'order': int.tryParse(order) ?? order}, baostarSlowTimeout);
@@ -675,11 +712,16 @@ Future<void> sendImageUrl(Conversation c, String url) => fbPost('/${c.page.id}/m
 
 /// Gửi tin cho một khách theo PSID (gửi hàng loạt). Chỉ trong 24 giờ kể từ tin cuối của khách.
 /// test: tin "Gửi thử", gắn mã bot để máy chủ không cho bot im lặng 30 phút với chính bạn.
-Future<void> sendToPsid(FbPage page, String psid, String text, {bool test = false}) => fbPost('/${page.id}/messages', page.token, {
-  'recipient': {'id': psid},
-  'messaging_type': 'RESPONSE',
-  'message': {'text': text, if (test) 'metadata': 'mabot'},
-});
+Future<void> sendToPsid(FbPage page, String psid, String text, {bool test = false}) async {
+  // Messenger từ chối cả tin dài hơn 2000 ký tự (vd báo nhiều đơn xong kèm link): chia thành nhiều tin.
+  for (final part in splitMessage(text)) {
+    await fbPost('/${page.id}/messages', page.token, {
+      'recipient': {'id': psid},
+      'messaging_type': 'RESPONSE',
+      'message': {'text': part, if (test) 'metadata': 'mabot'},
+    });
+  }
+}
 
 // ── Bình luận ──
 class FbComment {
@@ -687,7 +729,7 @@ class FbComment {
   final String id, postId, postText, fromId, fromName, message;
   final DateTime at;
   bool hidden, liked, privateSent = false;
-  final bool canPrivate; // Facebook còn cho nhắn riêng (bình luận chưa quá 7 ngày, chưa nhắn)
+  bool canPrivate; // Facebook còn cho nhắn riêng (bình luận chưa quá 7 ngày, chưa nhắn)
   int replies;
   FbComment(
     this.page,
@@ -831,6 +873,52 @@ Future<List<FbComment>> withPostTexts(List<FbComment> list) async {
           : (FbComment(c.page, c.id, c.postId, texts[c.postId]!, c.fromId, c.fromName, c.message, c.at, c.hidden, c.liked, c.replies, c.canPrivate)
               ..privateSent = c.privateSent),
   ];
+}
+
+/// Đọc lại từ Facebook số trả lời, đã thích, đã ẩn, còn nhắn riêng được không của các bình luận máy chủ lưu (webhook chỉ
+/// ghi lúc khách bình luận, nên bình luận đã trả lời vẫn đếm là "Chưa trả lời"). Theo lô 50 mã; bình luận đã bị xoá trên
+/// Facebook (lỗi 803 nêu rõ mã) thì bỏ khỏi danh sách; lỗi khác giữ nguyên như máy chủ lưu.
+Future<List<FbComment>> withCommentState(List<FbComment> list) async {
+  final gone = <FbComment>{};
+  final byPage = <String, List<FbComment>>{};
+  for (final c in list) {
+    (byPage[c.page.id] ??= []).add(c);
+  }
+  await Future.wait(
+    byPage.values.map((all) async {
+      for (var i = 0; i < all.length; i += 50) {
+        var ask = all.skip(i).take(50).toList();
+        for (var turn = 0; turn < 3 && ask.isNotEmpty; turn++) {
+          try {
+            final r = await fbGet('/', ask.first.page.token, {
+              'ids': ask.map((c) => c.id).join(','),
+              'fields': 'comment_count,user_likes,is_hidden,can_reply_privately',
+            });
+            for (final c in ask) {
+              if (r[c.id] case final Map v) {
+                c
+                  ..replies = (v['comment_count'] as num?)?.toInt() ?? c.replies
+                  ..liked = v['user_likes'] == true
+                  ..hidden = v['is_hidden'] is bool ? v['is_hidden'] as bool : c.hidden
+                  ..canPrivate = v['can_reply_privately'] is bool ? v['can_reply_privately'] as bool : c.canPrivate;
+              }
+            }
+            break;
+          } on ApiError catch (e) {
+            if (rateLimitCodes.contains(e.code) || e.tokenExpired) return;
+            final ids = {for (final m in RegExp(r'\d+_\d+|\d{6,}').allMatches(e.message)) m[0]!};
+            final dead = e.code == 803 ? ask.where((c) => ids.contains(c.id)).toSet() : const <FbComment>{};
+            if (dead.isEmpty) break;
+            gone.addAll(dead);
+            ask = ask.where((c) => !dead.contains(c)).toList();
+          } catch (_) {
+            return; // rớt mạng: giữ như máy chủ lưu
+          }
+        }
+      }
+    }),
+  );
+  return list.where((c) => !gone.contains(c)).toList();
 }
 
 /// Trả lời bình luận. Rớt mạng / hết giờ chờ mà Facebook thật ra đã nhận (Page đã có trả lời cùng chữ) thì coi là xong,

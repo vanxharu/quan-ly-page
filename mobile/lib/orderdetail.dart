@@ -66,6 +66,16 @@ Widget _linkRow(BuildContext context, String link) => _row(
   ),
 );
 
+final refillDone = RegExp(r'^(completed|rejected|canceled|cancelled|error)$', caseSensitive: false);
+String refillVi(String s) => switch (s.toLowerCase()) {
+  'pending' || '' => 'Chờ xử lý',
+  'in progress' || 'processing' => 'Đang bù',
+  'completed' => 'Đã bù xong',
+  'rejected' => 'Bị từ chối',
+  'canceled' || 'cancelled' => 'Đã huỷ',
+  _ => s,
+};
+
 /// Chi tiết một đơn Baostar: khách, dịch vụ, tiền, trạng thái; cập nhật trạng thái, nhắn khách, bảo hành.
 class OrderDetailScreen extends StatefulWidget {
   final Map o;
@@ -108,6 +118,17 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       }
     }
     var told = 0;
+    // Yêu cầu bảo hành đang chờ: hỏi luôn đã bù xong chưa (không thì dùng riêng điện thoại sẽ kẹt ở "chưa xong", không gửi lại được).
+    final last = (o['refills'] as List?)?.lastOrNull;
+    var refillMsg = '';
+    if (last is Map && !refillDone.hasMatch('${last['status'] ?? ''}')) {
+      final st = await b.refillStatus('${last['id']}').catchError((_) => '');
+      if (st.isNotEmpty && st != last['status']) {
+        o['refills'] = [...(o['refills'] as List).take((o['refills'] as List).length - 1), {...last, 'status': st, 'updatedAt': now()}];
+        refillMsg = ' · bảo hành: ${refillVi(st).toLowerCase()}';
+        unsaved = true;
+      }
+    }
     if (applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) {
       told = await tellDoneOrders([o]);
       unsaved = true;
@@ -121,7 +142,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       // Không báo "Lỗi" chung chung: khách có thể đã được nhắn, chỉ còn bước lưu.
       return '${told > 0 ? 'Đã báo khách nhưng ' : ''}chưa lưu được trạng thái lên máy chủ (${friendlyError(e)}). Bấm Cập nhật lại để lưu, không nhắn khách lần nữa.';
     }
-    return 'Đã cập nhật: ${statusVi('${o['svcStatus']}')}${told > 0 ? ' · đã báo khách' : ''}';
+    return 'Đã cập nhật: ${statusVi('${o['svcStatus']}')}${told > 0 ? ' · đã báo khách' : ''}$refillMsg';
   }
 
   Future<void> tell() async {
@@ -153,8 +174,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   // Như requestRefill của PC: không gửi khi yêu cầu trước chưa xong; lưu refills[] để PC theo dõi kết quả.
   Future<void> refill() async {
     final last = (o['refills'] as List?)?.lastOrNull;
-    if (last is Map && !RegExp(r'^(completed|rejected|canceled|cancelled|error)$', caseSensitive: false).hasMatch('${last['status'] ?? ''}')) {
-      return snack('Đơn này đang có yêu cầu bảo hành chưa xong.');
+    if (last is Map && !refillDone.hasMatch('${last['status'] ?? ''}')) {
+      return snack('Đơn này đang có yêu cầu bảo hành chưa xong. Bấm Cập nhật trạng thái để xem Baostar bù tới đâu.');
     }
     final again = _refillUnsure
         ? '\n\nLần gửi trước mất kết nối: Baostar có thể đã nhận yêu cầu. Xem Lịch sử bảo hành trên Baostar trước khi gửi lại.'
@@ -255,7 +276,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             ],
           ),
           if (doneNote(o) != null) _row('Báo khách', doneNote(o)!),
-          for (final r in refills) _row('Bảo hành', 'Mã ${r['id']} · ${r['status'] ?? ''} · ${shortDate(r['at'])}'),
+          for (final r in refills) _row('Bảo hành', 'Mã ${r['id']} · ${refillVi('${r['status'] ?? ''}')} · ${shortDate(r['at'])}'),
           const SizedBox(height: 16),
           if (hasId)
             FilledButton.tonalIcon(

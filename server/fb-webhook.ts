@@ -6,7 +6,7 @@
 const GRAPH = 'https://graph.facebook.com/v25.0';
 const VERIFY_TOKEN = 'ma-c4fff574ff450b501732aa93'; // chuỗi xác minh nhập ở mục Webhooks của ứng dụng Meta
 const BOT_TAG = 'mabot';                            // gắn vào tin bot gửi để phân biệt với tin nhân viên gõ tay
-const PHONE = /(?:\+?84|0)(?:[\s.-]?\d){9}\b/;
+const PHONE = /(?<!\d)(?:\+?84|0)(?:[\s.-]?\d){9}\b/;
 const LINK = /(https?:\/\/|www\.|\b[a-z0-9-]+\.(com|vn|net|org|me|shop|store|xyz|info)\b)/i;
 const env = k => (globalThis.Deno ? Deno.env.get(k) : process.env[k]) || '';
 
@@ -83,9 +83,10 @@ function cardsMessage(flow, step) {
 }
 // App Android cũ lưu câu trả lời vào mục menu 'text' (như khách gõ): chữ dài/nhiều từ là câu trả lời chứ không phải từ khoá.
 const looksLikeAnswer = v => { const t = String(v || '').trim(); return (/\s/.test(t) && t.length > 20) || t.split(/\s+/).length > 3; };
-function ruleMessage(rule) {
+// data có tên khách: thay {tên} / {tên_khách} như bước kịch bản (ô soạn trên PC ghi "Dùng được {tên}").
+function ruleMessage(rule, data = {}) {
   const qr = (rule.quick_replies || []).filter(q => q.title).slice(0, 13).map(q => ({ content_type: 'text', title: cut(q.title, 20), payload: q.payload || `TEXT:${q.title}` }));
-  return { text: rule.reply, ...(qr.length ? { quick_replies: qr } : {}) };
+  return { text: fill(rule.reply, data).slice(0, 2000), ...(qr.length ? { quick_replies: qr } : {}) };
 }
 
 // ── Gửi tin ────────────────────────────────────────────────
@@ -170,12 +171,16 @@ async function saveQuote(uid, id, change) {
 
 // ── Tin mẫu: chữ + ảnh (ảnh là data URL trên app/PC → tải lên Facebook 1 lần, nhớ attachment_id theo Page) ──
 const short = s => String(s || '').trim().replace(/^\//, '').toLowerCase();
+const TPL_VARS = { 'tên_page': 'pageName', page_name: 'pageName', 'sản_phẩm': 'product', 'giá': 'price', sdt: 'phone', 'địa_chỉ': 'address', 'đơn_vị_ship': 'shipper', 'mã_vận_đơn': 'trackingCode', 'link_tra_cứu': 'trackingLink' };
 async function sendTemplate(ctx, shortcut, data) {
   const uid = await ownerOf(ctx.pageId);
   const v = await vaultOf(uid, ['tpl', 'vars']), t = (v.tpl.templates || []).find(x => short(x.shortcut) === short(shortcut));
   if (!t) return false;
-  // Biến của chủ shop ({stk}, {tên_shop}…) như app/PC; {tên_khách} = tên khách.
-  const text = fill(String(t.content || '').replace(/\{([^{}\s]+)\}/g, (m, k) => ['tên', 'tên_khách', 'name'].includes(k) || v.vars[k] == null || v.vars[k] === '' ? m : String(v.vars[k])), data);
+  // Biến của chủ shop như app/PC (PC lưu theo tên tiếng Anh: {giá} → price…); {tên_khách} = tên khách.
+  const text = fill(String(t.content || '').replace(/\{([^{}\s]+)\}/g, (m, k) => {
+    const x = v.vars[TPL_VARS[k] || k];
+    return ['tên', 'tên_khách', 'name'].includes(k) || x == null || x === '' ? m : String(x);
+  }), data);
   if (text.trim()) await send(ctx, { text: text.slice(0, 2000) });
   if (t.imageData) await sendDataImage(ctx, t.imageData).catch(e => log(ctx.pageId, 'error', { where: 'template_image', message: e.message }));
   return true;
@@ -229,10 +234,12 @@ const linePrice = (p, qty) => p.kind === 'fixed' ? Number(p.price) || 0 : Math.c
 const num = n => Number(n).toLocaleString('vi-VN').replace(/,/g, '.');
 const vnd = n => Math.round(Number(n) || 0).toLocaleString('vi-VN').replace(/,/g, '.') + 'đ';
 function parseQty(t) {
-  const m = /(\d[\d.,]*)\s*(k|nghìn|ngàn)?/i.exec(String(t || ''));
+  // Đơn vị phải đứng riêng ("5 khách" không phải 5k); "1k5" = 1.500, "1tr2" = 1.200.000.
+  const m = /(\d[\d.,]*)\s*(?:(k|nghìn|ngàn|tr|triệu)(\d)?(?![\p{L}\d]))?/iu.exec(String(t || ''));
   if (!m) return 0;
-  const n = Number(m[1].replace(/[.,](?=\d{3}\b)/g, '').replace(',', '.'));
-  return Math.round(m[2] ? n * 1000 : n);
+  const n = Number(m[1].replace(/[.,]+$/, '').replace(/[.,](?=\d{3}(?!\d))/g, '').replace(',', '.')) || 0;
+  const unit = !m[2] ? 1 : /^tr/i.test(m[2]) ? 1e6 : 1000;
+  return Math.round(n * unit + (m[3] ? Number(m[3]) * unit / 10 : 0));
 }
 const BANKS = { 970416: 'ACB', 970436: 'Vietcombank', 970422: 'MB', 970407: 'Techcombank', 970418: 'BIDV', 970415: 'VietinBank', 970423: 'TPBank',
   970432: 'VPBank', 970403: 'Sacombank', 970405: 'Agribank', 970441: 'VIB', 970437: 'HDBank', 970448: 'OCB', 970426: 'MSB' };
@@ -265,6 +272,18 @@ const PAY = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', rnd = n => [...crypto.getRandomVa
 const rid36 = p => `${p}_${Date.now().toString(36)}${rnd(6).toLowerCase()}`;
 // Link hiện trong giỏ/báo giá cắt ngắn: Messenger giới hạn 640 ký tự (tin có nút) / 2000 ký tự (tin chữ), link dài làm mất tổng tiền, mã CK.
 const cutLink = s => String(s || '').length > 60 ? String(s).slice(0, 59) + '…' : String(s || '');
+// Dấu câu dính cuối link ("…/posts/1," hay "(…)") không thuộc link: để lại thì Baostar chạy sai link.
+// Ưu tiên phần có https:// ("link:https://…" không được lấy cả chữ "link:").
+const linkOf = t => (/https?:\/\/\S+/i.exec(String(t || '')) || LINK_RE.exec(String(t || '')))?.[0].replace(/[),.;:!?\]}>"'…]+$/, '') || '';
+// Khách bấm Chia sẻ bài viết / video sang Messenger: tin không có chữ, link nằm trong tệp đính kèm (bỏ vỏ l.facebook.com).
+function sharedLink(message) {
+  const a = (message?.attachments || []).find(x => ['fallback', 'share', 'post', 'reel', 'ig_reel', 'video_share'].includes(x.type));
+  const raw = String(a?.payload?.url || a?.url || '');
+  try {
+    const u = new URL(raw), inner = /^lm?\.facebook\.com$/.test(u.hostname) ? u.searchParams.get('u') : '';
+    return /^https?:\/\//.test(inner || raw) ? inner || raw : '';
+  } catch { return ''; }
+}
 const LINK_RE = /(https?:\/\/\S+|(?:www\.|m\.)?\S+\.(?:com|vn|net|me|be|gg|ly|co)\/\S*)/i;
 
 async function orderData(ctx) {
@@ -344,10 +363,13 @@ async function orderInput(ctx, conv, text) {
   const min = Math.max(10, Number(p.min) || 0), max = Number(p.max) || 10e6;
   // Đang chờ số lượng mà khách dán link: là link mới (đổi link, hỏi lại số lượng), không lấy chữ số trong link làm số lượng.
   if (!order.link || LINK_RE.test(text)) {
-    const link = LINK_RE.exec(text)?.[0];
+    const link = linkOf(text);
     if (!link) return send(ctx, { text: 'Shop chưa thấy link 🙏 Mình dán đúng link (vd https://facebook.com/…) giúp shop nhé.' });
     order.link = link.startsWith('http') ? link : 'https://' + link;
     if (p.kind === 'fixed') return addToCart(ctx, order, p, Number(p.qty));
+    // Khách gửi link kèm số lượng trong một tin ("https://… 1000 like"): không hỏi lại số lượng.
+    const inText = parseQty(text.replace(LINK_RE, ' '));
+    if (inText >= Math.max(min, 50) && inText <= max) return addToCart(ctx, order, p, inText);
     await setOrder(ctx, order);
     const picks = [100, 500, 1000, 5000].filter(n => n >= min && n <= max);
     return send(ctx, { text: `Mình cần tăng bao nhiêu ạ? (gõ số, vd ${picks[1] || picks[0] || min})\n💲 ${vnd(Number(p.unitPrice) * 1000)} / 1.000${min > 10 ? ` · tối thiểu ${num(min)}` : ''}`,
@@ -460,7 +482,7 @@ async function onMessaging(pageId, token, settings, ev, noBot = false, later = [
   // Chỉ tin nhắn và nút bấm: sự kiện khác (đã gửi, cảm xúc, referral…) không được tạo tin rỗng và tăng số chưa đọc.
   if (!ev.message && !ev.postback) return;
   const psid = ev.sender?.id; if (!psid || psid === pageId) return;
-  const text = ev.message?.text || '';
+  const text = ev.message?.text || sharedLink(ev.message);
   const payload = ev.message?.quick_reply?.payload || ev.postback?.payload || '';
   const shown = ev.postback?.title || text || (ev.message?.attachments ? '[tệp đính kèm]' : '');
   let conv = await one(`conversations?page_id=eq.${pageId}&psid=eq.${psid}&select=*`);
@@ -477,7 +499,10 @@ async function onMessaging(pageId, token, settings, ev, noBot = false, later = [
     await db('conversations', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: conv });
   }
   const now = new Date().toISOString();
-  await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pageId, psid, mid: ev.message?.mid || null, text: shown, payload: payload ? { payload } : null } });
+  const mid = ev.message?.mid || null;
+  const saved = await db('messages?on_conflict=mid', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { page_id: pageId, psid, mid, text: shown, payload: payload ? { payload } : null } });
+  // Facebook gửi lại đúng tin đã nhận (mid trùng): không đếm chưa đọc, không báo điện thoại, bot không trả lời lần hai.
+  if (mid && Array.isArray(saved) && !saved.length) return;
   await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: shown, last_at: now, last_customer_at: now, unread: (conv.unread || 0) + 1 } });
   later.push(pushNewMessage(pageId, psid, conv.name, shown, conv.pic).catch(e => log(pageId, 'error', { where: 'push', message: e.message })));
 
@@ -530,6 +555,7 @@ async function onMessaging(pageId, token, settings, ev, noBot = false, later = [
     // hops 1: bước "next" đã bị xoá thì kết thúc, không quay lại bước đầu ngay sau khi khách trả lời.
     return step?.next ? runStep(ctx, flow.id, step.next, data, 1) : setFlow(ctx, null);
   }
+  const who = { name: conv.name, first: (conv.name || '').split(' ').at(-1) };
   // 3) Từ khoá
   const rule = matchRule(rules, said, { pageId });
   if (rule) {
@@ -539,16 +565,16 @@ async function onMessaging(pageId, token, settings, ev, noBot = false, later = [
     await log(pageId, 'keyword', { psid, rid: rule.id, rule: rule.name || (rule.keywords || []).join(', '), text });
     await db('rpc/rule_hit', { method: 'POST', body: { rid: rule.id } }).catch(() => {});
     if (rule.flow_id) return runStep(ctx, rule.flow_id, null);
-    if (rule.reply) await send(ctx, ruleMessage(rule));
+    if (rule.reply) await send(ctx, ruleMessage(rule, who));
     return sendImage(ctx, rule.image_url);
   }
   // Mục menu cũ do app Android lưu câu trả lời dưới dạng 'text': không khớp từ khoá nào → gửi đúng chữ đó.
   // Chỉ nút menu (postback) có chữ khác tên nút; câu hỏi gợi ý (tên = câu hỏi) và nút trả lời nhanh không được nhại lại.
-  if (ev.postback && payload.startsWith('TEXT:') && said !== ev.postback.title && looksLikeAnswer(said)) return send(ctx, { text: fill(said, { name: conv.name, first: (conv.name || '').split(' ').at(-1) }).slice(0, 2000) });
+  if (ev.postback && payload.startsWith('TEXT:') && said !== ev.postback.title && looksLikeAnswer(said)) return send(ctx, { text: fill(said, who).slice(0, 2000) });
   // 4) Không khớp: câu trả lời mặc định, tối đa 1 lần / 12 giờ / khách.
   if (settings.fallback_text && said) {
     const recent = await one(`messages?page_id=eq.${pageId}&psid=eq.${psid}&by_bot=eq.true&created_at=gt.${new Date(Date.now() - 12 * 3600e3).toISOString()}&select=id&limit=1`);
-    if (!recent) await send(ctx, { text: settings.fallback_text });
+    if (!recent) await send(ctx, { text: fill(settings.fallback_text, who).slice(0, 2000) });
   }
 }
 
@@ -609,7 +635,7 @@ async function bannedWords(pageId) {
 
 async function onComment(pageId, token, settings, v) {
   await storeComment(pageId, v).catch(e => log(pageId, 'error', { where: 'comment_store', message: e.message }));
-  if (v.item !== 'comment' || v.verb !== 'add' || !v.comment_id || v.from?.id === pageId) return;
+  if (v.item !== 'comment' || !['add', 'edited'].includes(v.verb) || !v.comment_id || v.from?.id === pageId) return;
   const text = v.message || '', cid = v.comment_id, done = [];
   // Từ cấm do Văn đặt trong Cài đặt bot (app_config hidewords:<page>, mỗi dòng một từ).
   const words = await bannedWords(pageId);
@@ -619,6 +645,8 @@ async function onComment(pageId, token, settings, v) {
     await fb(`/${cid}`, token, { is_hidden: true }).then(() => done.push('ẩn')).catch(e => done.push('ẩn lỗi: ' + e.message));
   }
   if (spam) return log(pageId, 'comment', { post: v.post_id, name: v.from?.name, text, done });
+  // Sửa bình luận (spam hay đăng câu thường rồi sửa thành link): chỉ xét ẩn, không thích / trả lời lại.
+  if (v.verb === 'edited') return done.length ? log(pageId, 'comment', { post: v.post_id, name: v.from?.name, text, done }) : undefined;
   if (settings.like_comments) await fb(`/${cid}/likes`, token, {}).then(() => done.push('thích')).catch(() => {});
   if (settings.bot_enabled) {
     const rules = await db(`rules?kind=eq.comment&enabled=eq.true&or=(page_id.is.null,page_id.eq.${pageId})&select=*&order=created_at.asc`);
@@ -632,7 +660,7 @@ async function onComment(pageId, token, settings, v) {
       const pub = variants[Math.floor(Math.random() * variants.length)];
       if (pub) await fb(`/${cid}/comments`, token, { message: fill(pub, { name: v.from?.name, first: (v.from?.name || '').split(' ').at(-1) }) }).then(() => done.push('trả lời')).catch(e => done.push('trả lời lỗi: ' + e.message));
       // Nhắn riêng: Facebook cho 1 tin trong 7 ngày kể từ bình luận; khách trả lời thì mở khung 24 giờ bình thường.
-      let msg = rule.reply ? { ...ruleMessage(rule), text: fill(rule.reply, { name: v.from?.name, first: (v.from?.name || '').split(' ').at(-1) }) } : null;
+      let msg = rule.reply ? ruleMessage(rule, { name: v.from?.name, first: (v.from?.name || '').split(' ').at(-1) }) : null;
       if (rule.flow_id) { const flow = await one(`flows?id=eq.${rule.flow_id}&select=*`); if (flow?.steps?.[0]) msg = stepMessage(flow, flow.steps[0], { name: v.from?.name }); }
       if (msg) await fb(`/${pageId}/messages`, token, { recipient: { comment_id: cid }, message: { ...msg, metadata: BOT_TAG } }).then(() => done.push('nhắn riêng')).catch(e => done.push('nhắn riêng lỗi: ' + e.message));
       await log(pageId, 'comment_reply', { post: v.post_id, user: v.from?.id, name: v.from?.name, text, rule: rule.name });
@@ -728,4 +756,4 @@ async function serve(req) {
   return new Response('ok');
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve, handle, keywordRecent, hasBannedWord, shownText, pushNewMessage, matchRule, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };
+if (typeof module !== 'undefined') module.exports = { serve, handle, keywordRecent, hasBannedWord, shownText, pushNewMessage, matchRule, ruleMessage, linkOf, sharedLink, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };

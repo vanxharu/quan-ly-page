@@ -23,6 +23,9 @@ class GptAccount {
   int limitedAt; // ms, 0 = chưa hết hạn mức
   GptAccount(this.email, this.cookies, [this.limitedAt = 0]);
   bool limited(DateTime now) => limitedAt > 0 && now.millisecondsSinceEpoch - limitedAt < gptLimitRest.inMilliseconds;
+
+  /// Số giờ còn phải nghỉ, làm tròn lên (hết hạn mức 9 giờ trước → còn 3 giờ).
+  int hoursLeft(DateTime now) => ((gptLimitRest.inMilliseconds - (now.millisecondsSinceEpoch - limitedAt)) / 3600000).ceil();
   Map<String, dynamic> toJson() => {'email': email, 'cookies': cookies, 'limitedAt': limitedAt};
   static GptAccount? fromJson(Object? j) =>
       j is Map && '${j['email'] ?? ''}'.isNotEmpty ? GptAccount('${j['email']}', '${j['cookies'] ?? ''}', (j['limitedAt'] as num?)?.toInt() ?? 0) : null;
@@ -180,7 +183,7 @@ class _GptAccountsBoxState extends State<GptAccountsBox> {
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.account_circle_outlined),
             title: Text(a.email, overflow: TextOverflow.ellipsis),
-            subtitle: Text(a.limited(now) ? 'Hết hạn mức, tự thử lại sau ${gptLimitRest.inHours} giờ' : 'Bấm để dùng tài khoản này'),
+            subtitle: Text(a.limited(now) ? 'Hết hạn mức, tự dùng lại sau khoảng ${a.hoursLeft(now)} giờ' : 'Bấm để dùng tài khoản này'),
             onTap: busy ? null : () => act(() => useGptAccount(a)),
             trailing: IconButton(
               tooltip: 'Xoá khỏi app',

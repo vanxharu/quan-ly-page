@@ -90,6 +90,7 @@ class PageStats {
   final int comments24h;
   final int? followers;
   final int scheduleErrors; // bài hẹn máy chủ đăng lỗi
+  final bool scheduleKnown; // false: chưa đọc được lịch hẹn (rớt mạng), không được báo "chưa có bài hẹn"
   const PageStats({
     required this.scheduledCount,
     this.scheduled24h = 0,
@@ -99,12 +100,13 @@ class PageStats {
     this.comments24h = 0,
     this.followers,
     this.scheduleErrors = 0,
+    this.scheduleKnown = true,
   });
 }
 
 /// Tổng hợp số liệu từ giờ các bài hẹn, các bài gần đây và số người theo dõi.
-PageStats buildStats({required List<DateTime> scheduledAt, required List<RecentPost> recent, int? followers, required DateTime now, int scheduleErrors = 0}) {
-  final future = scheduledAt.where((t) => t.isAfter(now)).toList()..sort();
+PageStats buildStats({required List<DateTime>? scheduledAt, required List<RecentPost> recent, int? followers, required DateTime now, int scheduleErrors = 0}) {
+  final future = (scheduledAt ?? const <DateTime>[]).where((t) => t.isAfter(now)).toList()..sort();
   RecentPost? last;
   for (final p in recent) {
     if (last == null || p.at.isAfter(last.at)) last = p;
@@ -115,7 +117,8 @@ PageStats buildStats({required List<DateTime> scheduledAt, required List<RecentP
     n += p.commentTimes.where((t) => t.isAfter(since) && !t.isAfter(now)).length;
   }
   return PageStats(
-    scheduledCount: scheduledAt.length,
+    scheduledCount: scheduledAt?.length ?? 0,
+    scheduleKnown: scheduledAt != null,
     scheduled24h: future.where((t) => !t.isAfter(now.add(const Duration(hours: 24)))).length,
     nextScheduled: future.isEmpty ? null : future.first,
     lastPublished: last?.at,
@@ -147,7 +150,7 @@ List<DashAlert> pageAlerts(PageStats? s, Object? error, DateTime now) {
   if (s == null) return const [];
   final out = <DashAlert>[];
   final next = s.nextScheduled;
-  if (next == null || next.isAfter(now.add(const Duration(hours: 24)))) {
+  if (s.scheduleKnown && (next == null || next.isAfter(now.add(const Duration(hours: 24))))) {
     out.add(const DashAlert(AlertKind.noSchedule, 'Chưa có bài hẹn giờ trong 24 giờ tới (hẹn ở màn Đăng bài).'));
   }
   final last = s.lastPublished;
@@ -177,14 +180,14 @@ const combinedStatsFields =
     'followers_count,'
     'published_posts.limit(5){id,message,created_time,comments.order(reverse_chronological).limit(50){created_time}}';
 
-/// Giờ các bài hẹn của Page theo lịch máy chủ bot (app không đọc lịch hẹn của Facebook). Lỗi → rỗng.
-Future<List<DateTime>> serverScheduledAt(String pageId) => serverScheduleRows(session.token ?? '')
-    .then((rows) => [
+/// Giờ các bài hẹn của Page theo lịch máy chủ bot (app không đọc lịch hẹn của Facebook). Lỗi → null (không biết).
+Future<List<DateTime>?> serverScheduledAt(String pageId) => serverScheduleRows(session.token ?? '')
+    .then<List<DateTime>?>((rows) => [
           for (final r in rows)
             if ('${r['page_id']}' == pageId && r['status'] == 'pending')
               if (DateTime.tryParse('${r['publish_at']}') case final t?) t.toLocal(),
         ])
-    .catchError((_) => <DateTime>[]);
+    .catchError((_) => null);
 
 /// Số bài hẹn của Page mà máy chủ đăng lỗi. Lỗi tải → 0.
 Future<int> serverScheduleErrors(String pageId) => serverScheduleRows(session.token ?? '')
@@ -230,7 +233,7 @@ DashTotals dashTotals(Iterable<String> pageIds, Map<String, PageStats> stats, Ma
 }
 
 /// Đọc kết quả gộp `/{page}?fields=followers_count,published_posts…` thành số liệu; [scheduled] = giờ bài hẹn (máy chủ bot).
-PageStats parseCombinedStats(Map r, DateTime now, {List<DateTime> scheduled = const [], int scheduleErrors = 0}) {
+PageStats parseCombinedStats(Map r, DateTime now, {List<DateTime>? scheduled = const [], int scheduleErrors = 0}) {
   Map edge(String k) => r[k] is Map ? r[k] as Map : const {};
   return buildStats(scheduledAt: scheduled, recent: parseRecentPosts(edge('published_posts')), followers: (r['followers_count'] as num?)?.toInt(), now: now, scheduleErrors: scheduleErrors);
 }

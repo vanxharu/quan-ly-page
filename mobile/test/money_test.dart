@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
+import 'package:quanlypage/bank.dart' show markBankPaid;
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
 
@@ -138,6 +139,25 @@ void main() {
     await expectLater(placeQuote(quote('DVLOCK'), place: fakePlace()), throwsA(predicate((e) => '$e'.contains('PC đang tạo đơn'))));
     expect(placed, isEmpty);
     expect(vaultItems('quotes').single['state'], 'quote', reason: 'not marked paid');
+  });
+
+  test('rớt mạng lúc lưu: báo giá trong bộ nhớ không bị đổi, bấm lại tạo đơn được ngay', () async {
+    await setVault(
+      quotes: [
+        quote('DVNET', lines: [line('a')]),
+      ],
+    );
+    final real = client;
+    client = MockClient((r) async => r.body.contains('vault_set') ? throw http.ClientException('rớt mạng') : http.Response('{"data":{}}', 200));
+    addTearDown(() => client = real);
+    final q = Cloud.items('quotes').single;
+    await expectLater(markBankPaid(q), throwsA(anything));
+    expect(q['state'], 'quote');
+    await expectLater(placeQuote(q, place: fakePlace()), throwsA(anything));
+    expect(q['state'], 'quote');
+    expect(q['creatingAt'], isNull);
+    client = real;
+    expect(await placeQuote(q, place: fakePlace()), hasLength(1));
   });
 
   test('placeQuote: skips lines PC already created, returns every id, removes quote', () async {

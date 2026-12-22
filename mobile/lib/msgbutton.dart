@@ -131,6 +131,16 @@ Future<List<Map>> serverScheduleRows(String userToken) {
   return rows;
 }
 
+/// Giờ các bài đang chờ đăng trên máy chủ, theo mã Page.
+Future<Map<String, List<DateTime>>> bookedTimes(String userToken) async {
+  final m = <String, List<DateTime>>{};
+  for (final r in await serverScheduleRows(userToken)) {
+    final t = DateTime.tryParse('${r['publish_at']}');
+    if (r['status'] == 'pending' && t != null) (m['${r['page_id']}'] ??= []).add(t.toLocal());
+  }
+  return m;
+}
+
 /// Các bước chuẩn bị (chưa có gì công khai): lỗi nào cũng thành [ButtonUnavailable], trừ token hết hạn.
 Future<String> _prepare(FbPage p, String userToken, String text, List<int>? image, String filename, Duration poll) async {
   try {

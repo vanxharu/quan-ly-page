@@ -111,7 +111,7 @@ void main() {
     tearDown(() => root.deleteSync(recursive: true));
 
     DraftRow row(String page, String text, [List<int>? img]) =>
-        (page: page, text: text, image: img == null ? null : Uint8List.fromList(img), at: DateTime.fromMillisecondsSinceEpoch(1700000000000));
+        (page: page, text: text, image: img == null ? null : Uint8List.fromList(img), at: DateTime.fromMillisecondsSinceEpoch(1700000000000), want: img == null);
 
     test('ghi rồi đọc lại đủ chữ, ảnh, giờ; không để lại thư mục tạm', () async {
       final dir = Directory('${root.path}/bulk-draft');
@@ -120,6 +120,7 @@ void main() {
       expect(back.map((r) => r.page), ['p1', 'p2']);
       expect(back.first.image, [1, 2, 3]);
       expect(back.last.image, isNull);
+      expect(back.map((r) => r.want), [false, true]);
       expect(back.first.at, DateTime.fromMillisecondsSinceEpoch(1700000000000));
       expect(Directory('${dir.path}.tmp').existsSync(), isFalse);
       expect(Directory('${dir.path}.old').existsSync(), isFalse);

@@ -10,6 +10,7 @@ const assert=require('assert'),crypto=require('crypto');
     if(url.includes('oauth2.googleapis.com'))out={access_token:'gat',expires_in:3600};
     else if(url.includes('fcm.googleapis.com')){const t=JSON.parse(o.body).message.token;if(t==='dead'){status=404;out={error:{status:'NOT_FOUND',details:[{errorCode:'UNREGISTERED'}]}};}else out={name:'x'};}
     else if(url.includes('/rest/v1/push_devices')&&method==='GET')out=[{token:'live'},{token:'dead'},{token:'d:app2'}];
+    else if(url.includes('/rest/v1/messages')&&method==='POST')out=[{id:1}];
     else if(url.includes('/rest/v1/pages'))out=[{name:'Shop A'}];
     else if(url.includes('/rest/v1/page_tokens'))out=[{token:'PT'}];
     else if(url.includes('/rest/v1/page_settings'))out=[{page_id:'123',bot_enabled:false}];
@@ -34,7 +35,7 @@ const assert=require('assert'),crypto=require('crypto');
     {sender:{id:'123'},recipient:{id:'U9'},message:{mid:'m2',text:'Dạ giá 50k ạ',is_echo:true}}]}]});
   const pushed=req.filter(r=>r.url.includes('fcm.googleapis.com'));
   assert.ok(pushed.length>0&&JSON.parse(pushed[0].body).message.notification.body==='Giá sao shop?','standby customer message still notifies');
-  const saved=req.filter(r=>r.method==='POST'&&r.url.endsWith('/rest/v1/messages')).map(r=>JSON.parse(r.body));
+  const saved=req.filter(r=>r.method==='POST'&&/\/rest\/v1\/messages(\?|$)/.test(r.url)).map(r=>JSON.parse(r.body));
   assert.deepEqual(saved.map(m=>[m.text,!!m.from_page]),[['Giá sao shop?',false],['Dạ giá 50k ạ',true]],'customer + AI reply stored');
   assert.ok(!req.some(r=>r.url.includes('take_thread_control')),'bot off: never takes the thread from Meta AI');
   delete process.env.FCM_SERVICE_ACCOUNT;req.length=0;

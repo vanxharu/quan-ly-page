@@ -186,8 +186,9 @@ class Updater {
     return body;
   }
 
-  /// Số build của bản đang cài (APK tách theo loại máy có mã phiên bản = 1000 × loại + số build).
-  static Future<int> _myBuild() async => (int.tryParse((await PackageInfo.fromPlatform()).buildNumber) ?? 0) % 1000;
+  /// Số build của bản đang cài, lấy từ tên bản "1.0.N": mã phiên bản của APK tách theo loại máy là 1000 × loại + N,
+  /// lấy dư 1000 thì từ bản 1.0.1000 sẽ ra 0 và app đòi cập nhật mãi.
+  static Future<int> _myBuild() async => buildOf((await PackageInfo.fromPlatform()).version);
 
   /// Mở app lần đầu sau khi cập nhật: hiện nhật ký thay đổi, các bản chưa xem được đánh dấu "Mới".
   /// "Không hiện nữa" thì chỉ hiện lại ở bản sau.

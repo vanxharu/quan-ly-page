@@ -118,7 +118,7 @@ class _PriceListState extends State<PriceListScreen> {
   void initState() {
     super.initState();
     pkgs = _read();
-    Cloud.load(session.token!).then((_) => mounted ? setState(() => pkgs = _read()) : null).whenComplete(() => mounted ? setState(() => busy = false) : null);
+    Cloud.load(session.token!).then<void>((_) => mounted ? setState(() => pkgs = _read()) : null).catchError((Object e) => _say('Chưa tải được bảng giá mới nhất: ${friendlyError(e)}')).whenComplete(() => mounted ? setState(() => busy = false) : null);
   }
 
   List<Map> _read() =>
@@ -261,6 +261,12 @@ class _PriceListState extends State<PriceListScreen> {
       );
     }
 
+    var err = '';
+    bool bad() =>
+        plat.text.trim().isEmpty ||
+        svc.text.trim().isEmpty ||
+        (fixed && parseMoney(qty.text) <= 0) ||
+        (split ? ['VIP', 'thường'] : ['']).any((t) => parsePrice(rows[t]!.price.text) <= 0);
     final ok = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -301,7 +307,14 @@ class _PriceListState extends State<PriceListScreen> {
                   ),
                 for (final t in split ? ['VIP', 'thường'] : ['']) tierBox(c, set, t),
                 const SizedBox(height: 12),
-                FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lưu')),
+                if (err.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(err, style: const TextStyle(color: Bs.red))),
+                FilledButton(
+                  // Thiếu ô nào thì báo ngay trong bảng, không đóng làm mất chữ đã nhập.
+                  onPressed: () => bad()
+                      ? set(() => err = 'Cần nền tảng, dịch vụ${fixed ? ', số lượng' : ''} và giá${split ? ' cho cả VIP và thường' : ''}.')
+                      : Navigator.pop(c, true),
+                  child: const Text('Lưu'),
+                ),
               ],
             ),
           ),
@@ -310,9 +323,6 @@ class _PriceListState extends State<PriceListScreen> {
     );
     if (ok != true) return;
     final n = parseMoney(qty.text), use = split ? ['VIP', 'thường'] : [''];
-    if (plat.text.trim().isEmpty || svc.text.trim().isEmpty || (fixed && n <= 0) || use.any((t) => parsePrice(rows[t]!.price.text) <= 0)) {
-      return _say('Cần nền tảng, dịch vụ và giá cho ${split ? 'cả VIP và thường' : 'gói'}.');
-    }
     final next = [
       for (final t in use)
         () {
@@ -410,7 +420,8 @@ class _PriceListState extends State<PriceListScreen> {
                           icon: const Icon(Icons.delete_outline),
                           onPressed: busy
                               ? null
-                              : () {
+                              : () async {
+                                  if (!await confirm(context, 'Xoá ${e.key}?', 'Bot sẽ không bán dịch vụ này nữa.')) return;
                                   final gone = {for (final p in e.value) p['id']};
                                   _save(
                                     (fresh) => [

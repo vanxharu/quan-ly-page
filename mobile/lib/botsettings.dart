@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'activity.dart' show cutText;
 import 'api.dart';
 import 'baostar.dart';
 import 'cloud.dart';
@@ -416,8 +417,10 @@ class _PageBotScreenState extends State<PageBotScreen> {
     snack(context, failed.isEmpty ? 'Đã áp dụng cho ${picked.length} Page' : 'Chưa áp được cho: ${failed.join(', ')}');
   }
 
-  Future<void> save(Map<String, dynamic> body, [String done = 'Đã lưu']) async {
+  /// Trả false khi chưa lưu được (đã báo lỗi).
+  Future<bool> save(Map<String, dynamic> body, [String done = 'Đã lưu']) async {
     setState(() => saving = true);
+    var ok = true;
     try {
       final r = await botSettings({'pageId': pid, ...body});
       _take(r, (body['set'] as Map? ?? const {}).keys);
@@ -436,16 +439,44 @@ class _PageBotScreenState extends State<PageBotScreen> {
         );
       }
     } catch (e) {
+      ok = false;
       if (mounted) snack(context, 'Chưa lưu được: ${friendlyError(e)}');
     }
     if (mounted) setState(() => saving = false);
+    return ok;
   }
 
-  Widget _toggle(String key, String title, String sub, {bool def = true}) => SwitchListTile(
+  /// Lưu một mẫu trả lời; lỗi thì mở lại bảng soạn với đúng chữ vừa nhập, không phải gõ lại.
+  Future<void> _saveRule(Map<String, dynamic> rule, Map? old, Future<void> Function([Map?]) edit) async {
+    final ok = await save({
+      'rules': {
+        'upsert': [rule],
+      },
+    });
+    if (!ok && mounted) await edit({...?old, ...rule});
+  }
+
+  Future<void> _removeRule(Map r) async {
+    if (!await confirm(context, 'Xoá câu trả lời này?', '${r['name']}')) return;
+    await save({
+      'rules': {
+        'remove': [r['id']],
+      },
+    }, 'Đã xoá');
+  }
+
+  /// Gửi thử câu trả lời từ khoá đúng như bot: chạy kịch bản nếu mẫu gắn kịch bản, không thì gửi chữ đã điền tên.
+  Future<void> _tryRule(Map r, Conversation me) => r['flow_id'] != null
+      ? server('run_flow', {'userToken': session.token, 'pageId': pid, 'psid': me.customerId, 'flowId': r['flow_id']})
+      : _sendFilled(me, '${r['reply'] ?? ''}');
+
+  Future<void> _sendFilled(Conversation me, String text) => sendToPsid(widget.page, me.customerId, fillTemplate(text.trim(), me.customerName, const {}), test: true);
+
+  Widget _toggle(String key, String title, String sub) => SwitchListTile(
     tileColor: Bs.surface,
     title: Text(title),
     subtitle: Text(sub),
-    value: s[key] ?? def,
+    value: s.isNotEmpty && (s[key] ?? true) != false, // Page chưa có dòng cài đặt: máy chủ coi như tắt hết
     onChanged: saving
         ? null
         : (v) => save({
@@ -579,7 +610,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                     decoration: InputDecoration(
                       labelText: 'Chạy kịch bản',
                       errorText: replyErr,
-                      helperText: flows.isEmpty ? 'Chưa có kịch bản. Tạo ở Thêm › Kịch bản bot.' : null,
+                      helperText: flows.isEmpty ? 'Chưa có kịch bản. Tạo ở Tự động › Kịch bản bot.' : null,
                     ),
                     items: [
                       for (final f in flows)
@@ -604,7 +635,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                 Row(
                   children: [
                     if (!useFlow) ...[
-                      TestButton(page: widget.page, send: (me) => sendToPsid(widget.page, me.customerId, reply.text.trim(), test: true)),
+                      TestButton(page: widget.page, send: (me) => _sendFilled(me, reply.text)),
                       const SizedBox(width: 8),
                     ],
                     Expanded(
@@ -627,21 +658,15 @@ class _PageBotScreenState extends State<PageBotScreen> {
     );
     if (ok != true) return;
     final words = keys.text.split(',').map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
-    save({
-      'rules': {
-        'upsert': [
-          {
-            if (r != null) 'id': r['id'],
+    await _saveRule({
+            if (r?['id'] != null) 'id': r!['id'],
             'name': name.text.trim().isEmpty ? (words.isEmpty ? 'Mọi tin' : words.first) : name.text.trim(),
             'keywords': words,
             'match': exact ? 'exact' : 'contains',
             'reply': reply.text.trim(),
             'flow_id': useFlow ? flow : null,
             'enabled': r?['enabled'] ?? true,
-          },
-        ],
-      },
-    });
+          }, r, editRule);
   }
 
   String _answer(Map r) => flows.where((f) => '${f['id']}' == '${r['flow_id']}').map((f) => '▶ Kịch bản: ${f['name']}').firstOrNull ?? '${r['reply'] ?? ''}';
@@ -737,7 +762,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                     ? null
                     : () {
                         final all = sampleRules(flows);
-                        if (all == null) return snack(context, 'Vào Thêm › Kịch bản bot › "Tạo 5 kịch bản mẫu" trước');
+                        if (all == null) return snack(context, 'Vào Tự động › Kịch bản bot › "Tạo 5 kịch bản mẫu" trước');
                         final have = {for (final r in rules) '${r['name']}'};
                         final add = all.where((r) => !have.contains(r['name'])).toList();
                         if (add.isEmpty) return snack(context, 'Đã có đủ từ khoá mẫu');
@@ -815,17 +840,13 @@ class _PageBotScreenState extends State<PageBotScreen> {
                   IconButton(
                     tooltip: 'Gửi thử',
                     icon: const Icon(Icons.send_to_mobile_outlined),
-                    onPressed: () => TestSend.run(context, widget.page, (me) => sendToPsid(widget.page, me.customerId, '${r['reply']}', test: true)),
+                    onPressed: () => TestSend.run(context, widget.page, (me) => _tryRule(r, me)),
                   ),
                   IconButton(
                     icon: const Icon(Icons.delete_outline),
                     onPressed: saving
                         ? null
-                        : () => save({
-                            'rules': {
-                              'remove': [r['id']],
-                            },
-                          }, 'Đã xoá'),
+                        : () => _removeRule(r),
                   ),
                 ],
               ),
@@ -965,7 +986,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                     isExpanded: true,
                     decoration: InputDecoration(
                       labelText: 'Gửi bước đầu của kịch bản',
-                      helperText: flows.isEmpty ? 'Chưa có kịch bản. Tạo ở Thêm › Kịch bản bot.' : null,
+                      helperText: flows.isEmpty ? 'Chưa có kịch bản. Tạo ở Tự động › Kịch bản bot.' : null,
                     ),
                     items: [
                       for (final f in flows)
@@ -999,8 +1020,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                     if (dm == 1) ...[
                       TestButton(
                         page: widget.page,
-                        send: (me) =>
-                            sendToPsid(widget.page, me.customerId, reply.text.trim().replaceAll('{tên}', me.customerName.split(' ').last), test: true),
+                        send: (me) => _sendFilled(me, reply.text),
                       ),
                       const SizedBox(width: 8),
                     ],
@@ -1027,11 +1047,8 @@ class _PageBotScreenState extends State<PageBotScreen> {
     final words = keys.text.split(',').map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
     // Mẫu có từ khoá xét trước mẫu "mọi bình luận" (máy chủ xếp theo ưu tiên rồi mới tới thứ tự tạo).
     final prio = words.isEmpty ? 0 : max(1, num.tryParse('${r?['priority']}')?.toInt() ?? 1);
-    save({
-      'rules': {
-        'upsert': [
-          {
-            if (r != null) 'id': r['id'],
+    await _saveRule({
+            if (r?['id'] != null) 'id': r!['id'],
             'kind': 'comment',
             'name': name.text.trim().isEmpty ? (words.isEmpty ? 'Mọi bình luận' : words.first) : name.text.trim(),
             'keywords': words,
@@ -1041,10 +1058,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
             'flow_id': dm == 2 ? flow : null,
             'priority': prio,
             'enabled': r?['enabled'] ?? true,
-          },
-        ],
-      },
-    });
+          }, r, editCommentRule);
   }
 
   Widget _comments() {
@@ -1182,11 +1196,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                   icon: const Icon(Icons.delete_outline),
                   onPressed: saving
                       ? null
-                      : () => save({
-                          'rules': {
-                            'remove': [r['id']],
-                          },
-                        }, 'Đã xoá'),
+                      : () => _removeRule(r),
                 ),
                 onTap: () => editCommentRule(r),
               ),
@@ -1216,7 +1226,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
           label: const Text('Điền menu mẫu'),
           onPressed: () async {
             final m = sampleMenu(flows);
-            if (m == null) return snack(context, 'Vào Thêm › Kịch bản bot › "Tạo 5 kịch bản mẫu" trước');
+            if (m == null) return snack(context, 'Vào Tự động › Kịch bản bot › "Tạo 5 kịch bản mẫu" trước');
             if ((menu.isNotEmpty || ice.isNotEmpty) &&
                 !await confirm(context, 'Thay menu và câu hỏi gợi ý hiện tại?', 'Chưa lưu thì vẫn giữ bản cũ trên Messenger.')) {
               return;
@@ -1501,16 +1511,19 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
   List<Map> get list => (Cloud.part('tpl')['templates'] as List? ?? []).whereType<Map>().toList();
 
   /// Sửa trên bản mới nhất vừa tải về (không dùng bản cũ trong máy, kẻo mất mẫu PC vừa thêm / kho chưa tải được).
-  Future<void> _save(List<Map> Function(List<Map> fresh) change) async {
+  Future<bool> _save(List<Map> Function(List<Map> fresh) change) async {
     setState(() => saving = true);
+    var ok = true;
     try {
       await Cloud.updatePart('tpl', (tpl) => {...tpl, 'templates': change(list)});
       session.vault = Vault.fromData(Cloud.data);
       if (mounted) snack(context, 'Đã lưu, PC cũng thấy');
     } catch (e) {
+      ok = false;
       if (mounted) snack(context, 'Chưa lưu được: ${friendlyError(e)}');
     }
     if (mounted) setState(() => saving = false);
+    return ok;
   }
 
   /// Gửi thử mẫu (chữ đã điền tên bạn + ảnh) qua Page bạn chọn.
@@ -1531,7 +1544,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
     if (page == null || !mounted) return;
     final tpl = Template('${t['title']}', '', '${t['content'] ?? ''}', '${t['imageData'] ?? ''}');
     await TestSend.run(context, page, (me) async {
-      final text = fillTemplate(tpl.content, me.customerName, session.vault?.vars ?? const {});
+      final text = fillTemplate(tpl.content, me.customerName, session.vault?.vars ?? const {}, pageName: page.name);
       if (text.trim().isNotEmpty) await sendToPsid(page, me.customerId, text, test: true);
       if (tpl.imageBytes != null) await sendImage(me, tpl.imageBytes!, 'mau.jpg', test: true);
     });
@@ -1599,11 +1612,13 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
         },
       ),
     );
-    if (ok != true || title.text.trim().isEmpty) return;
+    if (ok != true || (content.text.trim().isEmpty && image.isEmpty)) return;
+    // Quên đặt tên: lấy phím tắt / dòng đầu của nội dung, không bỏ mất mẫu vừa soạn.
+    final name = [title.text, short.text, content.text.trim().split('\n').first, 'Mẫu có ảnh'].map((x) => x.trim()).firstWhere((x) => x.isNotEmpty);
     final item = {
       ...?t,
       'id': t?['id'] ?? uid('tpl'),
-      'title': title.text.trim(),
+      'title': cutText(name, 60),
       'shortcut': short.text.trim().replaceFirst('/', ''),
       'content': content.text,
     };
@@ -1612,7 +1627,8 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
     } else {
       item['imageData'] = image;
     }
-    await _save((l) => t == null || !l.any((x) => x['id'] == t['id']) ? [...l, item] : [for (final x in l) x['id'] == t['id'] ? item : x]);
+    final saved = await _save((l) => !l.any((x) => x['id'] == item['id']) ? [...l, item] : [for (final x in l) x['id'] == item['id'] ? item : x]);
+    if (!saved && mounted) await edit(item); // lỗi mạng: mở lại với chữ vừa soạn
   }
 
   @override
