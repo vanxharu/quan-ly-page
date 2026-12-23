@@ -192,7 +192,7 @@ async function post_schedule({ userToken, op, pageId, postId, at }) {
   throw new Error('Thiếu thao tác.');
 }
 async function publish_due() {
-  const due = await db(`scheduled_posts?status=eq.pending&publish_at=lte.${new Date().toISOString()}&select=post_id,page_id,error&limit=20`);
+  const due = await db(`scheduled_posts?status=eq.pending&publish_at=lte.${new Date().toISOString()}&select=post_id,page_id,error&order=publish_at.asc&limit=20`);
   for (const p of due || []) {
     let patch = { status: 'published', error: '', done_at: new Date().toISOString() };
     try { await fb(`/${p.post_id}`, await pageToken(p.page_id), { is_published: true }); }

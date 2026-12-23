@@ -400,7 +400,7 @@ app.whenReady().then(async () => {
     let u; try { u = new URL(url); } catch { return { error: 'URL API không hợp lệ.' }; }
     if (u.protocol !== 'https:') return { error: 'URL API phải là https.' };
     try {
-      const r = await net.fetch(u.href, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body || {}) });
+      const r = await net.fetch(u.href, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(120e3) }); // web treo không trả lời: đừng kẹt "Đang tạo đơn…" mãi
       const text = await r.text();
       try { return { status: r.status, json: JSON.parse(text) }; } catch { return { status: r.status, error: `API trả về không phải JSON (HTTP ${r.status}): ${text.slice(0, 160)}` }; }
     } catch (err) { return { error: 'Không gọi được API dịch vụ: ' + err.message }; }
@@ -704,14 +704,14 @@ app.whenReady().then(async () => {
   ipcMain.handle('sys-idle', e => fromPage(e) ? powerMonitor.getSystemIdleTime() : 0);
   ipcMain.handle('tg-send', async (e, a) => { if (!fromPage(e)) return { error: 'denied' };
     try { const r = await net.fetch(`https://api.telegram.org/bot${encodeURIComponent(String(a?.token || '')).replace(/%3A/gi, ':')}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: String(a?.chat || ''), text: String(a?.text || '').slice(0, 4000), disable_web_page_preview: true }) });
+        body: JSON.stringify({ chat_id: String(a?.chat || ''), text: String(a?.text || '').slice(0, 4000), disable_web_page_preview: true }), signal: AbortSignal.timeout(60e3) });
       const j = await r.json().catch(() => ({})); return j.ok ? { ok: true } : { error: j.description || ('HTTP ' + r.status) }; }
     catch (err) { return { error: err.message }; } });
   // Telegram: gọi API bất kỳ (getUpdates chờ dài để điều khiển app từ điện thoại, sendMessage, answerCallbackQuery…).
   ipcMain.handle('tg-api', async (e, a) => { if (!fromPage(e)) return { ok: false, description: 'denied' };
     const tok = String(a?.token || '').trim(), method = String(a?.method || '');
     if (!/^\d+:[\w-]+$/.test(tok) || !/^[a-zA-Z]+$/.test(method)) return { ok: false, description: 'Bot token không đúng dạng' };
-    try { const r = await net.fetch(`https://api.telegram.org/bot${tok}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(a?.params || {}) });
+    try { const r = await net.fetch(`https://api.telegram.org/bot${tok}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(a?.params || {}), signal: AbortSignal.timeout(60e3) }); // getUpdates chờ 25 giây; mạng đứt lặng lẽ thì hỏi lại, không thì bot Telegram im luôn
       return await r.json().catch(() => ({ ok: false, description: 'HTTP ' + r.status })); }
     catch (err) { return { ok: false, description: err.message }; } });
   // Telegram: tải ảnh bạn gửi bot (để gửi cho khách / làm ảnh bài) → dataURL.

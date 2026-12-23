@@ -16,7 +16,7 @@ const day=(d,h)=>{const t=new Date();t.setDate(t.getDate()+d);t.setHours(h,0,0,0
     pageOf:i=>({id:i.pageKey,name:'Page '+i.pageKey,access_token:'t'}),inSel:()=>true,STATUS:{scheduled:['Đã hẹn trên FB'],posted:['Đã đăng'],scheduling:['Đang']},
     getSettings:async()=>({windows:W.Pure.DEFAULT_WINDOWS,perDay:1,weekdays:[0,1,2,3,4,5,6],days:[],pages:{}}),cfgFor:s=>({windows:W.Pure.parseWindows(s.windows),perDay:s.perDay,weekdays:s.weekdays}),
     norm:v=>String(v||'').toLowerCase(),fmtTime:t=>String(t),refresh:()=>{},log:(c,t)=>logs.push(t),logLinks:()=>{},$:()=>({replaceChildren(){},disabled:false}),ensureGolden:async()=>{},
-    api:async(path)=>{const id=path.split('/')[1];if(path.endsWith('/scheduled_posts'))return {data:metaPosts[id]||[]};if(path.endsWith('/published_posts'))return {data:[]};return {data:[]};},
+    api:async()=>({data:[]}),apiPaged:async path=>path.endsWith('/scheduled_posts')?metaPosts[path.split('/')[1]]||[]:[],
     App:{pageById:id=>({id,name:'Page '+id,access_token:'t'}),planner:{},plannerRunning:new Set(),batchProgress:null,publish:async()=>({id:'NEW'})},
     patch:async(id,ch)=>{db.fbScheduleQueueV1=db.fbScheduleQueueV1.map(i=>i.id===id?{...i,...ch}:i);},Date,Map,Set,Math,Number,String,Error,Object,Promise,JSON,Array});
   vm.runInContext(section+';this.all=scheduleAll;',ctx);

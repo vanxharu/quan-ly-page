@@ -32,7 +32,7 @@
         const lists = await pool(pages, 5, async p => {
           const [posts, sched] = await Promise.all([
             to > Date.now() - 864e5 * 400 && from < Date.now() ? apiPaged(`/${p.id}/posts`, { fields: 'id,message,created_time,permalink_url,full_picture', since: Math.floor(from / 1000), until: Math.floor(Math.min(to, Date.now()) / 1000), limit: 100 }, p.access_token, 2).catch(e => { errors.push(`${p.name}: ${e.message}`); return []; }) : [],
-            to > Date.now() ? api(`/${p.id}/scheduled_posts`, { fields: 'id,message,scheduled_publish_time,full_picture', limit: 100 }, 'GET', p.access_token).then(r => r.data).catch(() => []) : []]);
+            to > Date.now() ? apiPaged(`/${p.id}/scheduled_posts`, { fields: 'id,message,scheduled_publish_time,full_picture', limit: 100 }, p.access_token).catch(() => []) : []]);
           return [...posts.map(x => ({ type: 'posted', at: new Date(x.created_time).getTime(), text: x.message, page: p, link: x.permalink_url, img: x.full_picture || '' })),
             ...sched.map(x => ({ type: 'fb', at: x.scheduled_publish_time * 1000, text: x.message, page: p, fbId: x.id, img: x.full_picture || '' }))];
         });

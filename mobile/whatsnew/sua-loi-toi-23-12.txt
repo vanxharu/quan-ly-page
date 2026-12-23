@@ -1,0 +1,10 @@
+SỬA LỖI
+• Tạo đơn: **không trừ tiền Baostar 2 lần** khi app bị tắt giữa chừng
+Trước: App bị tắt (hoặc máy hết pin) đúng lúc đang tạo đơn, mở lại bấm tạo thì có thể ra thêm một đơn giống hệt.
+Sau: App báo đơn đó **chưa rõ đã tạo chưa** và hỏi bạn trước, chỉ tạo lại khi bạn đồng ý.
+• Bot trả lời: tin dài có nút bấm **không còn bị cắt giữa chừng**
+Trước: Bước kịch bản dài hơn 640 ký tự (vd bảng giá) mà có nút thì khách chỉ nhận được phần đầu.
+Sau: Khách nhận đủ chữ, nút nằm ngay dưới tin. Tin dài hơn 2000 ký tự được chia thành nhiều tin.
+• Bot trả lời: câu chào và câu trả lời mặc định gọi đúng tên khách
+Trước: Khách bấm "Bắt đầu" có thể thấy nguyên chữ "{tên}".
+Sau: Hiện đúng tên khách.

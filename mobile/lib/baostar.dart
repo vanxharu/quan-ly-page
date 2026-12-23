@@ -206,10 +206,13 @@ String? placedId(Map q, Map l, List<Map> orders, {required bool multi}) {
 /// Tạo đơn còn lỗi một phần: ids = mã đơn đã có (kể cả lần trước).
 const uncertainMsg = 'Chưa rõ Baostar đã tạo đơn chưa (mất kết nối lúc tạo). Xem Lịch sử đơn trên Baostar trước khi tạo lại để tránh trừ tiền 2 lần';
 
+/// Khoá tạo đơn còn sót quá 3 phút: lần trước app (hoặc PC) bị tắt giữa chừng, dòng chưa có mã đơn thì chưa rõ Baostar đã tạo chưa.
+bool _cutOff(Map q) => ((q['creatingAt'] ?? 0) as num) > 0 && now() - ((q['creatingAt'] ?? 0) as num) >= 180000;
+
 /// Dòng báo giá lần trước mất kết nối khi tạo đơn (có thể Baostar đã tạo) và chưa có mã đơn.
 List<Map> uncertainLines(Map quote) => [
   for (final l in linesOf(quote))
-    if (l['uncertain'] != null && lineOrderId(l).isEmpty) l,
+    if ((l['uncertain'] != null || _cutOff(quote)) && lineOrderId(l).isEmpty) l,
 ];
 
 class PlaceError implements Exception {
@@ -239,6 +242,7 @@ Future<List<String>> placeQuote(
   final q = fresh!;
   var multi = (q['lines'] as List?)?.isNotEmpty == true, lines = linesOf(q);
   for (final l in lines) {
+    if (_cutOff(q) && lineOrderId(l).isEmpty) l['uncertain'] ??= now();
     if (uids['${l['id']}'] case final u?) l['uid'] = u;
   }
   // Báo giá bot tạo khi gói chưa chọn máy chủ: lấy máy chủ Văn đã gắn cho gói (Bảng giá bán) lúc tạo đơn.

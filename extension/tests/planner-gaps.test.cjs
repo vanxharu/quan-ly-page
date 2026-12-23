@@ -10,7 +10,7 @@ const at=(d,h)=>{const t=new Date();t.setDate(t.getDate()+d);t.setHours(h,0,0,0)
   const ctx=vm.createContext({Pure:W.Pure,QUEUE:'fbScheduleQueueV1',DB:{get:async(k,f)=>structuredClone(db[k]??f),set:async(k,v)=>{db[k]=structuredClone(v);}},
     pageOf:i=>({id:i.pageKey}),getSettings:async()=>({windows:W.Pure.DEFAULT_WINDOWS,perDay:1,weekdays:[1],days:[],pages:{}}),cfgFor:s=>({windows:W.Pure.parseWindows(s.windows),perDay:s.perDay,weekdays:s.weekdays}),
     ensureGolden:async()=>{},App:{planner:{},selected:()=>[{id:'1',name:'A',access_token:'t'},{id:'2',name:'B',access_token:'t'}],pageById:id=>({id,name:id})},
-    api:async path=>path.endsWith('/scheduled_posts')&&path.startsWith('/2')?{data:[{id:'2_m',message:'hẹn tay',scheduled_publish_time:Math.floor(at(3,20)/1000)}]}:{data:[]},
+    api:async()=>({data:[]}),apiPaged:async path=>path.endsWith('/scheduled_posts')&&path.startsWith('/2')?[{id:'2_m',message:'hẹn tay',scheduled_publish_time:Math.floor(at(3,20)/1000)}]:[],
     h:()=>({}),$:()=>null,log:()=>{},refresh:()=>{},norm:v=>String(v||''),Date,Map,Set,Math,Number,String,Object,Promise,JSON,Array,Error});
   vm.runInContext(section+';this.scan=gapScan;',ctx);
   const {days,plan}=await ctx.scan(dk(at(1,0)),dk(at(3,0)));

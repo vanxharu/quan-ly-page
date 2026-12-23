@@ -59,6 +59,14 @@ const ad=load('../../server/fb-admin.ts'),wh=load('../../server/fb-webhook.ts');
   settings={bot_enabled:true,fallback_text:'Shop sẽ trả lời ngay ạ'};sent.length=0;
   await wh.handle({object:'page',entry:[{id:'123',messaging:[{sender:{id:'9'},recipient:{id:'123'},postback:{payload:'FLOW:22222222-2222-2222-2222-222222222222',title:'Bảng giá'}}]}]});
   assert.equal(sent.at(-1)?.message.text,'Shop sẽ trả lời ngay ạ');
+  settings.fallback_text='Chào {tên}, shop trả lời ngay ạ';sent.length=0;
+  await wh.handle({object:'page',entry:[{id:'123',messaging:[{sender:{id:'9'},recipient:{id:'123'},postback:{payload:'GET_STARTED',title:'Bắt đầu'}}]}]});
+  assert.equal(sent.at(-1).message.text,'Chào Anh, shop trả lời ngay ạ');
+  // Bảng giá dài: > 640 ký tự kèm nút thì vẫn đủ chữ + nút trả lời nhanh; > 2000 ký tự thì chia nhiều tin, nút ở tin cuối.
+  const row=k=>`• Gói ${k}: ${k}000 like giá ${k}0.000đ`,list=k=>Array.from({length:k},(_,i)=>row(i+1)).join('\n'),step=k=>({id:'s9',text:list(k),buttons:[{title:'Đặt đơn',next:'s1'}]});
+  for(const [k,parts] of [[10,1],[30,1],[120,3]]){flowRow.steps[2]=step(k);sent.length=0;await wh.handle({object:'run_flow',pageId:'123',psid:'9',flowId:flowRow.id,stepId:'s9'});
+    const ms=sent.map(x=>x.message),text=m=>m.text||m.attachment.payload.text;assert.equal(ms.length,parts,k+' dòng');assert.equal(ms.map(text).join('\n'),list(k),'không mất chữ');
+    assert.ok(ms.every(m=>(m.text||'').length<=2000&&(m.attachment?.payload.text||'').length<=640));assert.equal(!!ms.at(-1).attachment,k===10);if(k>10)assert.equal(ms.at(-1).quick_replies[0].title,'Đặt đơn');}
   // >3 nút: trả lời nhanh cho nút thường, nút link thành dòng chữ; toàn nút link thì không gửi quick_replies rỗng.
   const f={id:'F'},u=t=>({title:t,url:'https://x/'+t}),n=t=>({title:t,next:'s2'});
   const m1=wh.stepMessage(f,{text:'Chọn',buttons:[n('A'),n('B'),n('C'),u('Web')]},{});

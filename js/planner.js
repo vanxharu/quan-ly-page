@@ -230,8 +230,8 @@
   async function metaScheduled(page, { fresh = false } = {}) {
     const hit = metaCache.get(page.id);
     if (hit && !fresh && Date.now() - hit.at < 60e3) return hit.list;
-    const r = await api(`/${page.id}/scheduled_posts`, { fields: 'id,message,scheduled_publish_time', limit: 100 }, 'GET', page.access_token);
-    const list = (r.data || []).map(p => ({ id: p.id, message: p.message || '', at: Number(p.scheduled_publish_time) * 1000 || 0 }));
+    const r = await apiPaged(`/${page.id}/scheduled_posts`, { fields: 'id,message,scheduled_publish_time', limit: 100 }, page.access_token); // hẹn hơn 100 bài: đọc hết, không thì xếp trùng giờ / trùng bài
+    const list = r.map(p => ({ id: p.id, message: p.message || '', at: Number(p.scheduled_publish_time) * 1000 || 0 }));
     metaCache.set(page.id, { at: Date.now(), list });
     return list;
   }
