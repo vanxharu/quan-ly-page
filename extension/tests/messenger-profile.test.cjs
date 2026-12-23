@@ -3,7 +3,8 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const bot=fs.readFileSync(__dirname+'/../../js/bot.js','utf8').replace(/\r/g,'');
 const part=bot.slice(bot.indexOf('  const NOT_PRIMARY'),bot.indexOf('  // ── Menu & lời chào ──'));
-const App={};vm.runInNewContext(part,{App,api:null,Error,RegExp});
+const lib={URL,MetaAIProtocol:{}};lib.window=lib;vm.runInNewContext(fs.readFileSync(__dirname+'/../../js/lib/pure.js','utf8'),lib);
+const App={};vm.runInNewContext(part,{App,Pure:lib.Pure,api:null,Error,RegExp});
 const page={id:'P',access_token:'tok'};
 function caller(fail){const calls=[];return {calls,call:async(path,params,method,token)=>{calls.push({path,params:JSON.parse(JSON.stringify(params)),method,token});if(fail&&method==='POST'&&params.persistent_menu)throw new Error(fail);return {result:'success'};}};}
 (async()=>{

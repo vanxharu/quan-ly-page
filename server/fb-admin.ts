@@ -64,6 +64,30 @@ function splitText(text, max = 2000) {
   if (rest.trim() || !out.length) out.push(rest);
   return out;
 }
+// ── Tin tự động không được nhắc tới bảo hành (Văn yêu cầu 23/12/2026) ──
+// Bỏ câu có nhắc; câu có giá / link / mã đơn thì chỉ bỏ cụm bảo hành, giữ phần còn lại. Trả '' khi không còn gì.
+// Đoạn này chép y hệt ở js/lib/pure.js, server/fb-webhook.ts, server/fb-admin.ts (test no-warranty so 3 bản).
+const WARR = /bảo\s*hành|bao\s+hanh|(?<![\p{L}\d])k?bh(?=\s*\d|[^\p{L}\d]*$)|bù\s+(?:lại\s+)?miễn\s+phí|tụt[^.!?\n]{0,30}\sbù(?!\p{L})|cam\s+kết\s+không\s+tụt/imu;
+const WARR_PHRASE = /(?:(?<!\p{L})(?:đã|có|được|kèm|gồm|không|và)\s+)*(?:bảo\s*hành|bao\s+hanh|(?<![\p{L}\d])k?bh(?=\s*\d|[^\p{L}\d]*$)|bù\s+(?:lại\s+)?miễn\s+phí|cam\s+kết\s+không\s+tụt)(?:\s*(?:trọn đời|dài hạn|rõ ràng|tụt giảm|(?:trong\s+)?\d+\s*(?:ngày|tháng|năm|d|h)(?!\p{L})|trong thời gian bảo hành))*/giu;
+const WARR_KEEP = /\d[\d.,]*\s*(?:đ|k|vnđ|vnd|₫)(?!\p{L})|https?:\/\/|(?<!\p{L})(?:DV[A-Z0-9]{4,}|STK|SL\s*\d)/iu;
+function noWarranty(text) {
+  const src = String(text ?? ''), s = src.normalize('NFC');
+  if (!WARR.test(s)) return src;
+  const strip = x => x.split(/(?<=,)\s+/).map(c => !WARR.test(c) ? c : WARR_KEEP.test(c) ? c.replace(WARR_PHRASE, '') : '').filter(c => c.trim()).join(' ');
+  const line = l => {
+    if (!WARR.test(l)) return l;
+    l = l.replace(/\s*\(([^()]*)\)/g, (m, x) => { if (!WARR.test(x)) return m; const k = strip(x).replace(/[\s,;]+$/, ''); return k ? ` (${k})` : ''; });
+    if (!WARR.test(l)) return l;
+    // Một câu kết thúc bằng . ! ? hoặc biểu tượng cảm xúc; gạch nối " - " ngăn các ý trong dòng quảng cáo.
+    const out = l.split(/(?<=[.!?…]|\p{Extended_Pictographic}\uFE0F?)\s+/u).flatMap(x => WARR_KEEP.test(x) ? [strip(x)] : x.split(/\s+(?=[-–—]\s)/).filter(c => !WARR.test(c)))
+      .filter(x => x.trim()).join(' ').replace(/ {2,}/g, ' ').replace(/\s+([,;:.])/g, '$1').replace(/·(?:\s*·)+/g, '·').replace(/^\s*[-–—]\s+(?=\p{L})/u, '').replace(/[\s,;·–—-]+$/, '');
+    return /[\p{L}\d]/u.test(out) ? out : null;
+  };
+  return s.split('\n').map(line).filter(l => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+// Tên nút / tiêu đề ngắn: đổi chữ, không bỏ nút.
+const noWarrantyTitle = t => String(t ?? '').normalize('NFC').replace(/bảo\s*hành(?:\s+đơn(?:\s+hàng)?)?/giu, 'Hỗ trợ đơn');
+// ── hết đoạn chép chung ──
 // Nhắn khách bằng bot; tin dài gửi nhiều phần. Trả kết quả phần đầu: phần sau lỗi thì khách đã nhận phần đầu, không ném lỗi (thử lại sẽ nhắn trùng).
 async function tellPsid(token, psid, text) {
   let first = null;
@@ -112,9 +136,9 @@ async function profile({ pageId }) {
   const s = (await db(`page_settings?page_id=eq.${pageId}&select=*`))?.[0] || {};
   // type 'reply' (app Android "Trả lời"): bot gửi đúng chữ này; 'text' (PC "như khách gõ chữ"): xét như từ khoá. Payload tối đa 1000 ký tự.
   const payloadOf = m => m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' ? `REPLY:${String(m.value).slice(0, 990)}` : `TEXT:${String(m.value || m.title).slice(0, 990)}`;
-  const action = m => m.type === 'url' ? { type: 'web_url', title: Array.from(String(m.title)).slice(0, 30).join(''), url: m.value } : { type: 'postback', title: Array.from(String(m.title)).slice(0, 30).join(''), payload: payloadOf(m) };
+  const action = m => m.type === 'url' ? { type: 'web_url', title: Array.from(noWarrantyTitle(m.title)).slice(0, 30).join(''), url: m.value } : { type: 'postback', title: Array.from(noWarrantyTitle(m.title)).slice(0, 30).join(''), payload: payloadOf(m) };
   const body = { get_started: { payload: 'GET_STARTED' } };
-  if (s.greeting) body.greeting = [{ locale: 'default', text: s.greeting.slice(0, 160) }];
+  const greeting = noWarranty(s.greeting || ''); if (greeting) body.greeting = [{ locale: 'default', text: greeting.slice(0, 160) }];
   // Giống trang web: mục chưa có đích (hoặc link sai) bị Facebook từ chối cả menu → bỏ riêng mục đó.
   const all = (s.persistent_menu || []).filter(m => m.title && m.value);
   const menu = all.filter(m => m.type !== 'url' || /^https?:\/\/\S+$/i.test(String(m.value).trim())).slice(0, 20);
@@ -263,7 +287,7 @@ async function followups(now = Date.now()) {
       // Giữ khoá trước khi gửi: 2 lượt cron chạy chồng không nhắc khách 2 lần.
       const token = await pageToken(pid); if (!token) continue; // Page chưa có token: chưa giữ khoá, lượt sau thử lại
       if (!(await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { key: `fu:${q.id}`, value: String(now) } }))?.length) continue;
-      const msg = fillFollowup(text, q, conv.name || name);
+      const msg = noWarranty(fillFollowup(text, q, conv.name || name)) || `Dạ báo giá ${q.payCode || ''} shop vẫn giữ cho mình ạ, mình cần hỗ trợ gì cứ nhắn shop nhé.`;
       try {
         const res = await tellPsid(token, conv.psid, msg);
         await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pid, psid: conv.psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { followup: true, mabot: true } } }).catch(() => {});
@@ -418,7 +442,7 @@ async function orderWatch(now = Date.now()) {
         // Giữ khoá trước khi gửi (2 lượt cron chạy chồng không gửi 2 lần); gửi lỗi thì trả khoá để thử lại lượt sau.
         const claimed = await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { key: `od:${ref}`, value: String(now) } });
         if (!claimed?.length) continue;
-        const msg = doneMessage(group, cfg.text, conv.name || name);
+        const msg = noWarranty(doneMessage(group, cfg.text, conv.name || name)) || 'Dạ đơn của mình đã xong rồi ạ ✅';
         try {
           const res = await tellPsid(token, conv.psid, msg);
           await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pid, psid: conv.psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { orderDone: true, mabot: true } } }).catch(() => {});
@@ -574,7 +598,7 @@ async function scheduledOrders(now = Date.now()) {
         const conv = (await db(`conversations?page_id=eq.${pid}&psid=eq.${encodeURIComponent(psid)}&select=psid,last_customer_at`))?.[0];
         const token = conv && now - (Date.parse(conv.last_customer_at || '') || 0) < 23.5 * 36e5 ? await pageToken(pid) : null;
         if (!token) continue;
-        const msg = placedText(q, made);
+        const msg = noWarranty(placedText(q, made));
         const res = await tellPsid(token, psid, msg);
         await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pid, psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { scheduled: true, mabot: true } } }).catch(() => {});
       } catch (e) { await db('logs', { method: 'POST', body: { page_id: pid, kind: 'error', detail: { where: 'schedule_notify', message: e.message } } }).catch(() => {}); }

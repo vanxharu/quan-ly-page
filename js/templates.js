@@ -17,7 +17,17 @@
     })();
     return loaded;
   }
+  // Ảnh bảng giá có sẵn in chữ "Bảo hành" → bản không có chữ đó, dùng khi app tự gửi (cùng bảng mã ở server/fb-webhook.ts).
+  const OLD_PRICE_IMG = { '3ba3455f43cc4eb8b5071b3d': 'bang-gia-instagram', '31b40039c28fda8548a75e91': 'bang-gia-youtube' };
+  async function autoImage(data) {
+    if (!/^data:/.test(data || '')) return data || '';
+    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data)))].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('');
+    if (!OLD_PRICE_IMG[hash]) return data;
+    const r = await fetch(`img/bot/${OLD_PRICE_IMG[hash]}.jpg`).catch(() => null); if (!r?.ok) return ''; // không tải được: thà gửi chữ, không gửi ảnh cũ
+    const blob = await r.blob(); return new Promise((ok, bad) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = bad; f.readAsDataURL(blob); });
+  }
   const T = App.templates = {
+    autoImage,
     async list() { await ensure(); return DB.get('templates', []); },
     async categories() { await ensure(); return DB.get('categories', []); },
     // Khung chọn mẫu: ô tìm + nhóm + danh sách. onPick(tpl). Trả về { el, filter(q) }.

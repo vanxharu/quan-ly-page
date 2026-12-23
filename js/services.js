@@ -2364,9 +2364,9 @@
   async function nudgeText(n, withImage = false) {
     if (n.kind === 'askk' || n.kind === 'askdone') return askKText(n, withImage);
     if (n.kind === 'wdone') { const b = (await warrBatches()).find(x => 'wb:' + x.id === n.ref); if (!b) return null;
-      const text = ['✅ ĐÃ BẢO HÀNH XONG', `Dạ shop đã bảo hành xong ${b.items.length} link cho mình rồi ạ:`, ...b.items.map((it, i) => `   ${i + 1}. ${shortLink(it.link)} · ✓`), '', 'Mình kiểm tra lại giúp em nha, có gì cần hỗ trợ cứ nhắn em ạ 🙏'].join('\n');
+      const text = ['✅ ĐÃ XỬ LÝ XONG', `Dạ shop đã xử lý xong ${b.items.length} link cho mình rồi ạ:`, ...b.items.map((it, i) => `   ${i + 1}. ${shortLink(it.link)} · ✓`), '', 'Mình kiểm tra lại giúp em nha, có gì cần hỗ trợ cứ nhắn em ạ 🙏'].join('\n');
       if (!withImage) return { text, hasImage: true, image: '' };
-      const g = await snapGrid(b.items.map(it => ({ link: it.link, name: it.name })), '✅ Đã bảo hành xong').catch(() => null);
+      const g = await snapGrid(b.items.map(it => ({ link: it.link, name: it.name })), '✅ Đã xử lý xong').catch(() => null);
       return { text, hasImage: true, image: g?.dataUrl || '' }; }
     const orders = await DB.get(ORDERS, []), group = n.ref && String(n.ref).startsWith('pc:') ? orders.filter(o => o.payCode === String(n.ref).slice(3)) : orders.filter(o => o.id === n.ref);
     const o = group[0], qs = n.kind === 'paid' ? (await quotes()).find(q => q.id === n.ref) : null;
@@ -3150,10 +3150,10 @@
     quoted: [
       ['Nhắc khéo', 'Dạ {ten} ơi, báo giá #{ma} ({dv}) em vẫn đang giữ cho mình ạ. Mình chuyển khoản {tien} là em lên đơn ngay, thường vài phút là bắt đầu chạy rồi ạ 🙏'],
       ['Tặng thêm {tang}%', 'Dạ {ten} ơi, mình chốt đơn #{ma} trong hôm nay em tặng thêm {tang}% số lượng cho mình nha 🎁 Giá vẫn {tien} thôi ạ, ưu đãi em giữ đến hết hôm nay ạ.'],
-      ['Hỏi vướng gì', 'Dạ {ten} còn băn khoăn chỗ nào không ạ? Đơn bên em đều có bảo hành, số lượng tụt là em bù miễn phí nên mình yên tâm nha. Cần em tư vấn thêm cứ nhắn em ạ 😊']],
+      ['Hỏi vướng gì', 'Dạ {ten} còn băn khoăn chỗ nào không ạ? Mình cứ nói em nghe, em chọn gói hợp nhu cầu và túi tiền cho mình nha. Cần em tư vấn thêm cứ nhắn em ạ 😊']],
     hesitant: [
-      ['Trấn an', 'Dạ em hiểu ạ 🙏 Bên em làm lâu rồi, đơn nào cũng có bảo hành: số lượng tụt là em bù miễn phí. Mình cần em gửi ảnh đơn khách cũ để xem trước không ạ?'],
-      ['Về giá + tặng {tang}%', 'Dạ giá bên em đã gồm bảo hành rồi ạ, gói rẻ hơn ngoài kia thường tụt nhanh mà không ai bù. Mình chốt trong hôm nay em tặng thêm {tang}% số lượng cho mình nha 🎁'],
+      ['Trấn an', 'Dạ em hiểu ạ 🙏 Bên em làm lâu rồi, đơn chạy tới đâu em báo mình tới đó. Mình cần em gửi ảnh đơn khách cũ để xem trước không ạ?'],
+      ['Về giá + tặng {tang}%', 'Dạ em hiểu ạ, em chọn gói vừa túi tiền nhất cho mình nha. Mình chốt trong hôm nay em tặng thêm {tang}% số lượng cho mình nha 🎁'],
       ['Tặng thêm {tang}%', 'Dạ {ten} ơi, nếu mình chốt trong hôm nay em tặng thêm {tang}% số lượng nha 🎁 Mình gửi em link là em lên đơn liền ạ.']],
     open: [
       ['Hỏi lại', 'Dạ em chào {ten} 😊 Hôm trước mình có hỏi dịch vụ bên em, không biết mình đã chọn được gói chưa ạ? Mình gửi em link bài/trang, em báo giá chính xác cho mình liền nha.'],
@@ -3165,7 +3165,7 @@
     const v = { ten: callName(name), tang: String(dukBonus()), ma: q?.payCode || '', tien: q ? money(amountDue(q) || q.sell) : '', dv: q ? shortSvc({ displayName: quoteShort(q) }) : '' };
     let t = String(tpl).replace(/\{(ten|tang|ma|tien|dv)\}/g, (_, k) => v[k]);
     if (!q) t = t.replace(/ ?#\s*(?=[ ,.(])/g, ' ').replace(/ \(\)/g, '').replace(/ {2,}/g, ' ');
-    return t;
+    return Pure.noWarranty(t);
   }
   // stage: quoted | hesitant | open → [{ label, text }]. Khách phân vân vì giá: mẫu "Về giá" lên đầu.
   function dukTexts(stage, ctx = {}) {
@@ -3180,9 +3180,8 @@
     const s = await settings(); let list = []; try { list = await services(); } catch {}
     const byId = new Map(list.map(x => [x.id, x])), vnd = n => Math.round(Number(n) || 0).toLocaleString('vi-VN') + 'đ';
     const prices = (s.packages || []).map(p => ({ p, v: byId.get(String(p.serviceId)) })).filter(({ v }) => !v || stateOf(v)[1] !== 'err').slice(0, 80).map(({ p, v }) => {
-      const days = v ? warrDays({}, v) : 0;
       const price = p.kind === 'fixed' ? `${Number(p.qty || 0).toLocaleString('vi-VN')} = ${vnd(p.price)}` : `${vnd(Number(p.unitPrice) * 1000)} / 1.000 (đơn giá ${p.unitPrice}đ)`;
-      return `- [${p.id}] ${p.name}: ${price}${v ? `; mua từ ${Number(v.min).toLocaleString('vi-VN')} đến ${Number(v.max).toLocaleString('vi-VN')}` : ''}${days ? `; bảo hành ${days} ngày` : ''}${v?.avgTime ? `; thời gian chạy ${v.avgTime}` : ''}`; });
+      return `- [${p.id}] ${p.name}: ${price}${v ? `; mua từ ${Number(v.min).toLocaleString('vi-VN')} đến ${Number(v.max).toLocaleString('vi-VN')}` : ''}${v?.avgTime ? `; thời gian chạy ${v.avgTime}` : ''}`; });
     const os = key ? (await DB.get(ORDERS, [])).filter(o => o.customerKey === key && !o.warrantyFor).sort((a, b) => b.at - a.at).slice(0, 8) : [];
     const orders = os.map(o => `- ${new Date(o.at).toLocaleDateString('vi-VN')}: ${o.displayName || o.serviceName || 'đơn'} · ${vnd(orderSell(o))} · ${o.status === 'done' ? 'đã xong' : o.status === 'cancelled' ? 'đã huỷ' : 'đang chạy'}${o.link ? ' · ' + o.link : ''}`);
     const qs = key ? (await quotes()).filter(q => q.customerKey === key) : [];
@@ -3316,9 +3315,9 @@
     for (const g of pick) { const r = await refillGroup(g, list, batch.id); fails.push(...r.fails); if (r.item.refill.length) batch.items.push(r.item); }
     if (!batch.items.length) return { error: fails.join(' · ') || 'Baostar không nhận refill' };
     await saveBatch(batch);
-    const text = ['🛡 BẢO HÀNH ĐƠN HÀNG', `Dạ shop đã nhận bảo hành ${batch.items.length} link cho mình ạ:`, ...batch.items.map((it, i) => `   ${i + 1}. ${shortLink(it.link)} · đã gửi bảo hành`),
-      '', '⏳ Hệ thống bù trong 24–72 giờ, xong em báo mình ngay ạ 🙏'].join('\n');
-    const img = await snapGrid(batch.items.map(it => ({ link: it.link, name: it.name })), '🛡 Ghi nhận lúc nhận bảo hành').catch(() => null);
+    const text = ['🛠 HỖ TRỢ ĐƠN HÀNG', `Dạ shop đã nhận xử lý ${batch.items.length} link cho mình ạ:`, ...batch.items.map((it, i) => `   ${i + 1}. ${shortLink(it.link)} · đang xử lý`),
+      '', '⏳ Hệ thống xử lý trong 24–72 giờ, xong em báo mình ngay ạ 🙏'].join('\n');
+    const img = await snapGrid(batch.items.map(it => ({ link: it.link, name: it.name })), '🛠 Số hiện tại của các link').catch(() => null);
     return { text, image: img?.dataUrl || '', n: batch.items.length, fails };
   }
   // Gợi ý đơn đang chờ gửi (đã bắt đầu / xong / đã nhận tiền / bảo hành xong…) → nội dung đầy đủ (kèm ảnh) để gửi tự động.

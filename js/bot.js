@@ -73,14 +73,14 @@
     { name: PAY, steps: [{ id: 's1', qr: true, text: `🏦 Thông tin chuyển khoản:\n${inv.acc ? `${App.services.bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}` : 'Mình quét mã QR shop gửi kèm nhé.'}\n⚠️ Nội dung chuyển khoản BẮT BUỘC ghi đúng mã báo giá (dạng DVxxxxxx, có trong tin báo giá shop gửi). Ghi đúng mã thì tiền về là đơn tự chạy, không cần chờ shop xác nhận ạ.`,
         buttons: [{ title: 'Chưa có mã, đặt đơn', order: true }, { title: 'Đã chuyển rồi', next: 's3' }] },
       { id: 's3', text: 'Shop cảm ơn {tên} ạ ❤️ Tiền về đúng mã là đơn tự chạy, xong shop báo mình liền. Nếu quên ghi mã thì mình gửi shop ảnh chụp giao dịch nhé.' }] },
-    { name: FIX, steps: [{ id: 's1', text: 'Dạ shop xin lỗi vì bất tiện ạ 🙏 Mình gửi shop link đơn (hoặc mã đơn) bị tụt nhé, shop kiểm tra và bù miễn phí trong thời gian bảo hành.', ask: 'note', next: 's2' }, { id: 's2', text: 'Shop nhận rồi ạ ✅ Shop kiểm tra và gửi bảo hành ngay, có kết quả shop báo mình liền nhé.' }] },
+    { name: FIX, steps: [{ id: 's1', text: 'Dạ shop xin lỗi vì bất tiện ạ 🙏 Mình gửi shop link đơn (hoặc mã đơn) bị tụt nhé, shop kiểm tra và báo lại mình ngay.', ask: 'note', next: 's2' }, { id: 's2', text: 'Shop nhận rồi ạ ✅ Shop kiểm tra ngay, có kết quả shop báo mình liền nhé.' }] },
     { name: TIME, steps: [{ id: 's1', text: 'Dạ đơn thường bắt đầu sau 5–30 phút khi tiền về, tốc độ tuỳ dịch vụ (like/follow chạy dần cho tự nhiên, tránh bị Facebook quét). Xong shop tự nhắn mình ạ ✅', buttons: [{ title: 'Xem bảng giá', flow: priceId }, { title: 'Gặp nhân viên', next: 's2' }] }, { id: 's2', text: NV, buttons: [SELF] }] }]; };
   function sampleRules() {
     const start = flowId(START), price = flowId(PRICE); if (!start || !price) return null;
     const rule = (name, priority, keywords, reply, flow_id = null) => ({ kind: 'message', name, keywords, match: 'contains', reply, priority, enabled: true, flow_id });
     return [rule('Khách báo đã chuyển khoản', 6, ['đã chuyển', 'đã ck', 'ck rồi', 'chuyển rồi', 'chuyển khoản rồi', 'đã gửi tiền'], 'Shop cảm ơn mình ạ ❤️ Tiền về đúng mã DV… là đơn tự chạy, xong shop báo mình liền. Nếu quên ghi mã thì mình gửi shop ảnh chụp giao dịch nhé.'),
       rule('Hỏi cách chuyển khoản', 5, ['chuyển khoản', 'stk', 'số tài khoản', 'thanh toán', 'mã qr'], 'Dạ mình chuyển khoản theo QR trong tin báo giá, nội dung BẮT BUỘC ghi đúng mã DV… để đơn tự chạy ạ.', flowId(PAY)),
-      rule('Bảo hành / đơn bị tụt', 4, ['bảo hành', 'bị tụt', 'tụt', 'rớt', 'giảm like', 'mất follow'], 'Dạ mình gửi shop link đơn bị tụt nhé, shop kiểm tra và bù miễn phí trong thời gian bảo hành ạ 🙏', flowId(FIX)),
+      rule('Bảo hành / đơn bị tụt', 4, ['bảo hành', 'bị tụt', 'tụt', 'rớt', 'giảm like', 'mất follow'], 'Dạ mình gửi shop link đơn bị tụt nhé, shop kiểm tra và báo lại mình ngay ạ 🙏', flowId(FIX)),
       rule('Hỏi thời gian chạy', 3, ['bao lâu', 'khi nào chạy', 'bao giờ', 'chạy chưa', 'lên chưa'], 'Dạ đơn thường bắt đầu sau 5–30 phút khi tiền về, xong shop tự nhắn mình ạ ✅', flowId(TIME)),
       rule('Muốn đặt đơn', 2, ['đặt đơn', 'lên đơn', 'tăng like', 'tăng follow', 'tăng view', 'tăng sub', 'mắt live', 'cần tăng'], 'Dạ mình chọn dịch vụ để đặt đơn nhé 👇', price),
       rule('Hỏi giá', 1, ['bảng giá', 'giá', 'bao nhiêu', 'nhiêu tiền', 'báo giá'], 'Dạ mình chọn dịch vụ để xem bảng giá nhé 👇', price)];
@@ -93,7 +93,7 @@
     const start = flowId(START), price = flowId(PRICE); if (!start || !price) return null;
     const staff = 'Dạ mình nhắn câu hỏi giúp shop, nhân viên trả lời ngay ạ 🙏', item = (title, f) => f ? { title, type: 'flow', value: f } : { title, type: 'reply', value: staff }, ask = (question, f) => f ? { question, flow_id: f } : { question, text: staff };
     return { greeting: 'Chào {{user_first_name}} 👋 Shop nhận tăng like, follow, view, mắt live Facebook, TikTok, Instagram, YouTube. Bấm Bắt đầu để xem giá & đặt đơn nhé!', welcome_flow_id: start,
-      persistent_menu: [item('🛒 Đặt đơn', start), item('💰 Bảng giá', price), item('🏦 Chuyển khoản', flowId(PAY)), item('🛡️ Bảo hành đơn', flowId(FIX)), item('💬 Gặp nhân viên', null)],
+      persistent_menu: [item('🛒 Đặt đơn', start), item('💰 Bảng giá', price), item('🏦 Chuyển khoản', flowId(PAY)), item('🛠️ Hỗ trợ đơn', flowId(FIX)), item('💬 Gặp nhân viên', null)],
       ice_breakers: [ask('Bảng giá thế nào?', price), ask('Tôi muốn đặt đơn', start), ask('Cách chuyển khoản?', flowId(PAY)), ask('Bao lâu đơn chạy?', flowId(TIME))] };
   }
 
@@ -322,7 +322,7 @@
   // Facebook: lệnh xoá chỉ nhận tên viết hoa (PERSISTENT_MENU, ICE_BREAKERS…) và không có GREETING; menu cố định cần app là
   // "ứng dụng chính" của Page. Lỗi menu không được làm hỏng lời chào, nút Bắt đầu và câu hỏi gợi ý.
   const NOT_PRIMARY = /ứng dụng chính|primary|default app|chưa đặt ứng dụng|not.*(primary|default).*app|thread owner/i;
-  const menuAction = (m, max) => m.type === 'url' ? { type: 'web_url', title: m.title.slice(0, max), url: m.value.trim() } : { type: 'postback', title: m.title.slice(0, max), payload: m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' ? `REPLY:${m.value.slice(0, 990)}` : `TEXT:${m.value || m.title}` };
+  const menuAction = (m, max) => m.type === 'url' ? { type: 'web_url', title: Pure.noWarrantyTitle(m.title).slice(0, max), url: m.value.trim() } : { type: 'postback', title: Pure.noWarrantyTitle(m.title).slice(0, max), payload: m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' ? `REPLY:${m.value.slice(0, 990)}` : `TEXT:${m.value || m.title}` };
   const icePayload = q => q.flow_id ? `FLOW:${q.flow_id}` : q.text ? `REPLY:${q.text.slice(0, 990)}` : `TEXT:${q.question}`;
   // Tin thử của menu cố định (tin nút, tối đa 3 nút một tin, tên nút ≤ 20 ký tự; bỏ link sai vì Facebook từ chối cả tin) và câu hỏi gợi ý (nút trả lời nhanh).
   App.menuTestMessages = s => {
@@ -333,7 +333,7 @@
   };
   App.messengerProfileBody = s => {
     const body = { get_started: { payload: 'GET_STARTED' } };
-    if (s.greeting) body.greeting = [{ locale: 'default', text: s.greeting.slice(0, 160) }];
+    const greeting = Pure.noWarranty(s.greeting); if (greeting) body.greeting = [{ locale: 'default', text: greeting.slice(0, 160) }];
     const menu = (s.persistent_menu || []).filter(m => m.title && m.value).slice(0, 20);
     if (menu.length) body.persistent_menu = [{ locale: 'default', composer_input_disabled: false, call_to_actions: menu.map(m => menuAction(m, 30)) }];
     const ice = (s.ice_breakers || []).filter(q => q.question).slice(0, 4);

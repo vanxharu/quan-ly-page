@@ -52,7 +52,7 @@ List<Map<String, dynamic>>? sampleRules(List<Map> flows) {
       'Bảo hành / đơn bị tụt',
       4,
       ['bảo hành', 'bị tụt', 'tụt', 'rớt', 'giảm like', 'mất follow'],
-      'Dạ mình gửi shop link đơn bị tụt nhé, shop kiểm tra và bù miễn phí trong thời gian bảo hành ạ 🙏',
+      'Dạ mình gửi shop link đơn bị tụt nhé, shop kiểm tra và báo lại mình ngay ạ 🙏',
       id('Bảo hành - đơn bị tụt'),
     ),
     rule(
@@ -90,7 +90,7 @@ List<Map<String, dynamic>>? sampleRules(List<Map> flows) {
       flow('🛒 Đặt đơn', start),
       flow('💰 Bảng giá', price),
       flow('🏦 Chuyển khoản', pay),
-      flow('🛡️ Bảo hành đơn', warranty),
+      flow('🛠️ Hỗ trợ đơn', warranty),
       {'title': '💬 Gặp nhân viên', 'type': 'reply', 'value': staff},
     ],
     ice: [ask('Bảng giá thế nào?', price), ask('Tôi muốn đặt đơn', start), ask('Cách chuyển khoản?', pay), ask('Bao lâu đơn chạy?', time)],

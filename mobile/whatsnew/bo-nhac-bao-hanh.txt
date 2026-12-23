@@ -1,0 +1,3 @@
+CẢI TIẾN
+• Bot và tin tư vấn tự động **không còn nhắc tới bảo hành**: kịch bản mẫu, từ khoá mẫu và nút menu mẫu đã đổi lời. Khách hỏi bảo hành hoặc báo đơn bị tụt thì bot xin link đơn để shop kiểm tra.
+• Kịch bản, từ khoá, tin mẫu bạn đã lưu từ trước: lúc bot gửi, câu nào nhắc bảo hành sẽ tự được bỏ. Riêng nút menu "Bảo hành đơn" đang hiện trong Messenger: vào Cài đặt bot › Menu bấm **Lưu và áp lên Messenger** một lần để đổi thành "Hỗ trợ đơn".
