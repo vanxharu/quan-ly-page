@@ -119,7 +119,43 @@ function splitText(text, max = 2000) {
   if (rest.trim() || !out.length) out.push(rest);
   return out;
 }
+// ── Tin tự động không được nhắc tới bảo hành (Văn yêu cầu 23/12/2026) ──
+// Bỏ câu có nhắc; câu có giá / link / mã đơn thì chỉ bỏ cụm bảo hành, giữ phần còn lại. Trả '' khi không còn gì.
+// Đoạn này chép y hệt ở js/lib/pure.js, server/fb-webhook.ts, server/fb-admin.ts (test no-warranty so 3 bản).
+const WARR = /bảo\s*hành|bao\s+hanh|(?<![\p{L}\d])k?bh(?=\s*\d|[^\p{L}\d]*$)|bù\s+(?:lại\s+)?miễn\s+phí|tụt[^.!?\n]{0,30}\sbù(?!\p{L})|cam\s+kết\s+không\s+tụt/imu;
+const WARR_PHRASE = /(?:(?<!\p{L})(?:đã|có|được|kèm|gồm|không|và)\s+)*(?:bảo\s*hành|bao\s+hanh|(?<![\p{L}\d])k?bh(?=\s*\d|[^\p{L}\d]*$)|bù\s+(?:lại\s+)?miễn\s+phí|cam\s+kết\s+không\s+tụt)(?:\s*(?:trọn đời|dài hạn|rõ ràng|tụt giảm|(?:trong\s+)?\d+\s*(?:ngày|tháng|năm|d|h)(?!\p{L})|trong thời gian bảo hành))*/giu;
+const WARR_KEEP = /\d[\d.,]*\s*(?:đ|k|vnđ|vnd|₫)(?!\p{L})|https?:\/\/|(?<!\p{L})(?:DV[A-Z0-9]{4,}|STK|SL\s*\d)/iu;
+function noWarranty(text) {
+  const src = String(text ?? ''), s = src.normalize('NFC');
+  if (!WARR.test(s)) return src;
+  const strip = x => x.split(/(?<=,)\s+/).map(c => !WARR.test(c) ? c : WARR_KEEP.test(c) ? c.replace(WARR_PHRASE, '') : '').filter(c => c.trim()).join(' ');
+  const line = l => {
+    if (!WARR.test(l)) return l;
+    l = l.replace(/\s*\(([^()]*)\)/g, (m, x) => { if (!WARR.test(x)) return m; const k = strip(x).replace(/[\s,;]+$/, ''); return k ? ` (${k})` : ''; });
+    if (!WARR.test(l)) return l;
+    // Một câu kết thúc bằng . ! ? hoặc biểu tượng cảm xúc; gạch nối " - " ngăn các ý trong dòng quảng cáo.
+    const out = l.split(/(?<=[.!?…]|\p{Extended_Pictographic}\uFE0F?)\s+/u).flatMap(x => WARR_KEEP.test(x) ? [strip(x)] : x.split(/\s+(?=[-–—]\s)/).filter(c => !WARR.test(c)))
+      .filter(x => x.trim()).join(' ').replace(/ {2,}/g, ' ').replace(/\s+([,;:.])/g, '$1').replace(/·(?:\s*·)+/g, '·').replace(/^\s*[-–—]\s+(?=\p{L})/u, '').replace(/[\s,;·–—-]+$/, '');
+    return /[\p{L}\d]/u.test(out) ? out : null;
+  };
+  return s.split('\n').map(line).filter(l => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+// Tên nút / tiêu đề ngắn: đổi chữ, không bỏ nút.
+const noWarrantyTitle = t => String(t ?? '').normalize('NFC').replace(/bảo\s*hành(?:\s+đơn(?:\s+hàng)?)?/giu, 'Hỗ trợ đơn');
+// ── hết đoạn chép chung ──
+const ASK_LINK = 'Dạ mình gửi shop link đơn (hoặc mã đơn) nhé, shop kiểm tra và báo lại mình ngay ạ 🙏';
+// Mọi tin bot gửi đi (kịch bản, từ khoá, tin mẫu Văn tự viết…) đều qua đây. Payload của nút giữ nguyên để từ khoá vẫn khớp.
+function cleanMessage(message) {
+  const text = t => noWarranty(t) || ASK_LINK, btns = b => b.map(x => x.title ? { ...x, title: cut(noWarrantyTitle(x.title), 20) } : x);
+  const out = { ...message }, p = message.attachment?.payload;
+  if (out.text) out.text = text(out.text);
+  if (out.quick_replies) out.quick_replies = btns(out.quick_replies);
+  if (p?.template_type) out.attachment = { ...message.attachment, payload: { ...p, ...(p.text ? { text: text(p.text) } : {}), ...(p.buttons ? { buttons: btns(p.buttons) } : {}),
+    ...(p.elements ? { elements: p.elements.map(({ subtitle, ...e }) => { const s = noWarranty(subtitle || ''); return { ...e, title: cut(noWarrantyTitle(e.title), 80), ...(s ? { subtitle: s } : {}), ...(e.buttons ? { buttons: btns(e.buttons) } : {}) }; }) } : {}) } };
+  return out;
+}
 async function send(ctx, message) {
+  message = cleanMessage(message);
   if (message.text?.length > 2000) { // nút trả lời nhanh đi với phần cuối
     const parts = splitText(message.text), text = parts.pop();
     for (const x of parts) await send(ctx, { text: x });
@@ -206,10 +242,13 @@ async function sendTemplate(ctx, shortcut, data) {
   if (t.imageData) await sendDataImage(ctx, t.imageData).catch(e => log(ctx.pageId, 'error', { where: 'template_image', message: e.message }));
   return true;
 }
+// Ảnh bảng giá có sẵn in chữ "Bảo hành" (12 byte đầu SHA-256 của data URL) → bản không có chữ đó. Cùng bảng ở js/templates.js.
+const OLD_PRICE_IMG = { '3ba3455f43cc4eb8b5071b3d': 'bang-gia-instagram', '31b40039c28fda8548a75e91': 'bang-gia-youtube' };
 async function sendDataImage(ctx, dataUrl) {
   const m = /^data:(image\/[\w+.-]+);base64,(.+)$/s.exec(String(dataUrl));
   if (!m) return /^https?:\/\//.test(dataUrl) ? sendImage(ctx, dataUrl) : null;
   const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dataUrl)))].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('');
+  if (OLD_PRICE_IMG[hash]) return sendImage(ctx, `https://vanxharu.github.io/quan-ly-page/img/bot/${OLD_PRICE_IMG[hash]}.jpg`);
   const key = `att:${ctx.pageId}:${hash}`;
   let id = (await one(`app_config?key=eq.${key}&select=value`))?.value;
   if (!id) {
@@ -236,7 +275,7 @@ function splitTier(name) {
   const n = String(name || '').trim(), m = /\s*[-(·|]?\s*\b(vip|thường|thuong|tiết kiệm|tiet kiem|giá rẻ)\b\s*\)?\s*/i.exec(n);
   return m ? [(n.slice(0, m.index) + ' ' + n.slice(m.index + m[0].length)).replace(/\s+/g, ' ').replace(/[\s·-]+$/, '').trim(), /vip/i.test(m[1]) ? 'vip' : 'thuong'] : [n, ''];
 }
-const TIER_INFO = '⭐ Gói VIP: tài khoản chất lượng cao, lên đều và tự nhiên, rất ít tụt, có bảo hành (tụt shop bù miễn phí).\n💰 Gói thường: giá rẻ hơn, chạy nhanh, có thể tụt một phần sau vài ngày, bảo hành ngắn hoặc không có.\n👉 Cần đẹp lâu dài, uy tín Page thì chọn VIP; cần số nhanh, tiết kiệm thì chọn thường ạ.';
+const TIER_INFO = '⭐ Gói VIP: tài khoản chất lượng cao, lên đều và tự nhiên, rất ít tụt.\n💰 Gói thường: giá rẻ hơn, chạy nhanh, có thể tụt một phần sau vài ngày.\n👉 Cần đẹp lâu dài, uy tín Page thì chọn VIP; cần số nhanh, tiết kiệm thì chọn thường ạ.';
 // Gói chưa chọn máy chủ vẫn bán (Văn chọn máy chủ sau, app gắn máy chủ lúc tạo đơn).
 const pkgOk = p => p?.id && (p.kind === 'fixed' ? Number(p.qty) > 0 && Number(p.price) > 0 : Number(p.unitPrice) > 0);
 function orderMenu(packages, platform) {
@@ -353,7 +392,7 @@ async function orderAction(ctx, conv, arg) {
     const sorted = same.sort((a, b) => (splitTier(b.name)[1] === 'vip') - (splitTier(a.name)[1] === 'vip')).slice(0, 3);
     await setOrder(ctx, order, false);
     return send(ctx, { attachment: { type: 'template', payload: { template_type: 'button',
-      text: `${splitTier(p0.name)[0]}\n${sorted.map(p => `• ${tierName(p)}: ${price(p)}`).join('\n')}\n⭐ VIP: chất lượng cao, ít tụt, có bảo hành. Mình chọn gói nhé 👇`.slice(0, 640),
+      text: `${splitTier(p0.name)[0]}\n${sorted.map(p => `• ${tierName(p)}: ${price(p)}`).join('\n')}\n⭐ VIP: chất lượng cao, ít tụt. Mình chọn gói nhé 👇`.slice(0, 640),
       buttons: [...sorted.map(p => ({ type: 'postback', title: cut(tierName(p), 20), payload: 'ORDER:k:' + p.id })),
         ...(sorted.length < 3 ? [{ type: 'postback', title: '❓ VIP khác gì?', payload: 'ORDER:i:' + p0.id }] : [])] } } });
   }
@@ -682,11 +721,12 @@ async function onComment(pageId, token, settings, v) {
       await db('rpc/rule_hit', { method: 'POST', body: { rid: rule.id } }).catch(() => {});
       // Nhiều câu trả lời công khai (mỗi dòng một câu): chọn ngẫu nhiên, Facebook ít coi là spam hơn khi bot lặp y một câu.
       const variants = String(rule.public_reply || '').split('\n').map(x => x.trim()).filter(Boolean);
-      const pub = variants[Math.floor(Math.random() * variants.length)];
+      const pub = noWarranty(variants[Math.floor(Math.random() * variants.length)]);
       if (pub) await fb(`/${cid}/comments`, token, { message: fill(pub, { name: v.from?.name, first: (v.from?.name || '').split(' ').at(-1) }) }).then(() => done.push('trả lời')).catch(e => done.push('trả lời lỗi: ' + e.message));
       // Nhắn riêng: Facebook cho 1 tin trong 7 ngày kể từ bình luận; khách trả lời thì mở khung 24 giờ bình thường.
       let msg = rule.reply ? ruleMessage(rule, { name: v.from?.name, first: (v.from?.name || '').split(' ').at(-1) }) : null;
       if (rule.flow_id) { const flow = await one(`flows?id=eq.${rule.flow_id}&select=*`); if (flow?.steps?.[0]) msg = stepMessage(flow, flow.steps[0], { name: v.from?.name }); }
+      if (msg) msg = cleanMessage(msg);
       if (msg?.text) msg.text = msg.text.slice(0, 2000); // nhắn riêng bình luận chỉ được 1 tin
       if (msg) await fb(`/${pageId}/messages`, token, { recipient: { comment_id: cid }, message: { ...msg, metadata: BOT_TAG } }).then(() => done.push('nhắn riêng')).catch(e => done.push('nhắn riêng lỗi: ' + e.message));
       await log(pageId, 'comment_reply', { post: v.post_id, user: v.from?.id, name: v.from?.name, text, rule: rule.name });
@@ -782,4 +822,4 @@ async function serve(req) {
   return new Response('ok');
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { serve, handle, keywordRecent, hasBannedWord, shownText, pushNewMessage, matchRule, ruleMessage, linkOf, sharedLink, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };
+if (typeof module !== 'undefined') module.exports = { noWarranty, cleanMessage, serve, handle, keywordRecent, hasBannedWord, shownText, pushNewMessage, matchRule, ruleMessage, linkOf, sharedLink, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };

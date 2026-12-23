@@ -618,11 +618,12 @@
   // ── ✨ Gợi ý trả lời bằng AI: hỏi ChatGPT (tài khoản đăng nhập trong app) với bảng giá, đơn cũ của khách, thông tin shop, mẫu tin ──
   const AI_SHOP = 'aiShopV1';
   App.inbox.aiStep = t => { const el = $('ibAiStep'); if (el) el.textContent = t; };
+  const noW = Pure.noWarranty; // tin tự động / AI soạn không nhắc bảo hành
   async function aiShop(inv = {}) { return { name: inv.shop || '', me: 'em', you: 'anh/chị', policy: '', notes: '', ...(await DB.get(AI_SHOP, {})) }; }
   async function aiShopDialog(after) {
     const inv = App.services ? (await App.services.aiContext('').catch(() => ({}))).invoice || {} : {}, v = await aiShop(inv);
     const f = k => h('input', { type: 'text', value: v[k] || '' }), ta = (k, ph) => h('textarea', { rows: 3, value: v[k] || '', placeholder: ph });
-    const el = { name: f('name'), me: f('me'), you: f('you'), policy: ta('policy', 'VD: Like tụt trong 30 ngày bù miễn phí; lên đơn trong 5–30 phút; không cần mật khẩu'), notes: ta('notes', 'VD: Làm việc 8h–22h; khách quen giảm 5%; không nhận tăng cho trang vi phạm') };
+    const el = { name: f('name'), me: f('me'), you: f('you'), policy: ta('policy', 'VD: Lên đơn trong 5–30 phút; không cần mật khẩu'), notes: ta('notes', 'VD: Làm việc 8h–22h; khách quen giảm 5%; không nhận tăng cho trang vi phạm') };
     const all = App.templates ? (await App.templates.list().catch(() => [])).filter(t => t.content || t.imageData) : [], picked = new Set(v.priceTpls || []);
     const ptBox = h('div', { className: 'ib-ai-pt' }, ...(all.length ? all.map(t => h('label', { className: 'ib-ai-pt-i' },
       h('input', { type: 'checkbox', checked: picked.has(t.id), onchange: e => { e.target.checked ? picked.add(t.id) : picked.delete(t.id); } }),
@@ -630,7 +631,7 @@
     const dlg = h('dialog', { className: 'svc-dialog', onclose: () => dlg.remove() });
     dlg.append(h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: '✨ Thông tin shop cho AI' }), h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
       h('label', { className: 'field' }, 'Tên shop', el.name), h('div', { className: 'row', style: 'gap:10px' }, h('label', { className: 'field grow' }, 'Shop xưng là', el.me), h('label', { className: 'field grow' }, 'Gọi khách là', el.you)),
-      h('label', { className: 'field' }, 'Chính sách (bảo hành, thời gian lên đơn, cam kết…)', el.policy), h('label', { className: 'field' }, 'Lưu ý khác cho AI', el.notes),
+      h('label', { className: 'field' }, 'Chính sách (thời gian lên đơn, cách thanh toán…). AI không nhắc tới bảo hành, kể cả khi ghi ở đây', el.policy), h('label', { className: 'field' }, 'Lưu ý khác cho AI', el.notes),
       h('div', { className: 'field' }, '📎 Mẫu bảng giá AI được gửi kèm (AI tự chọn mẫu đúng dịch vụ khách hỏi)', ptBox),
       h('div', { className: 'hint' }, 'Số tài khoản lấy từ Dịch vụ › Cài đặt › Thông tin hoá đơn. Bảng giá lấy từ Gói bán của tôi.'),
       h('div', { className: 'row', style: 'justify-content:flex-end;gap:8px' }, h('button', { type: 'button', className: 'btn btn-primary', textContent: 'Lưu', onclick: async () => {
@@ -639,33 +640,34 @@
   }
   // Mẫu bảng giá đã chọn trong ⚙ → mã b1, b2… cho AI chọn; gửi = chữ của mẫu (điền biến) + ảnh của mẫu.
   async function priceTpls(shop) { const ids = new Set(shop.priceTpls || []); if (!ids.size || !App.templates) return [];
-    return (await App.templates.list().catch(() => [])).filter(t => ids.has(t.id)).map((t, i) => ({ code: 'b' + (i + 1), t })); }
+    return Promise.all((await App.templates.list().catch(() => [])).filter(t => ids.has(t.id))
+    .map(async (t, i) => ({ code: 'b' + (i + 1), t: { ...t, title: Pure.noWarrantyTitle(t.title), content: noW(t.content), imageData: await App.templates.autoImage(t.imageData) } }))); }
   const priceBlock = pts => pts.length ? ['## MẪU BẢNG GIÁ CÓ SẴN (shop gửi kèm cho khách)', ...pts.map(p => `[${p.code}] ${p.t.title || 'Mẫu'}: ${String(p.t.content || '').replace(/\s+/g, ' ').slice(0, 300)}${p.t.imageData ? ' (kèm ảnh bảng giá)' : ''}`),
     'Khi khách hỏi giá / muốn xem giá / chưa biết chọn gói của dịch vụ có mẫu ở trên: đặt "price" = mã mẫu hợp nhất với dịch vụ khách hỏi (vd "b1"); câu trả lời khi đó chỉ cần ngắn gọn kiểu "em gửi mình bảng giá ạ", không chép lại cả bảng giá. Không hợp thì "price": null.', ''] : [];
-  const withPrice = (text, p, c) => p ? { text: [String(text || '').trim(), App.resolveVars(p.t.content || '', { name: c.other.name || '', pageName: c.page?.name || '' }).trim()].filter(Boolean).join('\n\n'), image: p.t.imageData || '' } : { text, image: '' };
+  const withPrice = (text, p, c) => p ? { text: [noW(text).trim(), App.resolveVars(p.t.content || '', { name: c.other.name || '', pageName: c.page?.name || '' }).trim()].filter(Boolean).join('\n\n'), image: p.t.imageData || '' } : { text: noW(text), image: '' };
   function aiPrompt({ shop, cx, tpls, msgs, name, bank, pts = [], note = '' }) {
     const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
     const conv = msgs.slice(-20).map(m => (m.isCustomer ? 'Khách: ' : 'Shop: ') + (cut(m.text, 400) || '[ảnh / tệp]')).join('\n');
     return [`Bạn là nhân viên chăm sóc khách của shop "${shop.name || 'shop'}", bán dịch vụ tăng tương tác mạng xã hội (like, follow, view, thành viên nhóm…). Shop xưng "${shop.me || 'em'}", gọi khách là "${shop.you || 'anh/chị'}". Viết tiếng Việt tự nhiên, thân thiện, ngắn như nhắn Messenger (1–3 câu, emoji vừa phải).`,
       'Nhiệm vụ: soạn 3 câu trả lời KHÁC NHAU về cách tiếp cận cho tin nhắn mới nhất của khách ở HỘI THOẠI bên dưới, nhằm giải đáp đúng và giúp khách chốt đơn.',
       'Quy tắc:', '- Chỉ báo giá đúng theo BẢNG GIÁ. Tiền = đơn giá × số lượng. Không bịa giá, gói, ưu đãi hay cam kết mà shop không có.',
-      '- Bảo hành: chỉ nói theo gói có ghi "bảo hành N ngày" ở BẢNG GIÁ hoặc Chính sách của shop. TUYỆT ĐỐI không nói gói/dịch vụ "không bảo hành", không nói về bảo hành nếu khách không hỏi và không có thông tin.',
+      '- TUYỆT ĐỐI không nhắc tới bảo hành, bù khi tụt hay cam kết không tụt, kể cả khi khách hỏi hoặc tin cũ của shop có nhắc. Khách hỏi bảo hành hay báo đơn bị tụt: xin link đơn và nói nhân viên sẽ kiểm tra rồi trả lời.',
       '- Khách muốn mua mà chưa gửi link thì xin link. Số lượng dưới mức tối thiểu thì nói rõ mức tối thiểu.', '- Không nói mình là AI, không nhắc "bảng giá" hay mã gói trong ngoặc vuông.',
       '- Nếu tin cuối là của shop (khách chưa nhắn thêm), soạn tin nhắc khéo để khách trả lời.',
       'Chỉ trả về MỘT khối JSON, không viết thêm gì:', '{"replies":["câu 1","câu 2","câu 3"],"order":null,"price":null}',
       'Khi khách đã nói rõ muốn mua một dịch vụ, thay null bằng {"package_id":"mã trong ngoặc vuông ở BẢNG GIÁ","qty":số lượng,"links":["link khách gửi"]}.', '',
-      '## THÔNG TIN SHOP', bank ? 'Chuyển khoản: ' + bank : '', shop.policy ? 'Chính sách: ' + shop.policy : '', shop.notes ? 'Lưu ý: ' + shop.notes : '', '',
+      '## THÔNG TIN SHOP', bank ? 'Chuyển khoản: ' + bank : '', noW(shop.policy) ? 'Chính sách: ' + noW(shop.policy) : '', noW(shop.notes) ? 'Lưu ý: ' + noW(shop.notes) : '', '',
       ...priceBlock(pts),
-      '## BẢNG GIÁ', cx.prices.length ? cx.prices.slice(0, 50).map(l => cut(l, 220)).join('\n') : '(chưa có gói bán: không báo giá cụ thể, mời khách gửi link để báo giá)', '',
+      '## BẢNG GIÁ', cx.prices.length ? cx.prices.slice(0, 50).map(l => cut(noW(l), 220)).join('\n') : '(chưa có gói bán: không báo giá cụ thể, mời khách gửi link để báo giá)', '',
       `## KHÁCH: ${name || 'Khách'}`, 'Đơn đã mua:', cx.orders.join('\n') || '(chưa mua lần nào)', 'Báo giá:', cx.pending.join('\n') || '(không có)', '',
-      '## MẪU TIN CỦA SHOP (học giọng văn, không cần chép nguyên)', tpls.map(t => '- ' + cut(t.content, 220)).join('\n') || '(không có)', '',
+      '## MẪU TIN CỦA SHOP (học giọng văn, không cần chép nguyên)', tpls.map(t => noW(t.content)).filter(Boolean).map(t => '- ' + cut(t, 220)).join('\n') || '(không có)', '',
       ...(note ? ['## GHI CHÚ QUAN TRỌNG CHO BẠN', note, ''] : []),
       '## HỘI THOẠI (cũ → mới)', conv].filter(x => x !== '').join('\n');
   }
   function aiParse(t) {
     const s = String(t || '').replace(/```(?:json)?/gi, ''), a = s.indexOf('{'), b = s.lastIndexOf('}');
-    try { const j = JSON.parse(s.slice(a, b + 1)); return { replies: (j.replies || []).map(x => String(x).trim()).filter(Boolean).slice(0, 3), order: j.order && j.order.package_id ? j.order : null, price: j.price ? String(j.price).trim() : null }; }
-    catch { return { replies: s.split(/\n+/).map(x => x.replace(/^\s*(\d+[.)]|[-*•])\s*/, '').replace(/^"|"$/g, '').trim()).filter(x => x.length > 3 && !/^json$|copy code|sao chép/i.test(x)).slice(0, 3), order: null }; }
+    try { const j = JSON.parse(s.slice(a, b + 1)); return { replies: (j.replies || []).map(x => noW(x).trim()).filter(Boolean).slice(0, 3), order: j.order && j.order.package_id ? j.order : null, price: j.price ? String(j.price).trim() : null }; }
+    catch { return { replies: s.split(/\n+/).map(x => x.replace(/^\s*(\d+[.)]|[-*•])\s*/, '').replace(/^"|"$/g, '').trim()).map(noW).filter(x => x.length > 3 && !/^json$|copy code|sao chép/i.test(x)).slice(0, 3), order: null }; }
   }
   async function aiSuggest() {
     const c = S.conv, box = $('ibAi'); if (!c || !box) return;
@@ -736,10 +738,10 @@
     return [`Bạn là nhân viên chăm sóc khách của shop "${shop.name || 'shop'}" bán dịch vụ tăng tương tác mạng xã hội. Shop xưng "${shop.me || 'em'}", gọi khách là "${shop.you || 'anh/chị'}". Tiếng Việt tự nhiên, thân thiện, ngắn như nhắn Messenger (1–3 câu, emoji vừa phải).`,
       'Nhiệm vụ: ' + task,
       'Quy tắc: chỉ báo giá theo BẢNG GIÁ, không bịa giá / ưu đãi / cam kết; không nói mình là AI; không nhắc mã gói trong ngoặc vuông; mỗi tin khác nhau, không lặp y hệt.',
-      'Quy tắc: Bảo hành: chỉ nói theo gói có ghi "bảo hành N ngày" ở BẢNG GIÁ hoặc Chính sách của shop. TUYỆT ĐỐI không nói gói/dịch vụ "không bảo hành", không nói về bảo hành nếu khách không hỏi và không có thông tin.',
+      'Quy tắc: TUYỆT ĐỐI không nhắc tới bảo hành, bù khi tụt hay cam kết không tụt, kể cả khi khách hỏi hoặc tin cũ của shop có nhắc. Khách hỏi bảo hành hay báo đơn bị tụt: xin link đơn và nói nhân viên sẽ kiểm tra rồi trả lời.',
       'Chỉ trả về MỘT khối JSON: {"msgs":[{"id":"mã khách","text":"tin nhắn","price":null}]} — đủ mỗi khách một tin, đúng mã khách.', '', ...priceBlock(pts),
-      '## THÔNG TIN SHOP', bank ? 'Chuyển khoản: ' + bank : '', shop.policy ? 'Chính sách: ' + shop.policy : '', shop.notes ? 'Lưu ý: ' + shop.notes : '', '',
-      '## BẢNG GIÁ', prices.length ? prices.slice(0, 40).map(l => cut(l, 200)).join('\n') : '(chưa có: không báo giá cụ thể)', '',
+      '## THÔNG TIN SHOP', bank ? 'Chuyển khoản: ' + bank : '', noW(shop.policy) ? 'Chính sách: ' + noW(shop.policy) : '', noW(shop.notes) ? 'Lưu ý: ' + noW(shop.notes) : '', '',
+      '## BẢNG GIÁ', prices.length ? prices.slice(0, 40).map(l => cut(noW(l), 200)).join('\n') : '(chưa có: không báo giá cụ thể)', '',
       ...items.flatMap(it => [`## KHÁCH ${it.id}: ${it.name || 'Khách'}`, 'Đơn đã mua: ' + (it.orders.slice(0, 3).map(x => cut(x.replace(/^- /, ''), 120)).join(' | ') || 'chưa'),
         it.pending.length ? 'Báo giá chờ: ' + it.pending.map(x => cut(x.replace(/^- /, ''), 120)).join(' | ') : '',
         'Hội thoại gần đây:', it.msgs.slice(-8).map(m => (m.isCustomer ? 'Khách: ' : 'Shop: ') + (cut(m.text, 220) || '[ảnh]')).join('\n') || '(không có)', ''])].filter(x => x !== '').join('\n');
@@ -794,7 +796,7 @@
       if (res?.error === 'login') { toast('Chưa đăng nhập ChatGPT trong app: mở Studio AI để đăng nhập.', 7000); window.metaDesktop.gptLogin?.(); part.forEach(r => { r.res = ''; }); draw(); return false; }
       let got = {};
       try { const t = String(res?.text || '').replace(/```(?:json)?/gi, ''), j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); for (const m of j.msgs || []) got[String(m.id)] = { text: String(m.text || '').trim(), price: m.price ? String(m.price).trim() : null }; } catch {}
-      part.forEach((r, k) => { const g = got['k' + (k + 1)], t = g?.text; if (t) { r.text = fMode.value === 'rewrite' ? P.dukFill(t, { name: r.c.other.name, q: S.stages?.get(r.c.id)?.q }) : t; r.pt = pts.find(p => p.code === g.price) || null; r.res = ''; } else r.res = '✗ AI chưa viết' + (res?.error ? ': ' + res.error : ''); });
+      part.forEach((r, k) => { const g = got['k' + (k + 1)], t = g?.text; if (t) { r.text = fMode.value === 'rewrite' ? P.dukFill(t, { name: r.c.other.name, q: S.stages?.get(r.c.id)?.q }) : noW(t); r.pt = pts.find(p => p.code === g.price) || null; r.res = ''; } else r.res = '✗ AI chưa viết' + (res?.error ? ': ' + res.error : ''); });
       draw(); return true;
     };
     // Lỗi (ChatGPT lỗi / quá giờ / trả sai dạng / thiếu khách): mở phiên ChatGPT mới rồi soạn lại phần còn thiếu, tối đa 2 lần, rồi tự đi tiếp.

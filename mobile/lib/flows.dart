@@ -118,11 +118,11 @@ List<Map<String, dynamic>> sampleFlows(String priceFlowId) => [
     'steps': [
       {
         'id': 's1',
-        'text': 'Dạ shop xin lỗi vì bất tiện ạ 🙏 Mình gửi shop link đơn (hoặc mã đơn) bị tụt nhé, shop kiểm tra và bù miễn phí trong thời gian bảo hành.',
+        'text': 'Dạ shop xin lỗi vì bất tiện ạ 🙏 Mình gửi shop link đơn (hoặc mã đơn) bị tụt nhé, shop kiểm tra và báo lại mình ngay.',
         'ask': 'note',
         'next': 's2',
       },
-      {'id': 's2', 'text': 'Shop nhận rồi ạ ✅ Shop kiểm tra và gửi bảo hành ngay, có kết quả shop báo mình liền nhé.'},
+      {'id': 's2', 'text': 'Shop nhận rồi ạ ✅ Shop kiểm tra ngay, có kết quả shop báo mình liền nhé.'},
     ],
   },
   {

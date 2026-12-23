@@ -228,6 +228,30 @@ window.Pure = (() => {
       .sort((a, b) => ((Number(b.priority) || 0) - (Number(a.priority) || 0)) || own(b) - own(a))
       .find(r => !r.keywords?.length || r.keywords.some(k => k && (r.match === 'exact' ? t === foldText(k) : t.includes(foldText(k))))) || null;
   }
+  // ── Tin tự động không được nhắc tới bảo hành (Văn yêu cầu 23/12/2026) ──
+  // Bỏ câu có nhắc; câu có giá / link / mã đơn thì chỉ bỏ cụm bảo hành, giữ phần còn lại. Trả '' khi không còn gì.
+  // Đoạn này chép y hệt ở js/lib/pure.js, server/fb-webhook.ts, server/fb-admin.ts (test no-warranty so 3 bản).
+  const WARR = /bảo\s*hành|bao\s+hanh|(?<![\p{L}\d])k?bh(?=\s*\d|[^\p{L}\d]*$)|bù\s+(?:lại\s+)?miễn\s+phí|tụt[^.!?\n]{0,30}\sbù(?!\p{L})|cam\s+kết\s+không\s+tụt/imu;
+  const WARR_PHRASE = /(?:(?<!\p{L})(?:đã|có|được|kèm|gồm|không|và)\s+)*(?:bảo\s*hành|bao\s+hanh|(?<![\p{L}\d])k?bh(?=\s*\d|[^\p{L}\d]*$)|bù\s+(?:lại\s+)?miễn\s+phí|cam\s+kết\s+không\s+tụt)(?:\s*(?:trọn đời|dài hạn|rõ ràng|tụt giảm|(?:trong\s+)?\d+\s*(?:ngày|tháng|năm|d|h)(?!\p{L})|trong thời gian bảo hành))*/giu;
+  const WARR_KEEP = /\d[\d.,]*\s*(?:đ|k|vnđ|vnd|₫)(?!\p{L})|https?:\/\/|(?<!\p{L})(?:DV[A-Z0-9]{4,}|STK|SL\s*\d)/iu;
+  function noWarranty(text) {
+    const src = String(text ?? ''), s = src.normalize('NFC');
+    if (!WARR.test(s)) return src;
+    const strip = x => x.split(/(?<=,)\s+/).map(c => !WARR.test(c) ? c : WARR_KEEP.test(c) ? c.replace(WARR_PHRASE, '') : '').filter(c => c.trim()).join(' ');
+    const line = l => {
+      if (!WARR.test(l)) return l;
+      l = l.replace(/\s*\(([^()]*)\)/g, (m, x) => { if (!WARR.test(x)) return m; const k = strip(x).replace(/[\s,;]+$/, ''); return k ? ` (${k})` : ''; });
+      if (!WARR.test(l)) return l;
+      // Một câu kết thúc bằng . ! ? hoặc biểu tượng cảm xúc; gạch nối " - " ngăn các ý trong dòng quảng cáo.
+      const out = l.split(/(?<=[.!?…]|\p{Extended_Pictographic}\uFE0F?)\s+/u).flatMap(x => WARR_KEEP.test(x) ? [strip(x)] : x.split(/\s+(?=[-–—]\s)/).filter(c => !WARR.test(c)))
+        .filter(x => x.trim()).join(' ').replace(/ {2,}/g, ' ').replace(/\s+([,;:.])/g, '$1').replace(/·(?:\s*·)+/g, '·').replace(/^\s*[-–—]\s+(?=\p{L})/u, '').replace(/[\s,;·–—-]+$/, '');
+      return /[\p{L}\d]/u.test(out) ? out : null;
+    };
+    return s.split('\n').map(line).filter(l => l !== null).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  // Tên nút / tiêu đề ngắn: đổi chữ, không bỏ nút.
+  const noWarrantyTitle = t => String(t ?? '').normalize('NFC').replace(/bảo\s*hành(?:\s+đơn(?:\s+hàng)?)?/giu, 'Hỗ trợ đơn');
+  // ── hết đoạn chép chung ──
   // Khớp nhãn khách giữa app và Business Suite. before = nhãn trên Meta lần khớp trước (chưa có = gộp cả hai bên, không gỡ gì).
   function mergeLabels(app, meta, before) {
     const has = (list, l) => list.some(x => foldText(x) === foldText(l));
@@ -256,6 +280,6 @@ window.Pure = (() => {
       { id: 'reply', title: 'Duy trì tỷ lệ phản hồi từ 90%', ok: known ? rate == null || rate >= 90 : null, note: !known ? '' : rate == null ? 'Chưa có cuộc trò chuyện mới' : `${Math.round(rate)}%` },
       { id: 'visit', title: 'Truy cập vào phần thông tin chi tiết', ok: (visits || []).some(inDays) }];
   }
-  return { matchRule, mergeLabels, periodChange, weekPlan, fbLink, wantsUid, linkUid, uidFromHtml, STATUS, orderTotals, summarize, rangeOf, series, topProducts, loyalCustomers, customerKey, phoneKey, csv,
+  return { noWarranty, noWarrantyTitle, matchRule, mergeLabels, periodChange, weekPlan, fbLink, wantsUid, linkUid, uidFromHtml, STATUS, orderTotals, summarize, rangeOf, series, topProducts, loyalCustomers, customerKey, phoneKey, csv,
     DEFAULT_WINDOWS, WEEKDAYS, MIN_LEAD, parseWindows, windowsLabel, hhmm, dayKeyOf, activeDays, planTimes, DEFAULT_TOPICS, summarizeTemplates: summarize_tpl };
 })();

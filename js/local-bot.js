@@ -47,9 +47,10 @@
 
   // ── Gửi ──
   const toDataUrl = async url => { const r = await fetch(url); if (!r.ok) throw Error('HTTP ' + r.status); const b = await r.blob(); return await new Promise((ok, bad) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = bad; f.readAsDataURL(b); }); };
+  const ASK_LINK = 'Dạ mình gửi shop link đơn (hoặc mã đơn) nhé, shop kiểm tra và báo lại mình ngay ạ 🙏';
   const send = async (id, text, image = '') => {
     const [pageId, uid] = id.split(':');
-    text = String(text || '').trim();
+    text = Pure.noWarranty(text).trim() || (text ? ASK_LINK : ''); // bot không nhắc bảo hành
     for (const part of App.splitText(text)) { const arr = sent.get(id) || []; arr.push({ k: key40(part), at: Date.now() }); sent.set(id, arr.filter(x => Date.now() - x.at < 5 * 60e3));
       const r = await window.metaDesktop.sendThread({ pageId, uid, text: part }); if (r?.error) throw Error(r.error); }
     if (image) {
@@ -62,10 +63,10 @@
   const stepText = (step, d) => {
     const text = fill(step.text, d), btns = (step.buttons || []).filter(b => b.title);
     if (!btns.length) return text;
-    return `${text}\n\n${btns.map((b, i) => `${NUM[i] || (i + 1) + '.'} ${b.title}${b.url ? ': ' + b.url : ''}`).join('\n')}\n(Bạn trả lời số hoặc tên mục nhé)`;
+    return `${text}\n\n${btns.map((b, i) => `${NUM[i] || (i + 1) + '.'} ${Pure.noWarrantyTitle(b.title)}${b.url ? ': ' + b.url : ''}`).join('\n')}\n(Bạn trả lời số hoặc tên mục nhé)`;
   };
   const ruleText = (rule, d) => { const qr = (rule.quick_replies || []).filter(x => x.title); const t = fill(rule.reply, d);
-    return qr.length ? `${t}\n\n${qr.map((x, i) => `${NUM[i] || (i + 1) + '.'} ${x.title}`).join('\n')}` : t; };
+    return qr.length ? `${t}\n\n${qr.map((x, i) => `${NUM[i] || (i + 1) + '.'} ${Pure.noWarrantyTitle(x.title)}`).join('\n')}` : t; };
   const runStep = async (c, id, flowId, stepId, data = {}, hops = 0) => {
     const st = conv(id), flow = c.flows.find(f => f.id === flowId), step = flow?.steps?.find(s => s.id === stepId) || (!stepId && flow?.steps?.[0]);
     if (!step || hops > 6) { st.flow = null; return saveConvs(); }
@@ -116,7 +117,7 @@
         return step.next ? runStep(c, id, flow.id, step.next, data) : (st.flow = null, saveConvs());
       }
       const btns = (step?.buttons || []).filter(b => b.title), n = parseInt(text.replace(/[^\d]/g, ''), 10);
-      const b = btns.find(x => fold(x.title) === fold(text)) || (/^\D*\d{1,2}\D*$/.test(text) && btns[n - 1]) || null;
+      const b = btns.find(x => [x.title, Pure.noWarrantyTitle(x.title)].some(t => fold(t) === fold(text))) || (/^\D*\d{1,2}\D*$/.test(text) && btns[n - 1]) || null;
       if (b) {
         if (b.next) return runStep(c, id, flow.id, b.next, st.flow.data || {});
         if (b.flow) return runStep(c, id, b.flow, null);
@@ -127,7 +128,7 @@
     // 2) Bấm "Bắt đầu" / câu hỏi gợi ý / mục menu (tới app dưới dạng chữ)
     if (/^(bắt đầu|get started)$/i.test(text) && s.welcome_flow_id) return runStep(c, id, s.welcome_flow_id, null);
     const ice = (s.ice_breakers || []).find(x => x.flow_id && fold(x.question) === fold(text)); if (ice) return runStep(c, id, ice.flow_id, null);
-    const menu = (s.persistent_menu || []).find(m => fold(m.title) === fold(text));
+    const menu = (s.persistent_menu || []).find(m => [m.title, Pure.noWarrantyTitle(m.title)].some(x => fold(x) === fold(text)));
     if (menu?.type === 'flow' && menu.value) return runStep(c, id, menu.value, null);
     if (menu?.type === 'reply' && menu.value) return send(id, menu.value);
     const iceReply = (s.ice_breakers || []).find(x => x.text && !x.flow_id && fold(x.question) === fold(text)); if (iceReply) return send(id, iceReply.text);
@@ -185,10 +186,11 @@
       if (rule && !repliedC.has(once)) {
         repliedC.add(once); hit(rule);
         // Nhiều câu trả lời công khai (mỗi dòng một câu, đặt từ app Android): chọn ngẫu nhiên như máy chủ.
-        const pubs = String(rule.public_reply || '').split('\n').map(x => x.trim()).filter(Boolean), pub = pubs[Math.floor(Math.random() * pubs.length)];
+        const pubs = String(rule.public_reply || '').split('\n').map(x => x.trim()).filter(Boolean), pub = Pure.noWarranty(pubs[Math.floor(Math.random() * pubs.length)]);
         if (pub) await api(`/${cm.id}/comments`, { message: fill(pub, d) }, 'POST', tok, opt).then(() => did.push('trả lời'), e => did.push('trả lời lỗi: ' + e.message));
         let msg = rule.reply ? ruleText(rule, d) : '';
         if (rule.flow_id) { const f = c.flows.find(x => x.id === rule.flow_id); if (f?.steps?.[0]) msg = stepText(f.steps[0], d); }
+        if (msg) msg = Pure.noWarranty(msg) || ASK_LINK;
         // Nhắn riêng theo bình luận (Facebook cho 1 tin trong 7 ngày kể từ bình luận).
         if (msg) await api(`/${p.id}/messages`, { recipient: { comment_id: cm.id }, message: { text: msg.slice(0, 2000) } }, 'POST', tok, opt).then(() => did.push('nhắn riêng'), e => did.push('nhắn riêng lỗi: ' + e.message));
         logRow(p.id, 'comment_reply', { post: postId, user: cm.from.id, name, text, rule: rule.name });
