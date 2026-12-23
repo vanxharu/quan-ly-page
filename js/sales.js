@@ -53,7 +53,7 @@
           h('td', { textContent: fmtShort(o.at) }), h('td', { className: 'left', textContent: `${o.customer?.name || ''}${o.customer?.phone ? ' · ' + o.customer.phone : ''}` }),
           h('td', { className: 'left', textContent: (o.items || []).map(i => `${i.name} x${i.qty}`).join(', ') }),
           h('td', { textContent: money(t.revenue) }), h('td', { textContent: money(t.profit) }),
-          h('td', {}, h('select', { style: 'width:auto;padding:3px 6px;font-size:12px', onchange: async e => { await save({ ...o, status: e.target.value, updatedAt: Date.now() }); this.refresh(); } },
+          h('td', {}, h('select', { style: 'width:auto;padding:3px 6px;font-size:12px', onchange: async e => { await save({ id: o.id, status: e.target.value, updatedAt: Date.now() }); this.refresh(); } },
             ...Object.entries(Pure.STATUS).map(([k, v]) => h('option', { value: k, textContent: v, selected: k === o.status })))),
           h('td', {}, h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Sửa', onclick: () => { editing = o; this.refresh(); scrollTo({ top: 0, behavior: 'smooth' }); } }),
             h('button', { className: 'btn btn-danger btn-sm', textContent: 'Xoá', style: 'margin-left:4px', onclick: async () => {
@@ -63,7 +63,7 @@
   });
   async function save(order) {
     const all = await DB.get(STORE, []);
-    await DB.set(STORE, all.some(o => o.id === order.id) ? all.map(o => o.id === order.id ? order : o) : [...all, order]);
+    await DB.set(STORE, all.some(o => o.id === order.id) ? all.map(o => o.id === order.id ? { ...o, ...order } : o) : [...all, order]);
   }
   function editor(o, close) {
     const items = h('div', { style: 'display:grid;gap:6px' });
@@ -78,7 +78,8 @@
       e.preventDefault(); const f = new FormData(e.target);
       const names = f.getAll('iname'), qty = f.getAll('iqty'), price = f.getAll('iprice'), cost = f.getAll('icost');
       if (!names.some(n => String(n).trim())) return toast('Nhập ít nhất một sản phẩm.');
-      await save({ ...o, id: o.id || uid('ord'), at: f.get('at') ? new Date(f.get('at')).getTime() : Date.now(), updatedAt: Date.now(), source: o.source || 'manual',
+      // Chỉ ghi các ô trong form: tiền đã nhận, tiến độ chạy… có thể vừa đổi trong lúc đang sửa.
+      await save({ id: o.id || uid('ord'), at: f.get('at') ? new Date(f.get('at')).getTime() : Date.now(), updatedAt: Date.now(), source: o.source || 'manual',
         customer: { ...(o.customer || {}), name: String(f.get('name')).trim(), phone: String(f.get('phone')).trim(), address: String(f.get('address')).trim() },
         items: names.map((n, i) => ({ name: n.trim(), qty: Number(qty[i]) || 1, price: Number(price[i]) || 0, cost: Number(cost[i]) || 0 })).filter(i => i.name),
         discount: Number(f.get('discount')) || 0, shipFee: Number(f.get('shipFee')) || 0, shipCost: Number(f.get('shipCost')) || 0, status: String(f.get('status')), note: String(f.get('note')).trim() });

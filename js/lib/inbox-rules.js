@@ -35,12 +35,20 @@ var InboxRules = (() => {
   const formatWait = min => min == null ? '' : min < 1 ? 'vừa nhắn' : min < 60 ? `${Math.round(min)} phút`
     : min < 1440 ? `${Math.floor(min / 60)} giờ` : `${Math.floor(min / 1440)} ngày`;
 
-  const PHONE = /(?:\+?84|0)(?:[\s.-]?\d){9}\b/;
+  const PHONE = /(?<!\d)(?:\+?84|0)(?:[\s.-]?\d){9}\b/;
   // Nhãn cần gắn theo lời KHÁCH (không xét tin của shop).
   function detectAutoLabels(messages, rules = DEFAULT_RULES) {
     const said = (messages || []).filter(m => m.isCustomer && m.text).map(m => fold(m.text)).join('\n');
     if (!said) return [];
     return rules.filter(r => (r.phone && PHONE.test(said)) || (r.words || []).some(w => w && said.includes(fold(w)))).map(r => r.label);
+  }
+
+  // Số lượng khách gõ: "1.000", "10,000", "2k", "1,5k", "1k5", "1tr2". Dùng QTY trong regex, 3 nhóm bắt được đưa vào parseQty.
+  const QTY = '(?<![\\d.,])(\\d{1,3}(?:[.,]\\d{3})+(?![\\d])|\\d+(?:[.,]\\d+)?)\\s*(?:(k|nghìn|ngàn|triệu|tr)(\\d)?)?';
+  function parseQty(n, unit, tail) {
+    const mul = !unit ? 1 : /^tr/i.test(unit) ? 1e6 : 1e3;
+    const base = !unit && /^\d{1,3}([.,]\d{3})+$/.test(n) ? Number(n.replace(/[.,]/g, '')) : Number(n.replace(',', '.'));
+    return Math.round(base * mul + (Number(tail) || 0) * mul / 10);
   }
 
   // Gợi ý điền đơn từ lời khách: SĐT, địa chỉ (dòng có từ chỉ địa chỉ), gói (vd "2k follow", "1000 like").
@@ -52,9 +60,9 @@ var InboxRules = (() => {
     const items = [];
     const unit = '(follow|fl|like|lượt thích|view|lượt xem|mắt|sub|subscriber|share|comment|cmt|tim|member|thành viên)';
     for (const l of lines) {
-      for (const m of l.matchAll(new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*(k|nghìn|ngàn)?\\s*${unit}`, 'gi'))) {
-        const qty = Math.round(Number(m[1].replace(',', '.')) * (m[2] ? 1000 : 1));
-        if (qty > 0) items.push({ name: `${qty.toLocaleString('vi-VN')} ${m[3].toLowerCase()}`, qty: 1 });
+      for (const m of l.matchAll(new RegExp(`${QTY}\\s*${unit}`, 'gi'))) {
+        const qty = parseQty(m[1], m[2], m[3]);
+        if (qty > 0) items.push({ name: `${qty.toLocaleString('vi-VN')} ${m[4].toLowerCase()}`, qty: 1 });
       }
       // "2k" đứng riêng sau khi shop hỏi số lượng: không đoán loại, chỉ ghi số.
       const bare = l.match(/^(\d+(?:[.,]\d+)?)\s*(k|nghìn|ngàn)$/i);
@@ -75,7 +83,7 @@ var InboxRules = (() => {
   const notifyAllowed = (settings, pageId, now = new Date()) =>
     !withDefaults(settings).mutedPages.includes(String(pageId)) && !inQuietHours(settings, now);
 
-  return { SETTINGS_KEY, DEFAULTS, DEFAULT_RULES, withDefaults, isUnanswered, waitMinutes, formatWait, detectAutoLabels, parseOrderHints, inQuietHours, notifyAllowed };
+  return { SETTINGS_KEY, DEFAULTS, DEFAULT_RULES, withDefaults, isUnanswered, waitMinutes, formatWait, detectAutoLabels, QTY, parseQty, parseOrderHints, inQuietHours, notifyAllowed };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = InboxRules;

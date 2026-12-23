@@ -8,7 +8,7 @@
 (() => {
   if (!window.metaDesktop?.sendThread) return; // chỉ trong app máy tính
   const S = () => App.server, sb = () => S().sb, q = p => S().q(p);
-  const PHONE = /(?:\+?84|0)(?:[\s.-]?\d){9}\b/;
+  const PHONE = /(?<!\d)(?:\+?84|0)(?:[\s.-]?\d){9}\b/;
   const LINK = /(https?:\/\/|www\.|\b[a-z0-9-]+\.(com|vn|net|org|me|shop|store|xyz|info)\b)/i;
   const NUM = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
   const fold = s => String(s || '').toLowerCase().normalize('NFC').replace(/\s+/g, ' ').trim();

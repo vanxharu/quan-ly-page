@@ -3,6 +3,8 @@
 (() => {
   const S = App.server, sb = () => S.sb, q = (...a) => S.q(...a);
   let flowsCache = [], connected = [];
+  // Mạng / máy chủ lỗi lúc lưu: báo ra, không im lặng như đã lưu.
+  const saving = fn => async e => { try { await fn(e); } catch (err) { toast(`Chưa lưu được: ${err.message}`, 6000); if (e?.target && 'disabled' in e.target) e.target.disabled = false; } };
   const loadShared = async () => {
     [flowsCache, connected] = await Promise.all([q(sb().from('flows').select('*').order('created_at')), q(sb().from('pages').select('id,name,picture'))]);
   };
@@ -63,13 +65,13 @@
               catch (err) { e.target.checked = !on; toast(`Chưa lưu được: ${err.message}`, 6000); }
             } })),
             h('td', {}, h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Sửa', onclick: () => { editing = r; draw(); } }),
-              h('button', { className: 'btn btn-danger btn-sm', style: 'margin-left:4px', textContent: 'Xoá', onclick: async () => {
+              h('button', { className: 'btn btn-danger btn-sm', style: 'margin-left:4px', textContent: 'Xoá', onclick: saving(async () => {
                 if (!confirm('Xoá quy tắc này?')) return; await q(sb().from('rules').delete().eq('id', r.id)); draw();
-              } }))))))) : empty(kind === 'message' ? 'Chưa có quy tắc. Ví dụ: từ khoá "giá, bao nhiêu" → gửi bảng giá.' : 'Chưa có quy tắc. Ví dụ: mọi bình luận → trả lời "Shop đã inbox bạn ạ" + nhắn riêng bảng giá.'));
+              }) }))))))) : empty(kind === 'message' ? 'Chưa có quy tắc. Ví dụ: từ khoá "giá, bao nhiêu" → gửi bảng giá.' : 'Chưa có quy tắc. Ví dụ: mọi bình luận → trả lời "Shop đã inbox bạn ạ" + nhắn riêng bảng giá.'));
     };
     async function editor(r) {
       const reply = h('textarea', { name: 'reply', value: r.reply || '', placeholder: kind === 'message' ? 'Nội dung bot gửi. Dùng được {tên}, {tên_khách}.' : 'Tin nhắn riêng gửi vào Messenger người bình luận (để trống = không nhắn).' });
-      const form = h('form', { className: 'card', onsubmit: async e => {
+      const form = h('form', { className: 'card', onsubmit: saving(async e => {
         e.preventDefault(); const f = new FormData(form);
         const row = { kind, name: String(f.get('name')).trim(), keywords: String(f.get('keywords')).split(',').map(s => s.trim()).filter(Boolean),
           match: f.get('match'), page_id: f.get('page_id') || null, reply: String(f.get('reply')), flow_id: f.get('flow_id') || null,
@@ -79,7 +81,7 @@
         if (!row.reply && !row.flow_id && !row.public_reply) return toast('Cần nội dung trả lời hoặc kịch bản.');
         if (r.id) await q(sb().from('rules').update(row).eq('id', r.id)); else await q(sb().from('rules').insert(row));
         editing = null; toast('Đã lưu quy tắc. Bot dùng ngay, không cần tải lại.'); draw();
-      } },
+      }) },
         h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: r.id ? 'Sửa quy tắc' : 'Quy tắc mới' })),
         h('div', { className: 'form-grid' },
           h('label', { className: 'field' }, 'Tên quy tắc', h('input', { type: 'text', name: 'name', value: r.name || '', placeholder: 'VD: Hỏi giá' })),
@@ -143,13 +145,13 @@
       h('strong', { textContent: f.name }), h('div', { className: 'hint', textContent: `${f.steps.length} bước · ${f.steps.filter(s => s.ask).map(s => ({ name: 'tên', phone: 'SĐT', address: 'địa chỉ' })[s.ask]).join(', ') || 'không hỏi thông tin'}${f.steps.some(s => s.action === 'order') ? ' · tạo đơn' : ''}` }),
       h('div', { className: 'content', textContent: f.steps[0]?.text || '' }),
       h('div', { className: 'actions' }, h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Sửa', onclick: () => { editingFlow = structuredClone(f); draw(el); scrollTo({ top: 0, behavior: 'smooth' }); } }),
-        h('button', { className: 'btn btn-danger btn-sm', textContent: 'Xoá', onclick: async () => {
+        h('button', { className: 'btn btn-danger btn-sm', textContent: 'Xoá', onclick: saving(async () => {
           // Quy tắc đang chạy kịch bản này sẽ trỏ vào kịch bản không còn: báo trước và gỡ liên kết để bot không im lặng.
           const using = await q(sb().from('rules').select('id,name').eq('flow_id', f.id));
           if (!confirm(`Xoá kịch bản "${f.name}"?${using.length ? `\n${using.length} quy tắc đang dùng kịch bản này (${using.map(r => r.name || 'không tên').join(', ')}) sẽ bị gỡ kịch bản.` : ''}`)) return;
           if (using.length) await q(sb().from('rules').update({ flow_id: null }).eq('flow_id', f.id));
           await q(sb().from('flows').delete().eq('id', f.id)); await loadShared(); draw(el);
-        } })))))
+        }) })))))
       : empty('Chưa có kịch bản. Bấm "Tạo từ mẫu" để có sẵn luồng chào khách → bảng giá → Đặt đơn (bot báo giá + QR).'));
   });
   function flowEditor(f, done) {
@@ -186,7 +188,7 @@
           } }),
           h('span', { className: 'grow' }),
           h('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Huỷ', onclick: () => done() }),
-          h('button', { type: 'button', className: 'btn btn-primary', textContent: 'Lưu kịch bản', onclick: async () => {
+          h('button', { type: 'button', className: 'btn btn-primary', textContent: 'Lưu kịch bản', onclick: saving(async () => {
             if (!f.name.trim()) return toast('Đặt tên kịch bản.');
             const steps = f.steps.map(s => ({ ...s, buttons: (s.buttons || []).filter(b => b.title) }));
             if (steps.some(s => s.buttons.some(b => !b.url && !b.next && !b.order && !b.flow))) return toast('Có nút chưa chọn bước đích.');
@@ -199,7 +201,7 @@
             const row = { name: f.name.trim(), steps };
             if (f.id) await q(sb().from('flows').update(row).eq('id', f.id)); else await q(sb().from('flows').insert(row));
             toast('Đã lưu kịch bản.'); done();
-          } })),
+          }) })),
         h('p', { className: 'hint', textContent: '≤ 3 nút: hiện dạng nút bấm (có thể mở link). Nhiều hơn: hiện dạng nút trả lời nhanh. Bước có "Hỏi khách" sẽ chờ khách gõ trả lời; SĐT sai định dạng bot hỏi lại.' }));
     };
     draw();
@@ -362,14 +364,14 @@
         orders.length ? h('div', { className: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ...['Lúc', 'Page', 'Tên', 'SĐT', 'Địa chỉ', ''].map((t, i) => h('th', { className: i > 0 && i < 5 ? 'left' : '', textContent: t })))),
           h('tbody', {}, ...orders.map(o => h('tr', {}, h('td', { textContent: fmtShort(o.created_at) }), h('td', { className: 'left', textContent: pageName(o.page_id) }),
             h('td', { className: 'left', textContent: o.name }), h('td', { className: 'left', textContent: o.phone }), h('td', { className: 'left', textContent: o.address }),
-            h('td', {}, o.imported ? h('span', { className: 'tag tone-green', textContent: 'Đã đưa vào' }) : h('button', { className: 'btn btn-soft btn-sm', textContent: 'Đưa vào Bán hàng', onclick: async e => {
+            h('td', {}, o.imported ? h('span', { className: 'tag tone-green', textContent: 'Đã đưa vào' }) : h('button', { className: 'btn btn-soft btn-sm', textContent: 'Đưa vào Bán hàng', onclick: saving(async e => {
               e.target.disabled = true;
-              const page = App.pageById(o.page_id);
-              await DB.set('shopOrdersV1', [...await DB.get('shopOrdersV1', []), { id: uid('ord'), at: new Date(o.created_at).getTime(), updatedAt: Date.now(), source: 'bot',
+              const page = App.pageById(o.page_id), id = 'ord-bot-' + o.id, all = await DB.get('shopOrdersV1', []); // mã cố định: bấm lại sau khi lỗi mạng không thêm đơn lần 2
+              if (!all.some(x => x.id === id)) await DB.set('shopOrdersV1', [...all, { id, at: new Date(o.created_at).getTime(), updatedAt: Date.now(), source: 'bot',
                 customerKey: App.crmKey(o.page_id, o.name), pageKey: o.page_id, customer: { name: o.name, phone: o.phone, address: o.address }, items: [], discount: 0, shipFee: 0, shipCost: 0, status: 'new', note: o.note || `Đơn bot ${page?.name || ''}` }]);
               await q(sb().from('bot_orders').update({ imported: true }).eq('id', o.id));
               toast('Đã thêm vào Bán hàng (nhớ điền sản phẩm & giá).'); App.tabs.botlog.refresh();
-            } }))))))) : empty('Chưa có đơn. Kịch bản có bước "Tạo đơn" sẽ ghi đơn vào đây.')),
+            }) }))))))) : empty('Chưa có đơn. Kịch bản có bước "Tạo đơn" sẽ ghi đơn vào đây.')),
       h('div', { className: 'card' }, h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: 'Nhật ký bot (150 việc gần nhất)' }), h('button', { className: 'btn btn-soft', onclick: () => App.tabs.botlog.refresh() }, icon('i-sync'), 'Tải lại')),
         logs.length ? h('div', { className: 'list' }, ...logs.filter(l => !l.page_id || ids.includes(l.page_id)).map(l => { const [t, tone] = KIND[l.kind] || [l.kind, 'gray'];
           return h('div', { className: 'item', style: 'cursor:default' }, h('span', { className: 'tag tone-' + tone, textContent: t }),
