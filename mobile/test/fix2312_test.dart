@@ -10,6 +10,8 @@ import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'fake_vault.dart';
+
 void main() {
   test('khoá tạo đơn còn sót quá 3 phút = chưa rõ: hỏi trước, đồng ý mới tạo lại', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -44,7 +46,7 @@ void main() {
     client = MockClient((req) async {
       final b = jsonDecode(req.body) as Map;
       if (req.url.host == 'smm.baostar.net') return http.Response(b['action'] == 'add' ? jsonEncode({'order': 7000 + ++adds}) : '{}', 200);
-      if (b['action'] == 'vault_set') store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+      if (b['action'] == 'vault_set') applyParts(store, b['parts']);
       return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
     });
     Cloud.data = {};

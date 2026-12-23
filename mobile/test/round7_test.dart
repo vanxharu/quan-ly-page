@@ -7,6 +7,8 @@ import 'package:quanlypage/api.dart';
 import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/crm.dart';
 
+import 'fake_vault.dart';
+
 void main() {
   test('R5-10 sửa nhãn giữ nhãn PC vừa gắn', () {
     // Mở bảng lúc có [A, B]; trong lúc đó PC gắn C. Bạn bỏ B, thêm D.
@@ -34,7 +36,7 @@ void main() {
       final b = jsonDecode(req.body) as Map;
       if (b['action'] == 'vault_set') {
         await Future.delayed(const Duration(milliseconds: 20));
-        store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+        applyParts(store, b['parts']);
       }
       return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
     });

@@ -9,6 +9,8 @@ import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
 
+import 'fake_vault.dart';
+
 Map<String, dynamic> store = {};
 Map<String, dynamic> part(List<Map> items) => {
   'at': now(),
@@ -27,7 +29,7 @@ MockClient mk(http.Response Function(Map body, int n) add, List<Map> log) => Moc
     }
     return http.Response('{}', 200);
   }
-  if (b['action'] == 'vault_set') store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+  if (b['action'] == 'vault_set') applyParts(store, b['parts']);
   return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
 });
 

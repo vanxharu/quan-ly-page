@@ -116,6 +116,22 @@ Future<String> fetchUid(String link) async {
   }
 }
 
+final _asked = <String, ({int at, Future<String> id})>{};
+
+/// UID để hiện (dòng dưới link, tin gửi khách): mỗi link chỉ hỏi Facebook một lần, không lấy được thì 10 phút sau mới hỏi lại
+/// (không thì mỗi lần tạo đơn lại chờ thêm tới 5 giây).
+Future<String> viewUid(String link) {
+  final had = uidCache[link] ?? linkUid(link), was = _asked[link];
+  if (had.isNotEmpty) return Future.value(had);
+  if (was != null && now() - was.at < 600000) return was.id;
+  final id = fetchUid(link).then((v) {
+    if (v.isNotEmpty) _asked.remove(link); // đã nằm trong uidCache
+    return v;
+  });
+  _asked[link] = (at: now(), id: id);
+  return id;
+}
+
 String lineServer(Map l) {
   final id = '${l['serviceId'] ?? ''}';
   if (id.isNotEmpty) return id;
@@ -226,7 +242,7 @@ Future<void> loadUids(List<Map> lines) async {
       // 5 trang một lúc, đỡ bị Facebook chặn khi đơn nhiều link
       await Future.wait([
         for (final link in links.skip(i).take(5))
-          fetchUid(link).then((id) {
+          viewUid(link).then((id) {
             if (id.isEmpty) return;
             for (final l in lines.where((l) => '${l['link'] ?? ''}' == link)) {
               l['uidShow'] = id;
@@ -269,7 +285,7 @@ class _UidLineState extends State<UidLine> {
     if (id == null) {
       // Đang gõ dở thì chưa hỏi Facebook.
       wait = Timer(const Duration(milliseconds: 600), () async {
-        final v = await fetchUid(widget.link);
+        final v = await viewUid(widget.link);
         if (mounted) setState(() => id = v);
       });
     }

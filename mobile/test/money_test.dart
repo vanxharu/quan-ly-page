@@ -9,6 +9,8 @@ import 'package:quanlypage/bank.dart' show markBankPaid;
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
 
+import 'fake_vault.dart';
+
 /// Kho giả (fb-admin vault_get / vault_set). failRemove: lưu có xoá báo giá thì lỗi mạng.
 Map<String, dynamic> store = {};
 bool failRemove = false;
@@ -45,7 +47,7 @@ void main() {
         final parts = b['parts'] as Map;
         final gone = (parts['quotes']?['value']?['gone'] as Map?) ?? {};
         if (failRemove && gone.isNotEmpty) return http.Response(jsonEncode({'error': 'mạng lỗi'}), 200);
-        store.addAll(jsonDecode(jsonEncode(parts)) as Map<String, dynamic>);
+        applyParts(store, parts);
       }
       return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
     });

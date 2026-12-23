@@ -154,7 +154,18 @@ class Cloud {
       _serial(() => _saveList(k, upsert: upsert, remove: remove));
 
   static Future<void> _saveList(String k, {List<Map> upsert = const [], List<String> remove = const []}) async {
-    await load(token!);
+    // Máy chủ tự gộp danh sách theo id (mergeLists trong fb-admin): chỉ gửi mục vừa đổi, khỏi tải kho trước mỗi lần lưu.
+    if (!_isList(part(k))) await load(token!);
+    final delta = _isList(part(k));
+    await _sendList(k, upsert, remove, delta);
+    // Máy khác ghi bản có mốc lớn hơn (đồng hồ chạy nhanh): máy chủ giữ bản kia. Nay đã biết mốc đó, ghi lại một lần để bản vừa sửa thắng.
+    final got = {for (final x in items(k)) '${x['id']}': _stamp(x)};
+    if (delta && upsert.any((x) => (got['${x['id']}'] ?? 0) > _stamp(x))) await _sendList(k, upsert, remove, delta);
+  }
+
+  static bool _isList(Map v) => v['items'] is List && v['gone'] is Map;
+
+  static Future<void> _sendList(String k, List<Map> upsert, List<String> remove, bool delta) async {
     final t = now();
     // Bản sửa phải có mốc lớn hơn bản đang lưu: hai lần ghi cùng một mili giây (vd khoá tạo đơn rồi mở khoá ngay) thì bản sau vẫn thắng.
     final old = {for (final x in (part(k)['items'] as List? ?? const []).whereType<Map>()) '${x['id']}': _stamp(x)};
@@ -165,8 +176,8 @@ class Cloud {
       'items': upsert,
       'gone': {for (final id in remove) id: t},
     };
-    final merged = mergeList(part(k), mine);
-    await _set(k, merged);
+    // Máy chủ chưa có danh sách này (hoặc dạng cũ thiếu "gone") thì không gộp: gửi đủ cả danh sách.
+    await _set(k, delta ? mine : mergeList(part(k), mine));
   }
 
   /// Ghi phần dạng bảng khoá → giá trị (nhãn khách): gộp từng khoá theo mốc "at".

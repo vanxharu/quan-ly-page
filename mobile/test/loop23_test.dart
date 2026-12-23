@@ -12,6 +12,8 @@ import 'package:quanlypage/fbuid.dart';
 import 'package:quanlypage/flows.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'fake_vault.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const head = {'content-type': 'application/json; charset=utf-8'};
@@ -24,14 +26,15 @@ void main() {
       final b = jsonDecode(r.body) as Map;
       if (b['action'] == 'vault_set') {
         if (down) throw http.ClientException('mất mạng');
-        store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+        applyParts(store, b['parts']);
       }
       return http.Response(jsonEncode({'data': store}), 200, headers: head);
     });
     Cloud.data = {};
     await Cloud.load('tok');
     down = true;
-    await saveOrder({'id': 'o1', 'at': 5, 'providerOrderId': '77'});
+    await keepOrder({'id': 'o1', 'at': 5, 'providerOrderId': '77'});
+    await expectLater(flushOrders(), throwsA(anything));
     down = false;
     Cloud.data = {};
     await Cloud.load('tok');

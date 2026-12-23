@@ -7,6 +7,8 @@ import 'package:quanlypage/api.dart';
 import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/crm.dart';
 
+import 'fake_vault.dart';
+
 void main() {
   test('tự gắn nhãn theo lời khách như PC', () {
     expect(detectAutoLabels(['Cho mình hỏi giá gói follow']), ['Hỏi giá']);
@@ -103,7 +105,7 @@ void main() {
         }
       } else {
         final b = jsonDecode(r.body) as Map;
-        if (b['action'] == 'vault_set') store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+        if (b['action'] == 'vault_set') applyParts(store, b['parts']);
         out = {'data': store};
       }
       return http.Response(jsonEncode(out), 200, headers: {'content-type': 'application/json; charset=utf-8'});

@@ -14,6 +14,8 @@ import 'package:quanlypage/msgbutton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:quanlypage/post.dart';
 
+import 'fake_vault.dart';
+
 void main() {
   final page = FbPage('111', 'Shop A', 'tok', '');
 
@@ -243,7 +245,7 @@ void main() {
         final b = jsonDecode(req.body) as Map;
         if (b['action'] == 'vault_set') {
           await Future.delayed(const Duration(milliseconds: 20)); // máy chủ ghi chậm
-          store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+          applyParts(store, b['parts']);
         }
         return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
       });
@@ -289,7 +291,7 @@ void main() {
       client = MockClient((req) async {
         final b = jsonDecode(req.body) as Map;
         if (b['action'] == 'vault_set' && n++ == 0) return http.Response(jsonEncode({'error': 'loi'}), 200);
-        if (b['action'] == 'vault_set') store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+        if (b['action'] == 'vault_set') applyParts(store, b['parts']);
         return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
       });
       Cloud.data = {};

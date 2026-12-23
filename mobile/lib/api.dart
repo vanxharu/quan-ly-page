@@ -672,8 +672,10 @@ class Baostar {
     return unwrapSmm(j);
   }
 
+  Future<dynamic> rawServices() => call('services', const {}, baostarSlowTimeout);
+
   Future<List<SmmService>> services({num usdRate = 27000}) async {
-    final list = parseServices(await call('services', const {}, baostarSlowTimeout), usdRate: usdRate);
+    final list = parseServices(await rawServices(), usdRate: usdRate);
     if (list.isEmpty) throw ApiError('Baostar không trả về dịch vụ nào. Kiểm tra lại API key.');
     return list;
   }

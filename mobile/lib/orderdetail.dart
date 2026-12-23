@@ -285,6 +285,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           ),
           if (doneNote(o) != null) _row('Báo khách', doneNote(o)!),
           for (final r in refills) _row('Bảo hành', 'Mã ${r['id']} · ${refillVi('${r['status'] ?? ''}')} · ${shortDate(r['at'])}'),
+          if (o['supportAt'] != null) _row('Hỗ trợ', 'Đã gửi Baostar lúc ${shortDate(o['supportAt'])}'),
           const SizedBox(height: 16),
           if (hasId)
             FilledButton.tonalIcon(
@@ -295,6 +296,18 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           const SizedBox(height: 8),
           FilledButton.icon(onPressed: busy || conv == null ? null : tell, icon: const Icon(Icons.send), label: const Text('Nhắn khách trạng thái đơn')),
           if (conv == null) const Text('Đơn không có khách Messenger (tạo ở PC hoặc khách lẻ).', style: TextStyle(fontSize: 12, color: Bs.text2)),
+          if (hasId && o['status'] != 'cancelled') ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: busy
+                  ? null
+                  : () => askSupport(context, [o])
+                        .then((_) => mounted ? setState(() {}) : null)
+                        .catchError((e) => snack('Chưa lưu được giờ gửi hỗ trợ: ${friendlyError(e)}')),
+              icon: const Icon(Icons.support_agent),
+              label: Text(isStuck(o) ? 'Đơn chờ lâu: gửi hỗ trợ Baostar' : 'Gửi hỗ trợ Baostar'),
+            ),
+          ],
           if (hasId && o['refillable'] == true && o['status'] != 'cancelled') ...[
             const SizedBox(height: 8),
             OutlinedButton.icon(onPressed: busy ? null : refill, icon: const Icon(Icons.shield_outlined), label: const Text('Bảo hành (refill)')),

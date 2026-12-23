@@ -9,6 +9,8 @@ import 'package:quanlypage/assets.dart';
 import 'package:quanlypage/cloud.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'fake_vault.dart';
+
 void main() {
   final page = FbPage('111', 'Shop A', 'tok', '');
   final svc = SmmService('9', 'Like bài viết VN', 'Facebook Like bài viết', 6620, 50, 50000);
@@ -53,7 +55,7 @@ void main() {
       store = {};
       client = MockClient((req) async {
         final b = jsonDecode(req.body) as Map;
-        if (b['action'] == 'vault_set') store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+        if (b['action'] == 'vault_set') applyParts(store, b['parts']);
         return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
       });
       Cloud.data = {};
