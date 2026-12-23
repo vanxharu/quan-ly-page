@@ -83,7 +83,7 @@
   const uidOf = l => [uidSeen.get(l.link), l.uid, l.uidShow, uidView.get(l.link), Pure.linkUid(l.link || '')].find(v => /^\d{5,30}$/.test(v || '')) || '';
   const uidLinks = o => o.lines?.length ? o.lines : [o];
   const loadUids = o => Promise.race([Promise.all(uidLinks(o).filter(l => l.link).map(l => viewUid(l.link))), new Promise(r => setTimeout(r, 5000))]);
-  const uidRows = o => [...new Set(uidLinks(o).map(uidOf).filter(Boolean))].map(id => '• UID: ' + uidUrl(id)); // Messenger tự biến thành link bấm được
+  const uidRows = o => [...new Set(uidLinks(o).map(uidOf).filter(Boolean))].map(id => `• UID: ${id}\n👉 Mở: ${uidUrl(id)}`); // Messenger tự biến link thành bấm được
   function uidLine(link) {
     if (!Pure.fbLink(link)) return null;
     const el = h('div', { className: 'hint', textContent: 'Đang lấy UID…' });
