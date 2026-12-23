@@ -398,17 +398,31 @@ List<Message> keepOlder(List<Message> older, List<Message> was, List<Message> fr
 /// Page chỉ nhắn được trong 24 giờ kể từ tin cuối của khách (chính sách Messenger).
 /// [replyTo]: mid của tin cần trả lời (khách thấy tin trích như bấm Trả lời trên Messenger).
 /// Trả về mid của tin vừa gửi.
-Future<String> sendTextTo(Conversation c, String text, {String? replyTo}) async {
-  // Messenger nhận tối đa 2000 ký tự mỗi tin: tin dài hơn (báo giá / đơn nhiều link, mẫu dài) chia thành nhiều tin.
-  var first = '';
+Future<String> sendTextTo(Conversation c, String text, {String? replyTo}) => _sendParts(c.page, c.customerId, text, replyTo: replyTo);
+
+/// Tin dài đang gửi dở (Page|khách|nội dung → số phần đã tới khách, lúc nào, mã tin đầu).
+final _partsSent = <String, (int, DateTime, String)>{};
+
+/// Messenger nhận tối đa 2000 ký tự mỗi tin: tin dài hơn (báo giá / đơn nhiều link, mẫu dài) chia thành nhiều tin.
+/// Đứt giữa chừng rồi gửi lại đúng tin đó trong 15 phút: đi tiếp từ phần chưa gửi, khách không nhận trùng phần đầu.
+Future<String> _sendParts(FbPage page, String psid, String text, {String? replyTo, bool test = false}) async {
+  final key = '${page.id}|$psid|$text', had = _partsSent.remove(key);
+  final resume = had != null && DateTime.now().difference(had.$2) < const Duration(minutes: 15);
+  var first = resume ? had.$3 : '';
   for (final (i, part) in splitMessage(text).indexed) {
-    final r = await fbPost('/${c.page.id}/messages', c.page.token, {
-      'recipient': {'id': c.customerId},
-      'messaging_type': 'RESPONSE',
-      'message': {'text': part},
-      if (i == 0 && replyTo != null && replyTo.isNotEmpty) 'reply_to': {'mid': replyTo},
-    });
-    if (i == 0) first = '${r['message_id'] ?? ''}';
+    if (resume && i < had.$1) continue;
+    try {
+      final r = await fbPost('/${page.id}/messages', page.token, {
+        'recipient': {'id': psid},
+        'messaging_type': 'RESPONSE',
+        'message': {'text': part, if (test) 'metadata': 'mabot'},
+        if (i == 0 && replyTo != null && replyTo.isNotEmpty) 'reply_to': {'mid': replyTo},
+      });
+      if (i == 0) first = '${r['message_id'] ?? ''}';
+    } catch (_) {
+      if (i > 0) _partsSent[key] = (i, DateTime.now(), first);
+      rethrow;
+    }
   }
   return first;
 }
@@ -715,16 +729,7 @@ Future<void> sendImageUrl(Conversation c, String url) => fbPost('/${c.page.id}/m
 
 /// Gửi tin cho một khách theo PSID (gửi hàng loạt). Chỉ trong 24 giờ kể từ tin cuối của khách.
 /// test: tin "Gửi thử", gắn mã bot để máy chủ không cho bot im lặng 30 phút với chính bạn.
-Future<void> sendToPsid(FbPage page, String psid, String text, {bool test = false}) async {
-  // Messenger từ chối cả tin dài hơn 2000 ký tự (vd báo nhiều đơn xong kèm link): chia thành nhiều tin.
-  for (final part in splitMessage(text)) {
-    await fbPost('/${page.id}/messages', page.token, {
-      'recipient': {'id': psid},
-      'messaging_type': 'RESPONSE',
-      'message': {'text': part, if (test) 'metadata': 'mabot'},
-    });
-  }
-}
+Future<void> sendToPsid(FbPage page, String psid, String text, {bool test = false}) => _sendParts(page, psid, text, test: test);
 
 // ── Bình luận ──
 class FbComment {

@@ -188,7 +188,8 @@ class Cloud {
     final r = await server('vault_set', {
       'userToken': token,
       'parts': {
-        k: {'at': now(), 'value': value},
+        // Lớn hơn mốc đang có: đồng hồ máy này chậm hơn máy kia thì máy chủ vẫn nhận bản vừa sửa.
+        k: {'at': max(now(), _num((data[k] as Map?)?['at']) + 1), 'value': value},
       },
       'have': _have(),
     }, timeout: vaultTimeout);

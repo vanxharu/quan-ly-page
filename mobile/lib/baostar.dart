@@ -114,10 +114,59 @@ Future<String> placeLine(Map quote, Map line) async {
     if (!must && uidError(e)) await setNeedsUid([svc.id], true).catchError((_) {}); // lần sau hỏi UID trước
     rethrow;
   }
-  final rec = orderRecord(providerOrderId: id, provider: Uri.parse(b.url).host, line: line, quote: quote);
-  await Cloud.saveList('orders', upsert: [rec]).catchError((_) {}); // đơn đã chạy trên Baostar: lỗi lưu chung không được chặn
+  await saveOrder(orderRecord(providerOrderId: id, provider: Uri.parse(b.url).host, line: line, quote: quote));
   return id;
 }
+
+const orderUnsavedKey = 'orderUnsaved:';
+
+/// Lưu đơn vừa tạo trên Baostar vào dữ liệu chung. Đơn đã chạy nên lỗi mạng không được chặn: giữ đơn trên máy,
+/// [flushOrders] lưu lại sau (không thì báo giá mất mà đơn không hiện ở đâu, khách không được báo xong).
+Future<void> saveOrder(Map rec) async {
+  final p = await SharedPreferences.getInstance(), key = '$orderUnsavedKey${rec['id']}';
+  await p.setString(key, jsonEncode(rec)).catchError((_) => false);
+  try {
+    await Cloud.saveList('orders', upsert: [rec]);
+    await p.remove(key);
+  } catch (_) {}
+}
+
+/// Lưu lại các đơn lần trước chưa lưu được. Gọi sau khi vừa tải kho (đơn đã có trong kho thì chỉ bỏ bản giữ trên máy).
+Future<void> flushOrders() async {
+  final p = await SharedPreferences.getInstance();
+  await p.reload(); // luồng nhận chuyển khoản ghi ở isolate khác
+  final keys = p.getKeys().where((k) => k.startsWith(orderUnsavedKey)).toList();
+  if (keys.isEmpty) return;
+  final have = {for (final o in Cloud.items('orders')) '${o['id']}'};
+  final recs = [for (final k in keys) jsonDecode(p.getString(k) ?? '{}') as Map].where((o) => o['id'] != null && !have.contains('${o['id']}')).toList();
+  if (recs.isNotEmpty) await Cloud.saveList('orders', upsert: recs);
+  for (final k in keys) {
+    await p.remove(k);
+  }
+}
+
+/// Hỏi Baostar trạng thái [orders], 5 đơn một lượt cho nhanh. Trả các đơn có đổi, số đơn hỏi lỗi và lỗi cuối.
+Future<({List<Map> changed, int failed, Object? error})> askStatuses(Baostar b, List<Map> orders) async {
+  final changed = <Map>[];
+  Object? error;
+  var failed = 0;
+  for (var i = 0; i < orders.length; i += 5) {
+    await Future.wait(
+      orders.skip(i).take(5).map((o) async {
+        try {
+          if (applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) changed.add(o);
+        } catch (e) {
+          failed++;
+          error = e;
+        }
+      }),
+    );
+  }
+  return (changed: changed, failed: failed, error: error);
+}
+
+/// Mã đơn Baostar ghi trong dòng báo giá (app ghi providerOrderId, PC ghi done); '' = chưa tạo đơn.
+String lineOrderId(Map l) => '${(l['done'] as Map?)?['providerOrderId'] ?? l['providerOrderId'] ?? ''}';
 
 /// Dòng báo giá đã tạo đơn trong lần mở app này (mã dòng → mã đơn): lưu chung lỗi hết thì bấm lại vẫn không tạo trùng đơn.
 final _placed = <String, String>{};
@@ -146,8 +195,8 @@ String? quoteBlock(Map? fresh, int t) {
 /// Mã đơn Baostar đã có cho dòng (PC ghi l.done; app cũ ghi providerOrderId; hoặc đơn cùng mã thanh toán + dòng), null = chưa có.
 /// multi = báo giá có lines từ đầu; báo giá cũ 1 dịch vụ thì mọi đơn cùng mã thanh toán là của nó (như PC).
 String? placedId(Map q, Map l, List<Map> orders, {required bool multi}) {
-  final had = (l['done'] as Map?)?['providerOrderId'] ?? l['providerOrderId'];
-  if (had != null && '$had'.isNotEmpty) return '$had';
+  final had = lineOrderId(l);
+  if (had.isNotEmpty) return had;
   final code = '${q['payCode'] ?? ''}';
   if (code.isEmpty) return null;
   final o = orders.where((o) => o['payCode'] == code && (!multi || '${o['quoteLineId']}' == '${l['id']}')).firstOrNull;
@@ -160,7 +209,7 @@ const uncertainMsg = 'Chưa rõ Baostar đã tạo đơn chưa (mất kết nố
 /// Dòng báo giá lần trước mất kết nối khi tạo đơn (có thể Baostar đã tạo) và chưa có mã đơn.
 List<Map> uncertainLines(Map quote) => [
   for (final l in linesOf(quote))
-    if (l['uncertain'] != null && '${l['providerOrderId'] ?? ''}'.isEmpty && '${(l['done'] as Map?)?['providerOrderId'] ?? ''}'.isEmpty) l,
+    if (l['uncertain'] != null && lineOrderId(l).isEmpty) l,
 ];
 
 class PlaceError implements Exception {
@@ -183,6 +232,7 @@ Future<List<String>> placeQuote(
   Map<String, String> uids = const {}, // mã dòng → UID (askUids) cho máy chủ cần UID
 }) async {
   await Cloud.load(Cloud.token!);
+  await flushOrders(); // đơn lần trước chưa lưu được phải có trong kho trước khi xét dòng nào đã tạo (không tạo trùng)
   final fresh = Cloud.items('quotes').where((x) => x['id'] == quote['id']).firstOrNull;
   final why = quoteBlock(fresh, now());
   if (why != null) throw ApiError(why);
@@ -738,7 +788,15 @@ String? lastServerFor(List<Map> rows, {String? kind, String? platform, String ps
 }
 
 /// Ô số lượng / tiền: bàn phím quay số 3×4 có thêm * # +, chỉ nhận chữ số (và dấu chấm phẩy ngăn nghìn).
-final qtyInput = [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))];
+/// Dán "20k", "1tr2", "20 nghìn" thì đổi luôn ra số (20000), không bỏ chữ thành 20đ.
+final qtyInput = [
+  TextInputFormatter.withFunction((old, v) {
+    final n = RegExp(r'\p{L}', unicode: true).hasMatch(v.text) ? parseMoney(v.text) : 0;
+    return n > 0
+        ? TextEditingValue(text: '$n', selection: TextSelection.collapsed(offset: '$n'.length))
+        : FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')).formatEditUpdate(old, v);
+  }),
+];
 
 /// Link trang cá nhân / kênh (không phải bài viết) → khách cần theo dõi, không phải like. null = không rõ (bài viết, Facebook…).
 String? linkKind(String link) {
@@ -1021,6 +1079,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     try {
       await Cloud.load(session.token!);
       error = '';
+      await flushOrders().catchError((_) {});
     } catch (e) {
       error = 'Không đọc được dữ liệu chung: ${friendlyError(e)}';
     }
@@ -1095,7 +1154,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   Future<void> cancel(Map q) async {
     // Khách đã trả / đã có đơn chạy một phần: nói rõ trước khi xoá (xoá rồi không còn dấu vết tiền đã thu, dòng đơn chưa chạy).
-    final placed = linesOf(q).where((l) => '${l['providerOrderId'] ?? ''}'.isNotEmpty).length;
+    final placed = linesOf(q).where((l) => lineOrderId(l).isNotEmpty).length;
     final warn = [
       if (q['state'] == 'paid')
         'Khách ĐÃ TRẢ ${money(num.tryParse('${q['paidAmount'] ?? q['sell'] ?? 0}') ?? 0)} cho báo giá này: huỷ thì nhớ hoàn tiền hoặc tạo đơn tay.',
@@ -1123,17 +1182,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
     // Danh sách trên màn có thể đã cũ (mở lâu): máy chủ bot có thể đã báo khách đơn xong (ghi doneSentAt) trong lúc đó.
     // Dùng bản mới tải để không nhắn khách "đơn xong" lần 2 và không ghi đè doneSentAt của máy chủ bằng bản cũ.
     orders = await freshOrders(orders);
-    final changed = <Map>[];
-    Object? err;
-    var failed = 0;
-    for (final o in orders.where((o) => o['providerOrderId'] != null && !_final.hasMatch('${o['svcStatus']}')).take(20)) {
-      try {
-        if (applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) changed.add(o);
-      } catch (e) {
-        failed++;
-        err = e;
-      }
-    }
+    final (:changed, :failed, error: err) = await askStatuses(
+      b,
+      orders.where((o) => o['providerOrderId'] != null && !_final.hasMatch('${o['svcStatus']}')).take(40).toList(),
+    );
     // Đơn bản cũ của app chỉ ghi svcStatus (PC không xem lại đơn đã xong) → sửa trạng thái chung cho đúng.
     for (final o in orders.where((o) => (o['status'] ?? 'new') == 'new' && _final.hasMatch('${o['svcStatus']}') && !changed.contains(o))) {
       changed.add(setSvcStatus(o, '${o['svcStatus']}'));
@@ -1143,7 +1195,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final missed = orders
         .where((o) => !changed.contains(o) && o['status'] == 'done' && ((o['doneSentAt'] ?? 0) as num) == 0 && ((o['completedAt'] ?? 0) as num) > day)
         .toList();
-    // Hỏi trạng thái 20 đơn mất một lúc: xem lại lần nữa ngay trước khi nhắn khách.
+    // Hỏi trạng thái nhiều đơn mất một lúc: xem lại lần nữa ngay trước khi nhắn khách.
     final sentNow = {
       for (final o in await freshOrders(missed))
         if (((o['doneSentAt'] ?? 0) as num) > 0) '${o['id']}',
@@ -1185,7 +1237,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (qs.isEmpty) return;
     final cost = qs.fold<num>(
       0,
-      (t, q) => t + linesOf(q).where((l) => '${l['providerOrderId'] ?? ''}'.isEmpty).fold<num>(0, (a, l) => a + ((l['cost'] ?? 0) as num)),
+      (t, q) => t + linesOf(q).where((l) => lineOrderId(l).isEmpty).fold<num>(0, (a, l) => a + ((l['cost'] ?? 0) as num)),
     );
     num? bal;
     try {
@@ -1795,15 +1847,7 @@ Future<int> syncOrderStatus(List<Map> orders) async {
   if (todo.isEmpty) return 0;
   final b = await BaostarStore.load();
   // Lấy bản mới nhất trên máy chủ trước: máy chủ bot có thể đã báo khách đơn xong (không nhắn lần 2).
-  final fresh = await freshOrders(todo), changed = <Map>[];
-  Object? err;
-  for (final o in fresh.take(10)) {
-    try {
-      if (applyStatus(o, await b.statusInfo('${o['providerOrderId']}'))) changed.add(o);
-    } catch (e) {
-      err = e;
-    }
-  }
+  final (:changed, failed: _, error: err) = await askStatuses(b, (await freshOrders(todo)).take(10).toList());
   if (changed.isEmpty && err != null) throw err;
   if (changed.isEmpty) return 0;
   await tellDoneOrders(changed).catchError((_) => 0);
