@@ -36,11 +36,13 @@ var InboxRules = (() => {
     : min < 1440 ? `${Math.floor(min / 60)} giờ` : `${Math.floor(min / 1440)} ngày`;
 
   const PHONE = /(?<!\d)(?:\+?84|0)(?:[\s.-]?\d){9}\b/;
+  // Từ ngắn (≤ 3 chữ, vd "giá") phải đứng riêng: "giáo viên" không phải hỏi giá.
+  const says = (said, w) => !!w && (w.length > 3 ? said.includes(w) : new RegExp(`(?<!\\p{L})${w.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')}(?!\\p{L})`, 'u').test(said));
   // Nhãn cần gắn theo lời KHÁCH (không xét tin của shop).
   function detectAutoLabels(messages, rules = DEFAULT_RULES) {
     const said = (messages || []).filter(m => m.isCustomer && m.text).map(m => fold(m.text)).join('\n');
     if (!said) return [];
-    return rules.filter(r => (r.phone && PHONE.test(said)) || (r.words || []).some(w => w && said.includes(fold(w)))).map(r => r.label);
+    return rules.filter(r => (r.phone && PHONE.test(said)) || (r.words || []).some(w => says(said, fold(w)))).map(r => r.label);
   }
 
   // Số lượng khách gõ: "1.000", "10,000", "2k", "1,5k", "1k5", "1tr2". Dùng QTY trong regex, 3 nhóm bắt được đưa vào parseQty.

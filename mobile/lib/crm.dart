@@ -63,12 +63,7 @@ class Crm {
   /// Lưu nhãn + ghi chú vào kho chung rồi gắn / gỡ nhãn tương ứng trên Meta (Hộp thư Business Suite).
   /// [auto]: nhãn app tự gắn (không tính là gắn tay, PC được tự gỡ khi lời khách không còn khớp).
   static Future<void> save(Conversation c, Crm x, {Set<String> auto = const {}}) async {
-    final old = Crm.of(c).labels;
-    final added = x.labels.where((l) => !old.contains(l) && !auto.contains(l));
-    final manual = {...(x.raw['manualLabels'] as List? ?? const []).map((l) => '$l'), ...added};
-    // Như PC: nhãn bỏ đi thì ghi vào noAuto để PC không tự gắn lại; gắn lại tay thì bỏ khỏi noAuto.
-    final noAuto = {...(x.raw['noAuto'] as List? ?? const []).map((l) => '$l'), ...old.where((l) => !x.labels.contains(l))}..removeAll(added);
-    final autoLabels = {...(x.raw['autoLabels'] as List? ?? const []).map((l) => '$l'), ...auto}..retainAll(x.labels);
+    final was = Crm.of(c), old = was.labels;
     // Nhãn Meta lần đồng bộ trước: so lại để biết nhãn nào bạn gắn / gỡ ngay trên Business Suite.
     final meta = (x.raw['metaLabels'] as List?)?.map((l) => '$l').toList();
     List<String>? synced = meta;
@@ -82,22 +77,35 @@ class Crm {
         MetaLabels.fail(c, e);
       }
     }
+    // Gắn nhãn lên Meta mất vài giây: trong lúc đó bạn thêm ghi chú / nhãn khác thì áp lần sửa này lên bản mới nhất, không đè mất.
+    final fresh = Crm.of(c), labels = applyLabelEdit(fresh.labels, old, x.labels);
+    String k(Map n) => '${n['text']}|${n['at']}';
+    final had = {...was.notes.map(k)}, keep = {...x.notes.map(k)}, have = {...fresh.notes.map(k)};
+    final notes = [
+      ...fresh.notes.where((n) => keep.contains(k(n)) || !had.contains(k(n))),
+      ...x.notes.where((n) => !had.contains(k(n)) && !have.contains(k(n))),
+    ];
+    final added = x.labels.where((l) => !old.contains(l) && !auto.contains(l));
+    final manual = {...(fresh.raw['manualLabels'] as List? ?? const []).map((l) => '$l'), ...added};
+    // Như PC: nhãn bỏ đi thì ghi vào noAuto để PC không tự gắn lại; gắn lại tay thì bỏ khỏi noAuto.
+    final noAuto = {...(fresh.raw['noAuto'] as List? ?? const []).map((l) => '$l'), ...old.where((l) => !x.labels.contains(l))}..removeAll(added);
+    final autoLabels = {...(fresh.raw['autoLabels'] as List? ?? const []).map((l) => '$l'), ...auto}..retainAll(labels);
     await Cloud.saveList(
       'crm',
       upsert: [
         {
-          ...x.raw,
+          ...fresh.raw,
           'id': crmKey(c.page.id, c.customerName),
           'pageId': c.page.id,
           'pageName': c.page.name,
           'name': c.customerName,
           'psid': c.customerId,
-          'labels': x.labels,
-          'manualLabels': manual.where(x.labels.contains).toList(),
+          'labels': labels,
+          'manualLabels': manual.where(labels.contains).toList(),
           'noAuto': noAuto.toList(),
           'autoLabels': autoLabels.toList(),
           'metaLabels': ?synced,
-          'notes': x.notes,
+          'notes': notes,
           'readAt': now(),
         },
       ],
@@ -240,6 +248,10 @@ const _defaultRules = [
 // (?<!\d): UID trong link trang cá nhân (100012345678901…) không phải số điện thoại.
 final _phone = RegExp(r'(?<!\d)(?:\+?84|0)(?:[\s.-]?\d){9}\b');
 
+/// Từ ngắn (≤ 3 chữ, vd "giá") phải đứng riêng: "giáo viên" không phải hỏi giá. Như PC (InboxRules.says).
+bool _says(String said, String w) =>
+    w.isNotEmpty && (w.length > 3 ? said.contains(w) : RegExp('(?<!\\p{L})${RegExp.escape(w)}(?!\\p{L})', unicode: true).hasMatch(said));
+
 /// Nhãn nên gắn theo lời khách (không xét tin của shop), như InboxRules.detectAutoLabels trên PC.
 List<String> detectAutoLabels(Iterable<String> customerTexts, [List? rules]) {
   final said = customerTexts.where((t) => t.isNotEmpty).map((t) => t.toLowerCase()).join('\n');
@@ -248,7 +260,7 @@ List<String> detectAutoLabels(Iterable<String> customerTexts, [List? rules]) {
   return [
     for (final r in list)
       if ('${r['label'] ?? ''}'.isNotEmpty &&
-          ((r['phone'] == true && _phone.hasMatch(said)) || (r['words'] as List? ?? const []).any((w) => '$w'.isNotEmpty && said.contains('$w'.toLowerCase()))))
+          ((r['phone'] == true && _phone.hasMatch(said)) || (r['words'] as List? ?? const []).any((w) => _says(said, '$w'.toLowerCase()))))
         '${r['label']}',
   ];
 }

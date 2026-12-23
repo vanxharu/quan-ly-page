@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
+import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/crm.dart';
 
 void main() {
@@ -12,6 +13,8 @@ void main() {
     expect(detectAutoLabels(['sđt em 0899 779 488 nhé']), ['Có SĐT']);
     expect(detectAutoLabels(['BẢNG GIÁ sao ạ', '0912345678']), ['Hỏi giá', 'Có SĐT']);
     expect(detectAutoLabels(['chào shop']), isEmpty);
+    expect(detectAutoLabels(['mình là giáo viên']), isEmpty);
+    expect(detectAutoLabels(['giá?']), ['Hỏi giá']);
     expect(detectAutoLabels([]), isEmpty);
   });
 
@@ -82,5 +85,40 @@ void main() {
       expect(MetaLabels.error, 'Invalid user');
       expect(MetaLabels.tosPageId, isNull);
     });
+  });
+
+  test('đang gắn nhãn lên Meta mà thêm ghi chú, bỏ nhãn khác: giữ đủ, không đè mất', () async {
+    final store = <String, dynamic>{};
+    final c = Conversation(FbPage('P9', 'Shop', 'tok', ''), 't_1', 'hi', 'U1', 'Lan', DateTime(2026), 0);
+    Future<void>? note;
+    client = MockClient((r) async {
+      Object out = {'success': true, 'id': '5'};
+      if (r.url.host == 'graph.facebook.com') {
+        if (r.method == 'GET') out = {'data': []};
+        if (r.url.path.endsWith('/label') && note == null) {
+          // Đúng lúc Meta đang gắn nhãn: thêm ghi chú và bỏ nhãn "cũ".
+          final cur = Crm.of(c);
+          note = Crm.save(c, Crm([], [...cur.notes, {'text': 'gọi lại', 'at': 7}], cur.raw));
+          await note;
+        }
+      } else {
+        final b = jsonDecode(r.body) as Map;
+        if (b['action'] == 'vault_set') store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+        out = {'data': store};
+      }
+      return http.Response(jsonEncode(out), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+    });
+    Cloud.data = {};
+    await Cloud.load('tok');
+    await Cloud.saveList('crm', upsert: [
+      {'id': 'P9|lan', 'labels': ['cũ'], 'metaLabels': ['cũ'], 'notes': [{'text': 'a', 'at': 1}]},
+    ]);
+    final cur = Crm.of(c);
+    await Crm.save(c, Crm([...cur.labels, 'VIP'], cur.notes, cur.raw));
+    final x = Crm.of(c);
+    expect(note, isNotNull);
+    expect(x.labels, ['VIP']);
+    expect([for (final n in x.notes) n['text']], ['a', 'gọi lại']);
+    expect([x.raw['manualLabels'], x.raw['noAuto']], [['VIP'], ['cũ']]);
   });
 }
