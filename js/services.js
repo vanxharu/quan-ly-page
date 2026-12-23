@@ -77,6 +77,26 @@
     const r = await window.metaDesktop.fbPublicHtml({ url: link }).catch(() => null);
     return r?.html ? Pure.uidFromHtml(r.html, link) : '';
   }
+  // UID để hiện (dòng dưới link lúc tạo đơn, tin gửi khách), không dùng để tạo đơn. Mỗi link chỉ hỏi Facebook một lần.
+  const uidView = new Map(), uidAsked = new Map(), uidUrl = id => 'https://www.facebook.com/' + id;
+  const viewUid = link => { if (!uidAsked.has(link)) uidAsked.set(link, findUid(link).then(id => { uidView.set(link, id); return id; })); return uidAsked.get(link); };
+  const uidOf = l => [uidSeen.get(l.link), l.uid, l.uidShow, uidView.get(l.link), Pure.linkUid(l.link || '')].find(v => /^\d{5,30}$/.test(v || '')) || '';
+  const uidLinks = o => o.lines?.length ? o.lines : [o];
+  const loadUids = o => Promise.race([Promise.all(uidLinks(o).filter(l => l.link).map(l => viewUid(l.link))), new Promise(r => setTimeout(r, 5000))]);
+  const uidRows = o => [...new Set(uidLinks(o).map(uidOf).filter(Boolean))].map(id => '• UID: ' + uidUrl(id)); // Messenger tự biến thành link bấm được
+  function uidLine(link) {
+    if (!Pure.fbLink(link)) return null;
+    const el = h('div', { className: 'hint', textContent: 'Đang lấy UID…' });
+    viewUid(link).then(() => { const id = uidOf({ link }); el.replaceChildren(id ? h('a', { href: uidUrl(id), target: '_blank', rel: 'noopener', title: 'Mở link UID', textContent: `UID: ${id} ↗` }) : 'Chưa lấy được UID của link này'); });
+    return el;
+  }
+  // Các dòng UID cho ô nhập link; đang gõ dở thì chờ một chút mới hỏi Facebook.
+  function uidBox(getLinks) {
+    const el = h('div', {}); let t = 0, was = null;
+    const draw = () => { const ls = getLinks(), key = ls.join('\n'); if (key === was) return; const first = was === null; was = key; clearTimeout(t); el.replaceChildren();
+      t = setTimeout(() => el.replaceChildren(...ls.map(uidLine).filter(Boolean)), first ? 0 : 500); };
+    return { el, draw };
+  }
   // Ô UID ở dòng báo cần UID: Lấy UID / dán tay → Mở thử → Dùng UID này. Giữ nguyên ô khi bảng vẽ lại để không mất số đang gõ.
   const uidEls = new Map(), uidKey = (x, link) => x.id + '|' + link;
   function uidAsk(x, link) {
@@ -777,7 +797,7 @@
           h('td', { className: 'svc-bulk-link' }, ...(i > 0 && linkKey(rows[i - 1].link) === linkKey(r.link)
             ? [h('span', { className: 'hint svc-bulk-same', title: r.link, textContent: '↳ cùng link trên' })]
             : [plat ? platBadge(plat, 18) : h('span', { className: 'plat-badge any', textContent: '?' }),
-              h('input', { type: 'text', value: r.link, title: r.link, onchange: e => { const old = linkKey(r.link); r.link = e.target.value.trim(); for (const o of rows) if (o !== r && linkKey(o.link) === old) o.link = r.link; draw(); } })]),
+              h('input', { type: 'text', value: r.link, title: r.link, onchange: e => { const old = linkKey(r.link); r.link = e.target.value.trim(); for (const o of rows) if (o !== r && linkKey(o.link) === old) o.link = r.link; draw(); } }), uidLine(r.link)]),
             rows[i + 1] && linkKey(rows[i + 1].link) === linkKey(r.link) ? null
               : h('button', { type: 'button', className: 'btn btn-ghost btn-sm svc-bulk-addsvc', title: 'Thêm 1 dịch vụ nữa cho link này (thêm 1 dòng, 1 đơn riêng)', textContent: '＋ Dịch vụ', onclick: () => { addService(r.link, i); draw(); } })),
           h('td', {}, h('div', { className: 'row svc-bulk-pick', style: 'gap:6px;flex-wrap:nowrap' }, sel,
@@ -924,7 +944,8 @@
     const plat = () => LINK_PLAT[platformOf(links()[0] || '')] || '';
     const chips = h('div', { className: 'svc-linkchips' });
     // Bấm link khách gửi: thêm / bỏ khỏi danh sách link.
-    const drawChips = () => { chips.replaceChildren(...chatLinks.slice(0, 8).map(l => { const on = links().includes(l); return h('button', { type: 'button', className: 'svc-chip' + (on ? ' on' : ''), title: (on ? 'Bỏ ' : 'Thêm ') + l, textContent: (on ? '✓ ' : '＋ ') + shortLink(l),
+    const uids = uidBox(() => links());
+    const drawChips = () => { uids.draw(); chips.replaceChildren(...chatLinks.slice(0, 8).map(l => { const on = links().includes(l); return h('button', { type: 'button', className: 'svc-chip' + (on ? ' on' : ''), title: (on ? 'Bỏ ' : 'Thêm ') + l, textContent: (on ? '✓ ' : '＋ ') + shortLink(l),
       onclick: () => { const ls = links(); linkIn.value = (on ? ls.filter(x => x !== l) : [...ls, l]).join('\n'); linkIn.oninput(); } }); })); };
     const list0 = h('div', { className: 'op-cards' });
     const totalIn = h('input', { type: 'number', min: 0, step: 1000, className: 'op-total', oninput: () => { totalTouched = totalIn.value !== ''; recalc(); } });
@@ -1064,7 +1085,7 @@
       h('div', { className: 'op-head' }, h('h3', { className: 'card-title', textContent: '🧾 Tạo đơn' + (ctx.name ? ' · ' + ctx.name : '') }),
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
       h('div', { className: 'op-body' }, quick,
-        step('1', 'Link cần làm', h('span', { className: 'hint', textContent: 'mỗi dòng 1 link' })), linkIn, chips,
+        step('1', 'Link cần làm', h('span', { className: 'hint', textContent: 'mỗi dòng 1 link' })), linkIn, uids.el, chips,
         window.metaDesktop?.svcPagePosts ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'justify-self:start', textContent: '🔍 Chọn bài từ trang khách', onclick: () => pageScanDialog(ctx, '', ls => { linkIn.value = [...new Set([...links(), ...ls])].join('\n'); linkIn.oninput(); }) }) : null,
         step('2', 'Dịch vụ & máy chủ'), list0,
         h('button', { type: 'button', className: 'btn btn-ghost op-add', textContent: '＋ Thêm dịch vụ', onclick: () => { const c = addCard({}); c.el.scrollIntoView({ block: 'nearest' }); } })),
@@ -1313,7 +1334,8 @@
     // Bước nhỏ: tiêu đề có số; link khách gửi thành nút bấm chọn; nút số lượng nhanh.
     const step = (n, t) => h('div', { className: 'svc-step' }, h('b', { textContent: String(n) }), t);
     const linkChips = h('div', { className: 'svc-chips', hidden: !chatLinks.length });
-    const drawChips = () => { linkChips.replaceChildren(h('span', { className: 'hint', textContent: 'Link khách gửi:' }), ...chatLinks.slice(0, 6).map(l => h('button', { type: 'button', className: 'svc-chip' + (l === linkIn.value.trim() ? ' on' : ''), title: l,
+    const uids = uidBox(() => [linkIn.value.trim()].filter(l => /^https?:/i.test(l)));
+    const drawChips = () => { uids.draw(); linkChips.replaceChildren(h('span', { className: 'hint', textContent: 'Link khách gửi:' }), ...chatLinks.slice(0, 6).map(l => h('button', { type: 'button', className: 'svc-chip' + (l === linkIn.value.trim() ? ' on' : ''), title: l,
       onclick: () => { linkIn.value = l; linkIn.oninput(); } }, LINK_PLAT[platformOf(l)] ? platBadge(LINK_PLAT[platformOf(l)], 14) : null, h('span', { textContent: l.replace(/^https?:\/\/(www\.|m\.)?/, '').slice(0, 34) + (l.length > 44 ? '…' : '') })))); };
     const qtyQuick = h('div', { className: 'svc-chips' }, h('span', { className: 'hint', textContent: 'Nhanh:' }), ...[100, 500, 1000, 2000, 5000, 10000].map(n => h('button', { type: 'button', className: 'svc-chip', textContent: n >= 1000 ? n / 1000 + 'K' : String(n),
       onclick: () => { if (qty.readOnly) return; qty.value = n; qty.oninput(); } })));
@@ -1373,7 +1395,7 @@
       h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: (dock ? '🧾 Tạo đơn' : 'Báo giá dịch vụ') + (ctx.name ? ' · ' + ctx.name : '') }),
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
       quick,
-      step(1, 'Link cần làm'), linkIn, linkChips,
+      step(1, 'Link cần làm'), linkIn, uids.el, linkChips,
       cartBox,
       step(2, 'Dịch vụ'),
       h('div', { className: 'field svc-uni' }, pkgSel, uni.el), svcBox, altBox, noteBox, reactBox, commentsBox,
@@ -1483,6 +1505,7 @@
     const L = [`${kind === 'quote' && o.renewOf ? '🔔 GIA HẠN DỊCH VỤ' : KIND_TITLE[kind] || KIND_TITLE.new} ${docCode(o, kind)}`, HELLO(o, kind) || null,
       ...(multi(o) ? multiText(o, kind)
         : [`• Dịch vụ: ${name}`, o.link ? `• Link: ${o.link}` : null, isVipOrder(o) ? `• Gói: ${vipQty(o)}` : `• Số lượng: ${q.toLocaleString('vi-VN')}`, kind === 'progress' ? null : `• Thành tiền: ${money(orderSell(o))}`])];
+    if (kind !== 'done') L.push(...uidRows(o));
     if (kind === 'quote') {
       if (o.renewEnd) L.push(`• Gói hiện tại hết hạn: ${fmtTime(o.renewEnd)}`);
       if (o.termMonths) L.push(`• Thời hạn: ${o.termMonths} tháng`);
@@ -1503,6 +1526,7 @@
     const w = o.customer?.name || 'bạn', due = kind === 'quote' && o.paidAmount;
     const L = [kind === 'quote' ? `Chào ${w} 💚 shop gửi bạn ${o.renewOf ? 'giá gia hạn' : 'báo giá'} trong ảnh nha.` : kind === 'paid' ? `Shop nhận được tiền rồi nha ${w}, đơn đang chạy 🚀 chi tiết trong ảnh nè.` : `Đơn của ${w} lên rồi nè 💚 chi tiết trong ảnh nha.`,
       kind === 'paid' ? `✅ Đã thanh toán: ${money(o.paidAmount || orderSell(o))}` : due ? `💰 Còn phải trả: ${money(amountDue(o))}` : `💰 Tổng: ${money(orderSell(o))}`];
+    L.push(...uidRows(o));
     if (hasPayBlock(kind) && inv.acc) L.push(`💳 ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)}`);
     if (kind === 'quote') L.push(`⏰ Hạn: ${fmtTime(o.expiresAt)}`, 'Chuyển khoản xong nhắn shop nha!');
     else L.push('Cảm ơn bạn đã ủng hộ shop 💚');
@@ -1726,6 +1750,9 @@
     // Kèm ảnh → chữ ngắn (ảnh đã đủ chi tiết); bỏ ảnh → chữ đầy đủ. Chỉ tự đổi khi chưa sửa tay.
     const img = h('img', { alt: 'Ảnh hoá đơn', className: 'svc-inv-img' }), hint = h('div', { className: 'hint' }), withImg = h('input', { type: 'checkbox', checked: true,
       onchange: () => { if (text.value === text.dataset.orig) { text.value = withImg.checked ? shortText(o, inv, kind) : invoiceText(o, inv, kind); text.dataset.orig = text.value; } } });
+    // UID của link lấy xong sau khi mở bảng: thêm vào tin nếu bạn chưa sửa tay.
+    if (kind !== 'done') loadUids(o).then(() => { const add = uidRows(o).filter(r => !text.value.includes(r)); if (!add.length || text.value !== text.dataset.orig) return;
+      const t0 = text.value, cut = t0.indexOf('\n\n'); text.value = cut > 0 ? t0.slice(0, cut) + '\n' + add.join('\n') + t0.slice(cut) : t0 + '\n' + add.join('\n'); text.dataset.orig = text.value; });
     let image = '';
     // Vẽ phiếu ngay; rồi chụp "ảnh thực tế" link khách (vài giây) và ghép vào nếu được.
     const snapNow = async () => { if (!window.metaDesktop?.svcSnap || !['quote', 'progress', 'done', 'paid', 'new'].includes(kind) || !(o.link || o.lines?.some(l => l.link))) return;
@@ -3314,7 +3341,7 @@
     async cancel(id) { const q = (await quotes()).find(x => x.id === id); if (!q) return { error: 'Báo giá không còn.' };
       await dropQuote(q.id); orderedCache = null; if (q.customerKey) App.crm?.update?.(q.customerKey, { orderStatus: '' }).catch(() => {}); App.tabs.services?.refresh?.(); App.inbox?.orderChanged?.(); return { ok: true, q }; },
     preview: (ctx, links) => bulkDialog({ ...ctx, headless: true }, links),
-    async quoteMessage(q) { const s = await settings(), inv = s.invoice || {}; const img = await invoiceImage(q, inv, 'quote').catch(() => null); return { text: img?.dataUrl ? shortText(q, inv, 'quote') : invoiceText(q, inv, 'quote'), image: img?.dataUrl || '' }; },
+    async quoteMessage(q) { await loadUids(q); const s = await settings(), inv = s.invoice || {}; const img = await invoiceImage(q, inv, 'quote').catch(() => null); return { text: img?.dataUrl ? shortText(q, inv, 'quote') : invoiceText(q, inv, 'quote'), image: img?.dataUrl || '' }; },
     async orders(days = 3) { return (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && Date.now() - o.at < days * 864e5).sort((a, b) => b.at - a.at); },
     async stats() {
       const os = (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && o.status !== 'cancelled' && !o.warrantyFor), d0 = new Date(); d0.setHours(0, 0, 0, 0);
@@ -3337,7 +3364,7 @@
       const list = (await remote.customerOrders(key, 30)).map(x => x.o).filter(o => !o.warrantyFor); if (!list.length) return [];
       const run = list.filter(o => !['done', 'cancelled'].includes(o.status)), pick = run.length ? run : [list[0]], inv = (await settings()).invoice || {}, seen = new Set(), out = [];
       for (const o of pick) { const code = o.payCode || o.id; if (seen.has(code)) continue; seen.add(code);
-        const f = (o.payCode && o.groupSize > 1 && await groupOf(o.payCode)) || o; out.push(invoiceText(f, inv, 'progress')); }
+        const f = (o.payCode && o.groupSize > 1 && await groupOf(o.payCode)) || o; await loadUids(f); out.push(invoiceText(f, inv, 'progress')); }
       return out;
     }
   };

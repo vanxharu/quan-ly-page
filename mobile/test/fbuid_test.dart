@@ -45,6 +45,40 @@ void main() {
     expect(uidFromHtml('<meta property="og:url" content="https://www.facebook.com/a/posts/pfbid0x">"post_id":"5555555"', nick), '5555555');
   });
 
+  testWidgets('UidLine: tự lấy UID khi chọn link, đang gõ dở thì chưa hỏi', (t) async {
+    uidCache.clear();
+    var hits = 0;
+    client = MockClient((r) async {
+      hits++;
+      return http.Response(r.url.path.contains('lan.nguyen') ? nickHtml : 'login', 200);
+    });
+    Future<void> show(String l) => t.pumpWidget(MaterialApp(home: Scaffold(body: UidLine(l))));
+    await show('https://www.facebook.com/lan');
+    await t.pump(const Duration(milliseconds: 200));
+    await show(nick);
+    expect(find.text('Đang lấy UID…'), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 700));
+    await t.pumpAndSettle();
+    expect(find.text('UID: 100012345678901 ↗'), findsOneWidget);
+    expect(hits, 1);
+  });
+
+  test('tin báo giá / đơn đang chạy có UID bấm được; UID chỉ để hiện không thành UID gửi Baostar', () async {
+    uidCache.clear();
+    Cloud.data = {};
+    client = MockClient((r) async => http.Response(r.url.path.contains('lan') ? nickHtml : 'login', 200));
+    Map l(String id, String link) => {'id': id, 'displayName': 'Follow', 'qty': 100, 'sell': 1000, 'link': link};
+    final q = {'payCode': 'DVX', 'sell': 3000, 'qty': 100, 'paidAmount': 0, 'lines': [l('a', nick), l('b', nick), l('c', 'https://www.facebook.com/kin')]};
+    const row = '🆔 UID: https://www.facebook.com/100012345678901';
+    expect(quoteText(q), isNot(contains('UID')));
+    final done = await orderDoneMsg(q, ['1', '2', '3']);
+    expect('🆔'.allMatches(done), hasLength(1));
+    expect(done, contains('\n$row\n'));
+    expect(quoteText(q), contains('\n$row\n💰'));
+    expect(linesOf(q).first['uid'], isNull);
+    expect(orderStatusMsg({...l('a', 'https://www.facebook.com/profile.php?id=100012345678901'), 'status': 'shipping'}), endsWith('\n$row'));
+  });
+
   group('tạo đơn', () {
     late Map<String, dynamic> store;
     late List<Map> adds;

@@ -1,0 +1,3 @@
+TÍNH NĂNG MỚI
+• Tạo đơn: chọn link là hiện lại **UID ngay dưới link**, bấm vào là mở đúng trang hoặc bài đó.
+• Tin báo giá và tin báo đơn đang chạy gửi khách có thêm dòng **UID bấm được**. Link nào không lấy được UID thì tin gửi như cũ.
