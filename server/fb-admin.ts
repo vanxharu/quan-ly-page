@@ -274,13 +274,14 @@ const vn = n => Number(n || 0).toLocaleString('vi-VN');
 function orderTarget(svc, svcweb, l) {
   const id = String(l.serviceId), need = svc.uidServers?.[id] ?? ((svcweb?.uid || []).map(String).includes(id) || /\buid\b/i.test(l.serviceName || ''));
   if (l.uid) return l.uid;
-  if (!need || /^\d{5,30}$/.test(l.link)) return l.link;
+  if (/^\d{5,30}$/.test(l.link) || svc.uidServers?.[id] === false) return l.link;
   let uid = '';
   try {
     const u = new URL(l.link), num = v => (String(v || '').match(/^(?:\d+_)?(\d{5,30})$/) || [])[1] || '', segs = u.pathname.split('/').filter(Boolean);
     const k = ['story_fbid', 'fbid', 'v', 'multi_permalinks'].find(x => u.searchParams.has(x));
-    if (/(^|\.)(facebook|fb)\.com$/i.test(u.hostname) && segs[0] !== 'share') uid = num(k ? u.searchParams.get(k) : segs[0] === 'profile.php' ? u.searchParams.get('id') : segs[segs.length - 1]);
+    if (/(^|\.)(facebook|fb)\.com$/i.test(u.hostname) && segs[0] !== 'share' && !u.searchParams.has('comment_id') && !u.searchParams.has('reply_comment_id')) uid = num(k ? u.searchParams.get(k) : segs[0] === 'profile.php' ? u.searchParams.get('id') : segs[segs.length - 1]);
   } catch {}
+  if (!uid && !need) return l.link; // mọi link Facebook ưu tiên UID, không có thì gửi link
   if (!uid) throw new Error(`Máy chủ #${id} cần UID, chưa lấy được từ link. Mở app, tab Đơn hàng bấm Tạo đơn để nhập UID`);
   return uid;
 }
@@ -518,7 +519,13 @@ async function scheduledOrders(now = Date.now()) {
           // Lần trước mất kết nối lúc tạo (app hoặc máy chủ ghi): có thể đã trừ tiền, để chủ shop kiểm tra rồi bấm tạo lại trên app.
           if (l.uncertain) { errs.push(UNSURE); continue; }
           try {
-            const res = await smmCall(svc, 'add', { service: Number(l.serviceId), link: orderTarget(svc, r.svcweb?.value, l), quantity: Number(l.qty), ...(String(l.comments || '').trim() ? { comments: l.comments } : {}) });
+            const target = orderTarget(svc, r.svcweb?.value, l);
+            const add = link => smmCall(svc, 'add', { service: Number(l.serviceId), link, quantity: Number(l.qty), ...(String(l.comments || '').trim() ? { comments: l.comments } : {}) });
+            // Máy chủ chỉ nhận link (chê UID sai dạng, đơn chưa tạo): gửi lại một lần bằng link. Lỗi "link đang có đơn" thì không, tránh đơn trùng.
+            const res = await add(target).catch(e => {
+              if (e.unsure || target === l.link || svc.uidServers?.[String(l.serviceId)] || !/^API dịch vụ: (?=.*(\blink\b|\burl\b|\buid\b|liên kết|đường dẫn))(?=.*(không hợp lệ|không đúng|invalid|định dạng|phải là))/i.test(e.message)) throw e;
+              return add(l.link);
+            });
             const id = res?.order ?? res?.order_id ?? res?.orderId ?? res?.id;
             if (!id) throw new Error('Web dịch vụ không trả mã đơn.');
             const rec = orderRec(id, provider, l, q, now);

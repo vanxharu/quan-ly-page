@@ -29,6 +29,7 @@ void main() {
       ('https://www.facebook.com/permalink.php?story_fbid=pfbid02abc&id=100012345678901', ''),
       ('https://www.facebook.com/lan.nguyen', ''),
       ('https://www.facebook.com/share/1234567/', ''),
+      ('https://www.facebook.com/11111111/posts/22222222?comment_id=33333333', ''),
       ('https://www.tiktok.com/@a/video/7312345678901234567', ''),
     ]) {
       expect(linkUid(l), id, reason: l);
@@ -44,10 +45,40 @@ void main() {
     expect(uidFromHtml('<meta property="og:url" content="https://www.facebook.com/a/posts/pfbid0x">"post_id":"5555555"', nick), '5555555');
   });
 
+  testWidgets('UidLine: hiện UID khi chọn link; không lấy được thì chạm để dán, lần tạo đơn dùng UID đó', (t) async {
+    uidCache.clear();
+    var hits = 0;
+    client = MockClient((r) async {
+      hits++;
+      return http.Response(r.url.path.contains('lan.nguyen') ? nickHtml : 'login', 200);
+    });
+    Future<void> show(String l) => t.pumpWidget(MaterialApp(home: Scaffold(body: UidLine(l))));
+    await show('https://www.facebook.com/lan'); // đang gõ dở
+    await t.pump(const Duration(milliseconds: 200));
+    await show(nick);
+    expect(find.text('Đang lấy UID…'), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 700));
+    await t.pumpAndSettle();
+    expect(find.text('UID: 100012345678901'), findsOneWidget);
+    expect(hits, 1);
+    const kin = 'https://www.facebook.com/kin';
+    await show(kin);
+    await t.pump(const Duration(milliseconds: 700));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Chưa lấy được UID'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), '777777');
+    await t.tap(find.text('Dùng UID'));
+    await t.pumpAndSettle();
+    expect(find.text('UID: 777777'), findsOneWidget);
+    expect(await fetchUid(kin), '777777');
+  });
+
   group('tạo đơn', () {
     late Map<String, dynamic> store;
     late List<Map> adds;
     late String page;
+    var pages = 0, misses = 0;
     late bool Function(Map b) reject;
     late http.Client mock;
     var why = 'Vui lòng nhập UID', code = '', n = 0;
@@ -62,6 +93,7 @@ void main() {
       uidCache.clear();
       code = 'DVUID${n++}'; // mã riêng từng bài: app nhớ dòng đã tạo đơn theo mã
       adds = [];
+      pages = misses = 0;
       why = 'Vui lòng nhập UID';
       page = nickHtml;
       reject = (b) => !RegExp(r'^\d+$').hasMatch('${b['link']}');
@@ -73,7 +105,7 @@ void main() {
       store = jsonDecode(jsonEncode(store)) as Map<String, dynamic>;
       mock = MockClient((r) async {
         const head = {'content-type': 'application/json; charset=utf-8'};
-        if (r.url.host.endsWith('facebook.com')) return http.Response(page, 200);
+        if (r.url.host.endsWith('facebook.com')) return http.Response(pages++ < misses ? 'login' : page, 200);
         final b = jsonDecode(r.body) as Map;
         if (r.url.host == 'smm.baostar.net') {
           adds.add(b);
@@ -108,8 +140,29 @@ void main() {
       }, () => mock);
     });
 
-    test('Baostar đòi UID → tự lấy UID, gửi lại 1 lần, nhớ máy chủ, đơn vẫn giữ link', () async {
+    testWidgets('mọi link Facebook đổi sang UID; máy chủ không bắt buộc mà không lấy được thì không hỏi, gửi link', (t) async {
+      Cloud.data = {};
+      client = MockClient((r) async => http.Response(r.url.path.contains('pfbid1') ? '"post_id":"5555555"' : 'login', 200));
+      late BuildContext ctx;
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (c) {
+        ctx = c;
+        return const SizedBox();
+      }))));
+      Map l(String id, String link) => {'id': id, 'serviceId': '7', 'serviceName': 'Like', 'link': link};
+      final f = askUids(ctx, [
+        l('bai', 'https://www.facebook.com/a/posts/pfbid1'),
+        l('nhom', 'https://www.facebook.com/groups/123456789'),
+        l('kin', 'https://www.facebook.com/share/p/zz/'),
+        l('tiktok', 'https://www.tiktok.com/@a/video/7312345678901234567'),
+      ]);
+      await t.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(await f, {'bai': '5555555', 'nhom': '123456789'});
+    });
+
+    test('lần đầu không đọc được trang → gửi link; Baostar đòi UID → lấy lại UID, gửi lại 1 lần, nhớ máy chủ, đơn vẫn giữ link', () async {
       await http.runWithClient(() async {
+        misses = 1;
         const share = 'https://www.facebook.com/share/1AbC/';
         ((store['quotes']['value']['items'] as List).single as Map)['lines'][0]['link'] = share;
         expect(await placeQuote(quote()), ['9002']);
@@ -162,7 +215,7 @@ void main() {
       }))));
       final f = askUids(ctx, linesOf(quote()));
       await t.pumpAndSettle();
-      expect(find.text('Máy chủ này cần UID'), findsOneWidget);
+      expect(find.text('Dán UID của link'), findsOneWidget);
       await t.enterText(find.byType(TextField), 'abc');
       await t.tap(find.text('Dùng UID'));
       await t.pumpAndSettle();
