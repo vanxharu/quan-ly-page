@@ -193,10 +193,11 @@ window.Pure = (() => {
     return UID.test(name || '') || UID.test(t) && !/(link|url)\s*(hoặc|hay|\/|,)\s*uid|uid\s*(hoặc|hay|\/|,)\s*(link|url)|(không|ko)\s[^.!]{0,20}uid/i.test(t); };
   const POST_KEYS = ['story_fbid', 'fbid', 'v', 'multi_permalinks'];
   const fbUrl = link => { try { const u = new URL(/^https?:\/\//i.test(link) ? link : 'https://' + link); return /(^|\.)(facebook\.com|fb\.com|fb\.me|fb\.watch)$/i.test(u.hostname) ? u : null; } catch { return null; } };
+  const isComment = u => u.searchParams.has('comment_id') || u.searchParams.has('reply_comment_id');
   // UID có sẵn trong link; chỉ gõ số thì chính là UID; không có → ''.
   function linkUid(link) {
     link = String(link || '').trim(); if (/^\d{5,30}$/.test(link)) return link;
-    const u = fbUrl(link); if (!u) return '';
+    const u = fbUrl(link); if (!u || isComment(u)) return ''; // link bình luận: số trong link là mã bài, gửi đi sẽ chạy nhầm vào bài
     const num = v => (String(v || '').match(/^(?:\d+_)?(\d{5,30})$/) || [])[1] || '';
     for (const k of POST_KEYS) if (u.searchParams.has(k)) return num(u.searchParams.get(k)); // link bài: không lấy nhầm id người đăng
     const segs = u.pathname.split('/').filter(Boolean);
@@ -205,6 +206,7 @@ window.Pure = (() => {
   }
   // UID từ mã nguồn trang Facebook công khai; chỉ nhận dấu hiệu gắn đúng trang, không chắc → ''.
   function uidFromHtml(html, link) {
+    const from = fbUrl(link); if (from && isComment(from)) return '';
     const meta = re => ((html.match(re) || [])[1] || '').replace(/&amp;/g, '&');
     const u = fbUrl(meta(/<meta[^>]+property="og:url"[^>]+content="([^"]+)"/i) || meta(/<link[^>]+rel="canonical"[^>]+href="([^"]+)"/i) || link); if (!u) return '';
     const direct = linkUid(u.href); if (direct) return direct;
@@ -212,14 +214,12 @@ window.Pure = (() => {
     const segs = u.pathname.split('/').filter(Boolean);
     if (POST_KEYS.some(k => u.searchParams.has(k)) || segs.some(s => /^(posts|permalink|permalink\.php|story\.php|videos|reel|photos?|photo\.php|watch)$/.test(s)) || /\/share\/[pvr]\//.test(link))
       return only(/"post_id":"(\d{5,30})"/g);
+    if (segs.length !== 1 && !(segs.length === 2 && segs[0] === 'groups')) return ''; // tin, album, sự kiện…: mã trong trang là của chủ trang
     const app = only(/content="fb:\/\/(?:profile|page|group)\/(?:\?id=)?(\d{5,30})/g); if (app) return app;
-    if (segs.length !== 1) return '';
-    const v = segs[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const v = segs[segs.length - 1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return (html.match(new RegExp(`"userVanity":"${v}"[^{}]{0,200}"userID":"(\\d{5,30})"`, 'i')) || html.match(new RegExp(`"userID":"(\\d{5,30})"[^{}]{0,200}"userVanity":"${v}"`, 'i')) || [])[1] || '';
   }
-  // Link trang cá nhân / Page: máy chủ nhận link thì nhận UID cũng chạy → ưu tiên UID. Bài viết, nhóm, chia sẻ giữ link.
-  const profileLink = link => { const u = fbUrl(link); if (!u || !/(^|\.)(facebook|fb)\.com$/i.test(u.hostname) || POST_KEYS.some(k => u.searchParams.has(k))) return false;
-    const segs = u.pathname.split('/').filter(Boolean); return segs.length === 1 && !/^(permalink|story|photo)\.php$|^(watch|reel|videos|photos?)$/.test(segs[0]) || segs.length === 3 && segs[0] === 'people'; };
-  return { profileLink, wantsUid, linkUid, uidFromHtml, STATUS, orderTotals, summarize, rangeOf, series, topProducts, loyalCustomers, customerKey, phoneKey, csv,
+  const fbLink = link => !!fbUrl(link); // mọi link Facebook đều ưu tiên gửi UID
+  return { fbLink, wantsUid, linkUid, uidFromHtml, STATUS, orderTotals, summarize, rangeOf, series, topProducts, loyalCustomers, customerKey, phoneKey, csv,
     DEFAULT_WINDOWS, WEEKDAYS, MIN_LEAD, parseWindows, windowsLabel, hhmm, dayKeyOf, activeDays, planTimes, DEFAULT_TOPICS, summarizeTemplates: summarize_tpl };
 })();

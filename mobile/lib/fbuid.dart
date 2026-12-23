@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'api.dart';
 import 'cloud.dart';
+import 'theme.dart';
 
 /// Baostar từ chối đơn vì cần UID ("Baostar: …" = đã trả lời là không tạo).
 bool uidError(Object e) => e is ApiError && RegExp(r'^Baostar: .*\buid\b', caseSensitive: false).hasMatch(e.message);
@@ -25,15 +26,10 @@ bool needsUid(String id, String name) {
   return web is List && web.any((x) => '$x' == id) || RegExp(r'\buid\b', caseSensitive: false).hasMatch(name);
 }
 
-/// Link trang cá nhân / Page: máy chủ nhận link thì nhận UID cũng chạy (Văn xác nhận 23/12/2026) → ưu tiên gửi UID,
-/// trừ máy chủ Văn đã tắt UID. Link bài viết, nhóm, chia sẻ giữ nguyên link.
+/// Mọi link Facebook đều ưu tiên gửi UID (Văn chọn 23/12/2026), trừ máy chủ Văn đã tắt UID.
 bool prefersUid(String id, String link) {
-  final set = Cloud.part('svc')['uidServers'];
-  if (set is Map && set[id] == false) return false;
-  final u = _uri(link);
-  if (u == null || !RegExp(r'(^|\.)(facebook|fb)\.com$').hasMatch(u.host.toLowerCase()) || _isPost(u)) return false;
-  final segs = u.pathSegments.where((s) => s.isNotEmpty).toList();
-  return segs.length == 1 || segs.length == 3 && segs.first == 'people';
+  final set = Cloud.part('svc')['uidServers'], u = _uri(link);
+  return !(set is Map && set[id] == false) && u != null && _isFb(u);
 }
 
 /// Nhớ máy chủ cần / không cần UID (dùng chung với PC và máy chủ bot).
@@ -51,6 +47,8 @@ Uri? _uri(String link) {
 
 const _postKeys = ['story_fbid', 'fbid', 'v', 'multi_permalinks'];
 
+bool _isComment(Uri u) => u.queryParameters.containsKey('comment_id') || u.queryParameters.containsKey('reply_comment_id');
+
 bool _isPost(Uri u) =>
     _postKeys.any(u.queryParameters.containsKey) ||
     u.pathSegments.any(const {'posts', 'permalink', 'permalink.php', 'story.php', 'videos', 'reel', 'photo', 'photos', 'photo.php', 'watch'}.contains);
@@ -59,7 +57,8 @@ bool _isPost(Uri u) =>
 String linkUid(String link) {
   if (RegExp(r'^\d{5,30}$').hasMatch(link.trim())) return link.trim();
   final u = _uri(link);
-  if (u == null || !_isFb(u)) return '';
+  // Link bình luận: số trong link là mã bài, gửi đi sẽ chạy nhầm vào bài.
+  if (u == null || !_isFb(u) || _isComment(u)) return '';
   String num(String? v) => RegExp(r'^(?:\d+_)?(\d{5,30})$').firstMatch(v ?? '')?.group(1) ?? '';
   // Link bài viết có cả id người đăng (?story_fbid=…&id=…): chỉ lấy mã bài, không lấy nhầm UID người đăng.
   for (final k in _postKeys) {
@@ -86,11 +85,12 @@ String uidFromHtml(String html, String link) {
   }
 
   if (_isPost(u) || RegExp(r'/share/[pvr]/').hasMatch(link)) return only(r'"post_id":"(\d{5,30})"');
+  final segs = u.pathSegments.where((s) => s.isNotEmpty).toList();
+  // Trang con (tin, album, sự kiện…): mã trong trang là của chủ trang, không phải của link.
+  if (segs.length != 1 && !(segs.length == 2 && segs.first == 'groups')) return '';
   final app = only(r'content="fb://(?:profile|page|group)/(?:\?id=)?(\d{5,30})');
   if (app.isNotEmpty) return app;
-  final segs = u.pathSegments.where((s) => s.isNotEmpty).toList();
-  if (segs.length != 1) return '';
-  final v = RegExp.escape(segs.first);
+  final v = RegExp.escape(segs.last);
   return RegExp('"userVanity":"$v"[^{}]{0,200}"userID":"(\\d{5,30})"', caseSensitive: false).firstMatch(html)?.group(1) ??
       RegExp('"userID":"(\\d{5,30})"[^{}]{0,200}"userVanity":"$v"', caseSensitive: false).firstMatch(html)?.group(1) ??
       '';
@@ -104,7 +104,7 @@ Future<String> fetchUid(String link) async {
   final had = uidCache[link] ?? linkUid(link);
   if (had.isNotEmpty) return had;
   final u = _uri(link);
-  if (u == null || !_isFb(u)) return '';
+  if (u == null || !_isFb(u) || _isComment(u)) return '';
   try {
     final r = await client
         .get(
@@ -130,16 +130,18 @@ String lineServer(Map l) {
   return '${p?['serviceId'] ?? ''}';
 }
 
-/// Lấy UID cho các dòng cần (chưa tạo đơn, chưa có UID); link nào không tự lấy được thì hỏi Văn.
+/// Lấy UID cho các dòng có link Facebook (chưa tạo đơn, chưa có UID). Không tự lấy được: máy chủ bắt buộc UID thì hỏi Văn,
+/// máy chủ khác thì thôi (gửi link).
 /// Trả {mã dòng: UID}; null = Văn bấm Huỷ.
 Future<Map<String, String>?> askUids(BuildContext context, List<Map> lines) async {
   // UID gửi lần trước bị Baostar chê → hỏi lại, không dùng lại số cũ.
   bool bad(Map l) => '${l['uid'] ?? ''}'.isNotEmpty && RegExp(r'\buid\b', caseSensitive: false).hasMatch('${l['error'] ?? ''}');
+  bool must(Map l) => needsUid(lineServer(l), '${l['serviceName'] ?? ''}');
   final need = [
     for (final l in lines)
       if (('${l['uid'] ?? ''}'.isEmpty || bad(l)) &&
           '${l['providerOrderId'] ?? (l['done'] as Map?)?['providerOrderId'] ?? ''}'.isEmpty &&
-          needsUid(lineServer(l), '${l['serviceName'] ?? ''}'))
+          (must(l) || prefersUid(lineServer(l), '${l['link'] ?? ''}')))
         l,
   ];
   final links = {for (final l in need) '${l['link'] ?? ''}'};
@@ -150,17 +152,25 @@ Future<Map<String, String>?> askUids(BuildContext context, List<Map> lines) asyn
   bar?.showSnackBar(const SnackBar(content: Text('Đang lấy UID từ link…'), duration: Duration(seconds: 30)));
   final got = <String, String>{};
   try {
-    await Future.wait([for (final l in links) (wrong.contains(l) ? Future.value('') : fetchUid(l)).then((id) => got[l] = id)]);
+    final all = links.toList();
+    for (var i = 0; i < all.length; i += 5) {
+      // 5 trang một lúc, đỡ bị Facebook chặn khi đơn nhiều link
+      await Future.wait([for (final l in all.skip(i).take(5)) (wrong.contains(l) ? Future.value('') : fetchUid(l)).then((id) => got[l] = id)]);
+    }
   } finally {
     bar?.hideCurrentSnackBar();
   }
-  for (final l in links.where((l) => got[l]!.isEmpty)) {
+  final ask = {for (final l in need.where((l) => must(l) || bad(l))) '${l['link'] ?? ''}'};
+  for (final l in ask.where((l) => got[l]!.isEmpty)) {
     if (!context.mounted) return null;
     final v = await _uidDialog(context, l);
     if (v == null) return null;
     got[l] = uidCache[l] = v;
   }
-  return {for (final l in need) '${l['id']}': got['${l['link'] ?? ''}']!};
+  return {
+    for (final l in need)
+      if (got['${l['link'] ?? ''}'] case final u? when u.isNotEmpty) '${l['id']}': u,
+  };
 }
 
 /// Nhập UID tay. Trả UID, hoặc chính [link] khi Văn chọn gửi link; null = huỷ.
@@ -171,7 +181,7 @@ Future<String?> _uidDialog(BuildContext context, String link) {
     context: context,
     builder: (d) => StatefulBuilder(
       builder: (d, set) => AlertDialog(
-        title: const Text('Máy chủ này cần UID'),
+        title: const Text('Dán UID của link'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -205,4 +215,67 @@ Future<String?> _uidDialog(BuildContext context, String link) {
       ),
     ),
   );
+}
+
+/// Dòng "UID …" dưới link lúc tạo đơn: tự lấy khi chọn / gõ link; chạm để chép, không lấy được thì chạm để dán UID.
+/// Đặt key theo link để đổi link là lấy lại.
+class UidLine extends StatefulWidget {
+  final String link;
+  UidLine(this.link) : super(key: ValueKey('uid$link'));
+  @override
+  State<UidLine> createState() => _UidLineState();
+}
+
+class _UidLineState extends State<UidLine> {
+  late String? id = uidCache[widget.link] ?? (linkUid(widget.link).isEmpty ? null : linkUid(widget.link)); // null = đang lấy
+  Timer? wait;
+
+  @override
+  void initState() {
+    super.initState();
+    if (id == null) {
+      // Đang gõ dở thì chưa hỏi Facebook.
+      wait = Timer(const Duration(milliseconds: 600), () async {
+        final v = await fetchUid(widget.link);
+        if (mounted) setState(() => id = v);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    wait?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _tap() async {
+    final v = id;
+    if (v == null) return;
+    if (v.isNotEmpty && v != widget.link) {
+      await Clipboard.setData(ClipboardData(text: v));
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Đã chép UID $v')));
+      return;
+    }
+    final typed = await _uidDialog(context, widget.link);
+    if (typed != null && mounted) setState(() => id = uidCache[widget.link] = typed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = id, ok = v != null && v.isNotEmpty && v != widget.link;
+    return InkWell(
+      onTap: v == null ? null : _tap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Text(
+          v == null
+              ? 'Đang lấy UID…'
+              : ok
+              ? 'UID: $v'
+              : 'Chưa lấy được UID, sẽ gửi link. Chạm để dán UID.',
+          style: TextStyle(fontSize: 13, fontWeight: ok ? FontWeight.w600 : FontWeight.normal, color: ok ? Bs.green : Bs.text2),
+        ),
+      ),
+    );
+  }
 }

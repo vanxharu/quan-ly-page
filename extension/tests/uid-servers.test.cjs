@@ -9,16 +9,16 @@ assert.equal(Pure.uidFromHtml(html,nick),UID);assert.equal(Pure.uidFromHtml(html
 assert.equal(Pure.uidFromHtml('{"userID":"100099999999999"}',nick),'','không chắc của ai thì không lấy');
 assert.ok(Pure.wantsUid('Follow (nhập UID)',''));assert.ok(Pure.wantsUid('Follow','<b>Lưu ý:</b> vui lòng nhập UID'));
 assert.ok(!Pure.wantsUid('Follow','Nhập link hoặc UID đều được'));assert.ok(!Pure.wantsUid('Follow','<style>.uid{}</style>Tốc độ nhanh'));
-const db={svcSettingsV1:{apiKey:'K',prices:{1:2}}},sent=[];let digits=true,fbHtml=html,msg='Vui lòng nhập UID';
+const db={svcSettingsV1:{apiKey:'K',prices:{1:2}}},sent=[];let miss=0,digits=true,fbHtml=html,msg='Vui lòng nhập UID';
 const ctx=vm.createContext({DB:{get:async(k,f)=>structuredClone(db[k]??f),set:async(k,v)=>{db[k]=structuredClone(v);}},App:{tab:()=>{},tabs:{},current:()=>''},Pure,setInterval:()=>{},setTimeout:()=>0,clearTimeout:()=>{},document:{getElementById:()=>null},money:String,toast:()=>{},h:()=>({}),$:()=>null,
-  window:{metaDesktop:{fbPublicHtml:async()=>({html:fbHtml}),svcApi:async({body})=>{sent.push(body);return{status:200,json:/^\d+$/.test(body.link)===digits?{order:5}:{success:false,message:msg}};}}},
+  window:{metaDesktop:{fbPublicHtml:async()=>({html:miss-->0?'login':fbHtml}),svcApi:async({body})=>{sent.push(body);return{status:200,json:/^\d+$/.test(body.link)===digits?{order:5}:{success:false,message:msg}};}}},
   Date,JSON,Number,String,Object,Array,Math,URL,Error,Promise,Map,Set,structuredClone});
 vm.runInContext(fs.readFileSync(__dirname+'/../../js/services.js','utf8'),ctx);
 const add=ctx.App.services.addOrder,x={id:'7',name:'Follow'};
 (async()=>{
   const share='https://www.facebook.com/share/1AbC/';
   await add(x,nick,100);assert.deepEqual(sent.map(b=>b.link),[UID],'trang cá nhân: máy chủ nào cũng ưu tiên UID');assert.equal(db.svcSettingsV1.uidServers,undefined);
-  sent.length=0;assert.equal((await add(x,share,100)).order,5);assert.deepEqual(sent.map(b=>b.link),[share,UID]);
+  sent.length=0;miss=1;assert.equal((await add(x,share,100)).order,5);assert.deepEqual(sent.map(b=>b.link),[share,UID]);
   assert.deepEqual({...db.svcSettingsV1.uidServers},{7:true});assert.deepEqual({...db.svcSettingsV1.prices},{1:2});
   sent.length=0;await add(x,nick,100);assert.deepEqual(sent.map(b=>b.link),[UID],'lần sau gửi UID luôn');
   sent.length=0;await add({id:'8',name:'F'},nick,100,{uid:'777777'});assert.deepEqual(sent.map(b=>b.link),['777777'],'UID app đã chốt');
@@ -32,5 +32,8 @@ const add=ctx.App.services.addOrder,x={id:'7',name:'Follow'};
   const svc={uidServers:{7:true}},L=o=>({serviceId:'7',serviceName:'F',link:nick,...o});
   assert.equal(orderTarget(svc,null,L({uid:UID})),UID);assert.equal(orderTarget({},null,L()),nick);assert.equal(orderTarget({},{uid:['7']},L({link:'https://www.facebook.com/11111111/posts/22222222'})),'22222222');
   assert.throws(()=>orderTarget(svc,null,L()),/cần UID/);
+  const post='https://www.facebook.com/11111111/posts/22222222';
+  assert.equal(orderTarget({},null,L({link:post})),'22222222','đơn hẹn giờ: link bài cũng gửi UID');assert.equal(orderTarget({uidServers:{7:false}},null,L({link:post})),post);
+  assert.equal(orderTarget({},null,L({link:post+'?comment_id=33333333'})),post+'?comment_id=33333333','link bình luận giữ nguyên');assert.equal(Pure.linkUid(post+'?comment_id=33333333'),'');
   console.log('PASS: UID servers');
 })().catch(e=>{console.error(e);process.exitCode=1;});

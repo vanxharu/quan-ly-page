@@ -1,0 +1,3 @@
+CẢI TIẾN
+• Tạo đơn: **mọi link Facebook** (trang cá nhân, Page, bài viết, video, nhóm, link chia sẻ) đều được đổi sang UID trước khi gửi Baostar, đơn hẹn giờ cũng vậy. Link nào không lấy được UID thì gửi link như cũ; link bình luận giữ nguyên link.
+• Tạo đơn: chọn hoặc dán link là **hiện UID ngay bên dưới**. Chạm vào UID để chép; link nào app không lấy được thì chạm để dán UID vào.

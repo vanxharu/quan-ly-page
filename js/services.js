@@ -67,21 +67,46 @@
   const needsUid = (x, s) => s.uidServers?.[x.id] ?? Pure.wantsUid(x.name, x.notes);
   const setNeedsUid = async (id, on) => saveSettings({ uidServers: { ...(await settings()).uidServers, [id]: on } });
   const uidSeen = new Map();
+  // UID của link Facebook: đã nhập tay / đã lấy → số có sẵn trong link → đọc trang công khai (app Windows). '' = không lấy được.
+  async function findUid(link) {
+    let id = uidSeen.get(link) || Pure.linkUid(link);
+    if (!id && Pure.fbLink(link) && window.metaDesktop?.fbPublicHtml) { const r = await window.metaDesktop.fbPublicHtml({ url: link }).catch(() => null); id = r?.html ? Pure.uidFromHtml(r.html, link) : ''; if (id) uidSeen.set(link, id); }
+    return id;
+  }
   async function fetchUid(link) {
-    let id = Pure.linkUid(link) || uidSeen.get(link) || '';
-    if (!id && window.metaDesktop?.fbPublicHtml) { const r = await window.metaDesktop.fbPublicHtml({ url: link }).catch(() => null); id = r?.html ? Pure.uidFromHtml(r.html, link) : ''; if (id) uidSeen.set(link, id); }
+    const id = await findUid(link);
     if (!id) throw Error('Máy chủ này cần UID mà app chưa lấy được UID từ link: bấm ✏ Sửa, dán UID (dãy số) vào ô Link rồi thử lại.');
     return id;
+  }
+  // Dòng "UID …" dưới link lúc tạo đơn; bấm để copy, không lấy được thì có ô dán UID. Link không phải Facebook → null.
+  const uidAsked = new Map(); // link → Promise: vẽ lại không hỏi Facebook lần nữa
+  function uidLine(link) {
+    if (!Pure.fbLink(link)) return null;
+    const el = h('div', { className: 'hint' });
+    const show = id => el.replaceChildren(...(id ? [h('button', { type: 'button', className: 'svc-chip on', title: 'Copy UID', textContent: 'UID: ' + id, onclick: () => navigator.clipboard?.writeText(id).then(() => toast('Đã copy UID ' + id)).catch(() => {}) })]
+      : ['Chưa lấy được UID, sẽ gửi link. ', h('input', { type: 'text', inputMode: 'numeric', placeholder: 'Dán UID', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }, 'aria-label': 'Dán UID cho ' + link, style: 'width:170px',
+        onchange: e => { const v = Pure.linkUid(e.target.value); if (!v) return toast('UID là dãy số.'); uidSeen.set(link, v); show(v); } })]));
+    const now = uidSeen.get(link) || Pure.linkUid(link);
+    if (now) show(now);
+    else { el.textContent = 'Đang lấy UID…'; if (!uidAsked.has(link)) uidAsked.set(link, findUid(link)); uidAsked.get(link).then(() => show(uidSeen.get(link) || '')); }
+    return el;
+  }
+  // Các dòng UID cho ô nhập link; đang gõ dở thì chờ một chút mới hỏi Facebook.
+  function uidBox(getLinks) {
+    const el = h('div', {}); let t = 0, was = null;
+    const draw = () => { const ls = getLinks(), key = ls.join('\n'); if (key === was) return; const first = was === null; was = key; clearTimeout(t); el.replaceChildren();
+      t = setTimeout(() => el.replaceChildren(...ls.map(uidLine).filter(Boolean)), first ? 0 : 500); };
+    return { el, draw };
   }
   // Tạo đơn Baostar; uid = UID (hoặc link) app điện thoại đã chốt cho dòng này.
   async function addOrder(x, link, quantity, { uid: known = '', ...extra } = {}) {
     const send = target => call('add', { service: Number(x.id), link: target, quantity, ...extra });
     const s = await settings(), must = needsUid(x, s), raw = /^\d{5,30}$/.test(link); // raw: dán thẳng UID vào ô Link
-    const tried = !known && !must && !raw && s.uidServers?.[x.id] !== false && Pure.profileLink(link); // máy chủ thường: có UID thì gửi UID
+    const tried = !known && !must && !raw && s.uidServers?.[x.id] !== false && Pure.fbLink(link); // máy chủ thường: có UID thì gửi UID
     const target = known || (must ? await fetchUid(link) : tried ? await fetchUid(link).catch(() => link) : link);
     try { return await send(target); }
     catch (e) {
-      if (tried && target !== link && /^Web dịch vụ: (?=.*(\blink\b|\burl\b|\buid\b|liên kết|đường dẫn))(?=.*(không hợp lệ|không đúng|invalid|định dạng|phải là))/i.test(e.message)) return send(link); // chỉ nhận link; lỗi "link đang có đơn" thì không gửi lại (tránh trùng)
+      if (!must && target !== link && /^Web dịch vụ: (?=.*(\blink\b|\burl\b|\buid\b|liên kết|đường dẫn))(?=.*(không hợp lệ|không đúng|invalid|định dạng|phải là))/i.test(e.message)) return send(link); // chỉ nhận link; lỗi "link đang có đơn" thì không gửi lại (tránh trùng)
       // Baostar từ chối vì cần UID (đơn chưa tạo): nhớ máy chủ này, gửi lại một lần bằng UID
       if (!/^Web dịch vụ: .*\buid\b/i.test(e.message) || target !== link || Pure.linkUid(link) === link) throw e;
       await setNeedsUid(x.id, true); return send(await fetchUid(link)); }
@@ -756,7 +781,7 @@
           h('td', { className: 'svc-bulk-link' }, ...(i > 0 && linkKey(rows[i - 1].link) === linkKey(r.link)
             ? [h('span', { className: 'hint svc-bulk-same', title: r.link, textContent: '↳ cùng link trên' })]
             : [plat ? platBadge(plat, 18) : h('span', { className: 'plat-badge any', textContent: '?' }),
-              h('input', { type: 'text', value: r.link, title: r.link, onchange: e => { const old = linkKey(r.link); r.link = e.target.value.trim(); for (const o of rows) if (o !== r && linkKey(o.link) === old) o.link = r.link; draw(); } })]),
+              h('input', { type: 'text', value: r.link, title: r.link, onchange: e => { const old = linkKey(r.link); r.link = e.target.value.trim(); for (const o of rows) if (o !== r && linkKey(o.link) === old) o.link = r.link; draw(); } }), uidLine(r.link)]),
             rows[i + 1] && linkKey(rows[i + 1].link) === linkKey(r.link) ? null
               : h('button', { type: 'button', className: 'btn btn-ghost btn-sm svc-bulk-addsvc', title: 'Thêm 1 dịch vụ nữa cho link này (thêm 1 dòng, 1 đơn riêng)', textContent: '＋ Dịch vụ', onclick: () => { addService(r.link, i); draw(); } })),
           h('td', {}, h('div', { className: 'row svc-bulk-pick', style: 'gap:6px;flex-wrap:nowrap' }, sel,
@@ -903,8 +928,9 @@
     const plat = () => LINK_PLAT[platformOf(links()[0] || '')] || '';
     const chips = h('div', { className: 'svc-linkchips' });
     // Bấm link khách gửi: thêm / bỏ khỏi danh sách link.
-    const drawChips = () => chips.replaceChildren(...chatLinks.slice(0, 8).map(l => { const on = links().includes(l); return h('button', { type: 'button', className: 'svc-chip' + (on ? ' on' : ''), title: (on ? 'Bỏ ' : 'Thêm ') + l, textContent: (on ? '✓ ' : '＋ ') + shortLink(l),
-      onclick: () => { const ls = links(); linkIn.value = (on ? ls.filter(x => x !== l) : [...ls, l]).join('\n'); linkIn.oninput(); } }); }));
+    const uids = uidBox(() => links());
+    const drawChips = () => { uids.draw(); chips.replaceChildren(...chatLinks.slice(0, 8).map(l => { const on = links().includes(l); return h('button', { type: 'button', className: 'svc-chip' + (on ? ' on' : ''), title: (on ? 'Bỏ ' : 'Thêm ') + l, textContent: (on ? '✓ ' : '＋ ') + shortLink(l),
+      onclick: () => { const ls = links(); linkIn.value = (on ? ls.filter(x => x !== l) : [...ls, l]).join('\n'); linkIn.oninput(); } }); })); };
     const list0 = h('div', { className: 'op-cards' });
     const totalIn = h('input', { type: 'number', min: 0, step: 1000, className: 'op-total', oninput: () => { totalTouched = totalIn.value !== ''; recalc(); } });
     const sumEl = h('div', { className: 'op-sum' }), err = h('div', { className: 'status err', hidden: true }), rcpt = h('div', { className: 'op-rcpt' });
@@ -1043,7 +1069,7 @@
       h('div', { className: 'op-head' }, h('h3', { className: 'card-title', textContent: '🧾 Tạo đơn' + (ctx.name ? ' · ' + ctx.name : '') }),
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
       h('div', { className: 'op-body' }, quick,
-        step('1', 'Link cần làm', h('span', { className: 'hint', textContent: 'mỗi dòng 1 link' })), linkIn, chips,
+        step('1', 'Link cần làm', h('span', { className: 'hint', textContent: 'mỗi dòng 1 link' })), linkIn, uids.el, chips,
         window.metaDesktop?.svcPagePosts ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'justify-self:start', textContent: '🔍 Chọn bài từ trang khách', onclick: () => pageScanDialog(ctx, '', ls => { linkIn.value = [...new Set([...links(), ...ls])].join('\n'); linkIn.oninput(); }) }) : null,
         step('2', 'Dịch vụ & máy chủ'), list0,
         h('button', { type: 'button', className: 'btn btn-ghost op-add', textContent: '＋ Thêm dịch vụ', onclick: () => { const c = addCard({}); c.el.scrollIntoView({ block: 'nearest' }); } })),
@@ -1292,8 +1318,9 @@
     // Bước nhỏ: tiêu đề có số; link khách gửi thành nút bấm chọn; nút số lượng nhanh.
     const step = (n, t) => h('div', { className: 'svc-step' }, h('b', { textContent: String(n) }), t);
     const linkChips = h('div', { className: 'svc-chips', hidden: !chatLinks.length });
-    const drawChips = () => linkChips.replaceChildren(h('span', { className: 'hint', textContent: 'Link khách gửi:' }), ...chatLinks.slice(0, 6).map(l => h('button', { type: 'button', className: 'svc-chip' + (l === linkIn.value.trim() ? ' on' : ''), title: l,
-      onclick: () => { linkIn.value = l; linkIn.oninput(); } }, LINK_PLAT[platformOf(l)] ? platBadge(LINK_PLAT[platformOf(l)], 14) : null, h('span', { textContent: l.replace(/^https?:\/\/(www\.|m\.)?/, '').slice(0, 34) + (l.length > 44 ? '…' : '') }))));
+    const uids = uidBox(() => [linkIn.value.trim()].filter(l => /^https?:/i.test(l)));
+    const drawChips = () => { uids.draw(); linkChips.replaceChildren(h('span', { className: 'hint', textContent: 'Link khách gửi:' }), ...chatLinks.slice(0, 6).map(l => h('button', { type: 'button', className: 'svc-chip' + (l === linkIn.value.trim() ? ' on' : ''), title: l,
+      onclick: () => { linkIn.value = l; linkIn.oninput(); } }, LINK_PLAT[platformOf(l)] ? platBadge(LINK_PLAT[platformOf(l)], 14) : null, h('span', { textContent: l.replace(/^https?:\/\/(www\.|m\.)?/, '').slice(0, 34) + (l.length > 44 ? '…' : '') })))); };
     const qtyQuick = h('div', { className: 'svc-chips' }, h('span', { className: 'hint', textContent: 'Nhanh:' }), ...[100, 500, 1000, 2000, 5000, 10000].map(n => h('button', { type: 'button', className: 'svc-chip', textContent: n >= 1000 ? n / 1000 + 'K' : String(n),
       onclick: () => { if (qty.readOnly) return; qty.value = n; qty.oninput(); } })));
     // Gợi ý từ lời khách + lặp lại đơn trước (đầu khung).
@@ -1352,7 +1379,7 @@
       h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: (dock ? '🧾 Tạo đơn' : 'Báo giá dịch vụ') + (ctx.name ? ' · ' + ctx.name : '') }),
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
       quick,
-      step(1, 'Link cần làm'), linkIn, linkChips,
+      step(1, 'Link cần làm'), linkIn, uids.el, linkChips,
       cartBox,
       step(2, 'Dịch vụ'),
       h('div', { className: 'field svc-uni' }, pkgSel, uni.el), svcBox, altBox, noteBox, reactBox, commentsBox,
