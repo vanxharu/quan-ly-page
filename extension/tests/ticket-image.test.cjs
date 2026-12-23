@@ -1,0 +1,21 @@
+// Ảnh gửi khách kiểu vé tàu: số tiền, số tài khoản, nội dung CK phải hiện đủ; chưa xong hết đơn thì không hiện 100%.
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+const src=fs.readFileSync(__dirname+'/../../js/services.js','utf8').replace('App.services = {','App.image = invoiceImage; App.services = {');
+global.window={};global.MetaAIProtocol={};require('../../js/lib/pure.js');
+let drawn=[];
+const pen=()=>new Proxy({font:''},{get:(t,k)=>k in t?t[k]:k==='measureText'?s=>({width:String(s).length*Number(/ (\d+)px/.exec(t.font)[1])*.6}):k==='fillText'?s=>drawn.push(String(s)):()=>{},set:(t,k,v)=>(t[k]=v,true)});
+const ctx=vm.createContext({DB:{get:async(k,f)=>f,set:async()=>{}},App:{tab:()=>{},tabs:{},current:()=>'',pageById:()=>null,pageAvatarUrl:()=>''},Pure:window.Pure,window:{},setInterval:()=>{},setTimeout:()=>{},
+  fetch:async()=>({ok:false}),money:v=>Math.round(v).toLocaleString('vi-VN')+'đ',fmtTime:()=>'05:52 23/12/2026',
+  document:{fonts:{load:async()=>[]},createElement:()=>({getContext:pen,toDataURL:()=>'data:image/png;base64,'})},URL});
+vm.runInContext(src,ctx);
+const draw=async(o,kind,inv={})=>{drawn=[];const r=await ctx.App.image({customer:{name:'Lan'},payCode:'DV1234',...o},inv,kind);return{r,t:new Set(drawn)};};
+(async()=>{
+  const acc='19012345678901234567',q=await draw({displayName:'Follow',link:'https://facebook.com/a',qty:1000,sell:123456789,paidAmount:50000000},'quote',{bin:'970422',acc,holder:'NGUYEN VAN A'});
+  for(const s of [acc,'NGUYEN VAN A','DV1234','Còn phải trả','73.456.789đ','123.456.789đ'])assert.ok(q.t.has(s),'quote shows '+s);
+  assert.equal(q.r.qrMissing,true,'QR load failure is reported');
+  assert.ok(!(await draw({displayName:'Follow',qty:1,sell:5000},'paid',{bin:'970422',acc})).t.has(acc),'no bank details once paid');
+  const ln=(remains,status)=>({displayName:'Like',qty:1000,order:{qty:1000,startCount:0,remains,status}});
+  assert.ok((await draw({lines:[ln(0,'done'),ln(1,'shipping')]},'progress')).t.has('99%'),'not 100% while one order still runs');
+  assert.ok((await draw({lines:[ln(0,'done'),ln(0,'done')]},'done')).t.has('Đã chạy đủ'));
+  console.log('PASS: ticket image: money, account and transfer note whole, bank block only when payable, 100% only when all done.');
+})().catch(e=>{console.error(e);process.exitCode=1;});
