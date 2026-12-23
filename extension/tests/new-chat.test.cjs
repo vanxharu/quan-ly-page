@@ -7,6 +7,8 @@ const editor=document.getElementById('prompt-textarea'),send=document.querySelec
 editor.getClientRects=send.getClientRects=newChat.getClientRects=()=>[1];editor.focus=()=>{};
 document.execCommand=(_,__,text)=>{editor.textContent=text;};
 let stored,listener,clock=1000,resolveDone,turn=0,fullShown=false;
+let ignoredClick=false;
+send.addEventListener('click',()=>send.click());
 const done=new Promise(r=>{resolveDone=r;}),clicks=[];
 const chrome={
   storage:{session:{get:async()=>({job:structuredClone(stored)}),set:async({job})=>{stored=structuredClone(job);}},local:{set:async v=>{if(['done','error'].includes(v.panelJob?.status))resolveDone();},get:async()=>({})}},
@@ -28,6 +30,8 @@ send.click=()=>{
     button.click=()=>{clicks.push('dialog-new-chat');dialog.remove();clear();};
     dialog.append(text,button);document.body.append(dialog);return;
   }
+  // Cú bấm đầu của bài two không ăn (trang chưa kịp nhận nút Gửi): prompt còn trong ô soạn, tiện ích phải tự bấm lại.
+  if(key==='two'&&!image&&!ignoredClick){ignoredClick=true;return;}
   clicks.push((image?'image:':'text:')+key);editor.textContent='';
   const n=++turn,user=document.createElement('div'),assistant=document.createElement('div');
   user.setAttribute('data-content-search-unit-key','turn-'+n+':user');user.textContent=prompt;
@@ -37,7 +41,7 @@ send.click=()=>{
 };
 let frameListener;
 const parent={postMessage:m=>{if(m.type==='FRAME_READY')queueMicrotask(()=>frameListener({source:parent,origin:'null',data:{source:'META_STUDIO_PANEL',type:'FRAME_RUN',job:{id:stored.id,nonce:stored.nonce,status:'opening',input:{workflow:P.WORKFLOW,items:[items[0]],images:true},index:0,total:3}}}));}};
-const ctx={window:{parent,addEventListener:(t,fn)=>{if(t==='message')frameListener=fn;}},document,location:{origin:'https://chatgpt.com',href:'https://chatgpt.com/?meta_studio_job='+stored.id,ancestorOrigins:['chrome-extension://studio-test'],pathname:'/c/test'},MetaAIProtocol:P,chrome,URL,Event:window.Event,InputEvent:window.Event,KeyboardEvent:window.Event,getComputedStyle:()=>({visibility:'visible'}),sessionStorage:{getItem(){},setItem(){}},Date:{now:()=>clock},setInterval(){},clearInterval(){},setTimeout(fn,ms){clock+=ms;if(clock>4e6)throw Error('flow did not finish');queueMicrotask(fn);}};
+const ctx={window:{parent,addEventListener:(t,fn)=>{if(t==='message')frameListener=fn;}},document,location:{origin:'https://chatgpt.com',href:'https://chatgpt.com/?meta_studio_job='+stored.id,ancestorOrigins:['chrome-extension://studio-test'],pathname:'/c/test'},MetaAIProtocol:P,chrome,URL,Event:window.Event,InputEvent:window.Event,KeyboardEvent:window.Event,PointerEvent:window.Event,MouseEvent:window.Event,getComputedStyle:()=>({visibility:'visible'}),sessionStorage:{getItem(){},setItem(){}},Date:{now:()=>clock},setInterval(){},clearInterval(){},setTimeout(fn,ms){clock+=ms;if(clock>4e6)throw Error('flow did not finish');queueMicrotask(fn);}};
 let source=fs.readFileSync(path.join(base,'chatgpt-agent.js'),'utf8');
 const a=source.indexOf('  async function imageData('),b=source.indexOf('  async function run()',a);
 source=source.slice(0,a)+"  async function imageData(){return 'data:image/jpeg;base64,YQ==';}\n"+source.slice(b);

@@ -309,4 +309,38 @@ void main() {
     expect(await web.ask('Viết bài', (_) {}), 'Bài viết hay #shop');
     expect(web.diag.any((l) => l.contains('dùng mã cũ GH2669')), isTrue);
   });
+
+  test('image: chờ ChatGPT viết xong mới gửi, không coi nút Dừng có sẵn là đã gửi', () async {
+    var busyReads = 0, sent = false;
+    final web = GptWeb(
+      runner: (e) async {
+        if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+        if (e.contains('/*busy*/')) return ++busyReads < 4;
+        if (e.contains('b.click()')) {
+          expect(busyReads, greaterThanOrEqualTo(4));
+          return sent = true;
+        }
+        if (e.contains("return 'sent'")) return sent ? 'sent' : 'typed';
+        if (e.contains('naturalWidth')) return {'src': '', 'busy': false, 'err': 'dừng thử'};
+        return null;
+      },
+    )..pace = 0;
+    await expectLater(web.image('Vẽ ảnh', (_) {}), throwsA(predicate((e) => '$e'.contains('dừng thử'))));
+    expect(sent, isTrue);
+  });
+
+  test('submit: nút Gửi mờ mãi thì nhập lại lời nhắc rồi báo GptSendFailed', () async {
+    var redo = 0;
+    final web = GptWeb(
+      runner: (e) async {
+        if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+        if (e.contains('const want') && e.contains('!true &&')) redo++;
+        if (e.contains('b.click()')) return false;
+        if (e.contains("return 'sent'")) return 'typed';
+        return null;
+      },
+    )..pace = 0;
+    await expectLater(web.ask('Viết bài', (_) {}), throwsA(isA<GptSendFailed>()));
+    expect(redo, greaterThan(5));
+  });
 }

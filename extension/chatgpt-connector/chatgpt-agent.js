@@ -206,14 +206,21 @@
     baselineTurnKeys=new Set([...baselineReplies,...baselineTurns].map(turnKey).filter(Boolean));
     baselineImages=new Set(queryAll('img').map(img=>img.currentSrc||img.src));
     const count=baselineReplies.length;
-    el.focus();
-    if(el.tagName==='TEXTAREA'){const setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;setter.call(el,prompt);el.dispatchEvent(new Event('input',{bubbles:true}));}
-    else{(el.ownerDocument||document).execCommand('insertText',false,prompt);el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:prompt}));}
-    if(!(el.value||el.innerText||'').includes(expectedMarker))throw Error('Chưa điền được prompt vào ô soạn ChatGPT. Không gửi yêu cầu rỗng.');
-    const end=Date.now()+10000;let sendButton;
-    while(Date.now()<end){sendButton=button('send');if(sendButton&&!sendButton.disabled)break;await sleep(300);}
-    if(!sendButton||sendButton.disabled)throw Error('Không tìm thấy nút Gửi của ChatGPT. Yêu cầu đang được giữ trong ô soạn.');
+    // Trang ChatGPT dựng lại giữa chừng có thể thay ô soạn: luôn điền vào ô đang hiện.
+    const holds=()=>{const e=editor();return !!e&&(e.value||e.innerText||'').includes(expectedMarker);};
+    const fill=e=>{
+      e.focus();
+      if(e.tagName==='TEXTAREA'){const setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;setter.call(e,prompt);e.dispatchEvent(new Event('input',{bubbles:true}));}
+      else{(e.ownerDocument||document).execCommand('insertText',false,prompt);e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:prompt}));}
+    };
+    const ready=b=>!!b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true';
+    fill(el);
+    if(!holds())throw Error('Chưa điền được prompt vào ô soạn ChatGPT. Không gửi yêu cầu rỗng.');
+    const end=Date.now()+30000;let sendButton;
+    while(Date.now()<end){const e=editor();if(e&&!editorText(e))fill(e);sendButton=button('send');if(ready(sendButton)&&holds())break;await sleep(300);}
+    if(!ready(sendButton)||!holds())throw Error('Không tìm thấy nút Gửi của ChatGPT. Yêu cầu đang được giữ trong ô soạn.');
     sendButton.click();
+    let clicks=1,clickedAt=Date.now();
     // A click is not proof of submission: wait for this exact step to appear as a user turn.
     let explained=false;
     while(true){await ping();checkConversation();
@@ -224,9 +231,12 @@
         await sleep(1500);return send(original,wantImage,true);}
       const user=users().at(-1);if(user&&(userText(user).includes(expectedMarker)||(user!==previousUser&&compact(userText(user)).includes(expectedPrefix)))){submittedUser=user;await progress('ChatGPT đã nhận yêu cầu. Đang chờ kết quả…');return count;}
       if(editor()&&!editorText(editor())){submittedUser=user||null;await progress('Đã xác nhận ChatGPT đang trả lời. Đang chờ kết quả…');return count;}
+      // Prompt còn nguyên trong ô soạn, chưa có tin của bước này, ChatGPT không chạy: cú bấm trước chưa ăn, bấm lại (tối đa 4 lần) là an toàn.
+      const again=button('send');
+      if(clicks<4&&Date.now()-clickedAt>5000&&holds()&&!button('stop')&&ready(again)){clicks++;clickedAt=Date.now();press(again);await sleep(500);continue;}
       if(!explained){await progress('Đang xác nhận ChatGPT đã nhận yêu cầu. Nếu prompt vẫn trong ô soạn, bấm Gửi tại tab ChatGPT; tiện ích sẽ tự tiếp tục.');explained=true;}
       await sleep(500);
-    } // Never click Send again automatically for this step.
+    }
   }
   function responseAfterUser(before){
     const user=users().at(-1);if(!user||!matchesStep(user))return newReply()||null;
