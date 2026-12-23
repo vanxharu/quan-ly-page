@@ -373,9 +373,25 @@ async function alreadySent(page, psid, text) {
     return msgs.some(m => String(m.from?.id) === String(page.id) && String(m.message || '').trim() === String(text).trim() && Date.now() - new Date(m.created_time) < 120e3);
   } catch { return false; }
 }
+// Messenger từ chối tin quá 2000 ký tự: cắt ở chỗ xuống dòng / khoảng trắng rồi gửi nhiều tin (giống splitText của máy chủ).
+App.splitText = (text, max = 2000) => {
+  const out = []; let rest = String(text || '');
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf('\n', max); if (cut < max / 2) cut = rest.lastIndexOf(' ', max); if (cut < max / 2) cut = max;
+    if (/[\uD800-\uDBFF]/.test(rest[cut - 1])) cut--;
+    out.push(rest.slice(0, cut).trimEnd()); rest = rest.slice(cut).replace(/^[ \n]+/, '');
+  }
+  if (rest.trim()) out.push(rest);
+  return out;
+};
 async function sendRaw(page, psid, text, imageData, tag = '') {
   const type = tag ? { messaging_type: 'MESSAGE_TAG', tag } : { messaging_type: 'RESPONSE' };
-  if (text) await api(`/${page.id}/messages`, { recipient: { id: psid }, ...type, message: { text } }, 'POST', page.access_token);
+  const parts = App.splitText(text);
+  for (const [i, part] of parts.entries()) {
+    try { await api(`/${page.id}/messages`, { recipient: { id: psid }, ...type, message: { text: part } }, 'POST', page.access_token); }
+    // unsentText: phần khách chưa nhận, để ô nhập chỉ giữ phần này (gửi lại không lặp phần đầu).
+    catch (e) { if (i) Object.assign(e, { partialTextSent: true, unsentText: parts.slice(i).join('\n') }); throw e; }
+  }
   if (imageData) {
     const blob = await (await fetch(imageData)).blob();
     const form = new FormData();

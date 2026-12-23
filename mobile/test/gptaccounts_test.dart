@@ -26,5 +26,7 @@ void main() {
     expect(isGptLimit('Tăng tương tác cho Page của bạn hôm nay! Ưu đãi có hạn, đừng bỏ lỡ.'), isFalse);
     expect(isGptLimit('hit the limit ' * 100), isFalse); // dài như bài viết thì không xét
     expect(isGptLimit(''), isFalse);
+    expect(isGptLimit('Đã xảy ra lỗi. Vui lòng thử lại sau.'), isFalse); // lỗi chung, không phải hết lượt
+    expect(isGptLimit('Vui lòng thử lại sau 5 giờ.'), isTrue);
   });
 }

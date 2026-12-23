@@ -105,7 +105,7 @@ bool isGptLimit(String text) {
   return RegExp(
     r"(hit|reached|exceeded) (the |your |our )?(free plan |daily |usage )?limit|usage cap|limit for (image|message)|"
     r"you'?ve hit|upgrade to (chatgpt )?(plus|go|pro) to (keep|continue|create)|try again (tomorrow|after|in \d)|"
-    r'đạt (đến )?giới hạn|hết lượt|vượt (quá )?giới hạn|hạn mức (tạo|sử dụng)|thử lại (vào )?(sau|ngày mai)',
+    r'đạt (đến )?giới hạn|hết lượt|vượt (quá )?giới hạn|hạn mức (tạo|sử dụng)|thử lại (vào |sau )*(\d|ngày mai)',
     caseSensitive: false,
   ).hasMatch(t);
 }

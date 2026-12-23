@@ -51,4 +51,12 @@ async function sales(){
   vm.runInContext(src.slice(src.indexOf('  async function save(order)'),src.indexOf('  function editor('))+';this.save=save;',ctx);
   await ctx.save({id:'o',status:'done'});assert.deepEqual(db.shopOrdersV1,[{id:'o',status:'done',paidAmount:50}]);
 }
-(async()=>{await auto();await planner();await sales();console.log('PASS: loop 23 PC fixes');})().catch(e=>{console.error(e);process.exitCode=1;});
+async function longText(){
+  const core=js('core.js'),sent=[];let failAt=9;
+  const ctx=vm.createContext({App:{},api:async(p,b)=>{if(sent.length===failAt)throw Error('mạng');sent.push(b.message.text);},Error,Object,String});
+  vm.runInContext(core.slice(core.indexOf('App.splitText ='),core.indexOf('App.recordTemplateUse'))+';this.raw=sendRaw;',ctx);
+  const text='giá dịch vụ '.repeat(400).trim();
+  await ctx.raw({id:'1'},'u',text);assert.equal(sent.length,3);assert.ok(sent.every(t=>t.length<=2000));assert.equal(sent.join(' '),text);
+  sent.length=0;failAt=1;await assert.rejects(ctx.raw({id:'1'},'u',text),e=>e.partialTextSent&&!!e.unsentText&&!e.unsentText.includes(sent[0]));
+}
+(async()=>{await longText();await auto();await planner();await sales();console.log('PASS: loop 23 PC fixes');})().catch(e=>{console.error(e);process.exitCode=1;});

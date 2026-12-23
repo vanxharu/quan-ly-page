@@ -54,9 +54,9 @@
   const toDataUrl = async url => { const r = await fetch(url); if (!r.ok) throw Error('HTTP ' + r.status); const b = await r.blob(); return await new Promise((ok, bad) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = bad; f.readAsDataURL(b); }); };
   const send = async (id, text, image = '') => {
     const [pageId, uid] = id.split(':');
-    text = String(text || '').trim().slice(0, 2000);
-    if (text) { const arr = sent.get(id) || []; arr.push({ k: key40(text), at: Date.now() }); sent.set(id, arr.filter(x => Date.now() - x.at < 5 * 60e3)); }
-    if (text) { const r = await window.metaDesktop.sendThread({ pageId, uid, text }); if (r?.error) throw Error(r.error); }
+    text = String(text || '').trim();
+    for (const part of App.splitText(text)) { const arr = sent.get(id) || []; arr.push({ k: key40(part), at: Date.now() }); sent.set(id, arr.filter(x => Date.now() - x.at < 5 * 60e3));
+      const r = await window.metaDesktop.sendThread({ pageId, uid, text: part }); if (r?.error) throw Error(r.error); }
     if (image) {
       let data = ''; try { data = await toDataUrl(image); } catch {}
       const r = data ? await window.metaDesktop.sendThread({ pageId, uid, text: '', image: data }) : await window.metaDesktop.sendThread({ pageId, uid, text: image });
