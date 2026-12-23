@@ -96,6 +96,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   Future<void> run(Future<String> Function() f) async {
+    if (busy) return; // chạm đúp lúc máy giật: chỉ gửi khách một lần
     setState(() => busy = true);
     try {
       snack(await f());
@@ -321,6 +322,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
   bool busy = false;
 
   Future<void> resend(Conversation c) async {
+    if (busy) return; // chạm đúp lúc máy giật: chỉ gửi khách một lần
     setState(() => busy = true);
     try {
       await loadUids(linesOf(widget.q));

@@ -3052,7 +3052,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         // Link trong hội thoại ngay ở bước chọn dịch vụ: chạm để lấy link và lọc theo nền tảng của link.
         if (_links.isNotEmpty) ...[_linkChips(onPick: (l) => platform = platformOf(l)?.$1 ?? platform), const SizedBox(height: 8)],
         SizedBox(
-          height: 82,
+          height: MediaQuery.textScalerOf(context).scale(82),
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [

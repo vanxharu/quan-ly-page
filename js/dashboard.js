@@ -30,9 +30,10 @@
         if (cacheKey !== selKey) return; // đã đổi Page trong lúc đọc: lần tải sau lo phần hiển thị
         cache = loaded; at = Date.now();
       }
+      const list = cache; // bấm Cập nhật lần nữa trong lúc chờ sẽ xoá cache
       const queue = await DB.get('fbScheduleQueueV1', []);
       const appts = (await DB.get('inboxApptsV1', [])).filter(a => !a.done);
-      const rows = cache.map(r => {
+      const rows = list.map(r => {
         const q = queue.filter(i => App.planner.pageOf(i)?.id === r.page.id);
         return { ...r, drafts: q.filter(i => ['draft', 'approved'].includes(i.status)).length, errors: q.filter(i => ['error', 'missed'].includes(i.status)).length,
           appts: appts.filter(a => a.pageId === r.page.id).length, stale: !r.lastPost || Date.now() - r.lastPost > 3 * 864e5 };

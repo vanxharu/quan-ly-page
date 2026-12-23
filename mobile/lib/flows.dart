@@ -402,6 +402,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
   Future<void> save() async {
     final why = flowProblem(f);
     if (why != null) return _snack(why);
+    if (saving) return; // chạm đúp: không lưu 2 kịch bản, không lùi 2 màn
     setState(() => saving = true);
     try {
       await flowsCall({

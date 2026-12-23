@@ -239,6 +239,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   Future<void> createMenu() async {
     final pick = await showModalBottomSheet<int>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
       builder: (c) => SafeArea(
         child: Column(

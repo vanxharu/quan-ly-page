@@ -462,13 +462,13 @@ class _BulkScreenState extends State<BulkScreen> {
                   if (!loading && list.isEmpty)
                     const Padding(padding: EdgeInsets.all(12), child: Text('Không có khách nào nhắn trong 24 giờ qua (theo máy chủ bot).')),
                   if (list.isNotEmpty)
-                    Row(
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
                       children: [
                         TextButton(
                           onPressed: sending ? null : () => setState(() => n == list.length ? picked.clear() : picked.addAll(list.map((c) => c.key))),
                           child: Text(n == list.length ? 'Bỏ chọn hết' : 'Chọn hết'),
                         ),
-                        const Spacer(),
                         TextButton.icon(
                           onPressed: () => setState(() => showList = !showList),
                           icon: Icon(showList ? Icons.expand_less : Icons.expand_more),

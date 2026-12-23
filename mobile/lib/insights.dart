@@ -679,7 +679,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
       children: [
         Row(
           children: [
-            const Text('Kế hoạch hàng tuần', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const Flexible(child: Text('Kế hoạch hàng tuần', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
             const SizedBox(width: 8),
             BsTag('Còn ${daysLeftInWeek(now)} ngày', color: Bs.text, bg: Bs.bg),
           ],

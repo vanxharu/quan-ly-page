@@ -840,6 +840,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final ok = m.id.isNotEmpty, cur = reactions[m.id];
     final v = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true, // màn nhỏ / chữ to: không cắt mất nút dưới cùng
       showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: Column(
@@ -1916,9 +1917,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                   Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Text(
-                                        bad ? 'Chưa gửi được · chạm để gửi lại, giữ để bỏ' : (sending ? 'Đang gửi…' : hm(m.at)),
-                                        style: TextStyle(fontSize: 11, color: mine && !bare ? Colors.white70 : Bs.text2),
+                                      Flexible(
+                                        child: Text(
+                                          bad ? 'Chưa gửi được · chạm để gửi lại, giữ để bỏ' : (sending ? 'Đang gửi…' : hm(m.at)),
+                                          style: TextStyle(fontSize: 11, color: mine && !bare ? Colors.white70 : Bs.text2),
+                                        ),
                                       ),
                                       if (mine) ...[const SizedBox(width: 4), _status(m, onBlue: !bare)],
                                     ],
