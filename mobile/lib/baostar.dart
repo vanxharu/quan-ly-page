@@ -800,7 +800,7 @@ final qtyInput = [
 
 /// Link trang cá nhân / kênh (không phải bài viết) → khách cần theo dõi, không phải like. null = không rõ (bài viết, Facebook…).
 String? linkKind(String link) {
-  final u = Uri.tryParse(link.trim());
+  final u = tryLink(link.trim());
   if (u == null || u.host.isEmpty) return null;
   final h = u.host.toLowerCase().replaceFirst(RegExp(r'^(www|m|vt|vm)\.'), '');
   final seg = u.pathSegments.where((x) => x.isNotEmpty).toList();

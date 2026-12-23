@@ -32,3 +32,6 @@ Sau: Tải xong là thông báo biến mất.
 • Khách hàng: ghi chú và nhãn
 Trước: Ghi chú thêm lúc app đang đồng bộ nhãn có thể mất; khách nhắn "giáo viên" bị gắn nhãn "Hỏi giá"; khách đã xoá gắn nhãn lại thì vẫn mất.
 Sau: Ghi chú được giữ, nhãn chỉ gắn khi đúng từ, khách gắn nhãn lại thì hiện lại.
+• Tạo đơn: khách dán **link hỏng ký tự**
+Trước: Link bị cắt cụt giữa ký tự lạ làm màn Tạo đơn báo lỗi, không làm tiếp được.
+Sau: App vẫn mở bình thường, bạn sửa lại link rồi tạo đơn.

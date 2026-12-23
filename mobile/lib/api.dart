@@ -326,6 +326,18 @@ final _linkRe = RegExp(
   caseSensitive: false,
 );
 
+/// Như Uri.tryParse, nhưng link khách dán cụt ký tự (%E0%A4…) cũng ra null thay vì văng lỗi khi đọc đường dẫn / tham số.
+Uri? tryLink(String s) {
+  try {
+    final u = Uri.tryParse(s);
+    u?.pathSegments;
+    u?.queryParameters;
+    return u;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Link trong một tin: cả link có https:// lẫn link khách gõ thiếu (facebook.com/abc, www.…, vt.tiktok.com/…), chuẩn về https://.
 List<String> linksIn(String text) => [
   for (final m in _linkRe.allMatches(text))
@@ -998,7 +1010,7 @@ Future<String> profilePic(Conversation c) async {
 
 /// Link trang cá nhân Facebook của khách, nếu Facebook chịu trả (thường chỉ một số khách/Page; giống PC). Không có → ''.
 String fbProfileLink(dynamic v) {
-  final u = Uri.tryParse('${v ?? ''}');
+  final u = tryLink('${v ?? ''}');
   if (u == null || u.scheme != 'https' || !{'www.facebook.com', 'facebook.com', 'm.facebook.com'}.contains(u.host)) return '';
   final p = u.path.replaceAll(RegExp(r'^/+|/+$'), '');
   if (p == 'profile.php' && RegExp(r'^\d{5,30}$').hasMatch(u.queryParameters['id'] ?? ''))
@@ -1029,7 +1041,7 @@ String uidFromThreadLink(dynamic link, String psid) {
   var t = '${link ?? ''}'.trim();
   if (t.isEmpty) return '';
   if (t.startsWith('/')) t = 'https://www.facebook.com$t';
-  final u = Uri.tryParse(t);
+  final u = tryLink(t);
   if (u == null || !{'facebook.com', 'www.facebook.com', 'business.facebook.com', 'm.facebook.com'}.contains(u.host)) return '';
   final id =
       RegExp(r'^/messages/t/(\d{5,30})/?$').firstMatch(u.path)?.group(1) ??

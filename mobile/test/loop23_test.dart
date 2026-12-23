@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
+import 'package:quanlypage/fbuid.dart';
 import 'package:quanlypage/flows.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -95,6 +96,12 @@ void main() {
       },
     );
     expect([for (final x in m['items'] as List) x['id']], ['1|lan']);
+  });
+
+  test('link khách dán hỏng ký tự %: không văng lỗi', () {
+    const bad = 'https://www.facebook.com/%E0%A4%A?id=%FF';
+    expect((linkKind(bad), linkUid(bad), uidFromThreadLink(bad, '1'), fbProfileLink(bad)), (null, '', '', ''));
+    expect(linkUid('https://www.facebook.com/profile.php?id=100012345'), '100012345');
   });
 
   testWidgets('kịch bản: nút mới thêm chọn được "Đặt đơn"', (t) async {
