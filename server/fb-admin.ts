@@ -478,6 +478,8 @@ function placedText(q, made) {
 async function postStateOf(q) {
   const m = String(linesOfQ(q)[0]?.link || '').match(/facebook\.com\/(\d+)\/posts\/(\d+)/);
   const row = m ? (await db(`scheduled_posts?post_id=eq.${m[1]}_${m[2]}&select=status,publish_at,error`))?.[0] || null : null;
+  // Bài PC hẹn bằng lịch của Facebook (không có dòng scheduled_posts): hỏi Facebook bài đã công khai chưa; không đọc được thì không lên đơn.
+  if (m && !row) return fb(`/${m[1]}_${m[2]}?fields=is_published`, await pageToken(m[1])).then(j => j.is_published === false ? { status: 'pending' } : null, e => ({ status: 'error', error: e.message }));
   // Bỏ lịch vì bấm "Đăng ngay" thì bài đã công khai, vẫn lên đơn; bỏ lịch vì xoá bài (Facebook báo không còn bài) thì không.
   if (row?.status === 'cancelled') {
     const live = await fb(`/${m[1]}_${m[2]}?fields=is_published`, await pageToken(m[1])).then(j => j.is_published === true, () => false);

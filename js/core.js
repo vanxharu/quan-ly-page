@@ -12,10 +12,10 @@ App.CONFIG_ID = '1092800303751533';
 // Điều hướng 2 tầng giống tiện ích: nhóm → tab con [id, nhãn, biểu tượng].
 App.NAV = {
   messages: ['Tin nhắn', [['inbox', 'Hộp thư', 'i-msg'], ['templates', 'Mẫu tin', 'i-msg'], ['crm', 'Khách hàng', 'i-user'], ['bulk', 'Gửi hàng loạt', 'i-send']]],
-  publishing: ['Đăng bài', [['planner', 'Lịch đăng', 'i-cal'], ['scheduled', 'Lịch nội dung', 'i-cal'], ['topics', 'Cách AI viết', 'i-grid']]],
-  auto: ['Tự động', [['autoplan', 'Kế hoạch', 'i-cal'], ['botrules', 'Từ khoá', 'i-msg'], ['botcomments', 'Bình luận tự động', 'i-like'], ['botflows', 'Kịch bản', 'i-grid'], ['botmenu', 'Menu & lời chào', 'i-gear'], ['botlog', 'Nhật ký & đơn bot', 'i-cal']]],
+  publishing: ['Đăng bài', [['planner', 'Lịch đăng', 'i-cal'], ['scheduled', 'Lịch nội dung', 'i-cal'], ['posts', 'Bài đã đăng', 'i-grid'], ['topics', 'Cách AI viết', 'i-grid']]],
+  auto: ['Tự động', [['autoplan', 'Kế hoạch', 'i-cal'], ['botrules', 'Từ khoá', 'i-msg'], ['botcomments', 'Bình luận tự động', 'i-like'], ['botflows', 'Kịch bản', 'i-grid'], ['botmenu', 'Menu & lời chào', 'i-gear'], ['botnotice', 'Nhắc & báo khách', 'i-send'], ['botlog', 'Nhật ký & đơn bot', 'i-cal']]],
   engage: ['Tương tác', [['comments', 'Bình luận', 'i-like'], ['scanner', 'Quét bài viết', 'i-search']]],
-  manage: ['Quản lý', [['dashboard', 'Tổng quan', 'i-grid'], ['stats', 'Số liệu', 'i-grid'], ['sales', 'Bán hàng', 'i-cart'], ['services', 'Dịch vụ', 'i-like'], ['settings', 'Cài đặt', 'i-gear']]]
+  manage: ['Quản lý', [['dashboard', 'Tổng quan', 'i-grid'], ['pagehub', 'Chi tiết Page', 'i-grid'], ['stats', 'Số liệu', 'i-grid'], ['assets', 'Tài sản của tôi', 'i-user'], ['activity', 'Nhật ký hoạt động', 'i-cal'], ['sales', 'Bán hàng', 'i-cart'], ['services', 'Dịch vụ', 'i-like'], ['settings', 'Cài đặt', 'i-gear']]]
 };
 
 // ── Tiện ích DOM ───────────────────────────────────────────
@@ -248,6 +248,7 @@ async function api(path, params = {}, method = 'GET', token = App.page()?.access
     }
     throw Object.assign(new Error(json.error.error_user_msg || json.error.message), { code: json.error.code, sub: json.error.error_subcode });
   }
+  if (method !== 'GET') try { App.onApi?.(url.pathname.replace(/^\/v[\d.]+/, ''), params, method, pageId); } catch {} // Nhật ký hoạt động
   return json;
 }
 // Token Facebook đăng nhập trong app chỉ sống ~1–2 giờ (lỗi "Session has expired"). Xin token mới bằng phiên Facebook sẵn có
@@ -613,6 +614,18 @@ async function graphMessengerPost(page, text, imageData, when, go) {
 // Đăng (hoặc hẹn) một bài lên Page. when: giây Unix, 0 = đăng ngay. options.messageButton: thêm nút/link Gửi tin nhắn.
 App.publish = async (page, text, imageData, when = 0, options = {}) => {
   const sched = when ? { published: false, scheduled_publish_time: when, unpublished_content_type:'SCHEDULED' } : {};
+  // Nhiều ảnh (2–10): tải từng ảnh ẩn rồi đăng 1 bài. Facebook không cho nút trên bài nhiều ảnh → thêm dòng link m.me.
+  if (Array.isArray(imageData) && imageData.length < 2) imageData = imageData[0] || '';
+  if (Array.isArray(imageData)) {
+    const ids = [];
+    for (const src of imageData.slice(0, 10)) {
+      const image = src instanceof Blob ? src : await (await fetch(src)).blob();
+      if (!image.size || !/^image\//.test(image.type)) throw Error('Bài nhiều ảnh chỉ nhận ảnh. Chưa gửi bài lên Facebook.');
+      const form = new FormData(); form.append('source', image, 'bai-viet.' + (image.type.split('/')[1] || 'jpg')); form.append('published', 'false'); if (when) form.append('temporary', 'true');
+      ids.push((await api(`/${page.id}/photos`, form, 'POST', page.access_token)).id);
+    }
+    return api(`/${page.id}/feed`, { message: options.messageButton ? App.withMessengerLine(page, text) : text || '', attached_media: ids.map(id => ({ media_fbid: String(id) })), ...sched }, 'POST', page.access_token);
+  }
   // Video: đăng / hẹn qua /{page}/videos (nút Gửi tin nhắn không áp cho video).
   if (typeof imageData === 'string' ? imageData.startsWith('data:video/') : imageData?.type?.startsWith('video/')) {
     const video = imageData instanceof Blob ? imageData : await (await fetch(imageData)).blob();

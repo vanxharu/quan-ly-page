@@ -232,6 +232,8 @@
     if (hit && !fresh && Date.now() - hit.at < 60e3) return hit.list;
     const r = await apiPaged(`/${page.id}/scheduled_posts`, { fields: 'id,message,scheduled_publish_time', limit: 100 }, page.access_token); // hẹn hơn 100 bài: đọc hết, không thì xếp trùng giờ / trùng bài
     const list = r.map(p => ({ id: p.id, message: p.message || '', at: Number(p.scheduled_publish_time) * 1000 || 0 }));
+    // Bài máy chủ bot giữ lịch (vd hẹn từ điện thoại) cũng chiếm giờ của Page: tính vào để không trùng giờ / trùng bài.
+    for (const p of await App.serverPosts?.({ fresh }).catch(() => []) || []) if (p.page.id === page.id && !p.failed && !list.some(x => x.id === p.id)) list.push({ id: p.id, message: p.message || '', at: p.scheduled_publish_time * 1000 });
     metaCache.set(page.id, { at: Date.now(), list });
     return list;
   }
@@ -380,7 +382,7 @@
     await patch(i.id, { status: 'scheduling' });
     App.plannerRunning?.add(i.id);
     try {
-      const res = await App.publish(page, i.text, i.imageData, Math.floor(i.at / 1000), { messageButton: i.messageButton ?? !!App.planner?.messageButtonDefault });
+      const res = await App.publish(page, i.text, i.images?.length ? [i.imageData, ...i.images] : i.imageData, Math.floor(i.at / 1000), { messageButton: i.messageButton ?? !!App.planner?.messageButtonDefault });
       await patch(i.id, { status: 'scheduled', fbPostId: res.post_id || res.id, viaBusinessSuite: !!res.viaBusinessSuite, viaServer: !!res.viaServer, pageKey: page.id, pageName: page.name, error: '' });
       metaCache.delete(page.id);
       return true;

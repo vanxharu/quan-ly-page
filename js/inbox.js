@@ -185,6 +185,7 @@
             window.metaDesktop?.miniOpen ? h('button', { type: 'button', className: 'icon-btn ib-mini-btn', id: 'ibMiniBtn', hidden: true, title: 'Tách ra cửa sổ chat nhỏ (nổi trên mọi ứng dụng)', 'aria-label': 'Mở cửa sổ chat nhỏ', textContent: '⧉',
               onclick: () => { S.miniOn = true; window.metaDesktop.miniOpen(); pushMini(true); } }) : null,
             h('button', { type: 'button', className: 'icon-btn ib-crm-toggle', title: 'Giai đoạn · Đơn · Nhãn', 'aria-label': 'Hiện thanh khách hàng', textContent: '⋯', onclick: e => { const sp = e.currentTarget.closest('.split'); sp.classList.toggle('crm-open'); } }),
+            h('span', { id: 'ibTools', className: 'row', style: 'gap:6px;flex-wrap:nowrap;margin-left:auto' }),
             h('button', { className: 'icon-btn', id: 'ibReload', hidden: true, 'aria-label': 'Đọc lại tin', title: 'Đọc lại tin của hội thoại', onclick: () => S.conv && (S.conv.bs ? openBs(S.conv, { silent: true }) : openConv(S.conv)) }, icon('i-sync'))),
           h('div', { className: 'thread-wrap' }, h('div', { className: 'thread', id: 'ibThread' }, empty('Chọn một hội thoại bên trái để xem tin nhắn.')),
             h('button', { type: 'button', className: 'ib-newmsg', id: 'ibNewMsg', hidden: true, textContent: '↓ Tin mới', onclick: () => toBottom(true) })),
@@ -1254,7 +1255,7 @@
   }
   App.inbox.orderChanged = () => { S.stagesAt = 0; drawOrder().catch(() => {}); drawBulk().catch(() => {}); };
   setInterval(() => { if (App.current() === 'inbox' && !document.hidden) drawOrder().catch(() => {}); }, 60e3);
-  async function tagAndCrm(c, { render }) {
+  async function tagAndCrm(c, { render, synced }) {
     const st = await settings();
     if (S.conv !== c) return;
     const psid = c.bs ? S.crm?.[c.key]?.psid || '' : c.other.id;
@@ -1269,6 +1270,29 @@
     if (render && App.services?.customerPanel && S.conv === c) $('ibCrm').append(App.services.customerPanel({ page: c.page, key: c.key, name: c.other.name || '', messages: S.messages })); // quản lý đơn của khách ngay trong Hộp thư
     if (render) drawOrder();
     drawList();
+    // Nhãn gắn / gỡ trên Business Suite hay điện thoại kéo về, nhãn trong app đẩy lên. Lỗi thì thôi, lần mở sau khớp lại.
+    if (render && !synced && !c.zalo) App.crm.syncMeta(c.page, psid, c.key, { pageId: c.page.id, pageName: c.page.name, name: c.other.name, psid })
+      .then(async changed => { if (!changed || S.conv !== c) return; S.crm = await App.crm.all(); await tagAndCrm(c, { render: true, synced: true }); }).catch(() => {});
+  }
+  // Nút trên đầu hội thoại (khách có mã Messenger): bot gửi kịch bản ngay cho khách này; chặn khách.
+  function headTools(c) {
+    const psid = c.bs ? S.crm?.[c.key]?.psid || '' : c.other.id; if (!/^\d+$/.test(psid)) return [];
+    return [h('button', { type: 'button', className: 'th-btn', textContent: 'Gửi kịch bản', title: 'Bot gửi 1 kịch bản (hoặc 1 bước) cho khách này', onclick: () => sendFlow(c, psid) }),
+      h('button', { type: 'button', className: 'th-btn', textContent: 'Chặn', title: 'Chặn khách này khỏi Page', onclick: async () => {
+        if (!confirm(`Chặn ${c.other.name || 'khách này'} khỏi ${c.page.name}? Khách không nhắn tin và bình luận được nữa.`)) return;
+        try { await App.blockPerson(c.page, { psid }); toast('Đã chặn khách.'); } catch (e) { toast('Chưa chặn được: ' + e.message, 6000); } } })];
+  }
+  async function sendFlow(c, psid) {
+    let flows; try { flows = (await App.fbAdmin('flows')).flows || []; } catch (e) { return toast(e.message, 6000); }
+    if (!flows.length) return toast('Chưa có kịch bản. Tạo ở Tự động › Kịch bản.');
+    const flow = h('select', { onchange: () => steps() }, ...flows.map(f => h('option', { value: f.id, textContent: f.name }))), step = h('select');
+    const steps = () => step.replaceChildren(h('option', { value: '', textContent: 'Cả kịch bản (từ đầu)' }), ...(flows.find(f => f.id === flow.value).steps || []).map(s => h('option', { value: s.id, textContent: `Chỉ bước ${s.id}: ${App.flowStepLabel(s)}`.slice(0, 90) })));
+    steps();
+    const go = h('button', { type: 'button', className: 'btn btn-primary', textContent: `Gửi cho ${c.other.name || 'khách'}`, onclick: async () => {
+      go.disabled = true;
+      try { await App.fbAdmin('run_flow', { pageId: c.page.id, psid, flowId: flow.value, ...(step.value ? { stepId: step.value } : {}) }); dlg.close(); toast('Bot đã gửi kịch bản.'); if (S.conv === c) (c.bs ? openBs(c, { silent: true }) : openConv(c)); }
+      catch (e) { toast('Chưa gửi được: ' + e.message, 8000); go.disabled = false; } } });
+    const dlg = App.dialog('Gửi kịch bản', h('label', { className: 'field' }, 'Kịch bản', flow), h('label', { className: 'field' }, 'Gửi phần nào', step), h('div', { className: 'row', style: 'justify-content:flex-end;margin-top:10px' }, go));
   }
   async function sendBs(c, text) {
     const image = S.image, tpl = S.tpl, reply = S.reply?.id === c.id && text ? S.reply : null;
@@ -1516,6 +1540,7 @@
   function drawCTabs() { const n = $('ibCTabN'); if (!n) return; const st = S.conv && S.orderMap?.get(S.conv.key); n.hidden = !st?.chip; n.textContent = st?.chip || ''; }
   function drawHead(c) {
     if ($('ibCTabs')) $('ibCTabs').hidden = !c; drawCTabs();
+    $('ibTools')?.replaceChildren(...(c ? headTools(c) : []));
     if ($('ibMiniBtn')) $('ibMiniBtn').hidden = !c;
     if ($('ibOrderBtn')) $('ibOrderBtn').disabled = !c;
     if (c.zalo) return $('ibTitle').replaceChildren(h('span', { className: 'thread-head' }, custAvatar(c, 32),
@@ -1679,7 +1704,7 @@
     $('ibText').value = ''; $('ibText').disabled = true; drawAttach();
     if ($('ibOrder')) $('ibOrder').hidden = true;
     if ($('ibOrderBtn')) $('ibOrderBtn').disabled = true;
-    $('ibTitle').replaceChildren('Chưa chọn hội thoại'); $('ibReload').hidden = true; $('ibSend').disabled = true; $('ibCrm').hidden = true;
+    $('ibTitle').replaceChildren('Chưa chọn hội thoại'); $('ibTools')?.replaceChildren(); $('ibReload').hidden = true; $('ibSend').disabled = true; $('ibCrm').hidden = true;
     $('ibThread').replaceChildren(empty('Chọn một hội thoại bên trái để xem tin nhắn.'));
   }
   // Báo trước khung nhắn của hội thoại đang mở, để không phải gõ xong mới biết Meta từ chối.

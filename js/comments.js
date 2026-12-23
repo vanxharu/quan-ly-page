@@ -1,12 +1,17 @@
 /* Bình luận trên bài của Page: trả lời (có chèn mẫu), thích, ẩn/hiện, xoá. Cần quyền pages_read_user_content + pages_manage_engagement. */
 (() => {
-  let postId = '', postPage = null;
+  let postId = '', postPage = null, mode = 'posts', find = '';
+  const filter = () => { const s = norm(find); [...$('cmPosts').querySelectorAll('.item')].forEach(x => { x.hidden = !!s && !norm(x.textContent).includes(s); }); };
+  const pick = (e, p) => { [...$('cmPosts').children].forEach(x => x.classList.toggle('active', x === e.currentTarget)); postPage = p.page; loadComments(p.id); };
   const loaded = {};
   App.tab('comments', {
     mount(el) {
       el.append(h('div', { className: 'split' },
         h('div', { className: 'card' },
           h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: 'Bài gần đây' }), h('button', { className: 'btn btn-soft', onclick: () => this.refresh() }, icon('i-sync'), 'Tải lại')),
+          h('div', { className: 'chips' }, ...[['posts', 'Theo bài'], ['new', 'Bình luận mới (mọi Page)']].map(([v, t]) => h('button', { type: 'button', className: 'chip', 'aria-pressed': String(v === mode), textContent: t,
+            onclick: e => { mode = v; [...e.currentTarget.parentNode.children].forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); this.refresh(); } }))),
+          h('input', { type: 'search', placeholder: 'Tìm bài, bình luận, tên người…', 'aria-label': 'Tìm bình luận', style: 'margin:8px 0', oninput: e => { find = e.target.value; filter(); } }),
           h('div', { className: 'list', id: 'cmPosts' })),
         h('div', { className: 'card' },
           h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: 'Bình luận' }),
@@ -14,6 +19,7 @@
           h('div', { id: 'cmList' }, empty('Chọn một bài bên trái để xem bình luận.')))));
     },
     refresh(panel) {
+      if (mode === 'new') return this.fresh();
       const done = App.reuseLoad(panel, loaded); if (!done) return;
       return guard($('cmPosts'), async () => {
         $('cmPosts').replaceChildren(empty('Đang tải bài…'));
@@ -21,9 +27,7 @@
         const lists = await pool(App.selected(), 5, page => api(`/${page.id}/posts`, { fields: 'id,message,created_time,full_picture,comments.limit(0).summary(true)', limit: 15 }, 'GET', page.access_token)
           .then(r => r.data.map(x => ({ ...x, page }))).catch(e => { errors.push(`${page.name}: ${e.message}`); return []; }));
         const res = { data: lists.flat().sort((a, b) => new Date(b.created_time) - new Date(a.created_time)).slice(0, 60) };
-        $('cmPosts').replaceChildren(...(res.data.length ? res.data.map(p => h('div', { className: 'item' + (p.id === postId ? ' active' : ''), onclick: e => {
-          [...$('cmPosts').children].forEach(x => x.classList.toggle('active', x === e.currentTarget)); postPage = p.page; loadComments(p.id);
-        } },
+        $('cmPosts').replaceChildren(...(res.data.length ? res.data.map(p => h('div', { className: 'item' + (p.id === postId ? ' active' : ''), onclick: e => pick(e, p) },
           p.full_picture ? h('img', { className: 'thumb', src: p.full_picture, alt: '' }) : null,
           h('div', { className: 'body' },
             h('div', { className: 'top' }, App.pageTag(p.page), h('span', { className: 'time', textContent: fmtTime(p.created_time) }),
@@ -31,7 +35,23 @@
             h('div', { className: 'snippet', style: 'margin-top:3px', textContent: p.message || '(không có chữ)' })))) : [empty('Chưa có bài.')]));
         // Page lỗi (thiếu quyền, Meta giới hạn…) phải báo rõ, không lặng lẽ hiện "Chưa có bài".
         errors.forEach(e => $('cmPosts').prepend(h('div', { className: 'status err', textContent: e })));
-        if (!errors.length) done();
+        filter(); if (!errors.length) done();
+      });
+    },
+    // Bình luận mới nhất trên 20 bài gần đây của mỗi Page đang chọn, chưa trả lời lên trước.
+    fresh() {
+      return guard($('cmPosts'), async () => {
+        $('cmPosts').replaceChildren(empty('Đang tải bình luận mới…'));
+        const errors = [], lists = await pool(App.selected(), 5, page => api(`/${page.id}/feed`, { fields: 'id,message,comments.order(reverse_chronological).limit(15).filter(toplevel){id,from,message,created_time,comments.limit(10){from}}', limit: 20 }, 'GET', page.access_token)
+          .then(r => (r.data || []).flatMap(p => (p.comments?.data || []).filter(c => c.from?.id !== page.id).map(c => ({ ...c, post: p, page, open: !(c.comments?.data || []).some(x => x.from?.id === page.id) }))))
+          .catch(e => { errors.push(`${page.name}: ${e.message}`); return []; }));
+        if (mode !== 'new') return;
+        const all = lists.flat().sort((a, b) => b.open - a.open || new Date(b.created_time) - new Date(a.created_time)), open = all.filter(c => c.open).length;
+        $('cmPosts').replaceChildren(...errors.map(e => h('div', { className: 'status err', textContent: e })), h('p', { className: 'hint', textContent: `${open} bình luận chưa trả lời / ${all.length} bình luận mới` }),
+          ...(all.length ? all.slice(0, 200).map(c => h('div', { className: 'item', onclick: e => pick(e, { page: c.page, id: c.post.id }) }, h('div', { className: 'body' },
+            h('div', { className: 'top' }, App.pageTag(c.page), h('span', { className: 'time', textContent: fmtTime(c.created_time) }), h('span', { className: 'tag tone-' + (c.open ? 'orange' : 'green'), style: 'margin-left:auto', textContent: c.open ? 'Chưa trả lời' : 'Đã trả lời' })),
+            h('div', { dataset: { noI18n: '' } }, h('b', { textContent: c.from?.name || 'Người dùng' }), ': ' + (c.message || '(ảnh / nhãn dán)')), h('div', { className: 'snippet hint', dataset: { noI18n: '' }, textContent: 'Bài: ' + (c.post.message || '(không có chữ)') })))) : [empty('Chưa có bình luận mới.')]));
+        filter();
       });
     }
   });
@@ -84,7 +104,8 @@
             h('span', { style: 'margin-left:auto;display:flex;gap:4px' },
               act(c.user_likes ? '👍 Bỏ thích' : '👍 Thích', () => api(`/${c.id}/likes`, {}, c.user_likes ? 'DELETE' : 'POST', tk)),
               c.can_hide !== false ? act(c.is_hidden ? 'Hiện' : 'Ẩn', () => api(`/${c.id}`, { is_hidden: !c.is_hidden }, 'POST', tk)) : null,
-              act('Xoá', async () => { if (!confirm('Xoá bình luận này?')) throw new Error('Đã huỷ.'); await api(`/${c.id}`, {}, 'DELETE', tk); }, 'btn-danger'))),
+              act('Xoá', async () => { if (!confirm('Xoá bình luận này?')) throw new Error('Đã huỷ.'); await api(`/${c.id}`, {}, 'DELETE', tk); }, 'btn-danger'),
+              c.from?.id && c.from.id !== page.id ? act('Chặn', async () => { if (!confirm(`Xoá bình luận này và chặn ${c.from.name || 'người này'} khỏi ${page.name}?`)) throw new Error('Đã huỷ.'); await App.blockPerson(page, { user: c.from.id }); await api(`/${c.id}`, {}, 'DELETE', tk); }, 'btn-danger') : null)),
           h('div', { style: 'margin:6px 0 0 36px;white-space:pre-wrap;word-break:break-word', textContent: c.message || '', dataset: { noI18n: '' } }),
           c.attachment?.media?.image?.src ? h('img', { src: c.attachment.media.image.src, alt: '', style: 'margin:6px 0 0 36px;max-width:160px;border-radius:8px' }) : null,
           ...(c.comments?.data || []).map(r => h('div', { className: 'reply-line', style: 'margin-left:36px', textContent: `↳ ${r.from?.name || ''}: ${r.message || ''}` })),

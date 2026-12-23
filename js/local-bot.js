@@ -30,12 +30,7 @@
   const settingsOf = (c, pageId) => c.settings.find(s => String(s.page_id) === String(pageId)) || {};
   const enabledFor = (c, pageId) => settingsOf(c, pageId).bot_enabled !== false; // chưa có cài đặt = bật (như ô "Bật bot")
   const selectedPage = pageId => App.selected().find(p => String(p.id) === String(pageId));
-  const matchRule = (rules, text, { pageId, postId, kind }) => {
-    const t = fold(text);
-    return rules.filter(r => r.kind === kind && r.enabled && (!r.page_id || String(r.page_id) === String(pageId)) && (!r.post_id || r.post_id === postId))
-      .sort((a, b) => ((Number(b.priority) || 0) - (Number(a.priority) || 0)) || ((b.page_id ? 1 : 0) + (b.post_id ? 1 : 0) - (a.page_id ? 1 : 0) - (a.post_id ? 1 : 0)))
-      .find(r => !r.keywords?.length || r.keywords.some(k => k && (r.match === 'exact' ? t === fold(k) : t.includes(fold(k))))) || null;
-  };
+  const matchRule = (rules, text, { kind, ...at }) => Pure.matchRule(rules.filter(r => r.kind === kind), text, at);
   const fill = (text, d = {}) => String(text || '').replace(/\{(tên|tên_khách|name|sdt|phone|địa_chỉ|address)\}/g, (_, k) =>
     ({ 'tên': d.first, 'tên_khách': d.name, name: d.name, sdt: d.phone, phone: d.phone, 'địa_chỉ': d.address, address: d.address })[k] || (k.startsWith('tên') || k === 'name' ? 'bạn' : ''));
   const firstName = n => String(n || '').trim().split(/\s+/).at(-1) || '';

@@ -1934,6 +1934,7 @@
         comments: l.comments || '', refillable: !!x.refill || warrantyName(x.name), termMonths: l.termMonths || 0, vipEnd: l.termMonths ? addMonths(Date.now(), l.termMonths) : 0, renewOf: q.renewOf || '',
         serviceId: x.id, serviceName: x.name, displayName: l.displayName, packageId: l.packageId, link: l.link, customerKey: q.customerKey, pageKey: q.pageKey, pageName: q.pageName, pageAvatar: q.pageAvatar,
         customer: { name: q.customer?.name || '', phone: '', address: '' }, items: [{ name: l.displayName, qty: n, price: (Number(l.sell) || 0) / n, cost: cost / n }], costManual: !!l.costManual,
+        ...(isOwn(q) ? { own: true } : {}), // tài sản của mình: không tính doanh thu / lời (như app, máy chủ)
         discount: 0, shipFee: 0, shipCost: 0, status: 'new', svcStatus: 'Pending', note: `Đơn dịch vụ #${r.order} · ${q.payCode}${ls.length > 1 ? ` · dòng ${ls.findIndex(y => y.id === l.id) + 1}/${ls.length}` : ''}` };
     };
     btn.onclick = async () => {
@@ -1997,7 +1998,7 @@
           await refreshStatus(made).catch(() => {});
           App.tabs.services?.refresh?.();
           const group = await groupOf(q.payCode);
-          if (group) invoiceDialog(group, opts.after || 'paid');
+          if (group && !isOwn(q)) invoiceDialog(group, opts.after || 'paid');
         } else {
           q.lastError = `Đã tạo ${q.lines.length - left.length}/${q.lines.length} đơn · ${left.length} dòng lỗi chờ thử lại`; await saveQuote(q); App.tabs.services?.refresh?.();
           err.textContent = `${made.length ? `Đã tạo ${made.length} đơn. ` : ''}Còn ${left.length} dòng chưa tạo được (lỗi ghi ở từng dòng). Báo giá vẫn ở "Đã thu, chưa tạo đơn". Nếu lỗi do mạng, xem Lịch sử đơn trên Baostar trước khi bấm Thử lại để tránh tạo trùng.`;
@@ -2641,7 +2642,7 @@
         return h('button', { type: 'button', className: 'chip' + (k === 'bad' && n ? ' warn' : ''), 'aria-pressed': String(stF === k), textContent: `${t} ${n}`, onclick: () => { stF = k; this.refresh(); } }); }));
       // Dịch vụ thu tiền TRƯỚC khi tạo đơn → tính doanh thu / giá gốc / lời ngay khi có đơn (trừ đơn bị huỷ), không chờ hoàn thành.
       // Đơn "Tài sản của tôi" (app Android lên đơn cho Page / bài của mình): chỉ là tiền gốc đã chi, không tính doanh thu / lời.
-      const live = all.filter(o => o.status !== 'cancelled' && o.status !== 'returned' && !(o.own || o.customerKey === 'own'));
+      const live = all.filter(o => o.status !== 'cancelled' && o.status !== 'returned' && !isOwn(o));
       const revenue = live.reduce((t, o) => t + orderSell(o), 0), costSum = live.reduce((t, o) => t + orderOf(o).cost, 0);
       const sum = { revenue, cost: costSum, profit: revenue - costSum }, running = all.filter(o => ['new', 'shipping'].includes(o.status)).length;
       // Dọn báo giá quá hạn hơn 7 ngày mà khách chưa trả đồng nào.
@@ -3366,5 +3367,51 @@
     }
   };
 
-  App.services = { addOrder, dropScan, dropGroups, quickWarranty, checkDialog, topupDialog, parseTopup, remote, autoWarranty, autoNudgeList, autoNudgeFull, autoNudgeDone, aiContext, hesitation, salesInfo, dukTexts, dukFill, dukBonus, DUK, STAGE_NAME, warrantyDialog, complaintInfo, checkWarranty, splitLinks, bulkDialog, orderedLinks, linkKey, nudgeCard, askCheck, platBadge, linkPlatform: l => LINK_PLAT[platformOf(l)] || '', createDialog, closeDock, orderStates, orderBar, inboxBox, customerPanel, pageScanDialog, refreshStatus, linksIn, call, openWeb, mapStatus, catalogProgress, noteLines, speedOf, invoiceDialog, invoiceText, paymentDialog, confirmCreate, quotes, renewQuote, vipTick, termOf, requestRefill, refreshRefills };
+  // ── Tài sản của tôi (như app Android): mua dịch vụ cho Page / bài của mình. Khách trả 0đ, chỉ ghi tiền gốc ──
+  const AUTO_OWN = 'autoOwnV1'; // { pageId: { on, serviceId, name, qty } }, riêng từng máy: PC và điện thoại không cùng lên đơn 1 bài
+  const isOwn = o => !!o && (!!o.own || o.customerKey === 'own');
+  const svcLabel = x => [x.platform, x.child ? `${x.category} (${x.child})` : x.category].filter(Boolean).join(' · ') || x.name || 'Dịch vụ';
+  const postLink = id => { const [a, b] = String(id).split('_'); return b ? `https://www.facebook.com/${a}/posts/${b}` : `https://www.facebook.com/${a}`; };
+  async function ownQuote(page, x, qty, links, extra = {}) {
+    const now = Date.now(), lines = links.map(link => ({ id: uid('ln'), link, serviceId: x.id, serviceName: x.name, displayName: svcLabel(x), qty, sell: 0, cost: Math.round(estCost(x, qty)), listPrice: 0, packageId: '', termMonths: termOf(x, null) || 0, comments: '', costManual: false }));
+    return saveQuote({ id: uid('quo'), payCode: newPayCode(), at: now, expiresAt: now + QUOTE_TTL, state: 'paid', own: true, paidAmount: 0, paidAt: now, sentAt: now, lines, link: links[0], qty: sumOf(lines, 'qty'), sell: 0, cost: sumOf(lines, 'cost'), listPrice: 0,
+      displayName: lines.length === 1 ? lines[0].displayName : `${lines.length} link: ${lines[0].displayName}`, packageId: '', serviceId: x.id, serviceName: x.name,
+      customerKey: 'own', pageKey: page?.id || '', pageName: page?.name || '', pageAvatar: App.pageAvatarUrl(page) || '', customer: { name: 'Tài sản của tôi' }, ...extra });
+  }
+  async function ownOrder(page, links) {
+    let list = []; try { list = await services(); } catch (e) { return toast(e.message, 7000); }
+    let x = null; const err = h('div', { className: 'status err', hidden: true }), sum = h('p', { className: 'hint' });
+    const link = h('textarea', { rows: Math.min(6, links.length + 1), value: links.join('\n') }), qty = h('input', { type: 'number', min: 1, value: 1000, oninput: () => draw() });
+    const all = () => [...new Set(link.value.split(/\s+/).filter(l => /^https?:\/\//i.test(l)))];
+    const pick = h('button', { type: 'button', className: 'btn btn-soft', textContent: 'Chọn máy chủ Baostar…', onclick: async () => { const v = await pickServerDialog(list.filter(y => stateOf(y)[1] !== 'err' && !needsComments(y)), x?.id || ''); if (v) { x = list.find(y => y.id === v); if (x && Number(qty.value) < x.min) qty.value = x.min; draw(); } } });
+    const draw = () => { pick.textContent = x ? `MC ${x.id} · ${x.name}` : 'Chọn máy chủ Baostar…'; const n = all().length;
+      sum.textContent = x ? `${n} link × ${num(qty.value)} · Baostar trừ khoảng ${money(estCost(x, Number(qty.value) || 0) * n)} (từ ${num(x.min)} đến ${num(x.max)} mỗi link)` : 'Tiền trừ thẳng vào số dư Baostar, không tính vào doanh thu.'; };
+    link.oninput = draw;
+    const dlg = h('dialog', { className: 'svc-dialog', onclose: () => dlg.remove() }, h('h3', { className: 'card-title', textContent: '🚀 Lên đơn cho tài sản của tôi' }),
+      h('label', { className: 'field' }, 'Link (mỗi dòng 1 link)', link), h('label', { className: 'field' }, 'Dịch vụ', pick), h('label', { className: 'field' }, 'Số lượng mỗi link', qty), sum, err,
+      h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end' }, h('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Đóng', onclick: () => dlg.close() }),
+        h('button', { type: 'button', className: 'btn btn-primary', textContent: 'Lên đơn', onclick: async () => {
+          const n = Math.round(Number(qty.value) || 0), ls = all(), bad = !ls.length ? 'Nhập link (bắt đầu bằng http).' : !x ? 'Chọn máy chủ Baostar.' : n < x.min || n > x.max ? `Số lượng phải từ ${num(x.min)} đến ${num(x.max)}.` : '';
+          if (bad) { err.textContent = bad; err.hidden = false; return; }
+          dlg.close(); await confirmCreate(await ownQuote(page, x, n, ls), { go: true }); App.tabs.assets?.refresh?.(); } })));
+    document.body.append(dlg); draw(); dlg.showModal();
+  }
+  // Bài vừa đăng / hẹn từ app: Page bật tự lên đơn thì tạo đơn Baostar. Hẹn giờ: máy chủ tạo sau giờ đăng 3 phút, kể cả khi tắt máy. Không ném lỗi (bài đã đăng xong).
+  async function autoOwn(page, postId, when = 0) {
+    const c = (await DB.get(AUTO_OWN, {}))[page.id]; if (!c?.on || !c.serviceId || !(c.qty > 0)) return '';
+    try {
+      if (!postId || when && !String(postId).includes('_')) throw Error(when ? 'video hoặc bài hẹn qua facebook.com chưa có mã bài' : 'chưa có mã bài');
+      const x = (await services()).find(y => y.id === String(c.serviceId)); if (!x) throw Error(`máy chủ #${c.serviceId} không còn trên Baostar, chọn lại ở Tài sản của tôi`);
+      const q = await ownQuote(page, x, Math.min(x.max, Math.max(x.min, c.qty)), [postLink(postId)], { auto: true, ...(when ? { scheduleAt: when * 1000 + 180e3 } : {}) });
+      if (when) return `🚀 ${page.name}: tự lên đơn ${q.displayName} lúc ${fmtTime(q.scheduleAt)}`;
+      const r = await confirmCreate(q, { auto: true }); if (!r?.ok) throw Error(r?.last || 'chưa tạo được, xem Dịch vụ › Báo giá');
+      return `🚀 ${page.name}: đã tự lên đơn ${q.displayName}`;
+    } catch (e) { return `⚠️ ${page.name}: chưa tự lên đơn được: ${e.message}`; }
+  }
+  // Huỷ bài hẹn thì bỏ luôn đơn đang chờ của bài đó.
+  async function dropAutoOwn(postId) { const l = postLink(postId); for (const q of await quotes()) if (q.auto && q.scheduleAt && !linesOf(q).some(y => y.done) && linesOf(q)[0]?.link === l) await dropQuote(q.id); }
+  if (App.publish) { const publish = App.publish; App.publish = async (page, text, media, when = 0, options = {}) => { const r = await publish(page, text, media, when, options);
+    autoOwn(page, r?.post_id || r?.id, when).then(t => t && toast(t, 8000)); return r; }; }
+
+  App.services = { AUTO_OWN, bankName, isOwn, ownOrder, autoOwn, dropAutoOwn, postLink, list: services, pickServer: pickServerDialog, orderCost: o => o.items?.length ? orderOf(o).cost : Number(o.cost) || 0, statusVi, addOrder, dropScan, dropGroups, quickWarranty, checkDialog, topupDialog, parseTopup, remote, autoWarranty, autoNudgeList, autoNudgeFull, autoNudgeDone, aiContext, hesitation, salesInfo, dukTexts, dukFill, dukBonus, DUK, STAGE_NAME, warrantyDialog, complaintInfo, checkWarranty, splitLinks, bulkDialog, orderedLinks, linkKey, nudgeCard, askCheck, platBadge, linkPlatform: l => LINK_PLAT[platformOf(l)] || '', createDialog, closeDock, orderStates, orderBar, inboxBox, customerPanel, pageScanDialog, refreshStatus, linksIn, call, openWeb, mapStatus, catalogProgress, noteLines, speedOf, invoiceDialog, invoiceText, paymentDialog, confirmCreate, quotes, renewQuote, vipTick, termOf, requestRefill, refreshRefills };
 })();

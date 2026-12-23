@@ -36,7 +36,9 @@
           return [...posts.map(x => ({ type: 'posted', at: new Date(x.created_time).getTime(), text: x.message, page: p, link: x.permalink_url, img: x.full_picture || '' })),
             ...sched.map(x => ({ type: 'fb', at: x.scheduled_publish_time * 1000, text: x.message, page: p, fbId: x.id, img: x.full_picture || '' }))];
         });
-        fbCache.set(key, lists.flat());
+        const known = new Set(lists.flat().map(x => x.fbId));
+        const srv = to > Date.now() ? (await App.serverPosts().catch(e => { errors.push('Lịch trên máy chủ: ' + e.message); return []; })).filter(p => App.isSelected(p.page.id) && !known.has(p.id)) : [];
+        fbCache.set(key, [...lists.flat(), ...srv.map(x => ({ type: x.failed ? 'error' : 'fb', at: x.scheduled_publish_time * 1000, text: x.message, page: x.page, fbId: x.id, img: x.full_picture || '' }))]);
         $('caLog').replaceChildren(...errors.map(e => h('div', { className: 'status err', textContent: e })));
       }
       const queue = (await DB.get('fbScheduleQueueV1', [])).filter(i => i.at && !['scheduled', 'posted'].includes(i.status) && App.isSelected(App.planner.pageOf(i)?.id))

@@ -56,7 +56,8 @@
       get: async () => { const { on, sys, ...v } = await DB.get('autoPlanV1', {}); return v; },
       set: async v => { const { on, sys } = await DB.get('autoPlanV1', {}); await DB.set('autoPlanV1', { ...(v || {}), on: !!on, ...(sys ? { sys } : {}) }); },
       empty: v => !Object.keys(v || {}).length },
-    ...Object.fromEntries([['shop', 'aiShopV1', 'thông tin shop cho AI'], ['inbox', 'inboxSettingsV1', 'cài đặt hộp thư'], ['plan', 'fbScheduleSettingsV1', 'cài đặt lịch đăng']]
+    ...Object.fromEntries([['shop', 'aiShopV1', 'thông tin shop cho AI'], ['inbox', 'inboxSettingsV1', 'cài đặt hộp thư'], ['plan', 'fbScheduleSettingsV1', 'cài đặt lịch đăng'],
+      ['followup', 'followupV1', 'nhắc khách chưa chuyển khoản'], ['donenotify', 'donenotifyV1', 'báo khách khi đơn hoàn thành']]
       .map(([k, key, name]) => [k, { name, keys: [key], get: async () => DB.get(key, {}), set: async v => DB.set(key, v || {}), empty: v => !Object.keys(v || {}).length }]))
   };
   const V = App.vault = { user: '', name: '', state: '', error: '', cloud: '', at: 0 };
