@@ -40,6 +40,63 @@
         ? 'Chạy khi app đang mở (kể cả lúc khoá), cho các Page đang chọn ở góc trên. Không cần Meta duyệt ứng dụng. Nút bấm của kịch bản được gửi thành danh sách đánh số — khách trả lời số hoặc tên mục. Bạn chat tay với khách thì bot im lặng với khách đó theo số phút ở Menu & lời chào.'
         : 'Chạy khi app đang mở, cho các Page đang chọn: ẩn bình luận có SĐT / link, tự thích, trả lời công khai và nhắn riêng theo quy tắc bên dưới. Không trả lời lại bình luận có từ trước khi mở app.' }));
   };
+  // Thử từ khoá / bình luận: xem bot sẽ trả lời gì, không gửi đi đâu.
+  function tester(rules, kind) {
+    const text = h('input', { type: 'text', className: 'grow', placeholder: kind === 'message' ? 'Gõ thử tin khách nhắn, VD: like bao nhiêu shop' : 'Gõ thử bình luận của khách', 'aria-label': 'Câu thử', oninput: () => run() });
+    const page = scopeSelect(App.selected()[0]?.id || ''); page.style.width = 'auto'; page.onchange = () => run();
+    const out = h('div', { dataset: { noI18n: '' } });
+    const run = () => { if (!text.value.trim()) return out.replaceChildren();
+      const r = Pure.matchRule(rules, text.value, { pageId: page.value }), flow = r?.flow_id && flowsCache.find(f => f.id === r.flow_id);
+      out.replaceChildren(...(!r ? [h('div', { className: 'status pending', textContent: kind === 'message' ? 'Không khớp từ khoá nào: bot dùng câu trả lời mặc định (nếu có) hoặc im lặng.' : 'Không khớp quy tắc nào: bot không trả lời.' })]
+        : [h('div', { className: 'status ok', textContent: 'Khớp quy tắc: ' + (r.name || (r.keywords || []).join(', ') || 'mọi tin') }),
+          ...lines(r.public_reply).map((l, i, a) => h('p', { textContent: `Trả lời công khai${a.length > 1 ? ` (ngẫu nhiên ${i + 1}/${a.length})` : ''}: ${l}` })),
+          flow ? h('p', { textContent: `Chạy kịch bản "${flow.name}": ${App.flowStepLabel(flow.steps[0] || {})}` }) : r.reply ? h('p', { style: 'white-space:pre-wrap', textContent: (kind === 'message' ? 'Bot trả lời: ' : 'Nhắn riêng: ') + r.reply }) : null].filter(Boolean))); };
+    return h('div', { className: 'card' }, h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap' }, h('strong', { textContent: kind === 'message' ? 'Thử từ khoá' : 'Thử bình luận' }), text, page), out);
+  }
+  App.flowStepLabel = s => [s.tpl ? 'Tin mẫu /' + s.tpl : '', String(s.text || '').trim().split('\n')[0], (s.cards || []).length ? '🃏 ' + s.cards.map(c => c.title).filter(Boolean).join(' · ') : ''].filter(Boolean).join(' · ') || 'Bước ' + (s.id || '');
+
+  // ── Mẫu có sẵn (giống app Android: mobile/lib/flows.dart, botsettings.dart) ──
+  const flowId = name => flowsCache.find(f => f.name === name)?.id || null;
+  const START = 'Chào & chọn dịch vụ', PRICE = 'Bảng giá theo nền tảng', PAY = 'Hướng dẫn chuyển khoản', FIX = 'Bảo hành - đơn bị tụt', TIME = 'Hỏi thời gian chạy';
+  const NV = 'Dạ nhân viên sẽ trả lời mình ngay khi có thể ạ 🙏 Mình cứ để lại tin nhắn nhé.', IMG = 'https://vanxharu.github.io/quan-ly-page/img/bot';
+  const SELF = { title: '🛒 Tự đặt đơn', order: true };
+  function priceSteps(first, tpl) {
+    const nv = { title: 'Gặp nhân viên', next: 'nv' }, order = p => ({ title: 'Đặt đơn', order: true, ...(p ? { platform: p } : {}) });
+    const plats = [['Facebook', 'facebook', 'Like, follow, view, mắt live, share, bình luận', 'bgfb', 'Facebook'], ['TikTok', 'tiktok', 'Follow, tim, view, mắt live, share', 'bgtt', 'TikTok'], ['Instagram', 'instagram', 'Follow, like, view reels', 'bgig', 'Instagram'],
+      ['YouTube', 'youtube', 'Sub, view, like, giờ xem', 'bgyt', 'YouTube'], ['Combo 4 nền tảng', 'combo', 'Tư vấn combo FB + TikTok + IG + YouTube', 'combo', ''], ['Mắt Livestream', 'live', 'Mắt live giữ ổn định, không tụt', 'live', '']];
+    return [{ id: first, ...(tpl ? { tpl } : {}), text: 'Mình chọn dịch vụ bên dưới để xem bảng giá nhé 👇', cards: [
+        ...plats.map((p, i) => ({ title: p[0], subtitle: p[2], image: `${IMG}/${p[1]}.jpg`, buttons: [{ title: 'Xem bảng giá', next: 'bg' + (i + 1) }, order(p[4]), nv] })),
+        { title: 'Cần tư vấn?', subtitle: 'Nhân viên trả lời ngay khi có thể', image: `${IMG}/support.jpg`, buttons: [SELF, nv] }] },
+      ...plats.map((p, i) => ({ id: 'bg' + (i + 1), tpl: p[3], buttons: [order(p[4]), { title: 'Xem nền tảng khác', next: first }, nv] })), { id: 'nv', text: NV, buttons: [SELF] }];
+  }
+  const sampleFlows = async priceId => { const inv = (await DB.get('svcSettingsV1', {}))?.invoice || {}; return [{ name: START, steps: priceSteps('s1', 'chao') },
+    { name: PAY, steps: [{ id: 's1', qr: true, text: `🏦 Thông tin chuyển khoản:\n${inv.acc ? `${App.services.bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}` : 'Mình quét mã QR shop gửi kèm nhé.'}\n⚠️ Nội dung chuyển khoản BẮT BUỘC ghi đúng mã báo giá (dạng DVxxxxxx, có trong tin báo giá shop gửi). Ghi đúng mã thì tiền về là đơn tự chạy, không cần chờ shop xác nhận ạ.`,
+        buttons: [{ title: 'Chưa có mã, đặt đơn', order: true }, { title: 'Đã chuyển rồi', next: 's3' }] },
+      { id: 's3', text: 'Shop cảm ơn {tên} ạ ❤️ Tiền về đúng mã là đơn tự chạy, xong shop báo mình liền. Nếu quên ghi mã thì mình gửi shop ảnh chụp giao dịch nhé.' }] },
+    { name: FIX, steps: [{ id: 's1', text: 'Dạ shop xin lỗi vì bất tiện ạ 🙏 Mình gửi shop link đơn (hoặc mã đơn) bị tụt nhé, shop kiểm tra và bù miễn phí trong thời gian bảo hành.', ask: 'note', next: 's2' }, { id: 's2', text: 'Shop nhận rồi ạ ✅ Shop kiểm tra và gửi bảo hành ngay, có kết quả shop báo mình liền nhé.' }] },
+    { name: TIME, steps: [{ id: 's1', text: 'Dạ đơn thường bắt đầu sau 5–30 phút khi tiền về, tốc độ tuỳ dịch vụ (like/follow chạy dần cho tự nhiên, tránh bị Facebook quét). Xong shop tự nhắn mình ạ ✅', buttons: [{ title: 'Xem bảng giá', flow: priceId }, { title: 'Gặp nhân viên', next: 's2' }] }, { id: 's2', text: NV, buttons: [SELF] }] }]; };
+  function sampleRules() {
+    const start = flowId(START), price = flowId(PRICE); if (!start || !price) return null;
+    const rule = (name, priority, keywords, reply, flow_id = null) => ({ kind: 'message', name, keywords, match: 'contains', reply, priority, enabled: true, flow_id });
+    return [rule('Khách báo đã chuyển khoản', 6, ['đã chuyển', 'đã ck', 'ck rồi', 'chuyển rồi', 'chuyển khoản rồi', 'đã gửi tiền'], 'Shop cảm ơn mình ạ ❤️ Tiền về đúng mã DV… là đơn tự chạy, xong shop báo mình liền. Nếu quên ghi mã thì mình gửi shop ảnh chụp giao dịch nhé.'),
+      rule('Hỏi cách chuyển khoản', 5, ['chuyển khoản', 'stk', 'số tài khoản', 'thanh toán', 'mã qr'], 'Dạ mình chuyển khoản theo QR trong tin báo giá, nội dung BẮT BUỘC ghi đúng mã DV… để đơn tự chạy ạ.', flowId(PAY)),
+      rule('Bảo hành / đơn bị tụt', 4, ['bảo hành', 'bị tụt', 'tụt', 'rớt', 'giảm like', 'mất follow'], 'Dạ mình gửi shop link đơn bị tụt nhé, shop kiểm tra và bù miễn phí trong thời gian bảo hành ạ 🙏', flowId(FIX)),
+      rule('Hỏi thời gian chạy', 3, ['bao lâu', 'khi nào chạy', 'bao giờ', 'chạy chưa', 'lên chưa'], 'Dạ đơn thường bắt đầu sau 5–30 phút khi tiền về, xong shop tự nhắn mình ạ ✅', flowId(TIME)),
+      rule('Muốn đặt đơn', 2, ['đặt đơn', 'lên đơn', 'tăng like', 'tăng follow', 'tăng view', 'tăng sub', 'mắt live', 'cần tăng'], 'Dạ mình chọn dịch vụ để đặt đơn nhé 👇', price),
+      rule('Hỏi giá', 1, ['bảng giá', 'giá', 'bao nhiêu', 'nhiêu tiền', 'báo giá'], 'Dạ mình chọn dịch vụ để xem bảng giá nhé 👇', price)];
+  }
+  const sampleCommentRules = () => [{ kind: 'comment', name: 'Khách hỏi giá dưới bài', keywords: ['giá', 'bao nhiêu', 'nhiêu tiền', 'báo giá', 'check ib', 'inbox', 'ib mình', 'ib em', 'tư vấn'], match: 'contains', priority: 1, enabled: true, flow_id: flowId(PRICE),
+      public_reply: 'Shop đã inbox báo giá cho {tên} rồi ạ, mình xem tin nhắn nhé ❤️\nDạ shop gửi giá vào tin nhắn cho {tên} rồi nha 📩\nShop nhắn riêng {tên} rồi ạ, mình check tin nhắn giúp shop nhé 🥰', reply: 'Chào {tên} 👋 Shop gửi mình bảng giá nè. Mình cần tăng dịch vụ nào thì nhắn shop ngay tại đây nhé ❤️' },
+    { kind: 'comment', name: 'Mọi bình luận khác', keywords: [], match: 'contains', priority: 0, enabled: true, flow_id: null,
+      public_reply: 'Cảm ơn {tên} đã quan tâm ạ, shop nhắn riêng mình rồi nhé ❤️\nShop đã inbox {tên} rồi ạ 📩\nDạ {tên} xem tin nhắn giúp shop nha 🥰', reply: 'Chào {tên} 👋 Shop đã nhận bình luận của mình. Mình cần tư vấn gì cứ nhắn shop ngay tại đây nhé ❤️' }];
+  function sampleMenu() {
+    const start = flowId(START), price = flowId(PRICE); if (!start || !price) return null;
+    const staff = 'Dạ mình nhắn câu hỏi giúp shop, nhân viên trả lời ngay ạ 🙏', item = (title, f) => f ? { title, type: 'flow', value: f } : { title, type: 'reply', value: staff }, ask = (question, f) => f ? { question, flow_id: f } : { question, text: staff };
+    return { greeting: 'Chào {{user_first_name}} 👋 Shop nhận tăng like, follow, view, mắt live Facebook, TikTok, Instagram, YouTube. Bấm Bắt đầu để xem giá & đặt đơn nhé!', welcome_flow_id: start,
+      persistent_menu: [item('🛒 Đặt đơn', start), item('💰 Bảng giá', price), item('🏦 Chuyển khoản', flowId(PAY)), item('🛡️ Bảo hành đơn', flowId(FIX)), item('💬 Gặp nhân viên', null)],
+      ice_breakers: [ask('Bảng giá thế nào?', price), ask('Tôi muốn đặt đơn', start), ask('Cách chuyển khoản?', flowId(PAY)), ask('Bao lâu đơn chạy?', flowId(TIME))] };
+  }
+
   // ── Quy tắc (dùng chung cho từ khoá tin nhắn và bình luận) ──
   function ruleList(el, kind, rerender) {
     let editing = null;
@@ -49,7 +106,13 @@
       el.replaceChildren(...[localBotCard(kind), kind === 'message' && App.selected().length && !App.localBot ? routingCard(App.selected()) : null, App.localBot ? null : notConnected(), box].filter(Boolean));
       box.append(
         h('div', { className: 'toolbar' }, h('h3', { className: 'card-title grow', textContent: kind === 'message' ? `Quy tắc trả lời tin nhắn (${rules.length})` : `Quy tắc trả lời bình luận (${rules.length})` }),
+          h('button', { className: 'btn btn-soft', textContent: kind === 'message' ? '+ Từ khoá mẫu' : '+ Mẫu trả lời bình luận', onclick: saving(async () => {
+            const all = kind === 'message' ? sampleRules() : sampleCommentRules(); if (!all) return toast('Tạo 5 kịch bản mẫu ở tab Kịch bản trước, từ khoá mẫu chạy các kịch bản đó.', 6000);
+            const add = all.filter(s => !rules.some(r => r.name === s.name)); if (!add.length) return toast('Đã có đủ quy tắc mẫu.');
+            if (!confirm(`Thêm ${add.length} quy tắc mẫu cho Mọi Page và bật ngay?\n${add.map(r => '• ' + r.name).join('\n')}`)) return;
+            await q(sb().from('rules').insert(add)); toast(`Đã thêm ${add.length} quy tắc.`); draw(); }) }),
           h('button', { className: 'btn btn-primary', textContent: '+ Quy tắc mới', onclick: () => { editing = {}; draw(); } })),
+        rules.length ? tester(rules, kind) : '',
         editing ? await editor(editing) : '',
         rules.length ? h('div', { className: 'card scroll' }, h('table', {},
           h('thead', {}, h('tr', {}, ...['Tên', 'Từ khoá', 'Page', kind === 'message' ? 'Trả lời' : 'Công khai / Nhắn riêng', 'Lượt', 'Bật', ''].map((t, i) => h('th', { className: i < 4 ? 'left' : '', textContent: t })))),
@@ -89,7 +152,7 @@
           h('label', { className: 'field' }, 'Cách khớp', h('select', { name: 'match' }, h('option', { value: 'contains', textContent: 'Có chứa từ khoá' }), h('option', { value: 'exact', textContent: 'Đúng nguyên câu', selected: r.match === 'exact' }))),
           h('label', { className: 'field' }, 'Áp dụng cho', scopeSelect(r.page_id || '')),
           kind === 'comment' ? h('label', { className: 'field' }, 'ID bài viết (trống = mọi bài)', h('input', { type: 'text', name: 'post_id', value: r.post_id || '', placeholder: 'VD: 1234567890_9876543210' })) : null,
-          kind === 'comment' ? h('label', { className: 'field wide' }, 'Trả lời công khai dưới bình luận (trống = không trả lời)', h('input', { type: 'text', name: 'public_reply', value: r.public_reply || '', placeholder: 'Shop đã inbox {tên} rồi ạ ❤️' })) : null,
+          kind === 'comment' ? h('label', { className: 'field wide' }, 'Trả lời công khai dưới bình luận (mỗi dòng 1 câu, bot chọn ngẫu nhiên; trống = không trả lời)', h('textarea', { name: 'public_reply', value: r.public_reply || '', placeholder: 'Shop đã inbox {tên} rồi ạ ❤️\nDạ {tên} xem tin nhắn giúp shop nha 📩' })) : null,
           h('label', { className: 'field wide' }, kind === 'message' ? 'Bot trả lời' : 'Nhắn riêng (Facebook cho 1 tin trong 7 ngày kể từ bình luận)', reply),
           h('label', { className: 'field' }, 'Hoặc chạy kịch bản', flowSelect('flow_id', r.flow_id || '')),
           h('label', { className: 'field' }, 'Nút trả lời nhanh (mỗi dòng một nút)', h('textarea', { name: 'quick', value: (r.quick_replies || []).map(x => x.title).join('\n'), style: 'min-height:60px', placeholder: 'Đặt hàng\nXem thêm' })),
@@ -121,11 +184,27 @@
       return h('div', { className: 'row', style: 'gap:14px' }, h('span', { className: 'row grow', style: 'gap:6px' }, App.avatar(p.name, App.pageAvatarUrl(p), 22), p.name),
         toggle(s, 'hide_phone', 'Ẩn bình luận có SĐT', p.id), toggle(s, 'hide_link', 'Ẩn bình luận có link', p.id), toggle(s, 'like_comments', 'Tự thích', p.id)); }))
       : h('p', { className: 'hint', textContent: 'Không có Page đang chọn nào đã kết nối máy chủ.' }));
-    const list = h('div', { className: 'section-gap' });
-    el.replaceChildren(top, list);
+    const list = h('div', { className: 'section-gap' }), onServer = App.selected().filter(p => connected.some(c => c.id === p.id));
+    el.replaceChildren(...[top, onServer.length ? bannedWords(onServer) : null, list].filter(Boolean));
     await ruleList(list, 'comment');
     list.append(h('p', { className: 'hint', textContent: 'Mỗi người chỉ được bot trả lời 1 lần trên mỗi bài (bình luận thêm không bị trả lời lặp). Bình luận ẩn chỉ người viết và bạn bè họ thấy.' }));
   });
+
+  // Từ cấm: bình luận chứa từ này bị máy chủ ẩn. Danh sách riêng từng Page.
+  function bannedWords(pages) {
+    const sel = h('select', { style: 'width:auto', 'aria-label': 'Page', onchange: () => show() }, ...pages.map(p => h('option', { value: p.id, textContent: p.name })));
+    const ta = h('textarea', { rows: 4, placeholder: 'lừa đảo\nshop khác rẻ hơn', disabled: true, 'aria-label': 'Từ cấm' }), all = h('input', { type: 'checkbox' }), words = {};
+    const show = () => { ta.value = (words[sel.value] || []).join('\n'); };
+    const save = h('button', { type: 'button', className: 'btn btn-primary btn-sm', textContent: 'Lưu từ cấm', disabled: true, onclick: saving(async e => {
+      e.target.disabled = true; const list = lines(ta.value.replace(/,/g, '\n'));
+      for (const id of all.checked ? pages.map(p => p.id) : [sel.value]) { await App.fbAdmin('bot_settings', { pageId: id, set: { hide_words: list } }); words[id] = list; }
+      e.target.disabled = false; toast('Đã lưu từ cấm.'); }) });
+    // Chưa đọc được danh sách đang có thì khoá ô nhập, tránh lưu đè bằng danh sách trống.
+    const state = h('span', { className: 'hint', textContent: 'Đang đọc…' });
+    App.fbAdmin('bot_settings').then(r => { for (const s of r.settings || []) words[s.page_id] = s.hide_words || []; ta.disabled = save.disabled = false; state.textContent = ''; show(); }, e => { state.textContent = 'Chưa đọc được từ cấm: ' + e.message; });
+    return h('div', { className: 'card section-gap' }, h('div', { className: 'row', style: 'gap:8px' }, h('h3', { className: 'card-title grow', textContent: 'Từ cấm (mỗi dòng 1 từ): bình luận có từ này tự bị ẩn' }), sel), ta,
+      h('div', { className: 'row', style: 'gap:10px;margin-top:6px' }, save, pages.length > 1 ? h('label', { className: 'row', style: 'gap:4px' }, all, `Dùng cho cả ${pages.length} Page`) : null, state));
+  }
 
   // ── Kịch bản ──────────────────────────────────────────────
   // Shop bán dịch vụ tăng tương tác: không hỏi tên/SĐT/địa chỉ; nút Đặt đơn để bot tự hỏi dịch vụ, gói, link, số lượng rồi báo giá + QR.
@@ -138,12 +217,20 @@
     const body = h('div', {});
     el.replaceChildren(body);
     body.append(h('div', { className: 'toolbar' }, h('h3', { className: 'card-title grow', textContent: `Kịch bản (${flowsCache.length})` }),
+      h('button', { className: 'btn btn-soft', textContent: '+ 5 kịch bản mẫu', onclick: saving(async e => {
+        const miss = [PRICE, START, PAY, FIX, TIME].filter(n => !flowId(n)); if (!miss.length) return toast('Đã có đủ 5 kịch bản mẫu.');
+        if (!confirm(`Tạo ${miss.length} kịch bản mẫu?\n${miss.map(n => '• ' + n).join('\n')}\n\nBảng giá dùng các mẫu tin /bgfb /bgtt /bgig /bgyt /combo /live, lời chào dùng /chao.`)) return;
+        const btn = e.target; btn.disabled = true;
+        // Bảng giá tạo trước để kịch bản khác trỏ tới.
+        if (!flowId(PRICE)) { await q(sb().from('flows').insert({ name: PRICE, steps: priceSteps('s1') })); await loadShared(); }
+        const rest = (await sampleFlows(flowId(PRICE))).filter(f => !flowId(f.name)); if (rest.length) await q(sb().from('flows').insert(rest));
+        await loadShared(); toast('Đã tạo kịch bản mẫu.'); draw(el); }) }),
       h('button', { className: 'btn btn-soft', textContent: '+ Tạo từ mẫu "Chào & đặt dịch vụ"', onclick: () => { editingFlow = SAMPLE(); draw(el); } }),
       h('button', { className: 'btn btn-primary', textContent: '+ Kịch bản trống', onclick: () => { editingFlow = { name: '', steps: [{ id: 's1', text: '' }] }; draw(el); } })));
     if (editingFlow) body.append(flowEditor(editingFlow, async () => { editingFlow = null; await loadShared(); draw(el); }));
     body.append(flowsCache.length ? h('div', { className: 'tpl-cards' }, ...flowsCache.map(f => h('div', { className: 'tpl-card' },
       h('strong', { textContent: f.name }), h('div', { className: 'hint', textContent: `${f.steps.length} bước · ${f.steps.filter(s => s.ask).map(s => ({ name: 'tên', phone: 'SĐT', address: 'địa chỉ' })[s.ask]).join(', ') || 'không hỏi thông tin'}${f.steps.some(s => s.action === 'order') ? ' · tạo đơn' : ''}` }),
-      h('div', { className: 'content', textContent: f.steps[0]?.text || '' }),
+      h('div', { className: 'content', textContent: f.steps[0]?.text || App.flowStepLabel(f.steps[0] || {}) }),
       h('div', { className: 'actions' }, h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Sửa', onclick: () => { editingFlow = structuredClone(f); draw(el); scrollTo({ top: 0, behavior: 'smooth' }); } }),
         h('button', { className: 'btn btn-danger btn-sm', textContent: 'Xoá', onclick: saving(async () => {
           // Quy tắc đang chạy kịch bản này sẽ trỏ vào kịch bản không còn: báo trước và gỡ liên kết để bot không im lặng.
@@ -155,11 +242,21 @@
       : empty('Chưa có kịch bản. Bấm "Tạo từ mẫu" để có sẵn luồng chào khách → bảng giá → Đặt đơn (bot báo giá + QR).'));
   });
   function flowEditor(f, done) {
-    const wrap = h('div', { className: 'card' });
+    const wrap = h('div', { className: 'card' }); let tpls = [];
+    App.templates.list().then(l => { tpls = l.map(t => String(t.shortcut || '').replace(/^\//, '')).filter(Boolean); draw(); }).catch(() => {});
     const draw = () => {
       const ids = f.steps.map(s => s.id);
       const stepSel = (value, onchange, none = '— kết thúc —') => h('select', { style: 'width:auto', onchange: e => onchange(e.target.value) },
         h('option', { value: '', textContent: none }), ...ids.map(id => h('option', { value: id, textContent: `Bước ${id}`, selected: id === value })));
+      // Các nút của một bước hoặc một thẻ.
+      const btnRows = (o, max) => [...(o.buttons || []).map((b, j) => h('div', { className: 'meta' }, '🔘',
+        h('input', { type: 'text', value: b.title, placeholder: 'Chữ trên nút (≤ 20 ký tự)', maxLength: 20, style: 'width:170px', oninput: e => { b.title = e.target.value; } }),
+        h('select', { style: 'width:auto', onchange: e => { const k = e.target.value; delete b.next; delete b.url; delete b.flow; delete b.order; delete b.platform; if (k === 'url') b.url = 'https://'; if (k === 'order') b.order = true; if (k === 'flow') b.flow = ''; draw(); } },
+          ...[['step', 'sang bước', b.url == null && b.flow == null && !b.order], ['url', 'mở link', b.url != null], ['flow', 'chạy kịch bản khác', b.flow != null], ['order', 'Đặt đơn (bot báo giá)', !!b.order]].map(([v, t, on]) => h('option', { value: v, textContent: t, selected: on }))),
+        b.order ? null : b.url != null ? h('input', { type: 'url', value: b.url, style: 'width:200px', oninput: e => { b.url = e.target.value; } })
+          : b.flow != null ? (() => { const sel = flowSelect('f', b.flow, '— chọn kịch bản —'); sel.style.width = 'auto'; sel.onchange = e => { b.flow = e.target.value; }; return sel; })() : stepSel(b.next, v => { b.next = v || undefined; }, '— chọn bước —'),
+        h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '×', onclick: () => { o.buttons.splice(j, 1); draw(); } }))),
+        (o.buttons || []).length < max ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'justify-self:start', textContent: '+ Nút bấm', onclick: () => { (o.buttons ||= []).push({ title: '' }); draw(); } }) : null];
       wrap.replaceChildren(
         h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: f.id ? 'Sửa kịch bản' : 'Kịch bản mới' })),
         h('label', { className: 'field' }, 'Tên kịch bản', h('input', { type: 'text', value: f.name, oninput: e => { f.name = e.target.value; } })),
@@ -172,15 +269,17 @@
                 ...[['', 'không hỏi'], ['name', 'tên'], ['phone', 'SĐT'], ['address', 'địa chỉ'], ['note', 'ghi chú']].map(([v, t]) => h('option', { value: v, textContent: t, selected: (s.ask || '') === v })))),
               h('label', { className: 'row', style: 'gap:4px' }, s.ask ? 'Trả lời xong sang:' : 'Rồi sang:', stepSel(s.next, v => { s.next = v || undefined; })),
               h('label', { className: 'row', style: 'gap:4px' }, h('input', { type: 'checkbox', checked: s.action === 'order', onchange: e => { s.action = e.target.checked ? 'order' : undefined; } }), 'Tạo đơn ở bước này'),
-              h('input', { type: 'url', placeholder: 'Link ảnh (tuỳ chọn)', value: s.image || '', style: 'width:180px', oninput: e => { s.image = e.target.value.trim() || undefined; } })),
-            ...(s.buttons || []).map((b, j) => h('div', { className: 'meta' }, '🔘',
-              h('input', { type: 'text', value: b.title, placeholder: 'Chữ trên nút (≤ 20 ký tự)', maxLength: 20, style: 'width:170px', oninput: e => { b.title = e.target.value; } }),
-              h('select', { style: 'width:auto', onchange: e => { const k = e.target.value; delete b.next; delete b.url; delete b.flow; delete b.order; delete b.platform; if (k === 'url') b.url = 'https://'; if (k === 'order') b.order = true; draw(); } },
-                h('option', { value: 'step', textContent: 'sang bước', selected: !b.url && !b.flow && !b.order }), h('option', { value: 'url', textContent: 'mở link', selected: !!b.url }),
-                h('option', { value: 'order', textContent: 'Đặt đơn (bot báo giá)', selected: !!b.order })),
-              b.order ? null : b.url != null ? h('input', { type: 'url', value: b.url, style: 'width:200px', oninput: e => { b.url = e.target.value; } }) : stepSel(b.next, v => { b.next = v || undefined; }, '— chọn bước —'),
-              h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '×', onclick: () => { s.buttons.splice(j, 1); draw(); } }))),
-            (s.buttons || []).length < 13 && !s.ask ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'justify-self:start', textContent: '+ Nút bấm', onclick: () => { (s.buttons ||= []).push({ title: '' }); draw(); } }) : null),
+              h('input', { type: 'url', placeholder: 'Link ảnh (tuỳ chọn)', value: s.image || '', style: 'width:180px', oninput: e => { s.image = e.target.value.trim() || undefined; } }),
+              h('label', { className: 'row', style: 'gap:4px', title: 'Bot gửi mẫu tin có sẵn (cả ảnh) ở bước này' }, 'Gửi mẫu tin:', h('select', { style: 'width:auto', onchange: e => { s.tpl = e.target.value || undefined; } }, ...[...new Set(['', s.tpl || '', ...tpls])].map(v => h('option', { value: v, textContent: v ? '/' + v : 'không', selected: v === (s.tpl || '') })))),
+              h('label', { className: 'row', style: 'gap:4px' }, h('input', { type: 'checkbox', checked: !!s.qr, onchange: e => { s.qr = e.target.checked || undefined; } }), 'Gửi kèm QR chuyển khoản')),
+            ...(s.cards || []).map((c, k) => h('div', { className: 'card', style: 'display:grid;gap:6px;padding:10px' },
+              h('div', { className: 'meta' }, '🃏', h('input', { type: 'text', value: c.title || '', maxLength: 80, placeholder: 'Tên thẻ', style: 'width:170px', oninput: e => { c.title = e.target.value; } }),
+                h('input', { type: 'text', value: c.subtitle || '', maxLength: 80, placeholder: 'Mô tả ngắn', style: 'width:220px', oninput: e => { c.subtitle = e.target.value; } }),
+                h('input', { type: 'url', value: c.image || '', placeholder: 'Link ảnh thẻ', style: 'width:200px', oninput: e => { c.image = e.target.value.trim() || undefined; } }),
+                h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Bỏ thẻ', onclick: () => { s.cards.splice(k, 1); if (!s.cards.length) delete s.cards; draw(); } })),
+              ...btnRows(c, 3))),
+            ...(s.ask ? [] : btnRows(s, 13)),
+            !s.ask && (s.cards || []).length < 10 ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'justify-self:start', textContent: '+ Thẻ có ảnh', onclick: () => { (s.cards ||= []).push({ title: '', buttons: [] }); draw(); } }) : null),
           h('button', { type: 'button', className: 'btn btn-danger btn-sm', textContent: 'Xoá bước', disabled: f.steps.length < 2, onclick: () => { f.steps.splice(i, 1); draw(); } }))),
         h('div', { className: 'row section-gap' },
           h('button', { type: 'button', className: 'btn btn-ghost', textContent: '+ Thêm bước', onclick: () => {
@@ -190,14 +289,16 @@
           h('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Huỷ', onclick: () => done() }),
           h('button', { type: 'button', className: 'btn btn-primary', textContent: 'Lưu kịch bản', onclick: saving(async () => {
             if (!f.name.trim()) return toast('Đặt tên kịch bản.');
-            const steps = f.steps.map(s => ({ ...s, buttons: (s.buttons || []).filter(b => b.title) }));
-            if (steps.some(s => s.buttons.some(b => !b.url && !b.next && !b.order && !b.flow))) return toast('Có nút chưa chọn bước đích.');
+            const named = o => ({ ...o, buttons: (o.buttons || []).filter(b => b.title) });
+            const steps = f.steps.map(s => ({ ...named(s), ...(s.cards ? { cards: s.cards.map(named) } : {}) })), btns = s => [...s.buttons, ...(s.cards || []).flatMap(c => c.buttons)];
+            if (steps.some(s => (s.cards || []).some(c => !String(c.title || '').trim()))) return toast('Có thẻ chưa có tên.');
+            if (steps.some(s => btns(s).some(b => !b.url && !b.next && !b.order && !b.flow))) return toast('Có nút chưa chọn bước đích.');
             // Bước vừa xoá có thể vẫn được bước/nút khác trỏ tới: bot sẽ dừng giữa chừng.
             const known = new Set(steps.map(s => s.id));
-            const broken = steps.filter(s => (s.next && !known.has(s.next)) || s.buttons.some(b => b.next && !known.has(b.next))).map(s => s.id);
+            const broken = steps.filter(s => (s.next && !known.has(s.next)) || btns(s).some(b => b.next && !known.has(b.next))).map(s => s.id);
             if (broken.length) return toast(`Bước ${broken.join(', ')} đang trỏ tới bước đã xoá: chọn lại bước đích.`, 6000);
-            if (steps.some(s => !String(s.text || '').trim())) return toast('Có bước chưa có nội dung bot nói.');
-            if (steps.some(s => s.buttons.some(b => b.url && !/^https?:\/\/\S+\.\S+/.test(b.url)))) return toast('Có nút "mở link" chưa có link hợp lệ.');
+            if (steps.some(s => !String(s.text || '').trim() && !s.tpl && !s.cards?.length)) return toast('Có bước chưa có nội dung bot nói.');
+            if (steps.some(s => btns(s).some(b => b.url && !/^https?:\/\/\S+\.\S+/.test(b.url)))) return toast('Có nút "mở link" chưa có link hợp lệ.');
             const row = { name: f.name.trim(), steps };
             if (f.id) await q(sb().from('flows').update(row).eq('id', f.id)); else await q(sb().from('flows').insert(row));
             toast('Đã lưu kịch bản.'); done();
@@ -295,14 +396,18 @@
     if (!pages.length) return el.replaceChildren(notConnected() || h('div', { className: 'status pending', textContent: 'Các Page đang chọn chưa kết nối máy chủ. Kết nối ở Quản lý › Cài đặt › Máy chủ bot.' }));
     const all = await q(sb().from('page_settings').select('*').in('page_id', pages.map(p => p.id)));
     const s = { ...(all.find(x => x.page_id === pages[0].id) || {}) };
+    delete s.typing_seconds; const typing = (await App.fbAdmin('bot_settings').catch(() => ({ settings: [] }))).settings.find(x => x.page_id === pages[0].id)?.typing_seconds;
+    if (typing != null) s.typing_seconds = typing;
     s.persistent_menu ||= []; s.ice_breakers ||= [];
     const form = h('div', { className: 'card' });
     const draw = () => form.replaceChildren(
-      h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: `Cài đặt bot cho ${pages.length} Page đang chọn` }), h('div', { className: 'tags' }, ...pages.map(App.pageTag))),
+      h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: `Cài đặt bot cho ${pages.length} Page đang chọn` }),
+        h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent: 'Điền menu mẫu', onclick: () => { const m = sampleMenu(); if (!m) return toast('Tạo 5 kịch bản mẫu ở tab Kịch bản trước.', 5000); Object.assign(s, m); draw(); toast('Đã điền mẫu, xem lại rồi bấm Lưu.'); } }), h('div', { className: 'tags' }, ...pages.map(App.pageTag))),
       pages.length > 1 ? h('p', { className: 'hint', textContent: `Đang hiện cài đặt của ${pages[0].name}; bấm Lưu sẽ áp cùng cài đặt cho cả ${pages.length} Page.` }) : null,
       h('div', { className: 'form-grid' },
         h('label', { className: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: s.bot_enabled !== false, onchange: e => { s.bot_enabled = e.target.checked; } }), 'Bật bot'),
         h('label', { className: 'field' }, 'Bot im lặng khi bạn chat tay (phút)', h('input', { type: 'number', min: 0, value: s.pause_minutes ?? 30, oninput: e => { s.pause_minutes = Number(e.target.value) || 0; } })),
+        h('label', { className: 'field' }, 'Hiện "đang soạn tin" trước khi bot trả lời (giây, 0–10)', h('input', { type: 'number', min: 0, max: 10, value: s.typing_seconds ?? '', placeholder: '2', oninput: e => { s.typing_seconds = e.target.value; } })),
         h('label', { className: 'field' }, 'Kịch bản khi khách bấm "Bắt đầu"', (() => { const sel = flowSelect('w', s.welcome_flow_id || '', '— không có —'); sel.onchange = e => { s.welcome_flow_id = e.target.value || null; }; return sel; })()),
         h('label', { className: 'field wide' }, 'Lời chào (hiện trước khi khách nhắn, ≤ 160 ký tự)', h('input', { type: 'text', maxLength: 160, value: s.greeting || '', placeholder: 'Chào {{user_first_name}}! Shop sẵn sàng hỗ trợ bạn.', oninput: e => { s.greeting = e.target.value; } })),
         h('label', { className: 'field wide' }, 'Trả lời mặc định khi không khớp từ khoá (tối đa 1 lần/12 giờ/khách; trống = im lặng)', h('input', { type: 'text', value: s.fallback_text || '', placeholder: 'Shop đã nhận tin, nhân viên sẽ trả lời ngay ạ!', oninput: e => { s.fallback_text = e.target.value; } }))),
@@ -331,6 +436,7 @@
       for (const p of pages) {
         try {
           await q(sb().from('page_settings').upsert({ page_id: p.id, ...row }));
+          if (s.typing_seconds != null && s.typing_seconds !== '') await App.fbAdmin('bot_settings', { pageId: p.id, set: { typing_seconds: Number(s.typing_seconds) } });
           // Áp lên Messenger bằng token Page của phiên đăng nhập hiện tại (luôn mới), không phụ thuộc token lưu trên máy chủ.
           const live = App.pageById(p.id);
           if (live?.access_token) {
@@ -349,6 +455,34 @@
     draw();
     el.replaceChildren(routingCard(pages), form, h('p', { className: 'hint', textContent: 'Messenger có thể mất vài phút mới hiện menu / lời chào mới; khách cũ cần mở lại khung chat.' }));
   });
+
+  // ── Nhắc & báo khách (máy chủ tự nhắn, kể cả khi tắt máy) ──
+  App.tab('botnotice', {
+    mount(el) { el.append(h('div', { id: 'bnBody' })); },
+    async refresh() {
+      const DEF = 'Chào {tên}, shop gửi lại báo giá {mã}: {tiền}đ. Bạn chuyển khoản giúp shop để shop chạy đơn ngay nhé ạ!';
+      const f = await DB.get('followupV1', {}), d = await DB.get('donenotifyV1', {}), hasKey = !!(await DB.get('svcSettingsV1', {}))?.apiKey;
+      const on = h('input', { type: 'checkbox', checked: f.enabled === true }), hours = h('select', { style: 'width:auto' }, ...[1, 2, 3, 6, 12].map(n => h('option', { value: n, textContent: n + ' giờ', selected: n === (Number(f.hours) || 3) }))), text = h('textarea', { maxLength: 600, value: String(f.text || '').trim() || DEF });
+      const on2 = h('input', { type: 'checkbox', checked: d.enabled !== false }), text2 = h('textarea', { maxLength: 1000, value: d.text || '', placeholder: 'Dạ đơn {đơn} của mình đã HOÀN THÀNH ✅ …' });
+      const save = (key, v) => saving(async () => { await DB.set(key, v()); toast('Đã lưu, đang gửi lên máy chủ.'); });
+      $('bnBody').replaceChildren(
+        h('div', { className: 'card' }, h('h3', { className: 'card-title', textContent: 'Nhắc khách chưa chuyển khoản' }), h('label', { className: 'row', style: 'gap:6px' }, on, 'Bật nhắc tự động'), h('label', { className: 'row', style: 'gap:6px;margin:8px 0' }, 'Nhắc sau khi báo giá', hours),
+          h('label', { className: 'field' }, 'Nội dung nhắc ({tên} = tên khách, {mã} = mã báo giá, {tiền} = số tiền còn thiếu)', text), h('p', { className: 'hint', textContent: 'Khách im lặng sau báo giá thì bot gửi 1 tin nhắc. Mỗi báo giá nhắc tối đa 1 lần, chỉ khi còn trong 24 giờ từ tin cuối của khách.' }),
+          h('button', { className: 'btn btn-primary', textContent: 'Lưu', onclick: save('followupV1', () => ({ enabled: on.checked, hours: Number(hours.value), text: text.value.trim() || DEF })) })),
+        h('div', { className: 'card section-gap' }, h('h3', { className: 'card-title', textContent: 'Báo khách khi đơn hoàn thành' }), hasKey ? null : h('div', { className: 'status pending', textContent: 'Chưa có API key dịch vụ: nhập ở Dịch vụ › Cài đặt để máy chủ hỏi được trạng thái đơn.' }),
+          h('label', { className: 'row', style: 'gap:6px' }, on2, 'Tự nhắn khách khi đơn xong (máy chủ hỏi trạng thái 3 phút/lần)'), h('label', { className: 'field', style: 'margin-top:8px' }, 'Nội dung riêng, để trống = tin mặc định ({tên}, {đơn} = dịch vụ đã xong, {mã} = mã chuyển khoản)', text2),
+          h('p', { className: 'hint', textContent: 'Mỗi đơn báo 1 lần. Đơn chạy thiếu, bị huỷ hay gói VIP không tự báo. Quá 24 giờ thì chờ khách nhắn lại (trong 7 ngày) rồi báo.' }),
+          h('button', { className: 'btn btn-primary', textContent: 'Lưu', onclick: save('donenotifyV1', () => ({ enabled: on2.checked, text: text2.value.trim() })) })));
+    }
+  });
+  // Kiểm tra nhận tin: máy chủ bot có nhận được tin của từng Page không.
+  async function diagDialog() {
+    const box = h('div', {}, empty('Đang kiểm tra…')); App.dialog('Kiểm tra nhận tin', box);
+    await guard(box, async () => { const r = await App.fbAdmin('diag'), ago = t => t ? fmtTime(t) : 'chưa có';
+      box.replaceChildren(h('div', { className: 'status ' + (r.app.error || !r.app.active ? 'err' : 'ok'), textContent: r.app.error ? 'Ứng dụng VNPAGE: ' + r.app.error : r.app.active ? '✓ Facebook đang gửi tin về máy chủ bot' : 'Facebook chưa bật gửi tin về máy chủ bot' }),
+        ...r.pages.map(p => { const bad = !p.token ? 'máy chủ chưa có token, kết nối lại ở Cài đặt' : typeof p.fields === 'string' ? p.fields : !p.fields.includes('messages') ? 'Page chưa đăng ký nhận tin nhắn' : '';
+          return h('div', { style: 'margin-top:8px' }, h('div', { className: 'status ' + (bad ? 'err' : 'ok'), textContent: `${bad ? '✗' : '✓'} ${p.name}${bad ? ': ' + bad : ''}` }), h('div', { className: 'hint', textContent: `Tin khách gần nhất: ${ago(p.lastCustomerAt)}${p.lastError ? ` · lỗi gần nhất ${ago(p.lastError.created_at)}: ${p.lastError.detail?.message || ''}` : ''}` })); })); });
+  }
 
   // ── Nhật ký & đơn bot ──────────────────────────────────────
   panel('botlog', async el => {
@@ -372,7 +506,7 @@
               await q(sb().from('bot_orders').update({ imported: true }).eq('id', o.id));
               toast('Đã thêm vào Bán hàng (nhớ điền sản phẩm & giá).'); App.tabs.botlog.refresh();
             }) }))))))) : empty('Chưa có đơn. Kịch bản có bước "Tạo đơn" sẽ ghi đơn vào đây.')),
-      h('div', { className: 'card' }, h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: 'Nhật ký bot (150 việc gần nhất)' }), h('button', { className: 'btn btn-soft', onclick: () => App.tabs.botlog.refresh() }, icon('i-sync'), 'Tải lại')),
+      h('div', { className: 'card' }, h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: 'Nhật ký bot (150 việc gần nhất)' }), h('button', { className: 'btn btn-ghost', textContent: 'Kiểm tra nhận tin', onclick: diagDialog }), h('button', { className: 'btn btn-soft', onclick: () => App.tabs.botlog.refresh() }, icon('i-sync'), 'Tải lại')),
         logs.length ? h('div', { className: 'list' }, ...logs.filter(l => !l.page_id || ids.includes(l.page_id)).map(l => { const [t, tone] = KIND[l.kind] || [l.kind, 'gray'];
           return h('div', { className: 'item', style: 'cursor:default' }, h('span', { className: 'tag tone-' + tone, textContent: t }),
             h('div', { className: 'body' }, h('div', { className: 'snippet', textContent: detail(l.detail) || JSON.stringify(l.detail) }), h('div', { className: 'hint', textContent: `${fmtTime(l.created_at)} · ${pageName(l.page_id)}` }))); }))

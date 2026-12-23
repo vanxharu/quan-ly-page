@@ -7,6 +7,8 @@
     scheduled: 'Bài đã đăng, bài hẹn trên Facebook và hàng chờ: xem theo danh sách, tuần hoặc tháng.', topics: 'Giữ cảm hứng và định hướng nội dung cho từng Page.',
     botrules: 'Thiết lập câu trả lời phù hợp với từng từ khoá.', botcomments: 'Tiếp nhận khách hàng ngay từ bình luận đầu tiên.',
     botflows: 'Kết nối từng bước để tạo hành trình trò chuyện.', botmenu: 'Một lời chào rõ ràng. Một khởi đầu dễ dàng.',
+    posts: 'Hiệu quả từng bài đã đăng: sửa, xoá, lên đơn tăng tương tác.', botnotice: 'Máy chủ tự nhắc khách chuyển khoản và báo khi đơn xong.',
+    pagehub: 'Chỉ số, đánh giá, quảng cáo, Reels và Live của từng Page.', assets: 'Đơn mua cho Page và bài viết của chính bạn.', activity: 'Những việc vừa làm trên Page từ máy này.',
     botlog: 'Xem hoạt động của bot và những đơn hàng mới.', comments: 'Lắng nghe và phản hồi các cuộc thảo luận.',
     scanner: 'Khám phá những nội dung đang được quan tâm.', dashboard: 'Một góc nhìn chung cho tất cả Page đang quản lý.',
     calendar: 'Bức tranh nội dung của bạn, theo từng ngày.', stats: 'Hiểu hiệu quả nội dung để quyết định bước tiếp theo.',

@@ -1,7 +1,7 @@
 /* Soạn tay trong Lịch đăng; giữ kho nháp cũ postDraftV1 và quản lý bài đã hẹn trên Facebook. */
 (() => {
   const QUEUE='fbScheduleQueueV1';
-  let draftImage='',draftPageId='',imageRead=Promise.resolve(''),draftWrites=Promise.resolve(),edited=false,publishing=false,queueing=false;
+  let draftImage='',moreImages=[],draftPageId='',imageRead=Promise.resolve(''),draftWrites=Promise.resolve(),edited=false,publishing=false,queueing=false;
   const active=()=>publishing||queueing;
   const targets=()=>draftPageId?[App.pageById(draftPageId)].filter(Boolean):App.selected();
   function refresh(){
@@ -20,14 +20,14 @@
   function savePostDraft(){
     const text=$('poText').value,at=$('poAt').value,pageId=draftPageId,pendingImage=imageRead,messageButton=$('poMsgBtn').checked;
     $('poDraftState').textContent='Đang lưu nháp…';
-    const write=draftWrites.catch(()=>{}).then(async()=>DB.set('postDraftV1',{text,at,pageId,messageButton,image:await pendingImage}));
+    const write=draftWrites.catch(()=>{}).then(async()=>DB.set('postDraftV1',{text,at,pageId,messageButton,image:await pendingImage,images:moreImages}));
     draftWrites=write;
     write.then(()=>{$('poDraftState').textContent='Đã lưu nháp tự động.';},()=>{$('poDraftState').textContent='Chưa lưu được nháp. Giữ trang mở hoặc sao chép nội dung.';});
     refresh();return write;
   }
   function drawDraftImage(){
-    $('poPreview').replaceChildren(...(draftImage?[draftImage.startsWith('data:video/')?h('video',{className:'thumb',src:draftImage,controls:true,muted:true,style:'max-width:240px;height:auto'}):h('img',{className:'thumb',src:draftImage,alt:'Ảnh bài viết'}),h('button',{type:'button',className:'btn btn-ghost btn-sm',textContent:'Bỏ ảnh',disabled:active(),onclick:()=>{
-      edited=true;$('poImage').value='';draftImage='';imageRead=Promise.resolve('');drawDraftImage();savePostDraft();
+    $('poPreview').replaceChildren(...(draftImage?[draftImage.startsWith('data:video/')?h('video',{className:'thumb',src:draftImage,controls:true,muted:true,style:'max-width:240px;height:auto'}):h('img',{className:'thumb',src:draftImage,alt:'Ảnh bài viết'}),...moreImages.map(src=>h('img',{className:'thumb',src,alt:'Ảnh bài viết'})),h('button',{type:'button',className:'btn btn-ghost btn-sm',textContent:'Bỏ ảnh',disabled:active(),onclick:()=>{
+      edited=true;$('poImage').value='';draftImage='';moreImages=[];imageRead=Promise.resolve('');drawDraftImage();savePostDraft();
     }})]:[]));
   }
   function open(){
@@ -37,7 +37,7 @@
   App.posting={open,refresh,
     async applyAI(post){
       if(!post.pageId||!App.pageById(post.pageId))throw Error('Không tìm thấy Page của bài AI. Kết nối lại Page trước khi dùng bài.');
-      open();edited=true;draftPageId=String(post.pageId);$('poText').value=post.text||'';$('poImage').value='';draftImage=post.imageData||'';imageRead=Promise.resolve(draftImage);drawDraftImage();await savePostDraft();refresh();
+      open();edited=true;draftPageId=String(post.pageId);$('poText').value=post.text||'';$('poImage').value='';draftImage=post.imageData||'';moreImages=post.images||[];imageRead=Promise.resolve(draftImage);drawDraftImage();await savePostDraft();refresh();
     },
     mount(el){
       if($('poComposer'))return;
@@ -46,7 +46,7 @@
         h('label',{className:'field'},'Nội dung',h('textarea',{id:'poText',rows:6,placeholder:'Viết nội dung bài đăng…'})),
         h('p',{id:'poDraftState',className:'hint',role:'status',textContent:'Nội dung, ảnh và giờ hẹn được tự lưu nháp trên trình duyệt này.'}),
         h('div',{className:'form-grid'},
-          h('label',{className:'field'},'Ảnh hoặc video (tuỳ chọn)',h('input',{type:'file',id:'poImage',accept:'image/*,video/*'})),
+          h('label',{className:'field'},'Ảnh (tối đa 10) hoặc 1 video (tuỳ chọn)',h('input',{type:'file',id:'poImage',accept:'image/*,video/*',multiple:true})),
           h('label',{className:'field'},'Hẹn giờ (tuỳ chọn)',h('input',{type:'datetime-local',id:'poAt'}))),
         h('label',{className:'row',style:'gap:8px;margin:6px 0'},h('input',{type:'checkbox',id:'poMsgBtn'}),h('span',{},'Thêm nút ',h('strong',{textContent:'Gửi tin nhắn'})),
           h('span',{className:'hint',textContent:'· Bài có ảnh: tạo qua tài khoản quảng cáo (không tốn tiền) để giữ ảnh + nút; bài hẹn giờ do máy chủ bot đăng.'})),
@@ -60,12 +60,16 @@
       for(const id of ['poText','poAt'])$(id).oninput=()=>{edited=true;savePostDraft();};
       $('poMsgBtn').onchange=()=>{edited=true;savePostDraft();};
       $('poImage').onchange=()=>{
-        edited=true;const file=$('poImage').files[0];imageRead=file?fileToDataUrl(file):Promise.resolve('');
+        edited=true;const all=[...$('poImage').files],file=all[0],many=all.length>1;
+        if(many&&all.some(f=>!/^image\//.test(f.type))){$('poImage').value='';return toast('Chọn nhiều tệp thì tất cả phải là ảnh; video chỉ đăng 1 tệp.',5000);}
+        if(all.length>10)toast('Chỉ lấy 10 ảnh đầu.');
+        imageRead=!file?Promise.resolve(''):Promise.all(all.slice(0,10).map(fileToDataUrl)).then(urls=>{if($('poImage').files[0]===file)moreImages=urls.slice(1);return urls[0];});
+        if(!file)moreImages=[];
         imageRead.then(url=>{if($('poImage').files[0]===file){draftImage=url;drawDraftImage();refresh();}}).catch(()=>toast('Không đọc được ảnh. Chọn lại tệp giúp bạn nhé.'));
         savePostDraft();
       };
       DB.get('postDraftV1',{}).then(draft=>{
-        if(edited)return;$('poText').value=draft.text||'';$('poAt').value=draft.at||'';$('poMsgBtn').checked=!!draft.messageButton;draftPageId=String(draft.pageId||'');draftImage=draft.image||'';imageRead=Promise.resolve(draftImage);drawDraftImage();refresh();
+        if(edited)return;$('poText').value=draft.text||'';$('poAt').value=draft.at||'';$('poMsgBtn').checked=!!draft.messageButton;draftPageId=String(draft.pageId||'');draftImage=draft.image||'';moreImages=draft.images||[];imageRead=Promise.resolve(draftImage);drawDraftImage();refresh();
         if(draft.text||draft.image)$('poDraftState').textContent='Đã khôi phục bản nháp trước. Bấm Tiếp tục bản nháp để mở.';
       }).catch(()=>{});refresh();
     }
@@ -74,7 +78,7 @@
   async function read(){
     const text=$('poText').value.trim(),at=$('poAt').value,list=[...targets()],pendingImage=imageRead;
     if(at&&!Number.isFinite(new Date(at).getTime()))throw Error('Giờ hẹn không hợp lệ.');
-    const file=await pendingImage;return {text,file,when:at?new Date(at).getTime():0,targets:list,messageButton:$('poMsgBtn').checked};
+    const first=await pendingImage,file=first&&moreImages.length?[first,...moreImages]:first;return {text,file,when:at?new Date(at).getTime():0,targets:list,messageButton:$('poMsgBtn').checked};
   }
   let sent={ids:new Set()};
   async function go(){
@@ -85,7 +89,7 @@
       if(!list.length)return log('err','Chưa chọn Page hoặc Page của bản nháp chưa kết nối.');
       if(when&&(!Number.isFinite(when)||when<Date.now()+600e3))return log('err','Giờ hẹn phải sau hiện tại ít nhất 10 phút.');
       // Bấm lại sau khi vài Page lỗi: chỉ gửi Page còn thiếu, Page đã lên bài không bị đăng 2 lần.
-      if(!(sent.text===text&&sent.file===file&&sent.when===when))sent={text,file,when,ids:new Set()};
+      if(!(sent.text===text&&String(sent.file)===String(file)&&sent.when===when))sent={text,file,when,ids:new Set()};
       let todo=list.filter(page=>!sent.ids.has(page.id));
       if(!todo.length){if(!confirm('Bài này vừa gửi lên các Page đang chọn rồi. Gửi thêm lần nữa?'))return;todo=list;}
       else if(todo.length<list.length)log('pending',`Bỏ qua ${list.length-todo.length} Page đã có bài này.`);
@@ -100,7 +104,7 @@
       if(!text&&!file)return log('err','Chưa có nội dung hoặc ảnh.');
       if(!list.length)return log('err','Chưa chọn Page hoặc Page của bản nháp chưa kết nối.');
       const queue=await DB.get(QUEUE,[]);
-      for(const page of list)queue.push({id:uid('fs'),pageKey:page.id,pageName:page.name,text,imageData:file,at:when||0,status:'draft',createdAt:Date.now(),source:'web',messageButton});
+      for(const page of list)queue.push({id:uid('fs'),pageKey:page.id,pageName:page.name,text,imageData:[file].flat()[0]||'',...(Array.isArray(file)?{images:file.slice(1)}:{}),at:when||0,status:'draft',createdAt:Date.now(),source:'web',messageButton});
       await DB.set(QUEUE,queue);App.setSelected([...new Set([...App.selected().map(page=>page.id),...list.map(page=>page.id)])]);await App.planner.revealDrafts();
       log('ok',`Đã lưu ${list.length} bài nháp vào danh sách duyệt.`);toast('Đã lưu bản nháp. Xem và duyệt ngay trong Lịch đăng.');
     }catch(e){log('err','Chưa lưu được bản nháp: '+e.message);}finally{queueing=false;refresh();}
@@ -117,9 +121,9 @@
   // chưa đăng được tách riêng để dọn.
   // Trạng thái theo màu: quá giờ (đỏ) · sắp đăng trong 2 giờ (cam) · đã hẹn (xanh); nguồn: hẹn từ app (tím) hay ngoài app (xám).
   const scState = ms => { const m = (ms - Date.now()) / 60e3; return m < 0 ? ['late', 'Quá giờ'] : m <= 120 ? ['soon', 'Sắp đăng'] : ['ok', 'Đã hẹn']; };
-  const scBadges = p => { const [cls, text] = scState(p.scheduled_publish_time * 1000), app = SC.fromApp.has(String(p.id));
+  const scBadges = p => { const [cls, text] = scState(p.scheduled_publish_time * 1000), app = p.server || SC.fromApp.has(String(p.id));
     return h('span', { className: 'sc-badges' }, h('span', { className: 'sc-badge sc-b-' + cls, textContent: text }),
-      h('span', { className: 'sc-badge ' + (app ? 'sc-b-app' : 'sc-b-ext'), title: app ? 'Hẹn từ app (Lịch đăng)' : 'Hẹn trong Business Suite / hẹn tay trên Facebook', textContent: app ? 'Từ app' : 'Ngoài app' })); };
+      h('span', { className: 'sc-badge ' + (app ? 'sc-b-app' : 'sc-b-ext'), title: app ? 'Hẹn từ app (Lịch đăng)' : 'Hẹn trong Business Suite / hẹn tay trên Facebook', textContent: app ? 'Từ app' : 'Ngoài app' }), p.server ? h('span', { className: 'sc-badge sc-b-app', title: 'Máy chủ bot tự đăng đúng giờ, kể cả khi tắt máy', textContent: 'Máy chủ đăng' }) : null); };
   const scLegend = () => h('div', { className: 'sc-legend' }, ...[['ok', 'Đã hẹn'], ['soon', 'Sắp đăng (≤ 2 giờ)'], ['late', 'Quá giờ, FB chưa đăng'], ['app', 'Hẹn từ app'], ['ext', 'Hẹn ngoài app']]
     .map(([c, t]) => h('span', { className: 'sc-badge sc-b-' + c, textContent: t })));
   const SC = { fromApp: new Set(), posts: [], errors: [], selected: new Set(), q: '', page: '', open: new Set(), editing: '', view: ['week', 'month'].includes(local.get('scView')) ? local.get('scView') : 'list', week: 0 };
@@ -133,7 +137,7 @@
     mount(el) {
       el.append(h('div', { className: 'card sc-card' },
         h('div', { className: 'sc-head' },
-          h('div', {}, h('h3', { className: 'card-title', id: 'scTitle', textContent: 'Bài viết đã lên lịch' }), h('p', { className: 'hint', id: 'scSub', textContent: 'Các bài Facebook đang giữ để tự đăng trên các Page đang chọn.' })),
+          h('div', {}, h('h3', { className: 'card-title', id: 'scTitle', textContent: 'Bài viết đã lên lịch' }), h('p', { className: 'hint', id: 'scSub', textContent: 'Bài Facebook hoặc máy chủ bot đang giữ để tự đăng trên các Page đang chọn (gồm bài hẹn từ app điện thoại).' })),
           h('div', { className: 'row', style: 'gap:8px' },
             h('button', { className: 'btn btn-danger', id: 'scCancelSel', hidden: true, onclick: () => this.cancelSelected() }, 'Huỷ đã chọn'),
             h('button', { className: 'btn btn-ghost', id: 'scCancelAll', onclick: () => this.cancelAll() }, 'Huỷ tất cả'),
@@ -152,7 +156,7 @@
       if (!posts.length) return toast('Không có bài hẹn nào để huỷ.');
       if (!confirm(`Huỷ và xoá ${posts.length} ${label} trên Facebook? Bài sẽ không được đăng và không khôi phục được.`)) return;
       const gone = [], failed = [];
-      await pool(posts, 3, async p => { try { await api(`/${p.id}`, {}, 'DELETE', p.page.access_token); gone.push(p.id); } catch (e) { failed.push(`${p.page.name}: ${e.message}`); } });
+      await pool(posts, 3, async p => { try { await App.dropScheduled(p); gone.push(p.id); } catch (e) { failed.push(`${p.page.name}: ${e.message}`); } });
       await syncQueue(gone); SC.selected.clear();
       toast(`Đã huỷ ${gone.length}/${posts.length} bài hẹn.${failed.length ? ' Lỗi: ' + failed.slice(0, 3).join('; ') : ''}`, 6000);
       await this.refresh();
@@ -167,7 +171,7 @@
       const at = new Date(value).getTime();
       if (!Number.isFinite(at) || at < Date.now() + 600e3) return toast('Giờ mới phải sau hiện tại ít nhất 10 phút.');
       await guard($('scList'), async () => {
-        await api(`/${p.id}`, { scheduled_publish_time: Math.floor(at / 1000) }, 'POST', p.page.access_token);
+        if (p.server) { await App.fbAdmin('post_schedule', { op: 'update', postId: p.id, at: new Date(at).toISOString() }); App.forgetServerPosts(); } else await api(`/${p.id}`, { scheduled_publish_time: Math.floor(at / 1000) }, 'POST', p.page.access_token);
         const queue = await DB.get(QUEUE, []);
         if (queue.some(i => String(i.fbPostId) === String(p.id))) { await DB.set(QUEUE, queue.map(i => String(i.fbPostId) === String(p.id) ? { ...i, at } : i)); App.tabs.planner?.refresh?.(); }
         SC.editing = ''; toast('Đã đổi giờ đăng: ' + fmtTime(at)); await this.refresh();
@@ -188,13 +192,13 @@
           editing ? h('form', { className: 'sc-resched', onsubmit: e => { e.preventDefault(); this.reschedule(p, e.target.elements.at.value); } },
               h('input', { type: 'datetime-local', name: 'at', value: toInput(Math.max(ms, Date.now() + 15 * 60e3)), required: true }),
               h('button', { className: 'btn btn-primary btn-sm', textContent: 'Lưu' }), h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Huỷ', onclick: () => { SC.editing = ''; this.draw(); } }))
-            : [h('strong', { textContent: hhmm(ms) }), h('span', { className: 'sc-sub' + (late ? ' sc-late' : ''), textContent: late ? 'Quá giờ · Facebook chưa đăng' : until(ms) }), scBadges(p)]),
+            : [h('strong', { textContent: hhmm(ms) }), h('span', { className: 'sc-sub' + (late ? ' sc-late' : ''), textContent: p.failed ? 'Đăng lỗi: ' + p.failed : late ? 'Quá giờ · Facebook chưa đăng' : until(ms) }), scBadges(p)]),
         h('div', { className: 'sc-cell sc-actions' },
-          App.metaLink(App.metaScheduledUrl(p.page.id), 'Xem ↗'),
+          p.server ? null : App.metaLink(App.metaScheduledUrl(p.page.id), 'Xem ↗'),
           editing ? null : h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Đổi giờ', onclick: () => { SC.editing = p.id; this.draw(); } }),
           h('button', { className: 'btn btn-soft btn-sm', textContent: 'Đăng ngay', onclick: async e => {
             if (!confirm('Đăng bài này ngay bây giờ?')) return; e.target.disabled = true;
-            await guard($('scList'), async () => { await api(`/${p.id}`, { is_published: true }, 'POST', p.page.access_token); await syncQueue([p.id]); toast('Đã đăng.'); await this.refresh(); });
+            await guard($('scList'), async () => { await api(`/${p.id}`, { is_published: true }, 'POST', p.page.access_token); if (p.server) { await App.fbAdmin('post_schedule', { op: 'cancel', postId: p.id }).catch(() => {}); App.forgetServerPosts(); } await syncQueue([p.id]); toast('Đã đăng.'); await this.refresh(); });
           } }),
           h('button', { className: 'btn btn-danger btn-sm', textContent: 'Huỷ', onclick: () => this.cancelPosts([p], 'bài hẹn này') })));
     },
@@ -262,9 +266,11 @@
         const lists = await pool(App.selected(), 5, page => api(`/${page.id}/scheduled_posts`, { fields: 'id,message,scheduled_publish_time,full_picture,attachments{media,subattachments{media}}', limit: 100 }, 'GET', page.access_token)
           .catch(()=>api(`/${page.id}/scheduled_posts`,{fields:'id,message,scheduled_publish_time,full_picture',limit:100},'GET',page.access_token))
           .then(r => r.data.map(x => ({ ...x, page }))).catch(e => [{ error: `${page.name}: ${e.message}` }]));
-        const all = lists.flat();
+        // Bài máy chủ bot giữ lịch (hẹn từ app điện thoại, bài ảnh + nút): không có trong scheduled_posts của Facebook.
+        const srv = await App.serverPosts({ fresh: true }).catch(e => [{ error: 'Lịch trên máy chủ: ' + e.message }]);
+        const seen = new Set(lists.flat().map(x => x.id)), all = [...lists.flat(), ...srv.filter(x => x.error && !x.id || App.isSelected(x.page.id) && !seen.has(x.id))];
         SC.fromApp = new Set((await DB.get(QUEUE, [])).map(i => String(i.fbPostId || '')).filter(Boolean));
-        SC.errors = all.filter(x => x.error).map(x => x.error); SC.posts = all.filter(x => !x.error);
+        SC.errors = all.filter(x => x.error).map(x => x.error); SC.posts = all.filter(x => x.id);
         if (SC.page && !SC.posts.some(p => p.page.id === SC.page)) SC.page = '';
         this.posts = SC.posts; if (SC.view === 'month') App.monthCalendar?.reload(); this.draw(); if (!SC.errors.length) done();
       });

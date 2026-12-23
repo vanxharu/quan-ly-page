@@ -41,6 +41,27 @@
       if (JSON.stringify(next) !== JSON.stringify(labels) || JSON.stringify(cur.autoLabels) !== JSON.stringify(auto)) await crm.update(key, { ...base, labels: next, autoLabels: auto });
       return next;
     },
+    // Khớp nhãn 2 chiều với Business Suite (như app Android). Chỉ khách có mã Messenger (PSID); Zalo và khách chưa có mã thì bỏ qua.
+    async syncMeta(page, psid, key, base) {
+      if (!page?.access_token || !/^\d+$/.test(String(psid || ''))) return false;
+      const t = page.access_token, low = l => String(l || '').normalize('NFC').trim().toLowerCase(), names = r => r.map(x => String(x.page_label_name || '').trim()).filter(Boolean);
+      const meta = names((await api(`/${psid}/custom_labels`, { fields: 'page_label_name', limit: 100 }, 'GET', t)).data || []);
+      const cur = await crm.get(key), m = Pure.mergeLabels(cur.labels || [], meta, cur.metaLabels), on = meta.filter(l => !m.remove.includes(l));
+      let err = null;
+      if (m.add.length || m.remove.length) try {
+        const ids = new Map((await apiPaged(`/${page.id}/custom_labels`, { fields: 'page_label_name', limit: 100 }, t, 20)).map(x => [low(x.page_label_name), x.id]));
+        for (const l of m.add) { const id = ids.get(low(l)) || (await api(`/${page.id}/custom_labels`, { page_label_name: l }, 'POST', t)).id; await api(`/${id}/label`, { user: psid }, 'POST', t); on.push(l); }
+        for (const l of m.remove) if (ids.has(low(l))) await api(`/${ids.get(low(l))}/label`, { user: psid }, 'DELETE', t);
+      } catch (e) { err = e; on.push(...m.remove); }
+      // Nhãn đổi trong lúc chờ Facebook: chỉ áp phần Business Suite vừa gắn / gỡ lên bản mới nhất, không ghi đè.
+      const now = await crm.get(key), next = [...new Set([...(now.labels || []).filter(l => !m.gone.includes(l)), ...m.labels.filter(l => !(cur.labels || []).includes(l))])];
+      const added = next.filter(l => !(now.labels || []).includes(l)), changed = added.length || next.length !== (now.labels || []).length;
+      if (changed || JSON.stringify(on) !== JSON.stringify(now.metaLabels)) await crm.update(key, { ...base, labels: next, metaLabels: on,
+        ...(added.length ? { manualLabels: [...new Set([...(now.manualLabels || []), ...added])] } : {}),
+        ...(m.gone.length ? { noAuto: [...new Set([...(now.noAuto || []), ...m.gone])], manualLabels: (now.manualLabels || []).filter(l => !m.gone.includes(l)).concat(added) } : {}) });
+      if (err) throw err;
+      return !!changed;
+    },
     async allLabels() { return [...new Set(Object.values(await crm.all()).flatMap(c => c.labels || []))].sort(); }
   };
 
@@ -57,7 +78,9 @@
     const settings = InboxRules.withDefaults(await DB.get(InboxRules.SETTINGS_KEY));
     const suggested = InboxRules.detectAutoLabels(ctx.messages, settings.rules).filter(l => !(c.labels || []).includes(l));
     const rerender = () => render(box, ctx);
-    const save = async patch => { await crm.update(key, { ...base, ...patch }); rerender(); };
+    const save = async patch => { await crm.update(key, { ...base, ...patch }); rerender();
+      if (patch.labels) crm.syncMeta(ctx.page, ctx.psid, key, base).catch(e => toast(e.sub === 2018344 || Number(e.code) === 2
+        ? `Nhãn chỉ lưu trong app: Page ${ctx.page.name} có thể chưa chấp nhận Điều khoản liên hệ. Mở facebook.com/${ctx.page.id}/inbox/page_contact_tos/ để chấp nhận 1 lần.` : 'Nhãn chưa sang Business Suite: ' + e.message, 9000)); };
 
     const sel = (field, options, label) => h('select', { title: label, 'aria-label': label, onchange: e => save({ [field]: e.target.value }) },
       h('option', { value: '', textContent: label + '…' }), ...[...new Set([c[field], ...options].filter(Boolean))].map(o => h('option', { value: o, textContent: o, selected: o === c[field] })));

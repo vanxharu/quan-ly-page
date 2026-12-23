@@ -11,13 +11,15 @@ const assert=require('assert');
     {...base,id:'c',lines:[line('https://www.facebook.com/1/posts/30')]}, // bài đã đăng
     {...base,id:'d',lines:[line('https://www.facebook.com/1/posts/40')]}, // bài đã huỷ (xoá trong app)
     {...base,id:'e',lines:[line('https://www.facebook.com/1/posts/50')]}, // bỏ lịch vì bấm "Đăng ngay"
+    {...base,id:'f',lines:[line('https://www.facebook.com/1/posts/60')]}, // PC hẹn bằng lịch Facebook (không có dòng scheduled_posts), chưa đăng
+    {...base,id:'g',lines:[line('https://www.facebook.com/1/posts/70')]}, // như trên nhưng bài đã bị xoá
   ]}};
   let orders={at:1,value:{gone:{},items:[]}};
   const posts={'1_10':{status:'pending',publish_at:new Date(now+10*M).toISOString(),error:''},'1_20':{status:'error',publish_at:new Date(now-5*M).toISOString(),error:'Token hết hạn'},'1_50':{status:'cancelled',publish_at:new Date(now-5*M).toISOString(),error:''},'1_40':{status:'cancelled',publish_at:new Date(now-5*M).toISOString(),error:''},'1_30':{status:'published',publish_at:new Date(now-5*M).toISOString(),error:''}};
   const res=out=>({ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out});
   global.fetch=async(url,o={})=>{url=String(url);
     if(url.includes('baostar')){const b=JSON.parse(o.body);adds.push(b.link);return res({success:true,data:{order:7000+adds.length}});}
-    if(url.includes('graph.facebook.com')){assert.match(url,/fields=is_published/);return res(url.includes('/1_50?')?{is_published:true,id:'1_50'}:{error:{message:'Unsupported get request',code:100}});}
+    if(url.includes('graph.facebook.com')){assert.match(url,/fields=is_published/);return res(url.includes('/1_60?')?{is_published:false,id:'1_60'}:url.includes('/1_30?')?{is_published:true,id:'1_30'}:url.includes('/1_50?')?{is_published:true,id:'1_50'}:{error:{message:'Unsupported get request',code:100}});}
     if(url.includes('page_tokens'))return res([{token:'pt'}]);
     const sp=url.match(/scheduled_posts\?post_id=eq\.(\w+)&/);if(sp)return res(posts[sp[1]]?[posts[sp[1]]]:[]);
     if(url.includes('user_vault?select=fb_user_id'))return res([{fb_user_id:'77',svc:{value:{apiKey:'K'}},quotes,orders}]);
@@ -29,7 +31,8 @@ const assert=require('assert');
   const q=id=>quotes.value.items.find(x=>x.id===id);
   const r=await scheduledOrders(now);
   assert.deepEqual(adds,['https://www.facebook.com/1/posts/30','https://www.facebook.com/1/posts/50'],'only live posts get an order');
-  assert.equal(r.scheduled,2);assert.equal(r.scheduleErrors,1);
+  assert.equal(r.scheduled,2);assert.equal(r.scheduleErrors,2);
+  assert.ok(q('f').scheduleAt>now&&!q('f').lastError,'Facebook-scheduled post still hidden: wait');assert.equal(q('g').scheduleAt,0);assert.match(q('g').lastError,/chưa lên đơn/);
   assert.equal(q('a').scheduleAt,now+13*M,'pending post: order moved to publish time + 3 min');assert.ok(!q('a').lastError);
   assert.equal(q('b').scheduleAt,0);assert.match(q('b').lastError,/Bài hẹn chưa đăng được \(Token hết hạn\)/);
   assert.ok(!q('c'));assert.ok(!q('d')&&quotes.value.gone.d,'cancelled post: auto order dropped');

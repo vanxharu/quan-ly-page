@@ -220,6 +220,42 @@ window.Pure = (() => {
     return (html.match(new RegExp(`"userVanity":"${v}"[^{}]{0,200}"userID":"(\\d{5,30})"`, 'i')) || html.match(new RegExp(`"userID":"(\\d{5,30})"[^{}]{0,200}"userVanity":"${v}"`, 'i')) || [])[1] || '';
   }
   const fbLink = link => !!fbUrl(link);
-  return { fbLink, wantsUid, linkUid, uidFromHtml, STATUS, orderTotals, summarize, rangeOf, series, topProducts, loyalCustomers, customerKey, phoneKey, csv,
+  // Quy tắc bot khớp đầu tiên, như máy chủ (server/fb-webhook.ts matchRule): sửa một bên thì sửa cả bên kia.
+  const foldText = s => String(s || '').toLowerCase().normalize('NFC').replace(/\s+/g, ' ').trim();
+  function matchRule(rules, text, { pageId, postId } = {}) {
+    const t = foldText(text), own = r => (r.page_id ? 1 : 0) + (r.post_id ? 1 : 0);
+    return rules.filter(r => r.enabled && (!r.page_id || String(r.page_id) === String(pageId)) && (!r.post_id || r.post_id === postId))
+      .sort((a, b) => ((Number(b.priority) || 0) - (Number(a.priority) || 0)) || own(b) - own(a))
+      .find(r => !r.keywords?.length || r.keywords.some(k => k && (r.match === 'exact' ? t === foldText(k) : t.includes(foldText(k))))) || null;
+  }
+  // Khớp nhãn khách giữa app và Business Suite. before = nhãn trên Meta lần khớp trước (chưa có = gộp cả hai bên, không gỡ gì).
+  function mergeLabels(app, meta, before) {
+    const has = (list, l) => list.some(x => foldText(x) === foldText(l));
+    const gone = (before || []).filter(l => !has(meta, l)); // vừa gỡ trên Business Suite
+    const labels = [...app.filter(l => !has(gone, l)), ...meta.filter(l => !has(app, l) && !has(before || [], l))];
+    return { labels, gone, add: labels.filter(l => !has(meta, l)), remove: meta.filter(l => !has(labels, l)) };
+  }
+  // So n ngày cuối với n ngày ngay trước. total: số tích luỹ (vd tổng theo dõi) → lấy chênh lệch đầu / cuối kỳ. pct null = kỳ trước bằng 0.
+  function periodChange(daily, n, total = false) {
+    const L = daily.length, part = (a, b) => { a = Math.max(0, a); b = Math.max(0, b); if (b <= a) return 0;
+      return total ? daily[b - 1] - daily[a > 0 ? a - 1 : a] : daily.slice(a, b).reduce((t, v) => t + v, 0); };
+    const cur = part(L - n, L), prev = part(L - 2 * n, L - n);
+    return { cur, prev, pct: prev ? (cur - prev) / Math.abs(prev) * 100 : null };
+  }
+  // Kế hoạch tuần bắt đầu [from] (Chủ nhật), 6 nhiệm vụ như Business Suite. Danh sách null = Facebook không cho đọc.
+  // ok: true xong, false chưa, null không biết. Số bài mục tiêu do Facebook giao, app không đọc được nên không tính xong.
+  function weekPlan(from, { posts, ads, stories, instagram, msg, visits }) {
+    const to = new Date(from.getFullYear(), from.getMonth(), from.getDate() + 7), key = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const inWeek = l => l.filter(t => t >= from && t < to).length, inDays = d => d >= key(from) && d < key(to), any = l => l ? inWeek(l) > 0 : null;
+    let known = false, started = 0, replied = 0;
+    (msg?.days || []).forEach((d, i) => { if (inDays(d)) { known = true; started += msg.started[i] || 0; replied += msg.replied[i] || 0; } });
+    const rate = started ? replied / started * 100 : null;
+    return [{ id: 'ad', title: 'Đăng một quảng cáo', ok: any(ads) },
+      { id: 'post', title: 'Đăng bài viết trên Facebook', ok: null, note: posts ? `Đã đăng ${inWeek(posts)} bài · số bài mục tiêu do Facebook giao, xem trong Business Suite` : '' },
+      { id: 'story', title: 'Đăng một tin trên Facebook', ok: any(stories) }, { id: 'ig', title: 'Kết nối với Instagram', ok: instagram ?? null },
+      { id: 'reply', title: 'Duy trì tỷ lệ phản hồi từ 90%', ok: known ? rate == null || rate >= 90 : null, note: !known ? '' : rate == null ? 'Chưa có cuộc trò chuyện mới' : `${Math.round(rate)}%` },
+      { id: 'visit', title: 'Truy cập vào phần thông tin chi tiết', ok: (visits || []).some(inDays) }];
+  }
+  return { matchRule, mergeLabels, periodChange, weekPlan, fbLink, wantsUid, linkUid, uidFromHtml, STATUS, orderTotals, summarize, rangeOf, series, topProducts, loyalCustomers, customerKey, phoneKey, csv,
     DEFAULT_WINDOWS, WEEKDAYS, MIN_LEAD, parseWindows, windowsLabel, hhmm, dayKeyOf, activeDays, planTimes, DEFAULT_TOPICS, summarizeTemplates: summarize_tpl };
 })();
