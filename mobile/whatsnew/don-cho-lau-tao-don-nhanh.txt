@@ -1,0 +1,12 @@
+TÍNH NĂNG MỚI
+• Đơn hàng: đơn đặt quá 3 giờ mà chưa chạy được 10% có nhãn "chờ lâu". Trên danh sách có nút **Gửi hỗ trợ Baostar** cho tất cả các đơn này một lần.
+• Chi tiết đơn: nút "Gửi hỗ trợ Baostar". App soạn sẵn mã đơn, máy chủ, link, số lượng, tiến độ rồi mở trang Baostar; bạn xem lại và bấm gửi trên trang. Đóng lại bấm "Đã gửi" thì app ghi giờ gửi và 24 giờ không nhắc lại đơn đó.
+
+CẢI TIẾN
+• Tạo đơn Baostar **nhanh hơn**: bớt nhiều lần lưu và tải dữ liệu giữa các bước, đơn nhiều dòng thấy rõ nhất. Phần chống tạo trùng đơn giữ nguyên.
+• Màn Tạo đơn hiện ngay danh sách máy chủ của lần trước, bản mới tải ngầm.
+
+SỬA LỖI
+• Tạo đơn: chờ lấy UID
+Trước: Link không lấy được UID thì mỗi lần tạo đơn phải chờ thêm tới 5 giây, có khi 2 lần.
+Sau: Tạo đơn ngay, UID lấy ngầm và mỗi link chỉ hỏi một lần.

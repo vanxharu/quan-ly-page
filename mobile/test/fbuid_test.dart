@@ -10,6 +10,8 @@ import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/fbuid.dart';
 
+import 'fake_vault.dart';
+
 const nick = 'https://www.facebook.com/lan.nguyen';
 const nickHtml = '<meta property="og:url" content="https://www.facebook.com/lan.nguyen" />{"USER_ID":"0"}'
     '{"userID":"100099999999999"}{"userVanity":"lan.nguyen","userID":"100012345678901"}';
@@ -116,7 +118,7 @@ void main() {
               ? http.Response(jsonEncode({'success': false, 'message': why}), 200, headers: head)
               : http.Response(jsonEncode({'order': 9000 + adds.length}), 200);
         }
-        if (b['action'] == 'vault_set') store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+        if (b['action'] == 'vault_set') applyParts(store, b['parts']);
         return http.Response(jsonEncode({'data': store}), 200, headers: head);
       });
       client = mock;

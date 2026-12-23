@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
@@ -18,6 +19,27 @@ import 'notify.dart' show bankAlert;
 import 'orderdetail.dart';
 import 'ticket.dart';
 import 'topup.dart';
+
+/// Danh sách máy chủ Baostar tải lần gần nhất, giữ trên máy theo API key: mở màn tạo đơn không phải chờ tải cả danh sách.
+Map? _svcRaw; // {'key', 'at', 'raw'}
+Future<File> _svcFile() async => File('${(await getApplicationSupportDirectory()).path}/baostar_services.json');
+
+Future<List<SmmService>> cachedServices(String key, {Duration maxAge = const Duration(days: 7)}) async {
+  try {
+    final c = _svcRaw ??= jsonDecode(await (await _svcFile()).readAsString()) as Map;
+    return c['key'] == key.hashCode && now() - (c['at'] as num) < maxAge.inMilliseconds ? parseServices(c['raw'], usdRate: usdRate) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+Future<List<SmmService>> freshServices(Baostar b) async {
+  final raw = await b.rawServices(), list = parseServices(raw, usdRate: usdRate);
+  if (list.isEmpty) throw ApiError('Baostar không trả về dịch vụ nào. Kiểm tra lại API key.');
+  final c = _svcRaw = {'key': b.key.hashCode, 'at': now(), 'raw': raw};
+  unawaited(_svcFile().then((f) => f.writeAsString(jsonEncode(c))).then((_) {}, onError: (_) {}));
+  return list;
+}
 
 /// API key Baostar lưu mã hoá trên máy (tự lấy từ web nếu đã nhập ở PC).
 class BaostarStore {
@@ -97,8 +119,15 @@ String? shortBalanceNote(num? balVnd, num cost) => balVnd == null || cost <= 0 |
     : 'Số dư Baostar ${money(balVnd)}, đơn cần ~${money(cost)} (thiếu ${money(cost - balVnd)}). '
           'Vẫn đặt được: đơn nào lỗi vì thiếu tiền sẽ nằm ở "Đã thu, chưa tạo đơn", nạp thêm (nút thẻ cạnh số dư) rồi bấm chạy lại.';
 
-/// Tạo đơn Baostar cho một dòng báo giá và lưu đơn vào dữ liệu chung với PC. Trả mã đơn Baostar.
+/// Tạo đơn Baostar cho một dòng và lưu đơn vào dữ liệu chung với PC. Trả mã đơn Baostar.
 Future<String> placeLine(Map quote, Map line) async {
+  final id = await _addLine(quote, line);
+  await flushOrders().catchError((_) {});
+  return id;
+}
+
+/// Như [placeLine] nhưng đơn mới chỉ giữ trên máy: [placeQuote] tự lưu chung ở nền.
+Future<String> _addLine(Map quote, Map line) async {
   final b = await BaostarStore.load();
   final svc = SmmService('${line['serviceId']}', '${line['serviceName']}', '', 0, 0, 0);
   final link = '${line['link']}';
@@ -114,25 +143,29 @@ Future<String> placeLine(Map quote, Map line) async {
     if (!must && uidError(e)) await setNeedsUid([svc.id], true).catchError((_) {}); // lần sau hỏi UID trước
     rethrow;
   }
-  await saveOrder(orderRecord(providerOrderId: id, provider: Uri.parse(b.url).host, line: line, quote: quote));
+  await keepOrder(orderRecord(providerOrderId: id, provider: Uri.parse(b.url).host, line: line, quote: quote));
   return id;
 }
 
 const orderUnsavedKey = 'orderUnsaved:';
 
-/// Lưu đơn vừa tạo trên Baostar vào dữ liệu chung. Đơn đã chạy nên lỗi mạng không được chặn: giữ đơn trên máy,
-/// [flushOrders] lưu lại sau (không thì báo giá mất mà đơn không hiện ở đâu, khách không được báo xong).
-Future<void> saveOrder(Map rec) async {
-  final p = await SharedPreferences.getInstance(), key = '$orderUnsavedKey${rec['id']}';
-  await p.setString(key, jsonEncode(rec)).catchError((_) => false);
+/// Giữ đơn vừa tạo trên Baostar ở máy này; [flushOrders] đưa vào dữ liệu chung ngay sau đó (chạy nền, đơn kế tiếp không phải chờ)
+/// hoặc lần sau nếu rớt mạng / app bị tắt. Không ghi được vào máy thì lưu thẳng vào dữ liệu chung.
+Future<void> keepOrder(Map rec) async {
+  var kept = false;
   try {
-    await Cloud.saveList('orders', upsert: [rec]);
-    await p.remove(key);
+    kept = await (await SharedPreferences.getInstance()).setString('$orderUnsavedKey${rec['id']}', jsonEncode(rec));
   } catch (_) {}
+  if (!kept) await Cloud.saveList('orders', upsert: [rec]).catchError((_) {});
 }
 
+Future<void> _flushing = Future.value();
+
 /// Lưu lại các đơn lần trước chưa lưu được. Gọi sau khi vừa tải kho (đơn đã có trong kho thì chỉ bỏ bản giữ trên máy).
-Future<void> flushOrders() async {
+/// Lần lượt từng lượt: lượt sau thấy đơn lượt trước đã lưu, không gửi lại.
+Future<void> flushOrders() => _flushing = _flushing.catchError((_) {}).then((_) => _flushOrders());
+
+Future<void> _flushOrders() async {
   final p = await SharedPreferences.getInstance();
   await p.reload(); // luồng nhận chuyển khoản ghi ở isolate khác
   final keys = p.getKeys().where((k) => k.startsWith(orderUnsavedKey)).toList();
@@ -230,17 +263,21 @@ class PlaceError implements Exception {
 /// Khách đã trả tiền: đọc lại báo giá trên kho (PC có thể đã huỷ / đã tạo đơn / đang tạo), tạo đơn cho mọi dòng chưa có,
 /// rồi bỏ báo giá khỏi danh sách chờ. Trả mã đơn của mọi dòng. Dòng lỗi → báo giá ở "Đã thu, chưa tạo đơn" để thử lại.
 /// [onProgress] (đã xong, tổng) sau mỗi dòng, để hiện tiến trình khi tạo hàng loạt.
+/// [isNew] = báo giá vừa lập, chưa có trong kho: lưu kèm khoá một lần, khỏi tải kho đối chiếu.
 Future<List<String>> placeQuote(
   Map quote, {
-  Future<String> Function(Map quote, Map line) place = placeLine,
+  Future<String> Function(Map quote, Map line) place = _addLine,
   void Function(int done, int total)? onProgress,
   void Function(List<Map> lines, int current)? onLines, // từng dòng: dòng đang tạo, dòng có providerOrderId / error
   bool retryUncertain = false, // Văn đã xác nhận: dòng "chưa rõ" (mất kết nối lần trước) vẫn tạo lại
   Map<String, String> uids = const {}, // mã dòng → UID (askUids) cho máy chủ cần UID
+  bool isNew = false,
 }) async {
-  await Cloud.load(Cloud.token!);
-  await flushOrders(); // đơn lần trước chưa lưu được phải có trong kho trước khi xét dòng nào đã tạo (không tạo trùng)
-  final fresh = Cloud.items('quotes').where((x) => x['id'] == quote['id']).firstOrNull;
+  if (!isNew) {
+    await Cloud.load(Cloud.token!);
+    await flushOrders(); // đơn lần trước chưa lưu được phải có trong kho trước khi xét dòng nào đã tạo (không tạo trùng)
+  }
+  final fresh = isNew ? quote : Cloud.items('quotes').where((x) => x['id'] == quote['id']).firstOrNull;
   final why = quoteBlock(fresh, now());
   if (why != null) throw ApiError(why);
   final q = fresh!;
@@ -261,7 +298,8 @@ Future<List<String>> placeQuote(
   }
 
   if (lines.any(wantsSplit)) {
-    final all = await (await BaostarStore.load()).services(usdRate: usdRate);
+    final b = await BaostarStore.load(), had = await cachedServices(b.key, maxAge: const Duration(days: 1));
+    final all = had.isNotEmpty ? had : await b.services(usdRate: usdRate);
     final placed = Cloud.items('orders');
     lines = splitRxLines(
       lines,
@@ -308,8 +346,14 @@ Future<List<String>> placeQuote(
       continue;
     }
     if (id == null) {
+      // Loạt dài: gia hạn khoá trước khi quá 3 phút, không thì PC / máy chủ tưởng lần tạo này đã đứt.
+      if (now() - (q['creatingAt'] as num) > 60000) {
+        q['creatingAt'] = now();
+        await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
+      }
       try {
         id = _placed[key] = await place(q, l);
+        unawaited(flushOrders().catchError((_) {})); // lưu đơn ở nền, không bắt dòng sau chờ
       } catch (e) {
         // ApiError = Baostar đã trả lời là không tạo (thiếu số dư…): thử lại an toàn. Lỗi mạng / đọc phản hồi: chưa rõ.
         final sure = !placeUnsure(e);
@@ -319,20 +363,23 @@ Future<List<String>> placeQuote(
         }
         l['error'] = sure ? friendlyError(e) : '${friendlyError(e)} · $uncertainMsg';
         errors.add(l['error']);
-        await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
+        if (!sure) await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
         continue;
       }
     }
     l.remove('uncertain');
     // Như PC: l.done = dòng đã có đơn (PC bỏ qua dòng này khi bấm Tạo đơn).
     l['providerOrderId'] = id;
-    l['done'] = {...?(l['done'] as Map?), 'orderId': (l['done'] as Map?)?['orderId'] ?? orderIdOf(id), 'providerOrderId': id};
+    l['done'] = {...?(l['done'] as Map?), 'providerOrderId': id};
     l['error'] = '';
     ids.add(id);
-    await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
   }
   onProgress?.call(lines.length, lines.length);
   onLines?.call(lines, lines.length);
+  await flushOrders().catchError((_) {}); // đơn phải vào kho trước khi báo giá được bỏ / mở khoá
+  for (final l in lines) {
+    if (l['done'] case final Map d) d['orderId'] ??= orderIdOf('${d['providerOrderId']}');
+  }
   q['creatingAt'] = 0;
   if (errors.isEmpty) {
     // Đơn đã chạy hết: lỗi bỏ báo giá không được báo là lỗi tạo đơn.
@@ -350,7 +397,7 @@ Future<List<String>> placeQuote(
 
 /// Tạo đơn cho báo giá và hiện danh sách từng đơn: chờ / đang tạo / đã tạo #mã / lỗi. Xong hết thì tự đóng,
 /// có lỗi thì để Văn xem rồi bấm Đóng (lỗi vẫn ném ra cho nơi gọi).
-Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Function(int done, int total)? onProgress}) async {
+Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Function(int done, int total)? onProgress, bool isNew = false}) async {
   // Dòng "chưa rõ" (QA-501): hỏi Văn trước khi tạo lại, vì Baostar có thể đã tạo và trừ tiền.
   final unsure = uncertainLines(quote);
   var retryUncertain = false;
@@ -402,6 +449,7 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
       quote,
       retryUncertain: retryUncertain,
       uids: uids,
+      isNew: isNew,
       onProgress: onProgress,
       onLines: (ls, i) {
         lines = ls;
@@ -411,7 +459,7 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
     );
     finished = true;
     bump();
-    await Future.delayed(const Duration(milliseconds: 1200));
+    await Future.delayed(const Duration(milliseconds: 600));
     if (sheetCtx?.mounted == true) Navigator.pop(sheetCtx!);
     return ids;
   } catch (e) {
@@ -1288,6 +1336,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final allQuotes = Cloud.items('quotes')..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
     final orders = Cloud.items('orders')..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num));
     final quotes = allQuotes.where((q) => inFilter(q, filter, quote: true) && orderMatches(q, search)).toList();
+    final stuck = needSupport(orders);
     final shown = orders.where((o) => inFilter(o, filter, quote: false) && orderMatches(o, search)).toList();
     final t = DateTime.now(), day = DateTime(t.year, t.month, t.day).millisecondsSinceEpoch, month = DateTime(t.year, t.month).millisecondsSinceEpoch;
     Widget stat(IconData icon, String label, int from, List<Color> colors) {
@@ -1503,6 +1552,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             ],
                           ),
                   ),
+                if (filter != 'quote' && stuck.isNotEmpty)
+                  () => Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => askSupport(context, stuck)
+                          .then((_) => mounted ? setState(() {}) : null)
+                          .catchError((e) => snack('Chưa lưu được giờ gửi hỗ trợ: ${friendlyError(e)}')),
+                      icon: const Icon(Icons.support_agent),
+                      label: Text('${stuck.length} đơn chờ lâu chưa chạy · Gửi hỗ trợ Baostar'),
+                    ),
+                  ),
                 if (filter != 'quote') () => _header('Đơn gần đây', Bs.blue),
                 if (filter != 'quote' && shown.isEmpty)
                   () => loading && orders.isEmpty
@@ -1513,7 +1573,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     o,
                     // Đơn tài sản của mình: không bán, hiện tiền gốc đã chi thay cho tiền khách trả / lãi.
                     amount: isOwnOrder(o) ? 'gốc ${money(orderCost(o))}' : money(orderSell(o)),
-                    status: statusVi('${o['svcStatus'] ?? o['status'] ?? ''}'),
+                    status: '${statusVi('${o['svcStatus'] ?? o['status'] ?? ''}')}${isStuck(o) ? ' · chờ lâu' : ''}',
                     color: statusColor('${o['svcStatus'] ?? o['status'] ?? ''}'),
                     profit: isOwnOrder(o) ? null : orderSell(o) - orderCost(o),
                     extra: '${o['providerOrderId'] != null ? '#${o['providerOrderId']} · ' : ''}${shortDate(o['at'])}',
@@ -1660,6 +1720,41 @@ Map? orderOfLink(String link, String ref, {List<Map>? orders}) {
   if (o['status'] == 'done' && st != 'partial') return (qty, qty);
   if (rem == null || o['status'] == 'cancelled') return null;
   return ((qty - rem).clamp(0, qty).toInt(), qty);
+}
+
+/// Đơn đặt trên Baostar quá 3 giờ mà chưa lên được 10%: "chờ lâu", nên nhờ Baostar kiểm tra. Đơn VIP theo tháng chạy rải ra nên không tính.
+/// Quá 30 ngày máy chủ thôi theo dõi trạng thái nên cũng bỏ.
+bool isStuck(Map o, [int? at]) {
+  final age = (at ?? now()) - ((o['at'] ?? 0) as num), vip = '${o['displayName'] ?? ''}'.endsWith(' · VIP') || ((o['termMonths'] ?? 0) as num) > 0;
+  if ('${o['providerOrderId'] ?? ''}'.isEmpty || const ['done', 'cancelled'].contains(o['status']) || _final.hasMatch('${o['svcStatus']}') || vip) return false;
+  return age > 3 * 3600000 && age < 30 * 86400000 && (orderPercent(o) ?? 0) < 10;
+}
+
+/// Đơn chờ lâu chưa nhờ Baostar hỗ trợ trong 24 giờ qua (supportAt).
+List<Map> needSupport(List<Map> orders, [int? at]) => [
+  for (final o in orders)
+    if (isStuck(o, at) && (at ?? now()) - ((o['supportAt'] ?? 0) as num) > 86400000) o,
+];
+
+/// Nội dung gửi hỗ trợ Baostar: mỗi đơn mã, máy chủ, link, số lượng, tiến độ (không có tên khách, giá bán).
+String supportText(List<Map> orders) => [
+  orders.any((o) => isStuck(o)) ? 'Nhờ shop kiểm tra / đẩy nhanh giúp ${orders.length > 1 ? '${orders.length} đơn' : 'đơn'} đang chờ lâu chưa chạy:' : 'Nhờ shop kiểm tra giúp đơn:',
+  for (final o in orders)
+    '#${o['providerOrderId']} · máy chủ ${o['serviceId'] ?? '?'} · ${o['link'] ?? ''} · SL ${orderQty(o)} · trạng thái ${o['svcStatus'] ?? '?'}'
+        '${o['startCount'] != null ? ' · bắt đầu ${o['startCount']}' : ''}${o['remains'] != null ? ' · còn ${o['remains']}' : ''} · đặt lúc ${shortDate(o['at'])}',
+  'Nhờ shop xử lý sớm giúp, cảm ơn!',
+].join('\n');
+
+/// Mở trang Hỗ trợ Baostar cho các đơn; Văn báo đã gửi thì ghi giờ gửi (supportAt).
+Future<void> askSupport(BuildContext context, List<Map> orders) async {
+  if (!await openBaostarSupport(context, supportText(orders))) return;
+  final at = now();
+  // Máy chủ có thể đã cập nhật trạng thái trong lúc đó: ghi trên bản mới nhất.
+  final fresh = await freshOrders(orders);
+  for (final o in {...orders, ...fresh}) {
+    o['supportAt'] = at;
+  }
+  await Cloud.saveList('orders', upsert: fresh);
 }
 
 /// Tên trạng thái đơn ngắn gọn cho khung chat: Chờ chạy / Đang chạy / Xong / Chạy một phần / Đã huỷ / Hoàn tiền.
@@ -2297,19 +2392,35 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     platform = platformOf(widget.platform ?? widget.link)?.$1; // nền tảng Baostar không có: vẫn hiện chip để bấm bỏ lọc (xem _picker)
     _setCustomer(widget.conv);
     if (!widget.pickOnly) _loadBalance();
-    // Mỗi lần mở: tải lại kho chung (giá, nhóm cảm xúc từ PC) và danh sách dịch vụ Baostar; lỗi mạng kho thì dùng bản trên máy.
-    Future.wait([Cloud.load(session.token!).catchError((_) {}), BaostarStore.load()])
-        .then((r) => (r[1] as Baostar).services(usdRate: usdRate))
-        .then(
-          (l) => mounted
-              ? setState(() {
-                  all = l;
-                  tree = svcTreeOf(l, Cloud.part('svcweb'));
-                  _autoFill();
-                })
-              : null,
-        )
-        .catchError((e) => mounted ? setState(() => msg = friendlyError(e)) : null);
+    _loadServices().catchError((e) => mounted && all.isEmpty ? setState(() => msg = friendlyError(e)) : null);
+  }
+
+  /// Mỗi lần mở: hiện ngay danh sách máy chủ lần trước, đồng thời tải lại kho chung (giá, nhóm cảm xúc từ PC) và danh sách mới.
+  /// Chỉ tự điền theo tin khách khi kho đã tải xong (giá, đơn cũ mới nhất); lỗi mạng kho thì dùng bản trên máy.
+  Future<void> _loadServices() async {
+    var ready = false;
+    void show([List<SmmService>? list]) {
+      if (!mounted) return;
+      setState(() {
+        if (list != null) {
+          all = list;
+          final byId = {for (final s in all) s.id: s};
+          svc = byId[svc?.id] ?? svc;
+          fam = [for (final s in fam) byId[s.id] ?? s];
+        }
+        tree = svcTreeOf(all, Cloud.part('svcweb'));
+        if (ready) _autoFill();
+      });
+    }
+
+    final vault = Cloud.load(session.token!).catchError((_) {}).then((_) {
+      ready = true;
+      show();
+    });
+    final b = await BaostarStore.load(), old = await cachedServices(b.key);
+    if (old.isNotEmpty) show(old);
+    final r = await Future.wait([freshServices(b), vault.then((_) => const <SmmService>[])]);
+    show(r.first);
   }
 
   String filled = ''; // mô tả phần đã điền sẵn từ tin khách
@@ -2422,13 +2533,15 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   bool get _needsUid => svc != null && needsUid(svc!.id, svc!.name);
 
   /// Gắn UID vào các dòng cần UID trước khi lưu báo giá / tạo đơn. false = Văn huỷ.
-  Future<bool> _uidsOk(List<Map> lines) async {
+  /// [wait] = lấy xong UID để hiện mới đi tiếp (báo giá, đơn hẹn giờ); tạo ngay thì lấy ở nền, tin báo khách mới cần.
+  Future<bool> _uidsOk(List<Map> lines, {bool wait = true}) async {
     final uids = await askUids(context, lines);
     if (uids == null || !mounted) return false;
     for (final l in lines) {
       if (uids['${l['id']}'] case final u?) l['uid'] = u;
     }
-    await loadUids(lines); // để tin gửi khách (cả tin máy chủ nhắn lúc lên đơn hẹn giờ) có UID
+    final uid = loadUids(lines);
+    if (wait) await uid; // để tin gửi khách (cả tin máy chủ nhắn lúc lên đơn hẹn giờ) có UID
     return mounted;
   }
 
@@ -2699,7 +2812,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         stepAt = stepNames.length;
       }
     });
-    await Future.delayed(Duration(milliseconds: failed ? 1500 : 700));
+    await Future.delayed(Duration(milliseconds: failed ? 1500 : 350));
   }
 
   void _resetSteps() {
@@ -2917,7 +3030,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     _hideKeyboard();
     final lines = _lines();
     if (lines == null) return;
-    if (!await _dupOk(lines) || !mounted || !await _uidsOk(lines)) return;
+    if (!await _dupOk(lines) || !mounted || !await _uidsOk(lines, wait: schedAt != null)) return;
     if (schedAt != null) return scheduleNow(lines);
     final quote = _quote(lines);
     if (!mounted ||
@@ -2943,13 +3056,15 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       ..['paidAt'] = now()
       ..['sentAt'] = now();
     try {
-      await Cloud.saveList('quotes', upsert: [quote]);
-      _advance();
-      final step = stepNames[stepAt];
+      final step = stepNames[1];
       final ids = await placeWithProgress(
         context,
         quote,
-        onProgress: (d, n) => n > 1 && mounted ? setState(() => stepNames[stepAt] = '$step ($d/$n)') : null,
+        isNew: true,
+        onProgress: (d, n) {
+          if (stepAt == 0) _advance(); // đã lưu báo giá, bắt đầu tạo đơn
+          if (n > 1 && mounted) setState(() => stepNames[1] = '$step ($d/$n)');
+        },
       );
       _advance();
       var told = '';

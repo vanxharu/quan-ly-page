@@ -10,6 +10,8 @@ import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/main.dart';
 import 'package:quanlypage/warranty.dart';
 
+import 'fake_vault.dart';
+
 void main() {
   const day = 86400000, link = 'https://www.instagram.com/lan';
   final c = Conversation(FbPage('P', 'Shop', 't', ''), 't_1', '', 'U', 'Lan', DateTime.now(), 0);
@@ -101,7 +103,7 @@ void main() {
         calls.add(b);
         return baostar(b);
       }
-      if (b['action'] == 'vault_set') store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
+      if (b['action'] == 'vault_set') applyParts(store, b['parts']);
       return http.Response(jsonEncode({'data': store}), 200, headers: head);
     });
     session.token = 'tok';
