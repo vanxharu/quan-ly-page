@@ -215,6 +215,10 @@ List<Map> uncertainLines(Map quote) => [
     if ((l['uncertain'] != null || _cutOff(quote)) && lineOrderId(l).isEmpty) l,
 ];
 
+/// Lỗi mạng / đọc phản hồi sau khi gửi lệnh: Baostar có thể đã nhận. ApiError khác = Baostar đã trả lời là không nhận.
+bool placeUnsure(Object e) =>
+    (e is ApiError && e.message.contains('không phải JSON')) || e is http.ClientException || e is SocketException || e is TimeoutException;
+
 class PlaceError implements Exception {
   final List<String> ids;
   final String message;
@@ -308,8 +312,7 @@ Future<List<String>> placeQuote(
         id = _placed[key] = await place(q, l);
       } catch (e) {
         // ApiError = Baostar đã trả lời là không tạo (thiếu số dư…): thử lại an toàn. Lỗi mạng / đọc phản hồi: chưa rõ.
-        final sure =
-            !((e is ApiError && e.message.contains('không phải JSON')) || e is http.ClientException || e is SocketException || e is TimeoutException);
+        final sure = !placeUnsure(e);
         if (!sure) {
           l['uncertain'] = now();
           q['scheduleAt'] = 0; // máy chủ bot không tự tạo lại đúng giờ hẹn (QA-601: máy chủ chưa biết cờ "chưa rõ")

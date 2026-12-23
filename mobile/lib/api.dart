@@ -608,7 +608,8 @@ class SmmService {
   final String id, name, category;
   final double rate;
   final int min, max;
-  SmmService(this.id, this.name, this.category, this.rate, this.min, this.max);
+  final bool refill; // máy chủ nhận yêu cầu bảo hành
+  SmmService(this.id, this.name, this.category, this.rate, this.min, this.max, {this.refill = false});
   bool get needsComments => RegExp(r'comment|bình luận', caseSensitive: false).hasMatch('$name $category');
   double cost(int qty) => rate * qty / 1000;
 }
@@ -640,6 +641,7 @@ List<SmmService> parseServices(dynamic v, {num usdRate = 27000}) {
           rate(x) * mul,
           (_num(x['min']) ?? 1).toInt(),
           (_num(x['max']) ?? 1000000000).toInt(),
+          refill: ['true', '1'].contains('${x['refill']}'),
         ),
       )
       .toList();
