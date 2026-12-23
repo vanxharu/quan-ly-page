@@ -1,0 +1,3 @@
+CẢI TIẾN
+• Tạo đơn: máy chủ nhận link thì **gửi link như trước**; chỉ máy chủ bắt buộc UID mới gửi UID, tránh sai UID mất tiền. Bên cạnh UID có ghi máy chủ đang chọn sẽ nhận link hay UID.
+• Tạo đơn: thêm nút **Mở thử UID** để xem có đúng người, đúng bài không trước khi lên đơn.

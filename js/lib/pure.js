@@ -219,7 +219,7 @@ window.Pure = (() => {
     const v = segs[segs.length - 1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return (html.match(new RegExp(`"userVanity":"${v}"[^{}]{0,200}"userID":"(\\d{5,30})"`, 'i')) || html.match(new RegExp(`"userID":"(\\d{5,30})"[^{}]{0,200}"userVanity":"${v}"`, 'i')) || [])[1] || '';
   }
-  const fbLink = link => !!fbUrl(link); // mọi link Facebook đều ưu tiên gửi UID
+  const fbLink = link => !!fbUrl(link);
   return { fbLink, wantsUid, linkUid, uidFromHtml, STATUS, orderTotals, summarize, rangeOf, series, topProducts, loyalCustomers, customerKey, phoneKey, csv,
     DEFAULT_WINDOWS, WEEKDAYS, MIN_LEAD, parseWindows, windowsLabel, hhmm, dayKeyOf, activeDays, planTimes, DEFAULT_TOPICS, summarizeTemplates: summarize_tpl };
 })();
