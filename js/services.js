@@ -66,48 +66,46 @@
   // ── Máy chủ cần UID thay cho link ── s.uidServers { mã máy chủ: true/false } do bạn đánh dấu (chung với app), không có thì theo tên / ghi chú.
   const needsUid = (x, s) => s.uidServers?.[x.id] ?? Pure.wantsUid(x.name, x.notes);
   const setNeedsUid = async (id, on) => saveSettings({ uidServers: { ...(await settings()).uidServers, [id]: on } });
-  const uidSeen = new Map();
-  // UID của link Facebook: đã nhập tay / đã lấy → số có sẵn trong link → đọc trang công khai (app Windows). '' = không lấy được.
+  const uidSeen = new Map(); // link → UID bạn đã bấm "Dùng UID này"
+  const UID_ERR = /\buid\b/i;
+  // Dán thẳng UID vào ô Link (dãy số, hoặc facebook.com/dãy số) → chính số đó.
+  const ownUid = link => (String(link).trim().match(/^(?:https?:\/\/(?:www\.|m\.)?facebook\.com\/)?(\d{5,30})\/?$/) || [])[1] || '';
+  // UID của link Facebook: số có sẵn trong link → đọc trang công khai (app Windows). '' = không lấy được.
   async function findUid(link) {
-    let id = uidSeen.get(link) || Pure.linkUid(link);
-    if (!id && Pure.fbLink(link) && window.metaDesktop?.fbPublicHtml) { const r = await window.metaDesktop.fbPublicHtml({ url: link }).catch(() => null); id = r?.html ? Pure.uidFromHtml(r.html, link) : ''; if (id) uidSeen.set(link, id); }
-    return id;
+    const id = Pure.linkUid(link);
+    if (id || !Pure.fbLink(link) || !window.metaDesktop?.fbPublicHtml) return id;
+    const r = await window.metaDesktop.fbPublicHtml({ url: link }).catch(() => null);
+    return r?.html ? Pure.uidFromHtml(r.html, link) : '';
   }
-  async function fetchUid(link) {
-    const id = await findUid(link);
-    if (!id) throw Error('Máy chủ này cần UID mà app chưa lấy được UID từ link: bấm ✏ Sửa, dán UID (dãy số) vào ô Link rồi thử lại.');
-    return id;
+  // Ô UID ở dòng báo cần UID: Lấy UID / dán tay → Mở thử → Dùng UID này. Giữ nguyên ô khi bảng vẽ lại để không mất số đang gõ.
+  const uidEls = new Map(), uidKey = (x, link) => x.id + '|' + link;
+  function uidAsk(x, link) {
+    const key = uidKey(x, link); if (uidEls.has(key)) return uidEls.get(key);
+    const using = id => `✓ Sẽ gửi UID ${id}. Bấm tạo đơn / thử lại.`, had = uidSeen.get(link) || '';
+    const msg = h('span', { className: 'hint', textContent: had && using(had) }), btn = (textContent, onclick) => h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent, onclick });
+    const inp = h('input', { type: 'text', inputMode: 'numeric', value: had, placeholder: 'Dán UID', 'aria-label': 'UID của ' + link, style: 'width:170px',
+      oninput: () => { uidSeen.delete(link); msg.textContent = ''; }, onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); use.click(); } } });
+    const read = () => { const id = Pure.linkUid(inp.value); if (!id) toast('UID là dãy số.'); return id; };
+    const get = btn('Lấy UID', async () => { get.disabled = true; msg.textContent = 'Đang lấy UID…'; const id = await findUid(link); get.disabled = false; if (id) { uidSeen.delete(link); inp.value = id; }
+      msg.textContent = id ? 'Bấm Mở thử xem đúng người, đúng bài chưa.' : 'Chưa tự lấy được UID của link này, dán tay giúp nhé.'; });
+    const open = btn('Mở thử ↗', () => { const id = read(); if (id) window.open('https://www.facebook.com/' + id, '_blank', 'noopener'); });
+    const use = btn('Dùng UID này', async () => { const id = read(); if (!id) return;
+      try { if (!needsUid(x, await settings())) await setNeedsUid(x.id, true); } catch (e) { return toast(e.message); }
+      uidSeen.set(link, id); msg.textContent = using(id); });
+    const el = h('div', { className: 'row', style: 'gap:6px;flex-wrap:wrap;flex-basis:100%' }, get, inp, open, use, msg);
+    uidEls.set(key, el); return el;
   }
-  // Dòng "UID …" dưới link lúc tạo đơn; bấm để copy, không lấy được thì có ô dán UID. Link không phải Facebook → null.
-  const uidAsked = new Map(); // link → Promise: vẽ lại không hỏi Facebook lần nữa
-  function uidLine(link) {
-    if (!Pure.fbLink(link)) return null;
-    const el = h('div', { className: 'hint' });
-    const show = id => el.replaceChildren(...(id ? [h('button', { type: 'button', className: 'svc-chip on', title: 'Copy UID', textContent: 'UID: ' + id, onclick: () => navigator.clipboard?.writeText(id).then(() => toast('Đã copy UID ' + id)).catch(() => {}) }),
-        h('a', { href: 'https://www.facebook.com/' + id, target: '_blank', rel: 'noopener', style: 'margin:0 8px', textContent: 'Mở thử UID ↗' }), 'chỉ gửi cho máy chủ cần UID']
-      : ['Chưa lấy được UID (chỉ máy chủ cần UID mới dùng). ', h('input', { type: 'text', inputMode: 'numeric', placeholder: 'Dán UID', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }, 'aria-label': 'Dán UID cho ' + link, style: 'width:170px',
-        onchange: e => { const v = Pure.linkUid(e.target.value); if (!v) return toast('UID là dãy số.'); uidSeen.set(link, v); show(v); } })]));
-    const now = uidSeen.get(link) || Pure.linkUid(link);
-    if (now) show(now);
-    else { el.textContent = 'Đang lấy UID…'; if (!uidAsked.has(link)) uidAsked.set(link, findUid(link)); uidAsked.get(link).then(() => show(uidSeen.get(link) || '')); }
-    return el;
-  }
-  // Các dòng UID cho ô nhập link; đang gõ dở thì chờ một chút mới hỏi Facebook.
-  function uidBox(getLinks) {
-    const el = h('div', {}); let t = 0, was = null;
-    const draw = () => { const ls = getLinks(), key = ls.join('\n'); if (key === was) return; const first = was === null; was = key; clearTimeout(t); el.replaceChildren();
-      t = setTimeout(() => el.replaceChildren(...ls.map(uidLine).filter(Boolean)), first ? 0 : 500); };
-    return { el, draw };
-  }
-  // Tạo đơn Baostar; uid = UID (hoặc link) app điện thoại đã chốt cho dòng này.
+  // Tạo đơn Baostar: gửi link. Chỉ máy chủ cần UID mới gửi UID, và chỉ UID bạn đã bấm dùng (sai UID là mất tiền). uid = UID app điện thoại đã chốt cho dòng này.
   async function addOrder(x, link, quantity, { uid: known = '', ...extra } = {}) {
-    const send = target => call('add', { service: Number(x.id), link: target, quantity, ...extra });
-    const target = !needsUid(x, await settings()) ? link : known || await fetchUid(link); // chỉ máy chủ cần UID mới gửi UID (sai UID là mất tiền)
-    try { return await send(target); }
+    const must = needsUid(x, await settings()), target = must ? uidSeen.get(link) || known || ownUid(link) : link;
+    const fail = e => Object.assign(e, { uidSvc: x }); // nơi gọi hiện ô UID ngay ở dòng lỗi
+    if (!target) throw fail(Error('Máy chủ này cần UID: bấm Lấy UID hoặc dán UID rồi thử lại.'));
+    try { return await call('add', { service: Number(x.id), link: target, quantity, ...extra }); }
     catch (e) {
-      // Baostar từ chối vì cần UID (đơn chưa tạo): nhớ máy chủ này, gửi lại một lần bằng UID
-      if (!/^Web dịch vụ: .*\buid\b/i.test(e.message) || target !== link || Pure.linkUid(link) === link) throw e;
-      await setNeedsUid(x.id, true); return send(await fetchUid(link)); }
+      if (!/^Web dịch vụ: .*\buid\b/i.test(e.message)) throw e;
+      uidSeen.delete(link); uidEls.delete(uidKey(x, link));
+      if (!must) await setNeedsUid(x.id, true).catch(() => {});
+      throw fail(e); }
   }
   // Danh sách dịch vụ có thể là mảng, { data: [...] }, { services: [...] } hoặc object theo mã dịch vụ.
   const asList = v => Array.isArray(v) ? v : Array.isArray(v?.data) ? v.data : Array.isArray(v?.services) ? v.services
@@ -779,7 +777,7 @@
           h('td', { className: 'svc-bulk-link' }, ...(i > 0 && linkKey(rows[i - 1].link) === linkKey(r.link)
             ? [h('span', { className: 'hint svc-bulk-same', title: r.link, textContent: '↳ cùng link trên' })]
             : [plat ? platBadge(plat, 18) : h('span', { className: 'plat-badge any', textContent: '?' }),
-              h('input', { type: 'text', value: r.link, title: r.link, onchange: e => { const old = linkKey(r.link); r.link = e.target.value.trim(); for (const o of rows) if (o !== r && linkKey(o.link) === old) o.link = r.link; draw(); } }), uidLine(r.link)]),
+              h('input', { type: 'text', value: r.link, title: r.link, onchange: e => { const old = linkKey(r.link); r.link = e.target.value.trim(); for (const o of rows) if (o !== r && linkKey(o.link) === old) o.link = r.link; draw(); } })]),
             rows[i + 1] && linkKey(rows[i + 1].link) === linkKey(r.link) ? null
               : h('button', { type: 'button', className: 'btn btn-ghost btn-sm svc-bulk-addsvc', title: 'Thêm 1 dịch vụ nữa cho link này (thêm 1 dòng, 1 đơn riêng)', textContent: '＋ Dịch vụ', onclick: () => { addService(r.link, i); draw(); } })),
           h('td', {}, h('div', { className: 'row svc-bulk-pick', style: 'gap:6px;flex-wrap:nowrap' }, sel,
@@ -926,8 +924,7 @@
     const plat = () => LINK_PLAT[platformOf(links()[0] || '')] || '';
     const chips = h('div', { className: 'svc-linkchips' });
     // Bấm link khách gửi: thêm / bỏ khỏi danh sách link.
-    const uids = uidBox(() => links());
-    const drawChips = () => { uids.draw(); chips.replaceChildren(...chatLinks.slice(0, 8).map(l => { const on = links().includes(l); return h('button', { type: 'button', className: 'svc-chip' + (on ? ' on' : ''), title: (on ? 'Bỏ ' : 'Thêm ') + l, textContent: (on ? '✓ ' : '＋ ') + shortLink(l),
+    const drawChips = () => { chips.replaceChildren(...chatLinks.slice(0, 8).map(l => { const on = links().includes(l); return h('button', { type: 'button', className: 'svc-chip' + (on ? ' on' : ''), title: (on ? 'Bỏ ' : 'Thêm ') + l, textContent: (on ? '✓ ' : '＋ ') + shortLink(l),
       onclick: () => { const ls = links(); linkIn.value = (on ? ls.filter(x => x !== l) : [...ls, l]).join('\n'); linkIn.oninput(); } }); })); };
     const list0 = h('div', { className: 'op-cards' });
     const totalIn = h('input', { type: 'number', min: 0, step: 1000, className: 'op-total', oninput: () => { totalTouched = totalIn.value !== ''; recalc(); } });
@@ -1067,7 +1064,7 @@
       h('div', { className: 'op-head' }, h('h3', { className: 'card-title', textContent: '🧾 Tạo đơn' + (ctx.name ? ' · ' + ctx.name : '') }),
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
       h('div', { className: 'op-body' }, quick,
-        step('1', 'Link cần làm', h('span', { className: 'hint', textContent: 'mỗi dòng 1 link' })), linkIn, uids.el, chips,
+        step('1', 'Link cần làm', h('span', { className: 'hint', textContent: 'mỗi dòng 1 link' })), linkIn, chips,
         window.metaDesktop?.svcPagePosts ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'justify-self:start', textContent: '🔍 Chọn bài từ trang khách', onclick: () => pageScanDialog(ctx, '', ls => { linkIn.value = [...new Set([...links(), ...ls])].join('\n'); linkIn.oninput(); }) }) : null,
         step('2', 'Dịch vụ & máy chủ'), list0,
         h('button', { type: 'button', className: 'btn btn-ghost op-add', textContent: '＋ Thêm dịch vụ', onclick: () => { const c = addCard({}); c.el.scrollIntoView({ block: 'nearest' }); } })),
@@ -1316,8 +1313,7 @@
     // Bước nhỏ: tiêu đề có số; link khách gửi thành nút bấm chọn; nút số lượng nhanh.
     const step = (n, t) => h('div', { className: 'svc-step' }, h('b', { textContent: String(n) }), t);
     const linkChips = h('div', { className: 'svc-chips', hidden: !chatLinks.length });
-    const uids = uidBox(() => [linkIn.value.trim()].filter(l => /^https?:/i.test(l)));
-    const drawChips = () => { uids.draw(); linkChips.replaceChildren(h('span', { className: 'hint', textContent: 'Link khách gửi:' }), ...chatLinks.slice(0, 6).map(l => h('button', { type: 'button', className: 'svc-chip' + (l === linkIn.value.trim() ? ' on' : ''), title: l,
+    const drawChips = () => { linkChips.replaceChildren(h('span', { className: 'hint', textContent: 'Link khách gửi:' }), ...chatLinks.slice(0, 6).map(l => h('button', { type: 'button', className: 'svc-chip' + (l === linkIn.value.trim() ? ' on' : ''), title: l,
       onclick: () => { linkIn.value = l; linkIn.oninput(); } }, LINK_PLAT[platformOf(l)] ? platBadge(LINK_PLAT[platformOf(l)], 14) : null, h('span', { textContent: l.replace(/^https?:\/\/(www\.|m\.)?/, '').slice(0, 34) + (l.length > 44 ? '…' : '') })))); };
     const qtyQuick = h('div', { className: 'svc-chips' }, h('span', { className: 'hint', textContent: 'Nhanh:' }), ...[100, 500, 1000, 2000, 5000, 10000].map(n => h('button', { type: 'button', className: 'svc-chip', textContent: n >= 1000 ? n / 1000 + 'K' : String(n),
       onclick: () => { if (qty.readOnly) return; qty.value = n; qty.oninput(); } })));
@@ -1377,7 +1373,7 @@
       h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: (dock ? '🧾 Tạo đơn' : 'Báo giá dịch vụ') + (ctx.name ? ' · ' + ctx.name : '') }),
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
       quick,
-      step(1, 'Link cần làm'), linkIn, uids.el, linkChips,
+      step(1, 'Link cần làm'), linkIn, linkChips,
       cartBox,
       step(2, 'Dịch vụ'),
       h('div', { className: 'field svc-uni' }, pkgSel, uni.el), svcBox, altBox, noteBox, reactBox, commentsBox,
@@ -1854,7 +1850,7 @@
           inp('displayName', 'Tên dịch vụ khách thấy', { style: 'flex:2;min-width:180px' })),
         inp('link', 'Link'),
         x ? h('label', { className: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: needsUid(x, uidCfg), onchange: async e => { const on = e.target.checked; await setNeedsUid(x.id, on); uidCfg = await settings(); draw(); } }),
-          'Máy chủ này cần UID (app tự đổi link thành UID; không được thì dán UID vào ô Link)') : null,
+          'Máy chủ này cần UID (app hỏi UID trước khi tạo đơn)') : null,
         x && needsComments(x) ? inp('comments', 'Nội dung bình luận (mỗi dòng 1 bình luận)', { area: true }) : null,
         h('div', { className: 'row', style: 'gap:8px;align-items:center' },
           h('span', { className: 'hint', style: 'flex:1', textContent: extra ? 'Phần tách / thêm: tạo thành 1 đơn Baostar riêng, không tính thêm tiền khách. Đổi máy chủ ở nút bên trên.'
@@ -1909,6 +1905,7 @@
               onclick: () => { if (opened.has(l.id)) opened.delete(l.id); else opened.add(l.id); draw(); } }),
             h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Đổi máy chủ', disabled: busy, onclick: async () => {
               const v = await pickServerDialog(list.filter(y => stateOf(y)[1] !== 'err' || y.id === sid(l)), sid(l)); if (v) { alt.set(l.id, v); draw(); } } })),
+          x && !l.done && !busy && (UID_ERR.test(l.error || '') || needsUid(x, uidCfg) && !l.uid && !ownUid(l.link)) ? uidAsk(x, l.link) : null,
           !l.done && opened.has(l.id) && !busy ? editForm(l) : null); }));
       const rows = [
         [checking ? '…' : bad.length ? '✗' : '✓', checking ? 'Đang kiểm tra trạng thái máy chủ mới nhất trên web…' : bad.length ? `${bad.length} dòng chưa tạo được (xem dòng đỏ, bấm Đổi máy chủ)` : `${pending.length} đơn sẵn sàng tạo`, !checking && !!bad.length],
@@ -1958,7 +1955,7 @@
           const dup = (await DB.get(ORDERS, [])).find(o => o.payCode === q.payCode && (multi ? o.quoteLineId === l.id : true));
           if (dup) { l.done = { orderId: dup.id, providerOrderId: dup.providerOrderId }; l.error = ''; await saveQuote(q); run.done++; run.ok++; run.last = `✓ Đã có sẵn #${dup.providerOrderId}: ${short}`; continue; }
           try {
-            const r = await addOrder(x, L.link, Number(L.qty), { uid: L.link === l.link && !/\buid\b/i.test(l.error || '') ? l.uid : '', ...(needsComments(x) ? { comments: L.comments || '' } : {}) });
+            const r = await addOrder(x, L.link, Number(L.qty), { uid: L.link === l.link && !UID_ERR.test(l.error || '') ? l.uid : '', ...(needsComments(x) ? { comments: L.comments || '' } : {}) });
             if (r && !r.order) r.order = r.order_id ?? r.orderId ?? r.id;
             if (!r?.order) throw Error('Web dịch vụ không trả mã đơn.');
             const order = orderFor(x, L, r, q, q.lines);
@@ -3005,7 +3002,7 @@
           h('td', {}, h('input', { type: 'checkbox', checked: r.on, disabled: busy, onchange: e => { r.on = e.target.checked; draw(); } })),
           h('td', { className: 'svc-bulk-link' }, plat ? platBadge(plat, 18) : null, h('span', { className: 'svc-w-link' }, h('a', { href: g.link, target: '_blank', rel: 'noopener', textContent: shortLink(g.link) }),
             h('small', { className: 'hint', textContent: `${String(o0.displayName || o0.serviceName).replace(/\s*\((\w+)\)\s*$/, '')} · ${what(g)} · ${fmtTime(g.when)}${said.has(linkKey(g.link)) ? ' · khách vừa gửi link này' : ''}` }))),
-          h('td', {}, chip),
+          h('td', {}, chip, r.uidSvc && !busy ? uidAsk(r.uidSvc, g.link) : null),
           h('td', {}, h('select', { disabled: busy, onchange: e => { r.mode = e.target.value; draw(); } },
             h('option', { value: 'refill', selected: r.mode === 'refill', disabled: !g.ok, textContent: '🛡 Refill Baostar' + (g.ok ? '' : ' (không được)') }),
             h('option', { value: 'bu', selected: r.mode === 'bu', textContent: '🎁 Đơn bù miễn phí' })),
@@ -3058,7 +3055,7 @@
             r.res = `🎁 Đã tạo đơn bù ${r.bu.toLocaleString('vi-VN')}`; r.cls = 'ok';
           }
           run.ok++; run.last = `✓ ${shortLink(r.g.link)}: ${r.res.replace(/^\S+ /, '')}`; batch.items.push(item);
-        } catch (e) { r.res = '✗ ' + e.message; r.cls = 'err'; run.fail++; run.last = `✗ ${shortLink(r.g.link)}: ${e.message}`; if (item.refill.length || item.bu.length) batch.items.push(item); }
+        } catch (e) { r.res = '✗ ' + e.message; r.cls = 'err'; r.uidSvc = e.uidSvc; run.fail++; run.last = `✗ ${shortLink(r.g.link)}: ${e.message}`; if (item.refill.length || item.bu.length) batch.items.push(item); }
         run.done++; draw();
       }
       run.cur = ''; busy = false;

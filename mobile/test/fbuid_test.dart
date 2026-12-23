@@ -45,36 +45,6 @@ void main() {
     expect(uidFromHtml('<meta property="og:url" content="https://www.facebook.com/a/posts/pfbid0x">"post_id":"5555555"', nick), '5555555');
   });
 
-  testWidgets('UidLine: hiện UID khi chọn link; không lấy được thì chạm để dán, lần tạo đơn dùng UID đó', (t) async {
-    uidCache.clear();
-    var hits = 0;
-    client = MockClient((r) async {
-      hits++;
-      return http.Response(r.url.path.contains('lan.nguyen') ? nickHtml : 'login', 200);
-    });
-    Future<void> show(String l) => t.pumpWidget(MaterialApp(home: Scaffold(body: UidLine(l))));
-    await show('https://www.facebook.com/lan'); // đang gõ dở
-    await t.pump(const Duration(milliseconds: 200));
-    await show(nick);
-    expect(find.text('Đang lấy UID…'), findsOneWidget);
-    await t.pump(const Duration(milliseconds: 700));
-    await t.pumpAndSettle();
-    expect(find.text('UID: 100012345678901 · máy chủ này gửi link'), findsOneWidget);
-    expect(find.text('Mở thử UID'), findsOneWidget);
-    expect(hits, 1);
-    const kin = 'https://www.facebook.com/kin';
-    await show(kin);
-    await t.pump(const Duration(milliseconds: 700));
-    await t.pumpAndSettle();
-    await t.tap(find.textContaining('Chưa lấy được UID'));
-    await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField), '777777');
-    await t.tap(find.text('Dùng UID'));
-    await t.pumpAndSettle();
-    expect(find.textContaining('UID: 777777'), findsOneWidget);
-    expect(await fetchUid(kin), '777777');
-  });
-
   group('tạo đơn', () {
     late Map<String, dynamic> store;
     late List<Map> adds;
@@ -121,7 +91,7 @@ void main() {
     });
     Map line() => ((store['quotes']['value']['items'] as List).single as Map)['lines'][0] as Map;
 
-    test('máy chủ thường gửi link, kể cả dòng đã lưu UID; máy chủ cần UID gửi UID', () async {
+    test('máy chủ thường gửi link, kể cả dòng đã lưu UID; máy chủ cần UID không gửi khi chưa có UID', () async {
       reject = (_) => false;
       final q = quote();
       (q['lines'][0] as Map)['uid'] = '777777';
@@ -133,32 +103,24 @@ void main() {
         store['quotes']['value'] = {'items': [quote()], 'gone': {}};
         store['svc']['value']['uidServers'] = {'7': true};
         Cloud.data = {};
-        expect(await placeQuote(quote()), ['9002']);
-        expect(adds.last['link'], '100012345678901');
-      }, () => mock);
-    });
-
-    test('Baostar đòi UID → tự lấy UID, gửi lại 1 lần, nhớ máy chủ, đơn vẫn giữ link', () async {
-      await http.runWithClient(() async {
-        const share = 'https://www.facebook.com/share/1AbC/';
-        ((store['quotes']['value']['items'] as List).single as Map)['lines'][0]['link'] = share;
-        expect(await placeQuote(quote()), ['9002']);
-      }, () => mock);
-      expect([for (final a in adds) a['link']], ['https://www.facebook.com/share/1AbC/', '100012345678901']);
-      expect(store['svc']['value']['uidServers'], {'7': true});
-      expect(store['svc']['value']['apiKey'], 'k');
-      expect((store['orders']['value']['items'] as List).single['link'], 'https://www.facebook.com/share/1AbC/');
-    });
-
-    test('không lấy được UID → không gửi mò, báo lỗi; nhập tay thì tạo được', () async {
-      page = 'Đăng nhập Facebook';
-      await http.runWithClient(() async {
         final err = await placeQuote(quote()).then<Object?>((_) => null, onError: (Object e) => e);
         expect('$err', contains('cần UID'));
         expect(adds, hasLength(1));
+      }, () => mock);
+    });
+
+    test('Baostar đòi UID → không tự gửi UID, báo lỗi, nhớ máy chủ; nhập UID thì tạo được, đơn vẫn giữ link', () async {
+      await http.runWithClient(() async {
+        final err = await placeQuote(quote()).then<Object?>((_) => null, onError: (Object e) => e);
+        expect('$err', contains('UID'));
+        expect(adds.single['link'], nick);
+        expect(store['svc']['value'], {'apiKey': 'k', 'uidServers': {'7': true}});
         expect(line()['uncertain'], isNull);
+        expect(uidLines([line()]), hasLength(1));
         expect(await placeQuote(quote(), uids: {'a': '100012345678901'}), ['9002']);
       }, () => mock);
+      expect(adds.last['link'], '100012345678901');
+      expect((store['orders']['value']['items'] as List).single['link'], nick);
     });
 
     test('lỗi khác (không nhắc UID) → giữ nguyên, không gửi lại', () async {
@@ -176,7 +138,7 @@ void main() {
       expect(adds, hasLength(1));
     });
 
-    testWidgets('askUids: không tự lấy được thì hỏi, dán UID', (t) async {
+    testWidgets('hộp UID: Lấy UID điền số, chưa có số thì không Mở thử / Dùng được; không lấy được thì dán tay', (t) async {
       Cloud.data = {
         'svc': {
           'value': {
@@ -184,23 +146,66 @@ void main() {
           },
         },
       };
-      client = MockClient((_) async => http.Response('login', 200));
+      client = MockClient((r) async => http.Response(r.url.path.contains('lan') ? nickHtml : 'login', 200));
       late BuildContext ctx;
       await t.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (c) {
         ctx = c;
         return const SizedBox();
       }))));
-      final f = askUids(ctx, linesOf(quote()));
+      Map l(String id, String link, [Map more = const {}]) => {'id': id, 'serviceId': '7', 'serviceName': 'F', 'link': link, ...more};
+      final f = askUids(ctx, [
+        l('a', nick),
+        l('kin', 'https://www.facebook.com/kin'),
+        l('so', 'https://www.facebook.com/123456789'),
+        l('co', nick, {'uid': '777777'}),
+        l('xong', nick, {'providerOrderId': '1'}),
+      ]);
       await t.pumpAndSettle();
-      expect(find.text('Dán UID của link'), findsOneWidget);
-      await t.enterText(find.byType(TextField), 'abc');
-      await t.tap(find.text('Dùng UID'));
+      bool on(String s) => t.widget<ButtonStyleButton>(find.ancestor(of: find.text(s), matching: find.bySubtype<ButtonStyleButton>())).onPressed != null;
+      expect((on('Mở thử'), on('Dùng UID này')), (false, false));
+      await t.tap(find.text('Lấy UID'));
       await t.pumpAndSettle();
-      expect(find.textContaining('UID là dãy số'), findsOneWidget);
-      await t.enterText(find.byType(TextField), '100012345678901');
-      await t.tap(find.text('Dùng UID'));
+      expect(find.text('100012345678901'), findsOneWidget);
+      expect((on('Mở thử'), on('Dùng UID này')), (true, true));
+      await t.tap(find.text('Dùng UID này'));
       await t.pumpAndSettle();
-      expect(await f, {'a': '100012345678901'});
+      await t.tap(find.text('Lấy UID'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Chưa tự lấy được'), findsOneWidget);
+      await t.enterText(find.byType(TextField), '555555');
+      await t.pump();
+      await t.tap(find.text('Dùng UID này'));
+      await t.pumpAndSettle();
+      expect(await f, {'a': '100012345678901', 'kin': '555555'});
+    });
+
+    testWidgets('bảng tạo đơn: Baostar báo cần UID → nút Lấy UID ngay tại lỗi → tạo lại thành công', (t) async {
+      late BuildContext ctx;
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (c) {
+        ctx = c;
+        return const SizedBox();
+      }))));
+      await http.runWithClient(() async {
+        List<String>? ids;
+        placeWithProgress(ctx, quote()).then((v) => ids = v);
+        Future<void> settle() async {
+          for (var i = 0; i < 40; i++) {
+            await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+            await t.pump(const Duration(milliseconds: 100));
+          }
+        }
+
+        await settle();
+        expect(adds.single['link'], nick);
+        await t.tap(find.text('Lấy UID rồi tạo lại'));
+        await settle();
+        await t.tap(find.text('Lấy UID'));
+        await settle();
+        await t.tap(find.text('Dùng UID này'));
+        await settle();
+        expect(ids, ['9002']);
+        expect(adds.last['link'], '100012345678901');
+      }, () => mock);
     });
   });
 }

@@ -101,24 +101,16 @@ Future<String> placeLine(Map quote, Map line) async {
   final b = await BaostarStore.load();
   final svc = SmmService('${line['serviceId']}', '${line['serviceName']}', '', 0, 0, 0);
   final link = '${line['link']}';
-  Future<String> add(String target) => b.add(svc, target, (line['qty'] as num).toInt(), comments: '${line['comments'] ?? ''}');
-  Future<String> takeUid() async {
-    final u = await fetchUid(link);
-    if (u.isEmpty) throw ApiError('Máy chủ #${svc.id} cần UID mà app chưa lấy được UID từ link. Vào tab Đơn hàng bấm Tạo đơn để nhập UID');
-    return line['uid'] = u;
-  }
-
-  // Chỉ máy chủ cần UID mới gửi UID (Văn chốt 23/12/2026: sai UID là mất tiền), máy chủ khác gửi link.
-  final had = '${line['uid'] ?? ''}';
-  final target = !needsUid(svc.id, svc.name) ? link : (had.isNotEmpty ? had : await takeUid());
-  String id;
+  // Gửi link. Chỉ máy chủ cần UID mới gửi UID, và chỉ UID Văn đã bấm dùng (sai UID là mất tiền).
+  final must = needsUid(svc.id, svc.name), had = '${line['uid'] ?? ''}';
+  final target = !must ? link : (had.isNotEmpty ? had : ownUid(link));
+  if (target.isEmpty) throw ApiError('Máy chủ #${svc.id} cần UID. Bấm tạo đơn lại ở tab Đơn hàng để lấy hoặc dán UID');
+  final String id;
   try {
-    id = await add(target);
+    id = await b.add(svc, target, (line['qty'] as num).toInt(), comments: '${line['comments'] ?? ''}');
   } catch (e) {
-    // Baostar từ chối vì cần UID (đơn chưa tạo): nhớ máy chủ này rồi gửi lại một lần bằng UID.
-    if (!uidError(e) || target != link || linkUid(link) == link) rethrow;
-    await setNeedsUid([svc.id], true).catchError((_) {});
-    id = await add(await takeUid());
+    if (!must && uidError(e)) await setNeedsUid([svc.id], true).catchError((_) {}); // lần sau hỏi UID trước
+    rethrow;
   }
   final rec = orderRecord(providerOrderId: id, provider: Uri.parse(b.url).host, line: line, quote: quote);
   await Cloud.saveList('orders', upsert: [rec]).catchError((_) {}); // đơn đã chạy trên Baostar: lỗi lưu chung không được chặn
@@ -330,7 +322,7 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
   Object? err;
   var finished = false;
   BuildContext? sheetCtx;
-  final sheet = showModalBottomSheet<void>(
+  final sheet = showModalBottomSheet<bool>(
     context: context,
     isDismissible: false,
     enableDrag: false,
@@ -340,7 +332,7 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
         canPop: false,
         child: ValueListenableBuilder(
           valueListenable: tick,
-          builder: (c, _, _) => _PlaceList(lines, at, finished, err, onClose: () => Navigator.pop(c)),
+          builder: (c, _, _) => _PlaceList(lines, at, finished, err, onClose: () => Navigator.pop(c), onUid: () => Navigator.pop(c, true)),
         ),
       );
     },
@@ -367,8 +359,10 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
     finished = true;
     err = e;
     bump();
-    await sheet; // để Văn xem dòng nào lỗi
-    rethrow;
+    final again = await sheet; // để Văn xem dòng nào lỗi
+    if (again != true || !context.mounted) rethrow;
+    // Lấy UID: hỏi UID rồi chạy lại các dòng chưa có đơn, theo báo giá mới nhất trên kho.
+    return placeWithProgress(context, Cloud.items('quotes').where((q) => q['id'] == quote['id']).firstOrNull ?? quote, onProgress: onProgress);
   }
 }
 
@@ -379,8 +373,8 @@ class _PlaceList extends StatefulWidget {
   final int at;
   final bool finished;
   final Object? err;
-  final VoidCallback onClose;
-  const _PlaceList(this.lines, this.at, this.finished, this.err, {required this.onClose});
+  final VoidCallback onClose, onUid;
+  const _PlaceList(this.lines, this.at, this.finished, this.err, {required this.onClose, required this.onUid});
 
   @override
   State<_PlaceList> createState() => _PlaceListState();
@@ -481,7 +475,15 @@ class _PlaceListState extends State<_PlaceList> {
                     ),
                     Padding(
                       padding: const EdgeInsets.all(12),
-                      child: FilledButton(onPressed: widget.onClose, child: const Text('Đóng')),
+                      child: uidLines(lines).isEmpty
+                          ? FilledButton(onPressed: widget.onClose, child: const Text('Đóng'))
+                          : Row(
+                              children: [
+                                TextButton(onPressed: widget.onClose, child: const Text('Đóng')),
+                                const SizedBox(width: 8),
+                                Expanded(child: FilledButton(onPressed: widget.onUid, child: const Text('Lấy UID rồi tạo lại'))),
+                              ],
+                            ),
                     ),
                   ],
                 ),
@@ -3237,7 +3239,6 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('${_shortLink('${l['link']}')} · SL ${count(l['qty'] as num)} ✎', maxLines: 1, overflow: TextOverflow.ellipsis),
-                          if (isFbLink('${l['link']}')) UidLine('${l['link']}', sends: needsUid('${l['serviceId']}', '${l['serviceName']}')),
                         ],
                       ),
                       trailing: Row(
@@ -3306,14 +3307,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     prefixIcon: const Icon(Icons.link),
                   ),
                 ),
-                for (final l in _targets)
-                  if (isFbLink(l)) UidLine(l, sends: _needsUid),
                 SwitchListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Máy chủ này cần UID'),
                   subtitle: Text(
-                    _needsUid ? 'App tự đổi link thành UID khi tạo đơn. Dán thẳng UID vào ô link cũng được.' : 'Đang gửi link. Bật nếu Baostar bắt buộc UID ở máy chủ này.',
+                    _needsUid ? 'Tạo đơn thì app hỏi UID: có nút Lấy UID và Mở thử, hoặc dán tay.' : 'Đang gửi link. Baostar báo cần UID thì app hỏi UID ngay.',
                     style: const TextStyle(fontSize: 12),
                   ),
                   value: _needsUid,
