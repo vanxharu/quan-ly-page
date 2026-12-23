@@ -72,7 +72,7 @@ function toMsg(m) {
 const keyOf = (acc, thread, group) => `${acc}_${group ? 'g' : ''}${thread}`;
 const splitKey = k => { const m = String(k || '').match(/^(\d+)_(g?)(\d+)$/); return m ? { acc: m[1], group: !!m[2], thread: m[3] } : null; };
 
-function createZaloApi({ Zalo, polyfill, load = () => null, save = () => {}, onList = () => {}, onThread = () => {}, onEvent = () => {}, imageSize = () => ({}) }) {
+function createZaloApi({ Zalo, polyfill, load = () => null, save = () => {}, onList = () => {}, onThread = () => {}, onEvent = () => {}, imageSize = () => ({}), retryMs = 60e3 }) {
   let db = load() || {}, saveT = 0, listT = 0;
   if (db.v !== 2) db = { v: 2, accounts: [], convs: {}, msgs: {}, stickers: {} };
   const live = new Map(); // id nick → { api, state, err }
@@ -193,16 +193,23 @@ function createZaloApi({ Zalo, polyfill, load = () => null, save = () => {}, onL
     } catch (e) { onEvent({ type: 'error', error: String(e?.message || e).slice(0, 160) }); return { error: String(e?.message || e).slice(0, 160) }; }
     finally { qrBusy = null; }
   };
-  // Bật app: đăng nhập lại mọi nick đã lưu.
-  const start = async () => {
-    for (const a of db.accounts) if (!live.get(a.id)?.api) {
+  // Bật app: đăng nhập lại mọi nick đã lưu. Mất mạng (app tự mở cùng Windows, mạng chưa lên) thì tự thử lại; chỉ phiên hỏng thật mới bắt quét QR.
+  const NET = /Không kết nối được|fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN|net::ERR_/i;
+  let retryT = 0;
+  const start = async retry => {
+    clearTimeout(retryT); let offline = false;
+    for (const a of db.accounts) if (!live.get(a.id)?.api && !(retry && live.get(a.id)?.state === 'login')) {
       live.set(a.id, { state: 'loading', err: '' });
-      try { await login(a.creds, { web: a.web }); } catch (e) { live.set(a.id, { state: 'login', err: 'Phiên Zalo hết hạn: quét QR lại. (' + String(e?.message || e).slice(0, 80) + ')' }); }
+      try { await login(a.creds, { web: a.web }); } catch (e) {
+        if (!live.has(a.id)) continue; // đã gỡ nick / dừng trong lúc đăng nhập
+        const net = NET.test([e?.message || e, e?.cause?.code, e?.cause?.message].join(' ')); offline ||= net;
+        live.set(a.id, net ? { state: 'paused', err: 'Không có mạng: app tự nối lại Zalo sau 1 phút.' } : { state: 'login', err: 'Phiên Zalo hết hạn: quét QR lại. (' + String(e?.message || e).slice(0, 80) + ')' }); }
     }
+    if (offline) { retryT = setTimeout(() => start(true).catch(() => {}), retryMs); retryT.unref?.(); }
     return [...live.values()].some(s => s.api);
   };
   const resume = () => { for (const s of live.values()) if (s.api && s.state !== 'ready') try { s.api.listener.start({ retryOnClose: true }); s.state = 'ready'; s.err = ''; } catch {} };
-  const stop = () => { for (const s of live.values()) try { s.api?.listener.stop(); } catch {} live.clear(); };
+  const stop = () => { clearTimeout(retryT); for (const s of live.values()) try { s.api?.listener.stop(); } catch {} live.clear(); };
   const remove = id => { try { live.get(id)?.api?.listener.stop(); } catch {} live.delete(id);
     db.accounts = db.accounts.filter(a => a.id !== id); for (const k of Object.keys(db.convs)) if (db.convs[k].acc === id) { delete db.convs[k]; delete db.msgs[k]; }
     persist(); pushList(); return { ok: true }; };

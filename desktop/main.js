@@ -572,7 +572,7 @@ app.whenReady().then(async () => {
       if (fbLike) {
         const box = await w.webContents.executeJavaScript(`(() => {
           const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-          const LAB = /^(Tất cả cảm xúc|All reactions|Xem ai đã bày tỏ cảm xúc|See who reacted)|^[\d][\d.,]*\s*(K|N|Tr|M)?\s*(cảm xúc|reactions?)$|^(Thích|Like|Yêu thích|Love)\s*:\s*[\d]/i;
+          const LAB = /^(Tất cả cảm xúc|All reactions|Xem ai đã bày tỏ cảm xúc|See who reacted)|^\\d[\\d.,]*\\s*(K|N|Tr|M)?\\s*(cảm xúc|reactions?)$|^(Thích|Like|Yêu thích|Love)\\s*:\\s*\\d/i;
           const TXT = /^(Tất cả cảm xúc:?\\s*)?[\\d][\\d.,]*\\s*(K|N|Tr|M)?\\s*(bình luận|comments?|lượt chia sẻ|chia sẻ|shares?|lượt xem|views?)$/i;
           const cands = [...document.querySelectorAll('[aria-label]')].filter(el => LAB.test(el.getAttribute('aria-label') || '') && vis(el))
             .concat([...document.querySelectorAll('span, div')].filter(el => el.childElementCount <= 1 && TXT.test((el.innerText || '').trim()) && vis(el)));

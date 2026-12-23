@@ -138,6 +138,7 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
   async function waitText(w, A, B, timeout, step, before) {
     step('ChatGPT đang viết…');
     // Xong khi: có tin trả lời mới, không còn nút Dừng, và chữ đứng yên 2 lần đọc liền nhau.
+    const clean = t => t.replaceAll(A, '').replaceAll(B, '').trim();
     let last = '', stable = 0; const end = Date.now() + timeout;
     while (Date.now() < end) {
       await sleep(800);
@@ -152,10 +153,10 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
       const ia = page.lastIndexOf(A), ib = page.lastIndexOf(B);
       if (ia >= 0 && ib > ia) { const seg = page.slice(ia + A.length, ib).trim(); if (/"replies"|\{/.test(seg)) return seg; }
       if (r.err && !r.t) throw Error('ChatGPT báo lỗi: ' + r.err);
-      if (r.t && !r.busy && r.t === last) { if (++stable >= 2) return r.t; } else stable = 0;
+      if (r.t && !r.busy && r.t === last) { if (++stable >= 2) return clean(r.t); } else stable = 0;
       last = r.t;
     }
-    if (last) return last;
+    if (last) return clean(last);
     try { saveDebug?.({ when: new Date().toISOString(), url: w.webContents.getURL?.(),
       html: (await js(w, `(document.querySelector('main') || document.body).outerHTML`).catch(() => '')).slice(-200000) }); } catch {}
     const why = await js(w, `(() => { const a = ${ASSIST}; return 'tin trả lời: ' + a.length + ', có mã: ' + (document.body.innerText.split(${JSON.stringify(A)}).length - 1) + ', đang viết: ' + !!document.querySelector('button[aria-label*="Stop"],[data-testid="stop-button"]') + ', trang: ' + location.pathname; })()`).catch(() => '');
