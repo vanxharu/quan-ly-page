@@ -442,9 +442,12 @@ Future<void> reactTo(Conversation c, String mid, String? emoji) => fbPost('/${c.
 });
 
 /// Gửi ảnh (tệp trên máy) cho khách. test: tin "Gửi thử", gắn mã bot để máy chủ không tưởng nhân viên trả lời tay rồi cho bot im lặng.
-Future<void> sendImage(Conversation c, List<int> bytes, String filename, {bool test = false}) async {
-  final req = http.MultipartRequest('POST', Uri.parse('$graph/${c.page.id}/messages').replace(queryParameters: {'access_token': c.page.token}))
-    ..fields['recipient'] = jsonEncode({'id': c.customerId})
+Future<void> sendImage(Conversation c, List<int> bytes, String filename, {bool test = false}) =>
+    sendImageTo(c.page, c.customerId, bytes, filename, test: test);
+
+Future<void> sendImageTo(FbPage page, String psid, List<int> bytes, String filename, {bool test = false}) async {
+  final req = http.MultipartRequest('POST', Uri.parse('$graph/${page.id}/messages').replace(queryParameters: {'access_token': page.token}))
+    ..fields['recipient'] = jsonEncode({'id': psid})
     ..fields['messaging_type'] = 'RESPONSE'
     ..fields['message'] = jsonEncode({
       'attachment': {

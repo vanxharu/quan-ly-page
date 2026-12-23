@@ -17,6 +17,7 @@ import 'orderdetail.dart' show OrderDetailScreen;
 import 'pageextra.dart' show blockOnPage;
 import 'theme.dart';
 import 'push.dart';
+import 'ticket.dart';
 
 /// Ảnh khách đã hỏi Graph trong phiên chạy app (khoá Conversation.key → link, '' = Facebook không có ảnh).
 /// Đăng xuất xoá (clearPicCache).
@@ -1301,6 +1302,7 @@ class _ChatScreenState extends State<ChatScreen> {
         var told = '';
         try {
           await sendTextTo(c, await orderDoneMsg(q, ids));
+          unawaited(sendOrderTicket(c.page, c.customerId, TicketKind.paid, [q], ids: ids));
         } catch (e) {
           told = ' (nhắn khách lỗi: ${friendlyError(e)})';
         }

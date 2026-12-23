@@ -13,6 +13,7 @@ import 'baostar.dart';
 import 'cloud.dart';
 import 'notify.dart';
 import 'theme.dart';
+import 'ticket.dart';
 
 const bankChannel = MethodChannel('quanlypage/bank');
 
@@ -244,6 +245,7 @@ Future<void> _handle(Map i, bool auto) async {
       'Đã nhận ${money(amount)} · $name',
       'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}${told ? ' và nhắn khách' : ' (chưa nhắn được khách)'}.',
     );
+    if (told) await sendOrderTicket(await savedPage('${q['pageKey'] ?? ''}'), '${q['psid'] ?? ''}', TicketKind.paid, [q], ids: ids);
   } catch (e) {
     // Mất kết nối lúc tạo đơn: Baostar có thể đã tạo, không bảo "tạo lại" (tránh trừ tiền 2 lần).
     final unsure = '$e'.contains(uncertainMsg);

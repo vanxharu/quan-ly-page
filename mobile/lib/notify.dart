@@ -14,7 +14,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'api.dart' show friendlyError, server, splitMessage;
+import 'api.dart' show FbPage, friendlyError, server, splitMessage;
 
 const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
 const _appId = String.fromEnvironment('FIREBASE_APP_ID');
@@ -59,15 +59,18 @@ Map<String, dynamic>? _decode(String? p) {
   }
 }
 
-/// Token Page lưu trên máy (đăng nhập trong app).
-Future<String> _pageToken(String pageId) async {
+/// Page lưu trên máy (đăng nhập trong app), dùng được ở luồng nền.
+Future<FbPage?> savedPage(String pageId) async {
   try {
     final pages = jsonDecode(await const FlutterSecureStorage().read(key: 'pages') ?? '[]') as List;
-    return '${pages.whereType<Map>().where((p) => '${p['id']}' == pageId).firstOrNull?['token'] ?? ''}';
+    final p = pages.whereType<Map>().where((p) => '${p['id']}' == pageId).firstOrNull;
+    return p == null ? null : FbPage(pageId, '${p['name'] ?? ''}', '${p['token'] ?? ''}', '${p['picture'] ?? ''}');
   } catch (_) {
-    return '';
+    return null;
   }
 }
+
+Future<String> _pageToken(String pageId) async => (await savedPage(pageId))?.token ?? '';
 
 Future<Uint8List?> _get(String url) async {
   try {

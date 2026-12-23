@@ -30,3 +30,13 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # Phông của ảnh vé gửi khách (ticket.dart), giống bản PC. Giấy phép: fonts/OFL.txt.
+  fonts:
+    - family: Be Vietnam Pro
+      fonts:
+        - asset: fonts/BeVietnamPro-SemiBold.ttf
+          weight: 600
+        - asset: fonts/BeVietnamPro-Bold.ttf
+          weight: 700
+        - asset: fonts/BeVietnamPro-ExtraBold.ttf
+          weight: 800
