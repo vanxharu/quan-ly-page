@@ -1,6 +1,6 @@
 // Máy chủ Baostar cần UID (mã số Facebook) thay cho link: nhận ra máy chủ, hỏi UID (nút Lấy UID, Mở thử, hoặc dán tay).
 // App không bao giờ tự gửi UID chưa được Văn bấm dùng: sai UID là mất tiền (Văn chốt 23/12/2026).
-// UID nằm ở trường 'uid' của dòng báo giá (link vẫn giữ để hiện và so trùng); PC và máy chủ bot dùng cùng trường này.
+// UID để gửi Baostar nằm ở trường 'uid' của dòng báo giá (link vẫn giữ để hiện và so trùng); PC và máy chủ bot dùng cùng trường này.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -140,6 +140,7 @@ Future<Map<String, String>?> askUids(BuildContext context, List<Map> lines) asyn
     final v = await _uidDialog(context, l);
     if (v == null) return null;
     got[l] = v;
+    if (v != l) uidCache[l] = v; // tin gửi khách cũng ghi đúng UID này
   }
   // Lỗi do máy chủ bot ghi lại: máy chủ dịch vụ này chưa được nhớ là cần UID.
   final fresh = {for (final l in need) if (!needsUid(lineServer(l), '${l['serviceName'] ?? ''}')) lineServer(l)};
@@ -191,8 +192,7 @@ Future<String?> _uidDialog(BuildContext context, String link) {
                       label: const Text('Lấy UID'),
                     ),
                     TextButton.icon(
-                      // Trình duyệt trong app: app Facebook hay bỏ qua link https và chỉ hiện Bảng feed.
-                      onPressed: id.isEmpty ? null : () => launchUrl(Uri.parse('https://www.facebook.com/$id'), mode: LaunchMode.inAppBrowserView),
+                      onPressed: id.isEmpty ? null : () => openUid(id),
                       icon: const Icon(Icons.open_in_new, size: 16),
                       label: const Text('Mở thử'),
                     ),
@@ -217,3 +217,89 @@ Future<String?> _uidDialog(BuildContext context, String link) {
     ),
   );
 }
+
+/// Lấy UID cho các dòng để hiện cho khách (trường 'uidShow'; không dùng để tạo đơn). Tối đa 5 giây, không lấy được thì bỏ qua.
+Future<void> loadUids(List<Map> lines) async {
+  final links = {for (final l in lines) '${l['link'] ?? ''}'}.toList();
+  Future<void> run() async {
+    for (var i = 0; i < links.length; i += 5) {
+      // 5 trang một lúc, đỡ bị Facebook chặn khi đơn nhiều link
+      await Future.wait([
+        for (final link in links.skip(i).take(5))
+          fetchUid(link).then((id) {
+            if (id.isEmpty) return;
+            for (final l in lines.where((l) => '${l['link'] ?? ''}' == link)) {
+              l['uidShow'] = id;
+            }
+          }),
+      ]);
+    }
+  }
+
+  await run().timeout(const Duration(seconds: 5), onTimeout: () {});
+}
+
+/// "🆔 UID: https://www.facebook.com/<UID>" cho từng link (không trùng): Messenger tự biến thành link bấm được.
+List<String> uidRows(List<Map> lines) => {
+  for (final l in lines)
+    if ([l['uid'], l['uidShow'], linkUid('${l['link'] ?? ''}')].map((v) => '${v ?? ''}').where(RegExp(r'^\d{5,30}$').hasMatch).firstOrNull case final id?)
+      '🆔 UID: ${uidUrl(id)}',
+}.toList();
+
+String uidUrl(String id) => 'https://www.facebook.com/$id';
+
+/// Link Facebook → hiện dòng UID bên dưới lúc tạo đơn.
+bool isFbLink(String link) => link.startsWith('http') && (switch (_uri(link)) { final u? => _isFb(u), _ => false });
+
+/// Dòng "UID: …" dưới link lúc tạo đơn: tự lấy khi chọn / gõ link, chạm để mở. Đặt key theo link để đổi link là lấy lại.
+class UidLine extends StatefulWidget {
+  final String link;
+  UidLine(this.link) : super(key: ValueKey('uid$link'));
+  @override
+  State<UidLine> createState() => _UidLineState();
+}
+
+class _UidLineState extends State<UidLine> {
+  late String? id = uidCache[widget.link] ?? (linkUid(widget.link).isEmpty ? null : linkUid(widget.link)); // null = đang lấy
+  Timer? wait;
+
+  @override
+  void initState() {
+    super.initState();
+    if (id == null) {
+      // Đang gõ dở thì chưa hỏi Facebook.
+      wait = Timer(const Duration(milliseconds: 600), () async {
+        final v = await fetchUid(widget.link);
+        if (mounted) setState(() => id = v);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    wait?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = id, ok = v != null && v.isNotEmpty;
+    return InkWell(
+      onTap: ok ? () => openUid(v) : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Text(
+          v == null
+              ? 'Đang lấy UID…'
+              : ok
+              ? 'UID: $v ↗'
+              : 'Chưa lấy được UID của link này',
+          style: TextStyle(fontSize: 13, color: ok ? Bs.blue : Bs.text2, decoration: ok ? TextDecoration.underline : null),
+        ),
+      ),
+    );
+  }
+}
+
+/// Trình duyệt trong app: app Facebook hay bỏ qua link https và chỉ hiện Bảng feed.
+Future<bool> openUid(String id) => launchUrl(Uri.parse(uidUrl(id)), mode: LaunchMode.inAppBrowserView);

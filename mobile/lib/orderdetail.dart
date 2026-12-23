@@ -10,6 +10,7 @@ import 'api.dart';
 import 'assets.dart' show isOwnOrder;
 import 'baostar.dart';
 import 'cloud.dart';
+import 'fbuid.dart';
 import 'main.dart';
 import 'theme.dart';
 
@@ -146,7 +147,10 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   Future<void> tell() async {
-    final c = customerConv(o)!, text = TextEditingController(text: orderStatusMsg(o));
+    final c = customerConv(o)!;
+    await loadUids([o]);
+    if (!mounted) return;
+    final text = TextEditingController(text: orderStatusMsg(o));
     final ok = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
@@ -314,6 +318,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
   Future<void> resend(Conversation c) async {
     setState(() => busy = true);
     try {
+      await loadUids(linesOf(widget.q));
       await sendTextTo(c, quoteText(widget.q));
       final qr = qrUrl(invoice, widget.q);
       if (qr.isNotEmpty) await sendImageUrl(c, qr);

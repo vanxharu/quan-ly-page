@@ -440,6 +440,8 @@ function placedText(q, made) {
   return ['Dạ shop đã lên đơn cho mình đúng giờ hẹn rồi ạ ✅',
     ...made.map(o => `• ${svcName(o)} · ${vn(o.items?.[0]?.qty)} · đơn #${o.providerOrderId}${links.length > 1 ? `\n   ${o.link}` : ''}`),
     ...(links.length === 1 ? [`🔗 ${links[0]}`] : []),
+    // UID app đã lấy lúc hẹn giờ; Messenger tự biến thành link bấm được.
+    ...new Set(linesOfQ(q).filter(l => made.some(o => o.quoteLineId === l.id)).map(l => [l.uid, l.uidShow].find(v => /^\d{5,30}$/.test(v || ''))).filter(Boolean).map(u => `🆔 UID: https://www.facebook.com/${u}`)),
     ...(paid > 0 ? [`💰 Đã nhận: ${vn(paid)}đ${q.payCode ? ` (mã ${q.payCode})` : ''}`] : []),
     '⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️'].join('\n');
 }
@@ -948,4 +950,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, orderTarget, svcName, serve };
+if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, orderTarget, placedText, svcName, serve };

@@ -239,7 +239,7 @@ Future<void> _handle(Map i, bool auto) async {
       return;
     }
     final ids = await placeQuote(q);
-    final told = await sendAsPage('${q['pageKey'] ?? ''}', '${q['psid'] ?? ''}', orderDoneText(q, ids));
+    final told = await sendAsPage('${q['pageKey'] ?? ''}', '${q['psid'] ?? ''}', await orderDoneMsg(q, ids));
     await bankAlert(
       'Đã nhận ${money(amount)} · $name',
       'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}${told ? ' và nhắn khách' : ' (chưa nhắn được khách)'}.',

@@ -109,6 +109,7 @@ Future<String> placeLine(Map quote, Map line) async {
   try {
     id = await b.add(svc, target, (line['qty'] as num).toInt(), comments: '${line['comments'] ?? ''}');
   } catch (e) {
+    if (uidError(e)) uidCache.remove(link); // UID vừa bị chê thì đừng điền lại
     if (!must && uidError(e)) await setNeedsUid([svc.id], true).catchError((_) {}); // lần sau hỏi UID trước
     rethrow;
   }
@@ -807,6 +808,7 @@ bool isPartial(Map o) => '${o['svcStatus'] ?? ''}'.toLowerCase() == 'partial';
 String orderStatusMsg(Map o) {
   final id = o['providerOrderId'] != null ? ' #${o['providerOrderId']}' : '';
   final what = 'Dạ đơn$id (${custLabel(o)}) của mình';
+  final uid = uidRows([o]).map((r) => '\n$r').join();
   final qty = orderQty(o), rem = num.tryParse('${o['remains'] ?? ''}');
   if (o['status'] == 'done' && isPartial(o)) {
     final p = orderProgress(o);
@@ -816,8 +818,8 @@ String orderStatusMsg(Map o) {
     'done' => '$what đã HOÀN THÀNH rồi ạ ✅ Bạn kiểm tra giúp shop nhé, cần gì thêm cứ nhắn shop ạ ❤️',
     'cancelled' => '$what bị hệ thống huỷ ạ ⛔ Shop sẽ chạy lại hoặc hoàn tiền cho bạn, bạn chờ shop chút nhé.',
     'shipping' =>
-      '$what đang chạy ạ 🚀${rem != null && qty > 0 ? ' Đã lên ${count(max(0, qty - rem))}/${count(qty)}.' : ''} Bạn để ý giúp shop nhé ❤️',
-    _ => '$what đã lên hệ thống, đang chờ chạy ạ ⏳ Bạn để ý giúp shop nhé ❤️',
+      '$what đang chạy ạ 🚀${rem != null && qty > 0 ? ' Đã lên ${count(max(0, qty - rem))}/${count(qty)}.' : ''} Bạn để ý giúp shop nhé ❤️$uid',
+    _ => '$what đã lên hệ thống, đang chờ chạy ạ ⏳ Bạn để ý giúp shop nhé ❤️$uid',
   };
 }
 
@@ -840,7 +842,7 @@ String quoteText(Map q) {
   final what = lines.length > 1
       ? '🧾 Báo giá ${lines.length} dịch vụ:\n${lines.map((l) => '• ${custLabel(l)} · SL ${count(l['qty'] as num)} · ${money((l['sell'] ?? 0) as num)}').join('\n')}\n'
       : '🧾 Báo giá: ${custLabel(linesOf(q).first)}\nSố lượng: ${count((q['qty'] ?? 0) as num)}\n';
-  return '$what'
+  return '$what${uidRows(linesOf(q)).map((r) => '$r\n').join()}'
       '💰 Thành tiền: ${money(quoteDue(q))}$bank\n'
       '⚠️ Nội dung chuyển khoản BẮT BUỘC ghi đúng: ${q['payCode']}\n'
       '(ghi sai/thiếu mã shop không tự nhận được tiền)\n'
@@ -1071,7 +1073,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       try {
         // Báo giá tạo ở PC không có PSID: tìm hội thoại của khách trong hộp thư đã lưu.
         final psid = '${q['psid'] ?? ''}'.isNotEmpty ? '${q['psid']}' : psids['${q['customerKey'] ?? ''}'] ?? '';
-        if (!await tellQuoteCustomer({...q, 'psid': psid}, orderDoneText(q, ids))) told = ' (chưa nhắn khách: không tìm thấy hội thoại)';
+        if (!await tellQuoteCustomer({...q, 'psid': psid}, await orderDoneMsg(q, ids))) told = ' (chưa nhắn khách: không tìm thấy hội thoại)';
       } catch (e) {
         told = ' (nhắn khách lỗi: ${friendlyError(e)})';
       }
@@ -1208,7 +1210,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         final ids = await placeQuote(q, uids: uids, onProgress: (d, n) => mounted ? setState(() => prog['${q['id']}'] = (d, n)) : null);
         ok++;
         final psid = '${q['psid'] ?? ''}'.isNotEmpty ? '${q['psid']}' : psids['${q['customerKey'] ?? ''}'] ?? '';
-        await tellQuoteCustomer({...q, 'psid': psid}, orderDoneText(q, ids)).catchError((_) => false);
+        await tellQuoteCustomer({...q, 'psid': psid}, await orderDoneMsg(q, ids)).catchError((_) => false);
       } catch (_) {
         fail++;
       }
@@ -1946,9 +1948,17 @@ String orderDoneText(Map q, List<String> ids) {
     ...rows,
     if (ids.length != ls.length) 'Mã đơn: ${ids.map((i) => '#$i').join(', ')}',
     if (links.length == 1) '🔗 ${links.first}',
+    ...uidRows(ls),
     if (paid > 0) '💰 Đã nhận: ${money(paid)}${'${q['payCode'] ?? ''}'.isNotEmpty ? ' (mã ${q['payCode']})' : ''}',
     '⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️',
   ].join('\n');
+}
+
+/// [orderDoneText] kèm UID của link (báo giá của bot / PC chưa có sẵn UID).
+Future<String> orderDoneMsg(Map q, List<String> ids) async {
+  final ls = linesOf(q);
+  await loadUids(ls);
+  return orderDoneText({...q, 'lines': ls}, ids);
 }
 
 /// Gửi tin cho khách của báo giá (theo Page + PSID lưu trong báo giá). Không có khách/Page → bỏ qua, trả false.
@@ -2362,7 +2372,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     for (final l in lines) {
       if (uids['${l['id']}'] case final u?) l['uid'] = u;
     }
-    return true;
+    await loadUids(lines); // để tin gửi khách (cả tin máy chủ nhắn lúc lên đơn hẹn giờ) có UID
+    return mounted;
   }
 
   Future<void> _toggleUid(bool on) async {
@@ -2888,7 +2899,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       _advance();
       var told = '';
       try {
-        if (cust != null) await sendTextTo(cust!, orderDoneText(quote, ids));
+        if (cust != null) await sendTextTo(cust!, await orderDoneMsg(quote, ids));
         await _finish();
       } catch (e) {
         told = ' (nhắn khách lỗi: ${friendlyError(e)})';
@@ -3239,6 +3250,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('${_shortLink('${l['link']}')} · SL ${count(l['qty'] as num)} ✎', maxLines: 1, overflow: TextOverflow.ellipsis),
+                          if (isFbLink('${l['link']}')) UidLine('${l['link']}'),
                         ],
                       ),
                       trailing: Row(
@@ -3307,6 +3319,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     prefixIcon: const Icon(Icons.link),
                   ),
                 ),
+                for (final l in _targets)
+                  if (isFbLink(l)) UidLine(l),
                 SwitchListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,

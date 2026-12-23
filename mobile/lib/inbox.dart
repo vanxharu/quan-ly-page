@@ -1300,7 +1300,7 @@ class _ChatScreenState extends State<ChatScreen> {
         final ids = await placeWithProgress(context, q, onProgress: (d, n) => mounted ? setState(() => payStep = 'Đang tạo đơn $d/$n…') : null);
         var told = '';
         try {
-          await sendTextTo(c, orderDoneText(q, ids));
+          await sendTextTo(c, await orderDoneMsg(q, ids));
         } catch (e) {
           told = ' (nhắn khách lỗi: ${friendlyError(e)})';
         }
