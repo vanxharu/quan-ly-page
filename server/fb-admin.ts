@@ -604,11 +604,13 @@ async function vault_get({ userToken, have }) {
   return { user: id, data: changedParts(row?.data || {}, have), updated_at: row?.updated_at || null };
 }
 // Danh sách { items, gone } (đơn, báo giá, nhãn khách): gộp theo id như mergeList của PC / app, bản sửa sau thắng, id đã xoá không quay lại.
+// Khách đã xoá mà sau đó được gắn nhãn / ghi chú tay lại thì sống lại (id khách có dấu |); đơn, báo giá đã xoá thì không.
+const revived = (x, t) => String(x.id).includes('|') && Number(x.updatedAt || x.at || 0) > t && !!(x.manualLabels?.length || x.notes?.length || x.stage || x.orderStatus);
 const isList = v => Array.isArray(v?.items) && !!v.gone && typeof v.gone === 'object';
 function mergeLists(mine, cur) {
   const stamp = x => Number(x?.updatedAt || x?.at || 0), gone = { ...cur.gone }, by = new Map();
   for (const [id, t] of Object.entries(mine.gone)) gone[id] = Math.max(Number(gone[id]) || 0, Number(t) || 0);
-  for (const x of [...mine.items, ...cur.items]) { if (!x?.id || x.id in gone) continue; const c = by.get(x.id); if (!c || stamp(x) > stamp(c)) by.set(x.id, x); }
+  for (const x of [...mine.items, ...cur.items]) { if (!x?.id || x.id in gone && !revived(x, gone[x.id])) continue; const c = by.get(x.id); if (!c || stamp(x) > stamp(c)) by.set(x.id, x); }
   return { ...cur, ...mine, items: [...by.values()], gone };
 }
 // Ghi từng phần (parts: { tên: { at, value } }). Danh sách thì gộp (máy kia vừa thêm đơn, hoặc đồng hồ hai máy lệch nhau, không mất đơn nào);

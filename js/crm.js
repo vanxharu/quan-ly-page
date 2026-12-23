@@ -12,17 +12,18 @@
     toast(`${title}: ${body}`, 5000);
   };
 
+  let writing = Promise.resolve(); // sửa lần lượt: hai khách cập nhật cùng lúc không lần nào đè mất lần kia
   const crm = App.crm = {
     STAGES, ORDER_STATUSES,
     async all() { return DB.get(CRM, {}); },
     async get(key) { return (await DB.get(CRM, {}))[key] || {}; },
-    async update(key, patch) {
+    update: (key, patch) => writing = writing.catch(() => {}).then(async () => {
       const all = await DB.get(CRM, {}), before = all[key]?.manualLabels || [];
       all[key] = { labels: [], notes: [], ...(all[key] || {}), ...patch, readAt: Date.now() };
       if (patch.manualLabels) App.inbox?.zaloLabelSync?.(key, before, patch.manualLabels);
       await DB.set(CRM, all);
       return all[key];
-    },
+    }),
     async addLabels(key, labels, base) {
       const cur = await crm.get(key);
       const next = [...new Set([...(cur.labels || []), ...labels])];

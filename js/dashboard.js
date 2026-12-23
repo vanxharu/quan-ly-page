@@ -11,9 +11,9 @@
     async refresh() {
       const sel = App.selected(), selKey = sel.map(p => p.id).join();
       if (!cache || cacheKey !== selKey || Date.now() - at > 5 * 60e3) {
-        cacheKey = selKey;
+        cacheKey = selKey; cache = null;
         $('dbCards').replaceChildren(empty(`Đang đọc số liệu của ${sel.length} Page…`));
-        cache = await pool(sel, 5, async p => {
+        const loaded = await pool(sel, 5, async p => {
           const t = p.access_token, r = { page: p };
           const [info, convs, sched, last] = await Promise.all([
             api(`/${p.id}`, { fields: 'followers_count,fan_count' }, 'GET', t).catch(e => ({ error: e.message })),
@@ -27,7 +27,8 @@
           r.lastPost = last.data?.[0] ? new Date(last.data[0].created_time).getTime() : 0;
           return r;
         });
-        at = Date.now();
+        if (cacheKey !== selKey) return; // đã đổi Page trong lúc đọc: lần tải sau lo phần hiển thị
+        cache = loaded; at = Date.now();
       }
       const queue = await DB.get('fbScheduleQueueV1', []);
       const appts = (await DB.get('inboxApptsV1', [])).filter(a => !a.done);

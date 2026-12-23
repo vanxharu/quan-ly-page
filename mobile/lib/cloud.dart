@@ -18,6 +18,12 @@ int now() => DateTime.now().millisecondsSinceEpoch;
 num _num(Object? v) => v is num ? v : num.tryParse('${v ?? ''}') ?? 0;
 num _stamp(Map x) => _num(x['updatedAt'] ?? x['at']);
 
+/// Khách đã xoá khỏi danh sách (trên PC) mà sau đó được gắn nhãn / ghi chú tay lại thì sống lại (id khách có dấu |); đơn, báo giá đã xoá thì không.
+bool _revived(Map x, num t) =>
+    '${x['id']}'.contains('|') &&
+    _stamp(x) > t &&
+    ([x['manualLabels'], x['notes']].any((l) => l is List && l.isNotEmpty) || [x['stage'], x['orderStatus']].any((v) => '${v ?? ''}'.isNotEmpty));
+
 /// Gộp hai bản danh sách như web (js/vault.js mergeList): theo id, bản sửa sau thắng; id trong "gone" (đã xoá) bị bỏ.
 Map<String, dynamic> mergeList(Map? a, Map? b) {
   final gone = <String, num>{};
@@ -28,7 +34,7 @@ Map<String, dynamic> mergeList(Map? a, Map? b) {
   List items(Map? m) => m?['items'] is List ? m!['items'] as List : const [];
   for (final x in [...items(a), ...items(b)].whereType<Map>()) {
     final id = '${x['id'] ?? ''}';
-    if (id.isEmpty || gone.containsKey(id)) continue;
+    if (id.isEmpty || gone[id] != null && !_revived(x, gone[id]!)) continue;
     final c = by[id];
     if (c == null || _stamp(x) > _stamp(c)) by[id] = x;
   }

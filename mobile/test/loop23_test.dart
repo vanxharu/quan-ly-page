@@ -77,4 +77,21 @@ void main() {
     final r = await askStatuses(Baostar('K'), [for (var i = 1; i <= 7; i++) {'id': 'o$i', 'providerOrderId': '$i'}]);
     expect([r.changed.length, r.failed, r.error], [6, 1, isA<ApiError>()]);
   });
+
+  test('khách đã xoá: gắn nhãn tay lại thì sống lại, nhãn tự gắn thì không; đơn đã xoá không quay lại', () {
+    final m = mergeList(
+      {
+        'items': [],
+        'gone': {'1|lan': 5, '1|mai': 5, 'o1': 5},
+      },
+      {
+        'items': [
+          {'id': '1|lan', 'updatedAt': 9, 'manualLabels': ['VIP']},
+          {'id': '1|mai', 'updatedAt': 9, 'labels': ['Hỏi giá']},
+          {'id': 'o1', 'updatedAt': 9, 'notes': ['x']},
+        ],
+      },
+    );
+    expect([for (final x in m['items'] as List) x['id']], ['1|lan']);
+  });
 }
