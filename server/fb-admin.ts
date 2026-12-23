@@ -270,6 +270,20 @@ function svcName(o) {
   return emo ? `${base} ${emo}` : base;
 }
 const vn = n => Number(n || 0).toLocaleString('vi-VN');
+// Máy chủ dịch vụ cần UID: gửi l.uid (app đã lấy), không có thì lấy số có sẵn trong link Facebook (như linkUid ở js/lib/pure.js).
+function orderTarget(svc, svcweb, l) {
+  const id = String(l.serviceId), need = svc.uidServers?.[id] ?? ((svcweb?.uid || []).map(String).includes(id) || /\buid\b/i.test(l.serviceName || ''));
+  if (l.uid) return l.uid;
+  if (!need) return l.link;
+  let uid = '';
+  try {
+    const u = new URL(l.link), num = v => (String(v || '').match(/^(?:\d+_)?(\d{5,30})$/) || [])[1] || '', segs = u.pathname.split('/').filter(Boolean);
+    const k = ['story_fbid', 'fbid', 'v', 'multi_permalinks'].find(x => u.searchParams.has(x));
+    if (/(^|\.)(facebook|fb)\.com$/i.test(u.hostname) && segs[0] !== 'share') uid = num(k ? u.searchParams.get(k) : segs[0] === 'profile.php' ? u.searchParams.get('id') : segs[segs.length - 1]);
+  } catch {}
+  if (!uid) throw new Error(`Máy chủ #${id} cần UID, chưa lấy được từ link. Mở app, tab Đơn hàng bấm Tạo đơn để nhập UID`);
+  return uid;
+}
 async function smmCall(svc, action, params) {
   // unsure: đã gửi lệnh mà không đọc được trả lời → không biết Baostar đã làm hay chưa (tạo đơn thì không được tự tạo lại).
   const r = await fetch(svc.apiUrl || 'https://smm.baostar.net/api/v2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: svc.apiKey, action, ...params }) })
@@ -457,7 +471,7 @@ async function lockQuote(uid, q0, now) {
   return q;
 }
 async function scheduledOrders(now = Date.now()) {
-  const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,quotes:data->quotes,orders:data->orders&data->quotes->>value=like.*scheduleAt*`);
+  const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,quotes:data->quotes,orders:data->orders,svcweb:data->svcweb&data->quotes->>value=like.*scheduleAt*`);
   const out = { scheduled: 0, scheduleErrors: 0 };
   for (const r of rows || []) {
     const uid = String(r.fb_user_id || ''), svc = r.svc?.value || {}, gone = r.quotes?.value?.gone || {}, orders = r.orders?.value?.items || [];
@@ -504,7 +518,7 @@ async function scheduledOrders(now = Date.now()) {
           // Lần trước mất kết nối lúc tạo (app hoặc máy chủ ghi): có thể đã trừ tiền, để chủ shop kiểm tra rồi bấm tạo lại trên app.
           if (l.uncertain) { errs.push(UNSURE); continue; }
           try {
-            const res = await smmCall(svc, 'add', { service: Number(l.serviceId), link: l.link, quantity: Number(l.qty), ...(String(l.comments || '').trim() ? { comments: l.comments } : {}) });
+            const res = await smmCall(svc, 'add', { service: Number(l.serviceId), link: orderTarget(svc, r.svcweb?.value, l), quantity: Number(l.qty), ...(String(l.comments || '').trim() ? { comments: l.comments } : {}) });
             const id = res?.order ?? res?.order_id ?? res?.orderId ?? res?.id;
             if (!id) throw new Error('Web dịch vụ không trả mã đơn.');
             const rec = orderRec(id, provider, l, q, now);
@@ -940,4 +954,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, svcName, serve };
+if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, orderTarget, svcName, serve };
