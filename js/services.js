@@ -1999,6 +1999,8 @@
         h('span', { className: 'hint', textContent: '⑂ Tách: chia 1 dòng ra nhiều máy chủ / link / số lượng. Tiền khách không đổi.' })),
       checks, err,
       h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end' }, h('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Để sau', onclick: () => dlg.close() }), btn));
+    if (!opts.auto && !opts.go && document.querySelector(`dialog[data-create="${q.id}"]`)) return; // bấm đúp nút Tạo đơn: không mở 2 cửa sổ
+    dlg.dataset.create = q.id;
     document.body.append(dlg); dlg.showModal(); draw();
     // "Tạo đơn luôn": bấm tạo ngay (vẫn hỏi lại 1 lần số đơn + tiền Baostar sẽ trừ). Đợi kiểm tra máy chủ trên web xong (tối đa 30 giây),
     // nếu không lúc đang kiểm tra sẽ bỏ qua dòng "Máy chủ đang bảo trì" và đặt nhầm máy chủ đang lỗi.
