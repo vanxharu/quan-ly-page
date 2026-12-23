@@ -726,11 +726,13 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Conversation get c => widget.conv;
+  String? _below; // khung chat nằm dưới (mở chat này từ thông báo): đóng chat này thì khách đó lại đang được xem
 
   @override
   void initState() {
     super.initState();
     Push.incoming.addListener(_onIncoming);
+    _below = ChatOpen.key;
     ChatOpen.key = c.key;
     box.text = ChatDrafts.all[c.key] ?? '';
     _fromCache();
@@ -926,7 +928,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _life?.dispose();
     _poll?.cancel();
     _orderPoll?.cancel();
-    if (ChatOpen.key == c.key) ChatOpen.key = null;
+    if (ChatOpen.key == c.key) ChatOpen.key = _below;
     ChatDrafts.put(c.key, box.text);
     box.dispose();
     boxFocus.dispose();

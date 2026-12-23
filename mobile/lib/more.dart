@@ -333,7 +333,15 @@ class _BulkScreenState extends State<BulkScreen> {
     final cs = Theme.of(context).colorScheme;
     final sample = list.where((c) => picked.contains(c.key)).firstOrNull;
     final preview = fillTemplate(box.text, sample?.customerName ?? 'Khách', session.vault?.vars ?? const {}, pageName: sample?.page.name ?? '');
-    return Scaffold(
+    return PopScope(
+      canPop: !sending,
+      onPopInvokedWithResult: (did, _) async {
+        if (did || !await confirm(context, 'Dừng gửi?', 'Đã xong $done/$total khách. Rời màn hình thì các khách còn lại chưa nhận được tin.')) return;
+        setState(() => sending = false); // vòng gửi tự dừng khi màn đóng (dispose đặt stop)
+        await WidgetsBinding.instance.endOfFrame;
+        if (context.mounted) Navigator.pop(context);
+      },
+      child: Scaffold(
       appBar: AppBar(title: const Text('Gửi hàng loạt'), actions: [if (session.pages.length > 1) _pagePill()], bottom: loadingBar(loading)),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
@@ -516,6 +524,7 @@ class _BulkScreenState extends State<BulkScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

@@ -229,7 +229,16 @@ class _PostScreenState extends State<PostScreen> {
   Timer? _draftTimer;
   Future<Directory> _draftDir() async => getApplicationSupportDirectory();
 
+  static Future<void>? _posting; // lượt đăng đang chạy (kể cả khi đã rời màn hình)
+
   Future<void> loadDraft() async {
+    // Rời màn khi đang đăng rồi mở lại: chờ lượt đó xong mới đọc nháp, không hiện lại bài đang đăng (bấm Đăng ra 2 bài).
+    if (_posting case final run?) {
+      setState(() => (busy = true, step = ' nốt bài trước'));
+      await run;
+      if (!mounted) return;
+      setState(() => (busy = false, step = ''));
+    }
     final p = await SharedPreferences.getInstance();
     final t = p.getString('postDraft') ?? '';
     final imgs = await readDraftImages(await _draftDir());
@@ -369,7 +378,12 @@ class _PostScreenState extends State<PostScreen> {
     try {
       if (what != 'image') {
         final t = await gptWritePost(gpt, topic: topic.text, pageName: pageName);
-        if (!mounted) return;
+        if (!mounted) {
+          // Đã rời màn hình: cất bài vào nháp, mở lại Đăng bài là thấy.
+          await (await SharedPreferences.getInstance()).setString('postDraft', t);
+          done = 'Đã viết xong bài. Bấm để mở app.';
+          return;
+        }
         setState(() => text.text = t);
         await saveDraft();
       }
@@ -377,7 +391,11 @@ class _PostScreenState extends State<PostScreen> {
         if (mounted) setState(() => gptBusy = 'image');
         await GptWebScreenBg.update('Đang tạo ảnh…');
         final img = await gptMakeImage(gpt, text.text.trim());
-        if (!mounted) return;
+        if (!mounted) {
+          await writeDraftImages(await _draftDir(), [img]);
+          done = 'Đã tạo xong ảnh. Bấm để mở app.';
+          return;
+        }
         setImage(img, isPng(img) ? 'chatgpt.png' : 'chatgpt.jpg');
       }
       done = what == 'both'
@@ -583,6 +601,17 @@ class _PostScreenState extends State<PostScreen> {
 
   Future<void> post() async {
     if (busy) return;
+    final run = Completer<void>();
+    _posting = run.future;
+    try {
+      await _post();
+    } finally {
+      _posting = null;
+      run.complete();
+    }
+  }
+
+  Future<void> _post() async {
     // Mỗi Page một lần (danh sách Page có thể lặp một Page).
     final seen = <String>{};
     final pages = session.pages.where((p) => chosen.contains(p.id) && seen.add(p.id)).toList();
