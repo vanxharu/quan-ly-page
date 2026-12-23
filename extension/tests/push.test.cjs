@@ -28,6 +28,10 @@ const assert=require('assert'),crypto=require('crypto');
   assert.equal(m.notification.title,'Lan · Shop A');assert.equal(m.notification.body,'Còn hàng không?');assert.deepEqual({...m.data,at:''},{pageId:'123',psid:'U9',name:'Lan',pic:'',text:'Còn hàng không?',at:'',title:'Lan · Shop A',pageName:'Shop A'});assert.ok(Date.parse(m.data.at),'data carries the message so the app shows it without refetching');
   assert.ok(req.some(r=>r.method==='DELETE'&&r.url.includes('push_devices?token=eq.dead')),'unregistered token removed');
   assert.ok(!req.some(r=>r.method==='DELETE'&&r.url.includes('token=eq.live')));
+  // Tin dài + link ảnh dài: gói gửi FCM dưới 4096 byte; FCM báo lỗi 400 không phải do mã máy thì không xoá máy.
+  req.length=0;await wh.pushNewMessage('123','U9','Lan','ế'.repeat(1500),'https://x/'+'p'.repeat(900));
+  const big=req.filter(r=>r.url.includes('messages:send'));
+  assert.ok(big.length===3&&big.every(r=>Buffer.byteLength(JSON.stringify(JSON.parse(r.body).message))<4096),'payload under the FCM limit');
   // AI của Meta đang giữ hội thoại → Facebook chỉ gửi "standby": vẫn lưu tin + báo điện thoại, lưu cả câu AI trả lời.
   req.length=0;
   await wh.handle({object:'page',entry:[{id:'123',standby:[

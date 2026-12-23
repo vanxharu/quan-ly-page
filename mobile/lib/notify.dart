@@ -203,23 +203,29 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
   try {
     final token = await _pageToken('${d['pageId']}');
     if (token.isEmpty) throw Exception('chưa đăng nhập Page này trong app');
-    final body = r.actionId == 'reply'
-        ? {
-            'recipient': {'id': d['psid']},
-            'messaging_type': 'RESPONSE',
-            'message': {'text': text},
-          }
-        : {
-            'recipient': {'id': d['psid']},
-            'sender_action': 'mark_seen',
-          };
-    if (r.actionId == 'reply' && text.isEmpty) return;
-    final res = await http
-        .post(Uri.parse('$_graph/me/messages?access_token=$token'), headers: {'Content-Type': 'application/json'}, body: jsonEncode(body))
-        .timeout(const Duration(seconds: 20));
-    final err = (jsonDecode(res.body) as Map)['error'];
-    if (err is Map) throw Exception(err['message'] ?? 'Facebook từ chối');
-    if (r.actionId == 'reply') {
+    final reply = r.actionId == 'reply';
+    if (reply && text.isEmpty) return;
+    final to = {'id': d['psid']};
+    final bodies = reply
+        ? [
+            for (final part in splitMessage(text))
+              {
+                'recipient': to,
+                'messaging_type': 'RESPONSE',
+                'message': {'text': part},
+              },
+          ]
+        : [
+            {'recipient': to, 'sender_action': 'mark_seen'},
+          ];
+    for (final body in bodies) {
+      final res = await http
+          .post(Uri.parse('$_graph/me/messages?access_token=$token'), headers: {'Content-Type': 'application/json'}, body: jsonEncode(body))
+          .timeout(const Duration(seconds: 20));
+      final err = (jsonDecode(res.body) as Map)['error'];
+      if (err is Map) throw Exception(err['message'] ?? 'Facebook từ chối');
+    }
+    if (reply) {
       await _plugin.show(
         id: id,
         title: '${d['title'] ?? d['name'] ?? 'Khách'}',

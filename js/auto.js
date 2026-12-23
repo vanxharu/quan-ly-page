@@ -26,7 +26,8 @@
     tg: { token: '', chat: '', errors: true, actions: true, daily: true, dailyAt: '21:30', notify: true, control: true }
   });
   const merge = (a, b) => { for (const k of Object.keys(b || {})) a[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && a[k] && typeof a[k] === 'object' ? merge({ ...a[k] }, b[k]) : b[k]; return a; };
-  const getCfg = async () => merge(defaults(), await DB.get(CFG, {}));
+  // thread: chủ đề Telegram của riêng một tin, bản cũ lỡ lưu vào cài đặt → bỏ, không thì mọi tin báo dồn vào chủ đề đó.
+  const getCfg = async () => { const c = merge(defaults(), await DB.get(CFG, {})); delete c.thread; return c; };
   const setCfg = async c => { await DB.set(CFG, c); applySys(c).catch(() => {}); };
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const hm = s => { const [a, b] = String(s || '0:0').split(':').map(Number); return (a || 0) * 60 + (b || 0); };
@@ -64,7 +65,9 @@
     if (kind === 'err') { const c = await getCfg(); if (c.tg.errors && Date.now() - (lastErr[task] || 0) > 20 * 60e3) { lastErr[task] = Date.now(); tg(`⚠️ LỖI · ${TASK[task] || task} · ${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}\n━━━━━━━━━━━━\n${msg}\n\n⚙ Đổi thông báo: /thongbao`, c).catch(() => {}); } }
   }
   const TASK = { reply: '💬 AI trả lời', remarket: '📣 Remarketing', orders: '📦 Đơn hàng', warranty: '🛡 Bảo hành', post: '📝 Đăng bài', scan: '🔎 Quét bài', report: '🔔 Báo cáo', sys: '⚙ Hệ thống' };
-  const getState = async () => { const s = await DB.get(STATE, {}); if (s.day !== today()) { s.day = today(); s.ran = {}; } s.replied ||= {}; s.failed ||= {}; s.remarketed ||= {}; s.warrSeen ||= {}; s.hour ||= []; return s; };
+  // Một bản dùng chung cho vòng tự chạy và lệnh Telegram: mỗi bên giữ bản riêng thì ghi đè nhau, khách bị nhắn 2 lần.
+  let stateP = null;
+  const getState = async () => { stateP ||= DB.get(STATE, {}).catch(e => { stateP = null; throw e; }); const s = await stateP; if (s.day !== today()) { s.day = today(); s.ran = {}; s.now = {}; } s.now ||= {}; s.replied ||= {}; s.failed ||= {}; s.remarketed ||= {}; s.warrSeen ||= {}; s.hour ||= []; return s; };
 
   // ── Hệ thống (app Windows) ──
   async function applySys(c) { c ||= await getCfg(); if (!D.autoSys) return null;
@@ -110,9 +113,10 @@
     const rnd = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = Math.imul(seed ^ seed >>> 15, seed | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
     return { per: Math.ceil(max / n), at: Array.from({ length: n }, () => a + Math.floor(rnd() * (b - a))).sort((x, y) => x - y) }; };
   // Số tin lịch được gửi tới giờ này hôm nay (giờ ngẫu nhiên: theo số đợt đã tới giờ).
-  const ruleQuota = r => { const max = Math.max(1, Number(r.limit) || 30); if (!isRand(r)) return max; const sl = randSlots(r); return Math.min(max, sl.per * sl.at.filter(t => t <= nowMin()).length); };
-  const ruleDue = (r, st) => r.on && (r.days || []).includes(new Date().getDay()) && st.ran['rm:' + r.id] !== 'done'
-    && (isRand(r) ? (Number(st.ran['rm:' + r.id]) || 0) < ruleQuota(r) : nowMin() >= hm(r.at));
+  // st.now[id]: bạn bấm "Chạy ngay" → bỏ qua giờ hẹn hôm nay, vẫn gửi giãn cách.
+  const ruleQuota = (r, now) => { const max = Math.max(1, Number(r.limit) || 30); if (now || !isRand(r)) return max; const sl = randSlots(r); return Math.min(max, sl.per * sl.at.filter(t => t <= nowMin()).length); };
+  const ruleDue = (r, st) => st.ran['rm:' + r.id] !== 'done' && (st.now[r.id] || r.on && (r.days || []).includes(new Date().getDay())
+    && (isRand(r) ? (Number(st.ran['rm:' + r.id]) || 0) < ruleQuota(r) : nowMin() >= hm(r.at)));
   function pickFor(r, c, st, A) {
     return A.convs().filter(x => { const s = A.stage(x), d = day(x);
       return !x.fromCustomer && (r.group === 'all' || s[r.group]) && d >= (Number(r.min) || 0) && d <= (r.max === '' || r.max == null ? 1e9 : Number(r.max))
@@ -126,11 +130,13 @@
   // Chạy 1 lịch remarketing (theo giờ hẹn, hoặc "chạy ngay" từ app / Telegram). Trả { sent, stop }.
   async function runRule(r, c, st, A) {
     st.ran['rm:' + r.id] = Number(st.ran['rm:' + r.id]) || 0; // số tin đã gửi hôm nay theo lịch này
-    const max = Math.max(1, Number(r.limit) || 30), left = (r.adhoc ? max : ruleQuota(r)) - st.ran['rm:' + r.id];
+    const max = Math.max(1, Number(r.limit) || 30), left = (r.adhoc ? max : ruleQuota(r, st.now[r.id])) - st.ran['rm:' + r.id], t0 = Date.now();
     if (left <= 0) return { sent: 0 };
-    const all = pickFor(r, c, st, A); if (r.random) for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; } // bốc ngẫu nhiên
+    // Page đã đủ tin hôm nay: bỏ ra trước khi chọn khách, để còn chỗ cho Page khác và không tốn lượt AI.
+    const pkOf = x => String(x.page?.id || A.plat(x)), sentDay = await A.sentToday(), room = x => (sentDay.n[pkOf(x)] || 0) < (Number(c.remarket.pageLimit) || 50);
+    const match = pickFor(r, c, st, A), all = match.filter(room); if (r.random) for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; } // bốc ngẫu nhiên
     const cand = all.slice(0, r.adhoc ? left : Math.min(left, 1)); let sent = 0;
-    if (!cand.length) { st.ran['rm:' + r.id] = 'done'; await DB.set(STATE, st); await log('remarket', 'info', `${r.name || 'Lịch'}: không còn khách nào khớp bộ lọc hôm nay.`); return { sent }; }
+    if (!cand.length) { st.ran['rm:' + r.id] = 'done'; await DB.set(STATE, st); await log('remarket', 'info', `${r.name || 'Lịch'}: ${match.length ? 'các Page còn khách đều đã đủ số tin hôm nay' : 'không còn khách nào khớp bộ lọc hôm nay'}.`); return { sent }; }
     if (!await canDrive()) return { sent, stop: true };
     let texts = new Map();
     try {
@@ -140,8 +146,9 @@
     for (const x of cand) {
       if (!r.adhoc && !(await getCfg()).on) return { sent, stop: true };
       if (!await canDrive()) return { sent, stop: true }; // bạn quay lại dùng máy: tạm dừng, lần sau chạy tiếp
+      if (st.remarketed[x.key] >= t0) continue; // vừa được lịch khác nhắn trong lúc chờ
       const m = texts.get(x.id); if (!m?.text?.trim()) { st.remarketed[x.key] = Date.now(); continue; }
-      const pk = String(x.page?.id || A.plat(x)), day = await A.sentToday();
+      const pk = pkOf(x), day = await A.sentToday();
       if ((day.n[pk] || 0) >= (Number(c.remarket.pageLimit) || 50)) continue;
       try {
         await A.send(x, m.text, m.image || '');
@@ -176,12 +183,12 @@
       }
     }
     if (c.orders.nudges) {
-      const list = (await P.autoNudgeList()).filter(n => c.orders.kinds.includes(n.kind)).sort((a, b) => a.at - b.at);
+      const list = (await P.autoNudgeList()).filter(n => c.orders.kinds.includes(n.kind) && Date.now() - (st.failed['n:' + n.key] || 0) > 30 * 60e3).sort((a, b) => a.at - b.at);
       for (const n of list.slice(0, 4)) {
         if (!await canDrive()) return;
         const m = await P.autoNudgeFull(n); if (!m) continue;
         try { await A.sendKey(n.key, m.text, m.image || ''); await P.autoNudgeDone(n); await log('orders', 'ok', `${m.title}: ${m.text.slice(0, 120)}`); }
-        catch (e) { if (/không còn trong danh sách/.test(e.message)) { await P.autoNudgeDone(n); await log('orders', 'info', `${m.title}: bỏ qua, ${e.message}`); } else await log('orders', 'err', `${m.title}: ${e.message}`); }
+        catch (e) { if (/không còn trong danh sách/.test(e.message)) { await P.autoNudgeDone(n); await log('orders', 'info', `${m.title}: bỏ qua, ${e.message}`); } else { st.failed['n:' + n.key] = Date.now(); await DB.set(STATE, st); await log('orders', 'err', `${m.title}: ${e.message}`); } }
       }
     }
   }
@@ -200,7 +207,7 @@
       for (const post of posts.filter(x => x.comments?.summary?.total_count)) {
         let cm = []; try { cm = await apiPaged(`/${post.id}/comments`, { filter: 'toplevel', limit: 100, fields: 'id,from{id,name},message,created_time,permalink_url,comments.limit(25){from{id}}' }, p.access_token, 5); } catch { continue; }
         for (const x of cm) { if (String(x.from?.id) === String(p.id)) continue;
-          const phones = [...new Set((String(x.message || '').match(PHONE) || []).map(s => s.replace(/\D/g, '')))], answered = (x.comments?.data || []).some(y => String(y.from?.id) === String(p.id));
+          const phones = App.scannerPhones(x.message), answered = (x.comments?.data || []).some(y => String(y.from?.id) === String(p.id));
           if (!phones.length && answered) continue;
           found.push({ id: x.id, page: p.name, name: x.from?.name || '(ẩn danh)', msg: String(x.message || '').slice(0, 200), phones, answered, link: x.permalink_url || post.permalink_url, at: new Date(x.created_time).getTime(), isNew: !seen.has(x.id) }); }
       }
@@ -305,7 +312,7 @@
     if (Date.now() - (sentRecent.get(sig) || 0) < 90e3) return say(c, '↩️ Tin này vừa gửi cho khách rồi, bỏ qua để không gửi trùng.');
     sentRecent.set(sig, Date.now());
     try { await A.send(x, text, image); if (c.thread) { RC.top.last[key] = sigOf({ isCustomer: false, text, pic: '' }); topSave(); RC.seen[x.id] = null; } await log('reply', 'ok', `📱 Từ Telegram → ${x.other.name || 'Khách'}: ${text.slice(0, 120)}`); return say(c, `✓ Đã gửi cho ${nm(x)}`); }
-    catch (e) { await log('reply', 'err', `📱 Từ Telegram → ${x.other.name || 'Khách'}: ${e.message}`); return say(c, '✗ Chưa gửi được: ' + e.message); }
+    catch (e) { sentRecent.delete(sig); await log('reply', 'err', `📱 Từ Telegram → ${x.other.name || 'Khách'}: ${e.message}`); return say(c, '✗ Chưa gửi được: ' + e.message); }
   }
   async function tgWaiting(c) {
     const A = App.inbox.auto; await A.refresh();
@@ -501,7 +508,7 @@
       if (act === 'mb') return tgMassAsk(c, k);
       if (act === 'rr' || act === 'rt') { const cfg = await getCfg(), r = cfg.remarket.rules.find(x => x.id === k); if (!r) return say(c, 'Lịch không còn.');
         if (act === 'rt') { r.on = !r.on; await setCfg(cfg); if (C) { C = cfg; draw(); } return say(c, `🗓 ${r.name}: ${r.on ? 'BẬT' : 'TẮT'}`); }
-        return confirmAsk(c, `▶ Chạy ngay lịch "${r.name}" (gửi tối đa ${r.limit} tin)?`, async () => { const st = await getState(); delete st.ran['rm:' + r.id]; const res = await runRule(r, cfg, st, App.inbox.auto); return `🗓 ${r.name}: đã gửi ${res.sent} tin${res.stop ? ' (dừng giữa chừng, xem Nhật ký)' : ''}.`; }); }
+        return confirmAsk(c, `▶ Chạy ngay lịch "${r.name}" (gửi tối đa ${r.limit} tin)?`, async () => { const st = await getState(); delete st.ran['rm:' + r.id]; const res = await runRule({ ...r, adhoc: true }, cfg, st, App.inbox.auto); return `🗓 ${r.name}: đã gửi ${res.sent} tin${res.stop ? ' (dừng giữa chừng, xem Nhật ký)' : ''}.`; }); }
       if (act === 'nt') { const cfg = await getCfg(), mid = q.message?.message_id;
         if (k === 'x') return tgApi('deleteMessage', { chat_id: c.tg.chat, message_id: mid }, c).catch(() => {});
         if (k.startsWith('t:')) { const t = k.slice(2), m = new Set(cfg.tg.mute || []); m.has(t) ? m.delete(t) : m.add(t); cfg.tg.mute = [...m]; }
@@ -565,8 +572,8 @@
     if (cmd === '/menu' || /^menu$/i.test(text)) return say(c, '📱 Bảng điều khiển Get Helps', { reply_markup: MENU });
     const short = { '/thongbao': 'nt', '/cho': 'cho', '/baogia': 'q', '/don': 'od', '/solieu': 'st', '/bai': 'pd', '/vietbai': 'pa', '/nhan': 'mb', '/lich': 'rl', '/trangthai': 'ts' };
     if (short[cmd]) return menuAct(c, short[cmd]);
-    if (cmd === '/bat' || cmd === '/tat') { c.on = cmd === '/bat'; await setCfg(c); if (C) { C.on = c.on; draw(); } await log('sys', 'info', `📱 Telegram: ${c.on ? 'bật' : 'tắt'} kế hoạch.`); return say(c, c.on ? '▶ Đã BẬT kế hoạch tự động.' : '⏸ Đã TẮT kế hoạch tự động.'); }
-    if (cmd === '/aibat' || cmd === '/aitat') { c.reply.on = cmd === '/aibat'; await setCfg(c); if (C) { C.reply.on = c.reply.on; draw(); } return say(c, `💬 AI tự trả lời: ${c.reply.on ? 'BẬT' : 'TẮT'}${c.on ? '' : ' (kế hoạch đang tắt: gõ /bat để chạy)'}`); }
+    if (cmd === '/bat' || cmd === '/tat') { const cfg = await getCfg(); cfg.on = c.on = cmd === '/bat'; await setCfg(cfg); if (C) { C = cfg; draw(); } await log('sys', 'info', `📱 Telegram: ${c.on ? 'bật' : 'tắt'} kế hoạch.`); return say(c, c.on ? '▶ Đã BẬT kế hoạch tự động.' : '⏸ Đã TẮT kế hoạch tự động.'); }
+    if (cmd === '/aibat' || cmd === '/aitat') { const cfg = await getCfg(); cfg.reply.on = c.reply.on = cmd === '/aibat'; await setCfg(cfg); if (C) { C = cfg; draw(); } return say(c, `💬 AI tự trả lời: ${c.reply.on ? 'BẬT' : 'TẮT'}${c.on ? '' : ' (kế hoạch đang tắt: gõ /bat để chạy)'}`); }
     if (cmd === '/tomtat') { const st = await getState(); delete st.ran.report; await DB.set(STATE, st); c.tg.daily = true; c.tg.dailyAt = '00:00'; return taskReport(c, st); }
     if (/https?:\/\/|\b(fb|facebook|tiktok|youtube|instagram)\.(com|me|be)\//i.test(text)) return tgQuoteFrom(c, text, null);
     return tgNatural(c, text);
@@ -716,8 +723,8 @@
         h('span', { className: 'grow' }),
         testBtn('🧪 Thử', () => testRule(r)),
         h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '▶ Chạy ngay', title: 'Chạy lịch này ngay (khi máy rảnh), bỏ qua giờ hẹn hôm nay',
-          onclick: async () => { const st = await getState(); delete st.ran['rm:' + r.id]; await DB.set(STATE, st); const keep = { at: r.at, days: r.days, rand: r.rand }; r.at = '00:00'; r.days = [0, 1, 2, 3, 4, 5, 6]; r.rand = false; await save();
-            toast('Sẽ chạy ở lượt quét tới (khi bạn không dùng máy ≥ 90 giây).', 6000); setTimeout(async () => { Object.assign(r, keep); await save(); }, 35e3); } }),
+          onclick: async () => { const st = await getState(); delete st.ran['rm:' + r.id]; st.now[r.id] = 1; st.nextRm = 0; await DB.set(STATE, st);
+            toast(C.on ? 'Sẽ chạy khi bạn không dùng máy ≥ 90 giây, gửi giãn cách từng tin.' : 'Kế hoạch đang TẮT: bật lên thì lịch này mới chạy.', 6000); } }),
         h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Xoá', onclick: () => { if (!confirm('Xoá lịch này?')) return; C.remarket.rules = C.remarket.rules.filter(x => x !== r); save(); draw(); } })),
       row(h('label', {}, 'Nhóm ', sel(r, 'group', [['open', 'Chưa chốt'], ['done', 'Đã chốt (khách cũ)'], ['all', 'Tất cả']])),
         h('label', {}, 'Page ', sel(r, 'page', [['', 'Mọi Page'], ...pages])), h('label', {}, 'Nhãn ', sel(r, 'label', [['', 'Mọi nhãn'], ...labels.map(l => [l, l])])),

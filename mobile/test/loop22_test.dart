@@ -291,8 +291,16 @@ void main() {
     expect(sent, 1);
     nav.currentState!.pop();
     await settle();
+    // Mở lại khi bài trước còn đang đăng: không hiện lại bài đó, nút Đăng khoá tới khi xong.
+    nav.currentState!.push(MaterialPageRoute(builder: (_) => PostScreen(page: session.pages.first)));
+    await settle();
+    expect(find.text('Khai trương'), findsNothing);
     gate.complete();
     await settle();
+    expect(find.text('Khai trương'), findsNothing);
+    nav.currentState!.pop();
+    await settle();
+    expect(sent, 1);
     expect((await SharedPreferences.getInstance()).getString('postDraft') ?? '', '');
   });
 }

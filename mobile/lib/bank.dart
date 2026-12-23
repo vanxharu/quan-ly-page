@@ -201,7 +201,9 @@ Future<void> _process() async {
   } catch (e) {
     loadError = e; // không có báo giá để khớp: từng mục vào Lịch sử nhận tiền dạng lỗi, không bỏ mất
   }
-  final auto = (await SharedPreferences.getInstance()).getBool(bankAutoRunKey) ?? true;
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload(); // luồng nền sống lâu: Văn vừa tắt "tự tạo đơn" ở màn Cài đặt thì phải thấy ngay
+  final auto = prefs.getBool(bankAutoRunKey) ?? true;
   await processBankItems(items, (i) async {
     if (loadError != null) throw loadError;
     await _handle(i, auto);
@@ -233,9 +235,11 @@ Future<void> _handle(Map i, bool auto) async {
     return;
   }
   try {
-    final cost = linesOf(q).fold<num>(0, (s, l) => s + ((l['cost'] ?? 0) as num));
+    final cost = linesOf(q).where((l) => lineOrderId(l).isEmpty).fold<num>(0, (s, l) => s + ((l['cost'] ?? 0) as num));
     final (bal, cur) = await (await BaostarStore.load()).balanceInfo();
     if (!enoughBalance(bal, cur, cost, usdRate)) {
+      // Ghi lỗi để báo giá có trong "Chạy lại báo giá lỗi" sau khi nạp tiền.
+      await Cloud.saveList('quotes', upsert: [{...q, 'lastError': 'Số dư Baostar không đủ (cần ~${money(cost)})'}]).catchError((_) {});
       await bankAlert('Đã nhận ${money(amount)} · $name', 'Số dư Baostar không đủ (còn $bal $cur, cần ~${money(cost)}). Nạp tiền rồi mở app bấm Tạo đơn.');
       return;
     }
@@ -249,6 +253,11 @@ Future<void> _handle(Map i, bool auto) async {
   } catch (e) {
     // Mất kết nối lúc tạo đơn: Baostar có thể đã tạo, không bảo "tạo lại" (tránh trừ tiền 2 lần).
     final unsure = '$e'.contains(uncertainMsg);
+    // Lỗi trước khi tạo dòng nào (không hỏi được số dư, mạng rớt): vẫn phải có trong "Chạy lại báo giá lỗi".
+    final cur = Cloud.items('quotes').where((x) => x['id'] == q['id']).firstOrNull;
+    if (cur != null && '${cur['lastError'] ?? ''}'.isEmpty) {
+      await Cloud.saveList('quotes', upsert: [{...cur, 'lastError': 'Tạo đơn lỗi: ${friendlyError(e)}'}]).catchError((_) {});
+    }
     await bankAlert(
       'Đã nhận ${money(amount)} · $name',
       unsure ? 'Tạo đơn chưa rõ kết quả (mất kết nối). Kiểm tra Lịch sử đơn trên Baostar trước khi tạo lại.' : 'Tạo đơn lỗi: ${friendlyError(e)}. Mở app tạo lại.',

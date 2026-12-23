@@ -55,6 +55,8 @@ const TONES = ['blue', 'green', 'amber', 'purple', 'pink', 'teal', 'orange', 're
 const toneOf = name => LABEL_TONE[norm(name)] || TONES[[...norm(name)].reduce((x, ch) => (x * 31 + ch.codePointAt(0)) >>> 0, 7) % TONES.length];
 const tag = (text, onRemove) => h('span', { className: 'tag tone-' + toneOf(text) }, text, onRemove ? h('button', { type: 'button', textContent: '×', title: 'Bỏ nhãn', onclick: onRemove }) : null);
 
+// Bấm nút mà việc phía sau lỗi (mất mạng, không chép được…) và không chỗ nào bắt: báo ra thay vì im lặng. Việc nền thì thôi.
+addEventListener?.('unhandledrejection', e => { if (navigator.userActivation?.isActive && e.reason?.name !== 'AbortError') toast('Chưa làm được: ' + (e.reason?.message || e.reason), 6000); });
 function toast(text, ms = 2600) {
   document.querySelector('.toast')?.remove();
   const el = h('div', { className: 'toast', role: 'status', textContent: text });
@@ -373,9 +375,25 @@ async function alreadySent(page, psid, text) {
     return msgs.some(m => String(m.from?.id) === String(page.id) && String(m.message || '').trim() === String(text).trim() && Date.now() - new Date(m.created_time) < 120e3);
   } catch { return false; }
 }
+// Messenger từ chối tin quá 2000 ký tự: cắt ở chỗ xuống dòng / khoảng trắng rồi gửi nhiều tin (giống splitText của máy chủ).
+App.splitText = (text, max = 2000) => {
+  const out = []; let rest = String(text || '');
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf('\n', max); if (cut < max / 2) cut = rest.lastIndexOf(' ', max); if (cut < max / 2) cut = max;
+    if (/[\uD800-\uDBFF]/.test(rest[cut - 1])) cut--;
+    out.push(rest.slice(0, cut).trimEnd()); rest = rest.slice(cut).replace(/^[ \n]+/, '');
+  }
+  if (rest.trim()) out.push(rest);
+  return out;
+};
 async function sendRaw(page, psid, text, imageData, tag = '') {
   const type = tag ? { messaging_type: 'MESSAGE_TAG', tag } : { messaging_type: 'RESPONSE' };
-  if (text) await api(`/${page.id}/messages`, { recipient: { id: psid }, ...type, message: { text } }, 'POST', page.access_token);
+  const parts = App.splitText(text);
+  for (const [i, part] of parts.entries()) {
+    try { await api(`/${page.id}/messages`, { recipient: { id: psid }, ...type, message: { text: part } }, 'POST', page.access_token); }
+    // unsentText: phần khách chưa nhận, để ô nhập chỉ giữ phần này (gửi lại không lặp phần đầu).
+    catch (e) { if (i) Object.assign(e, { partialTextSent: true, unsentText: parts.slice(i).join('\n') }); throw e; }
+  }
   if (imageData) {
     const blob = await (await fetch(imageData)).blob();
     const form = new FormData();
@@ -581,8 +599,14 @@ async function graphMessengerPost(page, text, imageData, when, go) {
   }
   if (!story) throw Error('Facebook chưa tạo xong bài có nút Gửi tin nhắn. Thử lại sau ít phút.');
   go('publish');
-  if (!when) await api(`/${story}`, { is_published: true }, 'POST', page.access_token);
-  else await App.server.call('schedule_post', { pageId: String(page.id), postId: story, at: new Date(when * 1000).toISOString() });
+  try {
+    if (!when) await api(`/${story}`, { is_published: true }, 'POST', page.access_token);
+    else await App.server.call('schedule_post', { pageId: String(page.id), postId: story, at: new Date(when * 1000).toISOString() });
+  } catch (e) {
+    // Rớt mạng đúng lúc này: bài có thể đã đăng / đã hẹn. Đừng để App.publish đăng lại bằng đường khác → trùng bài.
+    if (when ? !/failed to send a request/i.test(e.message) : e.code) throw e;
+    throw Object.assign(Error(`mất kết nối lúc ${when ? 'hẹn giờ' : 'đăng'}, bài có thể đã ${when ? 'được hẹn' : 'lên Page'}. Kiểm tra Page trước khi làm lại để tránh trùng bài`), { maybePosted: true });
+  }
   App.composeProgress({ id: 'publish', state: 'ok' });
   return when ? { id: story, post_id: story, viaServer: true } : { id: story, post_id: story };
 }
@@ -610,7 +634,7 @@ App.publish = async (page, text, imageData, when = 0, options = {}) => {
   if (globalThis.metaDesktop?.composePost && imgButton && (!when || App.server?.user)) {
     toast(`Đang ${when ? 'hẹn' : 'đăng'} bài ảnh + nút cho ${page.name} qua Graph (VNPAGE)…`, 6000);
     try { return await App.publishWithMessengerButton(page, text, imageData, when); }
-    catch (e) { toast(`Graph chưa đăng được bài ảnh + nút cho ${page.name} (${e.message}): chuyển sang facebook.com.`, 15000); await new Promise(r => setTimeout(r, 4000)); }
+    catch (e) { if (e.maybePosted) throw e; toast(`Graph chưa đăng được bài ảnh + nút cho ${page.name} (${e.message}): chuyển sang facebook.com.`, 15000); await new Promise(r => setTimeout(r, 4000)); }
   }
   if (globalThis.metaDesktop?.composePost && (App.postVia() === 'web' || (options.messageButton && imageData))) {
     try { return await App.composeOnFacebook(page, text, imageData, when, { messageButton: !!options.messageButton, fallback: options.messageButton && imageData ? 'manual' : 'api', via: App.postVia() === 'api' && !imgButton ? 'bs' : '' }); }

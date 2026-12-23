@@ -1,0 +1,34 @@
+// Kho chung: hai máy ghi cùng lúc / đồng hồ lệch nhau không mất đơn; tin dài chia phần cho Messenger.
+const assert=require('assert');
+(async()=>{
+  process.env.SUPABASE_URL='db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';process.env.FB_APP_SECRET='s';
+  let row={data:{orders:{at:1000,value:{items:[{id:'o1',at:1}],gone:{}}},svc:{at:900,value:{apiKey:'K'}}},updated_at:'t0'},n=0,intrude=null;
+  const res=out=>({ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out});
+  global.fetch=async(url,o={})=>{url=String(url);
+    if(url.includes('debug_token'))return res({data:{is_valid:true,app_id:'1062977306762250',user_id:'77'}});
+    if(url.includes('user_vault')&&(o.method||'GET')==='GET'){const out=JSON.parse(JSON.stringify([row]));if(intrude){intrude();intrude=null;}return res(out);}
+    if(url.includes('user_vault')&&o.method==='PATCH'){const want=decodeURIComponent(url.split('updated_at=eq.')[1].split('&')[0]);if(want!==row.updated_at)return res([]);row={data:JSON.parse(o.body).data,updated_at:'t'+ ++n};return res([{fb_user_id:'77'}]);}
+    throw new Error('unexpected '+url);};
+  const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const {serve,editVault,splitText}=require('../../server/fb-admin.ts');require.extensions['.ts']=ext;
+  const set=parts=>serve(new Request('https://x',{method:'POST',body:JSON.stringify({action:'vault_set',userToken:'T',parts})})).then(r=>r.json());
+  const ids=()=>row.data.orders.value.items.map(o=>o.id).sort().join();
+
+  // Máy khác ghi xen giữa lúc đọc và lúc ghi: đọc lại rồi sửa lại, giữ đủ cả hai đơn.
+  intrude=()=>{row.data.orders.value.items.push({id:'o2',at:2});row.updated_at='x1';};
+  await editVault('77',d=>{d.orders.value.items.push({id:'o3',at:3});});
+  assert.equal(ids(),'o1,o2,o3');
+
+  // PC gửi danh sách cũ (không kéo được bản mới), mốc giờ chậm hơn máy chủ: vẫn gộp, đơn của điện thoại còn nguyên, bản sửa sau thắng.
+  await set({orders:{at:5,value:{items:[{id:'o1',at:1,updatedAt:9,note:'mới'},{id:'o4',at:4}],gone:{o3:8}}}});
+  assert.equal(ids(),'o1,o2,o4');
+  assert.equal(row.data.orders.value.items.find(o=>o.id==='o1').note,'mới');
+  assert.ok(row.data.orders.at>1000,'newer stamp so every device downloads the merged list');
+  await set({orders:{at:Date.now(),value:{items:[{id:'o3',at:3}],gone:{}}}});
+  assert.equal(ids(),'o1,o2,o4','deleted order does not come back');
+  // Phần không phải danh sách: bản cũ hơn không đè bản mới.
+  await set({svc:{at:5,value:{apiKey:'cũ'}}});assert.equal(row.data.svc.value.apiKey,'K');
+
+  const long=Array.from({length:60},(_,i)=>`• Dịch vụ ${i} · https://facebook.com/${'9'.repeat(40)}`).join('\n'),parts=splitText(long);
+  assert.ok(parts.length>1&&parts.every(p=>p.length<=2000));assert.equal(parts.join('\n'),long);
+  console.log('vault-merge ok');
+})().catch(e=>{console.error(e);process.exit(1);});

@@ -12,7 +12,7 @@ const ctx=vm.createContext({DB:{get:async(k,f)=>structuredClone(db[k]??f),set:as
   App:{tab:()=>{},tabs:{},current:()=>''},Pure,setInterval:()=>{},window:{metaDesktop:{svcApi:async({url,body})=>{calls.push({url,body});
     if(body.action==='status')return{status:200,json:{11:{charge:'18000',status:'Completed',start_count:'5',remains:'0'},12:{charge:'0',status:'Canceled'}}};
     return{status:200,json:{error:'unexpected '+body.action}};}}},
-  Date,JSON,Number,String,Object,Array,Math,URL,Error,Promise,structuredClone});
+  Date,JSON,Number,String,Object,Array,Math,URL,Error,Promise,structuredClone,setTimeout:()=>0,clearTimeout:()=>{},addEventListener:()=>{},local:{get:()=>null,set(){}},norm:v=>String(v||'').toLowerCase(),money:v=>v+'đ'});
 vm.runInContext(src,ctx);
 const S=ctx.App.services;
 (async()=>{

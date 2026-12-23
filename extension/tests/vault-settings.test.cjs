@@ -35,5 +35,23 @@ function machine(initial) {
   assert.equal(cloud.auto.value.tg.chat, '99', 'edit on B pushed');
   await A.sync();
   assert.equal(A.db.autoPlanV1.tg.chat, '99'); assert.equal(A.db.autoPlanV1.on, true); assert.deepEqual(A.db.autoPlanV1.sys, { openAtLogin: true });
+  // Điện thoại thêm gói lúc 10:00, PC (chưa kéo về) sửa giá lúc 10:01: giữ cả hai, không đè cả phần cài đặt dịch vụ.
+  await A.DB.set('svcSettingsV1', { apiKey: 'K', packages: [{ id: 'g1' }], prices: { 1: 10 } });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(cloud.svc.value.apiKey, 'K');
+  cloud.svc = { at: cloud.svc.at + 5000, value: { ...cloud.svc.value, packages: [{ id: 'g1' }, { id: 'g2' }] } };
+  await A.DB.set('svcSettingsV1', { ...A.db.svcSettingsV1, prices: { 1: 20 } });
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(cloud.svc.value, { apiKey: 'K', packages: [{ id: 'g1' }, { id: 'g2' }], prices: { 1: 20 } }, 'phone edit and PC edit both kept');
+  assert.equal(A.db.svcSettingsV1.packages.length, 2);
+  // Khách đã xoá: nhãn tự gắn không làm khách hiện lại, gắn nhãn tay thì giữ.
+  await A.DB.set('metaCrmV1', { '1|lan': { labels: ['x'], readAt: 1 }, '1|mai': { labels: ['x'], readAt: 1 } });
+  await new Promise(r => setTimeout(r, 20));
+  await A.DB.set('metaCrmV1', {});
+  await new Promise(r => setTimeout(r, 20));
+  const at = Date.now() + 10;
+  await A.DB.set('metaCrmV1', { '1|lan': { labels: ['VIP'], manualLabels: ['VIP'], readAt: at }, '1|mai': { labels: ['Hỏi giá'], readAt: at } });
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(cloud.crm.value.items.map(x => x.id), ['1|lan']);
   console.log('PASS: Telegram/auto plan, AI shop, inbox and planner settings follow the Facebook account; plan on/off stays per machine.');
 })().catch(e => { console.error(e); process.exitCode = 1; });

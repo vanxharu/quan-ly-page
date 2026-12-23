@@ -1896,13 +1896,13 @@
       if (S.conv && draftKey(S.conv) === draftKey(c)) await openConv(S.conv, { silent: true });
     } catch (e) {
       if (e.partialTextSent) {
-        if (S.conv && draftKey(S.conv) === draftKey(c) && $('ibText').value.trim() === text) { $('ibText').value = ''; await saveDraft(); }
+        if (S.conv && draftKey(S.conv) === draftKey(c) && $('ibText').value.trim() === text) { $('ibText').value = e.unsentText || ''; await saveDraft(); }
         else if (!S.conv || draftKey(S.conv) !== draftKey(c)) {
           const draft = await DB.get(draftKey(c), {});
-          if ((draft.text || '').trim() === text) await DB.set(draftKey(c), { ...draft, text: '' });
+          if ((draft.text || '').trim() === text) await DB.set(draftKey(c), { ...draft, text: e.unsentText || '' });
         }
       }
-      const message = S.sendError = (e.partialTextSent ? 'Chữ đã gửi, nhưng ảnh chưa gửi được. Gửi lại ảnh để tránh lặp nội dung. ' : '') + (e.window ? e.message : e.sub === 2018278 ? 'Đã quá 24 giờ kể từ tin cuối của khách, Meta không cho Page nhắn tiếp.' : e.message) + (e.code ? ` (mã ${e.code}${e.sub ? '/' + e.sub : ''})` : '');
+      const message = S.sendError = (e.unsentText ? 'Khách đã nhận phần đầu của tin dài, phần chưa gửi còn trong ô nhập. ' : e.partialTextSent ? 'Chữ đã gửi, nhưng ảnh chưa gửi được. Gửi lại ảnh để tránh lặp nội dung. ' : '') + (e.window ? e.message : e.sub === 2018278 ? 'Đã quá 24 giờ kể từ tin cuối của khách, Meta không cho Page nhắn tiếp.' : e.message) + (e.code ? ` (mã ${e.code}${e.sub ? '/' + e.sub : ''})` : '');
       if (S.conv && draftKey(S.conv) === draftKey(c)) {
         $('ibThread').append(h('div', { className: 'status err' }, message,
           e.window || Number(e.sub) === 2018300 ? h('div', { style: 'margin-top:6px' }, metaChatLink(c, 'Mở hội thoại trong Business Suite ↗')) : null));

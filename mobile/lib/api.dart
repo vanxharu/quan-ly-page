@@ -326,6 +326,18 @@ final _linkRe = RegExp(
   caseSensitive: false,
 );
 
+/// Như Uri.tryParse, nhưng link khách dán cụt ký tự (%E0%A4…) cũng ra null thay vì văng lỗi khi đọc đường dẫn / tham số.
+Uri? tryLink(String s) {
+  try {
+    final u = Uri.tryParse(s);
+    u?.pathSegments;
+    u?.queryParameters;
+    return u;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Link trong một tin: cả link có https:// lẫn link khách gõ thiếu (facebook.com/abc, www.…, vt.tiktok.com/…), chuẩn về https://.
 List<String> linksIn(String text) => [
   for (final m in _linkRe.allMatches(text))
@@ -398,17 +410,31 @@ List<Message> keepOlder(List<Message> older, List<Message> was, List<Message> fr
 /// Page chỉ nhắn được trong 24 giờ kể từ tin cuối của khách (chính sách Messenger).
 /// [replyTo]: mid của tin cần trả lời (khách thấy tin trích như bấm Trả lời trên Messenger).
 /// Trả về mid của tin vừa gửi.
-Future<String> sendTextTo(Conversation c, String text, {String? replyTo}) async {
-  // Messenger nhận tối đa 2000 ký tự mỗi tin: tin dài hơn (báo giá / đơn nhiều link, mẫu dài) chia thành nhiều tin.
-  var first = '';
+Future<String> sendTextTo(Conversation c, String text, {String? replyTo}) => _sendParts(c.page, c.customerId, text, replyTo: replyTo);
+
+/// Tin dài đang gửi dở (Page|khách|nội dung → số phần đã tới khách, lúc nào, mã tin đầu).
+final _partsSent = <String, (int, DateTime, String)>{};
+
+/// Messenger nhận tối đa 2000 ký tự mỗi tin: tin dài hơn (báo giá / đơn nhiều link, mẫu dài) chia thành nhiều tin.
+/// Đứt giữa chừng rồi gửi lại đúng tin đó trong 15 phút: đi tiếp từ phần chưa gửi, khách không nhận trùng phần đầu.
+Future<String> _sendParts(FbPage page, String psid, String text, {String? replyTo, bool test = false}) async {
+  final key = '${page.id}|$psid|$text', had = _partsSent.remove(key);
+  final resume = had != null && DateTime.now().difference(had.$2) < const Duration(minutes: 15);
+  var first = resume ? had.$3 : '';
   for (final (i, part) in splitMessage(text).indexed) {
-    final r = await fbPost('/${c.page.id}/messages', c.page.token, {
-      'recipient': {'id': c.customerId},
-      'messaging_type': 'RESPONSE',
-      'message': {'text': part},
-      if (i == 0 && replyTo != null && replyTo.isNotEmpty) 'reply_to': {'mid': replyTo},
-    });
-    if (i == 0) first = '${r['message_id'] ?? ''}';
+    if (resume && i < had.$1) continue;
+    try {
+      final r = await fbPost('/${page.id}/messages', page.token, {
+        'recipient': {'id': psid},
+        'messaging_type': 'RESPONSE',
+        'message': {'text': part, if (test) 'metadata': 'mabot'},
+        if (i == 0 && replyTo != null && replyTo.isNotEmpty) 'reply_to': {'mid': replyTo},
+      });
+      if (i == 0) first = '${r['message_id'] ?? ''}';
+    } catch (_) {
+      if (i > 0) _partsSent[key] = (i, DateTime.now(), first);
+      rethrow;
+    }
   }
   return first;
 }
@@ -715,16 +741,7 @@ Future<void> sendImageUrl(Conversation c, String url) => fbPost('/${c.page.id}/m
 
 /// Gửi tin cho một khách theo PSID (gửi hàng loạt). Chỉ trong 24 giờ kể từ tin cuối của khách.
 /// test: tin "Gửi thử", gắn mã bot để máy chủ không cho bot im lặng 30 phút với chính bạn.
-Future<void> sendToPsid(FbPage page, String psid, String text, {bool test = false}) async {
-  // Messenger từ chối cả tin dài hơn 2000 ký tự (vd báo nhiều đơn xong kèm link): chia thành nhiều tin.
-  for (final part in splitMessage(text)) {
-    await fbPost('/${page.id}/messages', page.token, {
-      'recipient': {'id': psid},
-      'messaging_type': 'RESPONSE',
-      'message': {'text': part, if (test) 'metadata': 'mabot'},
-    });
-  }
-}
+Future<void> sendToPsid(FbPage page, String psid, String text, {bool test = false}) => _sendParts(page, psid, text, test: test);
 
 // ── Bình luận ──
 class FbComment {
@@ -993,7 +1010,7 @@ Future<String> profilePic(Conversation c) async {
 
 /// Link trang cá nhân Facebook của khách, nếu Facebook chịu trả (thường chỉ một số khách/Page; giống PC). Không có → ''.
 String fbProfileLink(dynamic v) {
-  final u = Uri.tryParse('${v ?? ''}');
+  final u = tryLink('${v ?? ''}');
   if (u == null || u.scheme != 'https' || !{'www.facebook.com', 'facebook.com', 'm.facebook.com'}.contains(u.host)) return '';
   final p = u.path.replaceAll(RegExp(r'^/+|/+$'), '');
   if (p == 'profile.php' && RegExp(r'^\d{5,30}$').hasMatch(u.queryParameters['id'] ?? ''))
@@ -1024,7 +1041,7 @@ String uidFromThreadLink(dynamic link, String psid) {
   var t = '${link ?? ''}'.trim();
   if (t.isEmpty) return '';
   if (t.startsWith('/')) t = 'https://www.facebook.com$t';
-  final u = Uri.tryParse(t);
+  final u = tryLink(t);
   if (u == null || !{'facebook.com', 'www.facebook.com', 'business.facebook.com', 'm.facebook.com'}.contains(u.host)) return '';
   final id =
       RegExp(r'^/messages/t/(\d{5,30})/?$').firstMatch(u.path)?.group(1) ??

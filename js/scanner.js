@@ -9,7 +9,7 @@
   const cm = { post: null, list: [], q: '', phone: false, unanswered: false, hidePage: true, loading: false };
   const pp = { want: { react: true, cmt: true, share: true }, post: null, people: [], notes: [], loading: false, step: '', error: '', debug: null,
     q: '', both: false, phone: false, unanswered: false, shared: false, react: '', minFollow: 0, sortKey: 'score', asc: false, busy: new Set() };
-  const PHONE = /(?:\+?84|0)(?:[\s.-]?\d){9}\b/g;
+  const PHONE = /(?<!\d)(?:\+?84|0)(?:[\s.-]?\d){9}\b/g;
   const COLS = [['created', 'Ngày'], ['page', 'Page'], ['message', 'Bài viết'], ['type', 'Loại'], ['reactions', 'Cảm xúc'], ['comments', 'Bình luận'], ['shares', 'Chia sẻ'], ['total', 'Tổng']];
   const TYPES = { added_photos: 'Ảnh', photo: 'Ảnh', added_video: 'Video', video: 'Video', shared_story: 'Chia sẻ', share: 'Chia sẻ', link: 'Link', mobile_status_update: 'Chữ', status: 'Chữ', created_event: 'Sự kiện' };
   const FIELDS = 'id,message,created_time,permalink_url,full_picture,status_type,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)';
@@ -199,8 +199,15 @@ row.appendChild(c);row.appendChild(r);row.appendChild(x);box.appendChild(row);do
     cm.loading = false; drawComments();
   }
   const cmVisible = () => { const q = norm(cm.q); return cm.list.filter(c => (!cm.hidePage || !c.fromPage) && (!cm.phone || c.phones.length) && (!cm.unanswered || (!c.answered && !c.fromPage)) && (!q || norm(c.name + ' ' + c.message).includes(q))); };
-  function drawComments() {
-    const box = $('snComments'); if (!box) return;
+  // Vẽ lại cả khung làm ô đang gõ mất con trỏ sau mỗi chữ: trả con trỏ về đúng ô, đúng vị trí.
+  const keepFocus = (id, paint) => () => {
+    const box = $(id); if (!box) return;
+    const el = document.activeElement, k = box.contains(el) ? [...box.querySelectorAll('input')].indexOf(el) : -1, pos = k < 0 ? null : el.selectionStart;
+    paint(box);
+    const now = k < 0 ? null : box.querySelectorAll('input')[k]; if (!now) return;
+    now.focus(); if (pos != null) now.setSelectionRange(pos, pos);
+  };
+  const drawComments = keepFocus('snComments', box => {
     if (!cm.post) return box.replaceChildren();
     const list = cmVisible(), customers = cm.list.filter(c => !c.fromPage), phones = [...new Set(list.flatMap(c => c.phones))];
     const toggle = (key, label) => h('label', { className: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: cm[key], onchange: e => { cm[key] = e.target.checked; drawComments(); } }), label);
@@ -226,7 +233,7 @@ row.appendChild(c);row.appendChild(r);row.appendChild(x);box.appendChild(row);do
             h('td', {}, h('span', { className: 'status ' + (c.fromPage ? 'ok' : c.answered ? 'ok' : 'pending'), textContent: c.fromPage ? 'Page' : c.answered ? 'Đã trả lời' : 'Chưa' })),
             h('td', {}, h('a', { className: 'btn btn-ghost btn-sm', href: c.link, target: '_blank', rel: 'noopener', textContent: 'Mở ↗' })))))))
           : empty(cm.list.length ? 'Không có bình luận khớp bộ lọc.' : 'Bài chưa có bình luận.'))));
-  }
+  });
 
   // ── Người tương tác của một bài (app máy tính, phiên Facebook trong app) ──
   const REACT = { like: '👍', love: '❤️', care: '🥰', haha: '😆', wow: '😮', sad: '😢', angry: '😡' };
@@ -310,8 +317,7 @@ row.appendChild(c);row.appendChild(r);row.appendChild(x);box.appendChild(row);do
   const ppSorted = () => { const k = pp.sortKey, v = x => k === 'phones' ? x.phones.length : k === 'name' || k === 'reaction' ? String(x[k] || '') : (x[k] ?? -1);
     return ppVisible().sort((a, b) => (v(a) > v(b) ? 1 : v(a) < v(b) ? -1 : 0) * (pp.asc ? 1 : -1)); };
   const n0 = v => v == null ? '' : num(v);
-  function drawPeople() {
-    const box = $('snPeople'); if (!box) return;
+  const drawPeople = keepFocus('snPeople', box => {
     if (!pp.post) return box.replaceChildren();
     const all = pp.people.map(enrich), list = ppSorted(), phones = [...new Set(list.flatMap(p => p.phones))];
     const toggle = (key, label) => h('label', { className: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: pp[key], onchange: e => { pp[key] = e.target.checked; drawPeople(); } }), label);
@@ -370,6 +376,6 @@ row.appendChild(c);row.appendChild(r);row.appendChild(x);box.appendChild(row);do
         : empty(pp.people.length ? 'Không có người khớp bộ lọc.' : 'Không đọc được người tương tác nào.'),
       pp.debug ? h('details', { className: 'hint' }, h('summary', { textContent: 'Thông tin chẩn đoán (gửi cho người hỗ trợ, cũng lưu ở Downloads › GetHelps-debug › nguoi-tuong-tac.json)' }),
         h('pre', { style: 'white-space:pre-wrap;font-size:11px', textContent: JSON.stringify(pp.debug, null, 1) })) : null));
-  }
+  });
   App.scannerPhones = phonesIn;
 })();

@@ -68,7 +68,7 @@
               await api(`/${page.id}/messages`, { recipient: { comment_id: c.id }, message: { text: input.value.trim() } }, 'POST', tk);
               toast(`Đã nhắn riêng cho ${c.from?.name || 'người bình luận'}.`); dm.textContent = 'Đã nhắn riêng'; input.value = '';
             } catch (e) {
-              toast(Number(e.code) === 10900 || /already|đã/i.test(e.message) ? 'Bình luận này đã được nhắn riêng rồi (Meta chỉ cho 1 lần).' : e.message, 6000);
+              toast(Number(e.code) === 10900 || /already/i.test(e.message) ? 'Bình luận này đã được nhắn riêng rồi (Meta chỉ cho 1 lần).' : e.message, 6000);
               dm.disabled = false;
             }
           } });

@@ -369,7 +369,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
             'pageId': p.id,
             'set': {
               if (general) ...{
-                for (final k in ['bot_enabled', 'pause_minutes', 'fallback_text', 'hide_phone', 'hide_link', 'hide_words', 'like_comments'])
+                for (final k in ['bot_enabled', 'pause_minutes', 'typing_seconds', 'fallback_text', 'hide_phone', 'hide_link', 'hide_words', 'like_comments'])
                   if (s.containsKey(k)) k: s[k],
               },
               if (menuToo) ...{

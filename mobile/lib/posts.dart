@@ -239,6 +239,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   Future<void> createMenu() async {
     final pick = await showModalBottomSheet<int>(
       context: context,
+      isScrollControlled: true,
       showDragHandle: true,
       builder: (c) => SafeArea(
         child: Column(
@@ -397,7 +398,6 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
         ),
       ),
     );
-    box.dispose();
     if (t == null) return;
     if (t == p.message.trim()) {
       _unsavedEdits.remove(p.id);
@@ -697,7 +697,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                   ),
                   if (!p.scheduled) ...[
                     const SizedBox(height: 4),
-                    Row(
+                    Wrap(
                       children: [
                         metric(Icons.thumb_up_alt_outlined, p.reactions),
                         metric(Icons.mode_comment_outlined, p.comments),
@@ -809,25 +809,35 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
               child: Row(
                 children: [
-                  const Icon(Icons.thumb_up_alt_outlined, size: 15, color: Bs.text2),
-                  Text(' ${p.reactions}', style: stat),
-                  const SizedBox(width: 14),
-                  const Icon(Icons.mode_comment_outlined, size: 15, color: Bs.text2),
-                  Text(' ${p.comments}', style: stat),
-                  const SizedBox(width: 14),
-                  const Icon(Icons.share_outlined, size: 15, color: Bs.text2),
-                  Text(' ${p.shares}', style: stat),
-                  if (p.views >= 0) ...[
-                    const SizedBox(width: 14),
-                    const Icon(Icons.visibility_outlined, size: 15, color: Bs.text2),
-                    Text(' ${compactCount(p.views)} xem', style: stat),
-                  ],
-                  if (p.reach >= 0) ...[
-                    const SizedBox(width: 14),
-                    const Icon(Icons.people_outline, size: 15, color: Bs.text2),
-                    Text(' ${compactCount(p.reach)} tiếp cận', style: stat),
-                  ],
-                  const Spacer(),
+                  // Chữ to / nhiều số: thu nhỏ cho vừa thay vì tràn khỏi thẻ.
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        children: [
+                          const Icon(Icons.thumb_up_alt_outlined, size: 15, color: Bs.text2),
+                          Text(' ${p.reactions}', style: stat),
+                          const SizedBox(width: 14),
+                          const Icon(Icons.mode_comment_outlined, size: 15, color: Bs.text2),
+                          Text(' ${p.comments}', style: stat),
+                          const SizedBox(width: 14),
+                          const Icon(Icons.share_outlined, size: 15, color: Bs.text2),
+                          Text(' ${p.shares}', style: stat),
+                          if (p.views >= 0) ...[
+                            const SizedBox(width: 14),
+                            const Icon(Icons.visibility_outlined, size: 15, color: Bs.text2),
+                            Text(' ${compactCount(p.views)} xem', style: stat),
+                          ],
+                          if (p.reach >= 0) ...[
+                            const SizedBox(width: 14),
+                            const Icon(Icons.people_outline, size: 15, color: Bs.text2),
+                            Text(' ${compactCount(p.reach)} tiếp cận', style: stat),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
                   TextButton(onPressed: () => open(p), child: const Text('Xem bài')),
                 ],
               ),
@@ -1006,7 +1016,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
         ),
       ),
       floatingActionButton: widget.asTab && sel == null
-          ? FloatingActionButton.extended(onPressed: createMenu, icon: const Icon(Icons.edit_outlined), label: const Text('Tạo bài'))
+          ? FloatingActionButton.extended(heroTag: null, onPressed: createMenu, icon: const Icon(Icons.edit_outlined), label: const Text('Tạo bài'))
           : null,
       body: session.pages.isEmpty
           ? const EmptyState(icon: Icons.flag_outlined, text: 'Chưa có Page nào. Đăng nhập Facebook để xem bài.')

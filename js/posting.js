@@ -76,6 +76,7 @@
     if(at&&!Number.isFinite(new Date(at).getTime()))throw Error('Giờ hẹn không hợp lệ.');
     const file=await pendingImage;return {text,file,when:at?new Date(at).getTime():0,targets:list,messageButton:$('poMsgBtn').checked};
   }
+  let sent={ids:new Set()};
   async function go(){
     if(active())return;publishing=true;refresh();$('poLog').replaceChildren();
     try{
@@ -83,7 +84,12 @@
       if(!text&&!file)return log('err','Chưa có nội dung hoặc ảnh.');
       if(!list.length)return log('err','Chưa chọn Page hoặc Page của bản nháp chưa kết nối.');
       if(when&&(!Number.isFinite(when)||when<Date.now()+600e3))return log('err','Giờ hẹn phải sau hiện tại ít nhất 10 phút.');
-      for(const page of list){try{const result=await App.publish(page,text,file,when?Math.floor(when/1000):0,{messageButton});log('ok',`✓ ${page.name}: ${when?'đã hẹn '+fmtTime(when):'đã đăng'} (${result.post_id||result.id})`);
+      // Bấm lại sau khi vài Page lỗi: chỉ gửi Page còn thiếu, Page đã lên bài không bị đăng 2 lần.
+      if(!(sent.text===text&&sent.file===file&&sent.when===when))sent={text,file,when,ids:new Set()};
+      let todo=list.filter(page=>!sent.ids.has(page.id));
+      if(!todo.length){if(!confirm('Bài này vừa gửi lên các Page đang chọn rồi. Gửi thêm lần nữa?'))return;todo=list;}
+      else if(todo.length<list.length)log('pending',`Bỏ qua ${list.length-todo.length} Page đã có bài này.`);
+      for(const page of todo){try{const result=await App.publish(page,text,file,when?Math.floor(when/1000):0,{messageButton});sent.ids.add(page.id);log('ok',`✓ ${page.name}: ${when?'đã hẹn '+fmtTime(when):'đã đăng'} (${result.post_id||result.id})`);
         $('poLog').append(h('div',{className:'row'},App.metaLink(when?App.metaScheduledUrl(page.id):App.metaPostUrl(result.post_id||result.id),when?'Xem lịch hẹn trên Meta ↗':'Xem bài ↗')));}catch(e){log('err',`✗ ${page.name}: ${e.message}`);}}
     }catch(e){log('err','Chưa gửi được bài: '+e.message);}finally{publishing=false;refresh();}
   }
@@ -145,10 +151,10 @@
     async cancelPosts(posts, label) {
       if (!posts.length) return toast('Không có bài hẹn nào để huỷ.');
       if (!confirm(`Huỷ và xoá ${posts.length} ${label} trên Facebook? Bài sẽ không được đăng và không khôi phục được.`)) return;
-      let ok = 0; const failed = [];
-      await pool(posts, 3, async p => { try { await api(`/${p.id}`, {}, 'DELETE', p.page.access_token); ok++; } catch (e) { failed.push(`${p.page.name}: ${e.message}`); } });
-      await syncQueue(posts.map(p => p.id)); SC.selected.clear();
-      toast(`Đã huỷ ${ok}/${posts.length} bài hẹn.${failed.length ? ' Lỗi: ' + failed.slice(0, 3).join('; ') : ''}`, 6000);
+      const gone = [], failed = [];
+      await pool(posts, 3, async p => { try { await api(`/${p.id}`, {}, 'DELETE', p.page.access_token); gone.push(p.id); } catch (e) { failed.push(`${p.page.name}: ${e.message}`); } });
+      await syncQueue(gone); SC.selected.clear();
+      toast(`Đã huỷ ${gone.length}/${posts.length} bài hẹn.${failed.length ? ' Lỗi: ' + failed.slice(0, 3).join('; ') : ''}`, 6000);
       await this.refresh();
     },
     cancelAll() { return this.cancelPosts(this.visible(), 'bài đang hiện'); },

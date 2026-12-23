@@ -1,0 +1,37 @@
+TÍNH NĂNG MỚI
+• Đăng bài: **giữ lại bài ChatGPT đang viết dở** khi bạn rời màn, quay lại vẫn còn.
+• Tin nhắn hàng loạt: rời màn lúc đang gửi thì app **hỏi "Dừng gửi?"**, không tự dừng giữa chừng.
+
+CẢI TIẾN
+• Ô nhập giá, số lượng: dán "20k", "1tr2" được hiểu đúng là 20.000 và 1.200.000.
+• Báo giá lỗi (kể cả do thiếu số dư Baostar) đều nằm trong "Chạy lại báo giá lỗi".
+• Bật cỡ chữ to hoặc dùng màn hình nhỏ: chữ và nút ở Số liệu, Tạo nhiều bài, Kịch bản, Tạo đơn, Bài đăng không còn bị tràn hay cắt mất.
+
+SỬA LỖI
+• Đơn hàng: **không mất đơn** khi rớt mạng lúc lưu
+Trước: Baostar đã nhận đơn nhưng mạng rớt đúng lúc lưu thì đơn không có trong danh sách.
+Sau: Đơn được giữ trên máy và app tự lưu lại khi có mạng.
+• Đơn hàng: sửa cùng lúc trên PC và điện thoại
+Trước: Hai máy lưu cùng lúc thì bản lưu sau có thể đè mất đơn hoặc ghi chú của bản kia.
+Sau: Giữ thay đổi của **cả hai máy**.
+• Tin nhắn dài: không gửi trùng
+Trước: Tin dài đứt mạng giữa chừng, bấm gửi lại thì khách nhận trùng phần đầu.
+Sau: Chỉ gửi tiếp phần còn thiếu. Trả lời dài ngay từ thông báo cũng gửi đủ.
+• Đăng bài: không ra **bài trùng**
+Trước: Rời màn lúc đang đăng hoặc đang hẹn giờ rồi mở lại, bấm tiếp thì có thể ra hai bài giống nhau.
+Sau: App nhớ là đang đăng dở và không cho đăng lần hai.
+• Gửi lại báo giá: chạm hai lần liền
+Trước: Máy giật, chạm hai lần thì khách có thể nhận hai báo giá giống nhau.
+Sau: Khách chỉ nhận một báo giá.
+• Kịch bản bot: nút mới chọn được **"Đặt đơn"**
+Trước: Thêm một nút mới rồi chọn "Đặt đơn", "Khi bấm" không đổi được.
+Sau: Chọn được như các nút có sẵn.
+• Đơn của khách: thông báo "Đang tải đơn…" bị kẹt
+Trước: Bấm xem đơn lúc đang có thông báo khác thì "Đang tải đơn…" nằm lại tới 3 phút.
+Sau: Tải xong là thông báo biến mất.
+• Khách hàng: ghi chú và nhãn
+Trước: Ghi chú thêm lúc app đang đồng bộ nhãn có thể mất; khách nhắn "giáo viên" bị gắn nhãn "Hỏi giá"; khách đã xoá gắn nhãn lại thì vẫn mất.
+Sau: Ghi chú được giữ, nhãn chỉ gắn khi đúng từ, khách gắn nhãn lại thì hiện lại.
+• Tạo đơn: khách dán **link hỏng ký tự**
+Trước: Link bị cắt cụt giữa ký tự lạ làm màn Tạo đơn báo lỗi, không làm tiếp được.
+Sau: App vẫn mở bình thường, bạn sửa lại link rồi tạo đơn.

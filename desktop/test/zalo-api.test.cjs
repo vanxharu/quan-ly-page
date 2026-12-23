@@ -76,5 +76,10 @@ const msg = o => ({ type: 0, threadId: '111', isSelf: false, data: { msgId: '1',
   // Bật lại app: đăng nhập lại nick đã lưu; phiên hỏng → cần quét QR, không ném lỗi.
   const z2 = createZaloApi({ Zalo, load: () => ({ ...structuredClone(saved), accounts: [{ ...saved.accounts[0], creds: { imei: 'BAD' } }] }) });
   assert.equal(await z2.start(), false); assert.equal(z2.accounts()[0].state, 'login'); assert.ok((await z2.list()).rows.length, 'stored messages still listed');
+  // Mất mạng lúc bật app: không đòi quét QR, có mạng thì tự nối lại; phiên hỏng thì không tự đăng nhập đi đăng nhập lại.
+  let net = false, bad = 0; class ZNet extends Zalo { async login(c) { if (c.imei === 'BAD') bad++; else if (!net) throw Error('Không kết nối được wpa.chat.zalo.me (ENOTFOUND; net::ERR_NAME_NOT_RESOLVED).'); return super.login(c); } }
+  const z3 = createZaloApi({ Zalo: ZNet, retryMs: 20, load: () => ({ ...structuredClone(saved), accounts: [saved.accounts[0], { id: '9', name: 'Hỏng', creds: { imei: 'BAD' } }] }) });
+  assert.equal(await z3.start(), false); assert.deepEqual(z3.accounts().map(a => a.state), ['paused', 'login']); assert.doesNotMatch(z3.accounts()[0].err, /QR/);
+  net = true; await tick(80); assert.equal(z3.accounts().find(a => a.id === '1001').state, 'ready', 'reconnects when the network is back'); assert.equal(bad, 1);
   console.log('PASS: Zalo multi-nick API: QR add, DM + group, history pages, media/file send, reply, react, sticker, Zalo labels 2-way, pause/resume, remove, expired session.');
 })().catch(e => { console.error(e); process.exitCode = 1; });

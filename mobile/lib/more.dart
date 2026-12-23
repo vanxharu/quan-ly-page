@@ -333,7 +333,15 @@ class _BulkScreenState extends State<BulkScreen> {
     final cs = Theme.of(context).colorScheme;
     final sample = list.where((c) => picked.contains(c.key)).firstOrNull;
     final preview = fillTemplate(box.text, sample?.customerName ?? 'Khách', session.vault?.vars ?? const {}, pageName: sample?.page.name ?? '');
-    return Scaffold(
+    return PopScope(
+      canPop: !sending,
+      onPopInvokedWithResult: (did, _) async {
+        if (did || !await confirm(context, 'Dừng gửi?', 'Đã xong $done/$total khách. Rời màn hình thì các khách còn lại chưa nhận được tin.')) return;
+        setState(() => sending = false); // vòng gửi tự dừng khi màn đóng (dispose đặt stop)
+        await WidgetsBinding.instance.endOfFrame;
+        if (context.mounted) Navigator.pop(context);
+      },
+      child: Scaffold(
       appBar: AppBar(title: const Text('Gửi hàng loạt'), actions: [if (session.pages.length > 1) _pagePill()], bottom: loadingBar(loading)),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
@@ -454,13 +462,13 @@ class _BulkScreenState extends State<BulkScreen> {
                   if (!loading && list.isEmpty)
                     const Padding(padding: EdgeInsets.all(12), child: Text('Không có khách nào nhắn trong 24 giờ qua (theo máy chủ bot).')),
                   if (list.isNotEmpty)
-                    Row(
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
                       children: [
                         TextButton(
                           onPressed: sending ? null : () => setState(() => n == list.length ? picked.clear() : picked.addAll(list.map((c) => c.key))),
                           child: Text(n == list.length ? 'Bỏ chọn hết' : 'Chọn hết'),
                         ),
-                        const Spacer(),
                         TextButton.icon(
                           onPressed: () => setState(() => showList = !showList),
                           icon: Icon(showList ? Icons.expand_less : Icons.expand_more),
@@ -516,6 +524,7 @@ class _BulkScreenState extends State<BulkScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

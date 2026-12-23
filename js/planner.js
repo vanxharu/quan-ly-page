@@ -349,7 +349,16 @@
   }
   App.planner.reconcile = reconcile;
 
-  async function scheduleOne(i) {
+  // Bấm Lên lịch 2 lần, hoặc bấm trong lúc đang lên lịch hàng loạt: chỉ một lượt được chạy cho mỗi bài.
+  async function scheduleOne(item) {
+    if (busyItems.has(item.id)) return 'skip';
+    busyItems.add(item.id);
+    // Đọc lại bài: trong lúc chờ các bài trước, bạn có thể đã sửa, bỏ duyệt hoặc xoá.
+    try { const i = (await DB.get(QUEUE, [])).find(x => x.id === item.id); return i?.status === 'approved' ? await scheduleItem(i) : 'skip'; }
+    finally { busyItems.delete(item.id); }
+  }
+  const busyItems = new Set();
+  async function scheduleItem(i) {
     if(i.aiGenerating)return patch(i.id,{status:'draft',error:'Chờ AI tạo và lưu ảnh xong trước khi duyệt.'});
     if(i.imageRequired&&!i.imageData)return patch(i.id,{status:'error',error:'Bài này cần có ảnh nhưng chưa nhận được ảnh. Bổ sung hoặc chuyển lại bản nháp có ảnh trước khi lên lịch.'});
     const page = pageOf(i);
@@ -383,10 +392,17 @@
   // Thêm bài vào hàng chờ Lịch đăng (Kế hoạch tự động: AI viết bài mới mỗi ngày). Chưa có giờ → lúc lên lịch tự xếp vào giờ trống của Page.
   App.planner.addItems = async items => { const q = await DB.get(QUEUE, []); for (const it of items) q.push({ id: uid('fs'), at: 0, createdAt: Date.now(), ...it }); await DB.set(QUEUE, q); if (App.current() === 'planner') App.tabs.planner?.refresh?.(); };
   App.planner.scheduleAll = async pageIds => { if (!$('plLog')) document.body.append(h('div', { id: 'plLog', hidden: true })); await scheduleAll(pageIds); return [...$('plLog').children].map(e => e.textContent).join(' · '); };
+  let batchOn = false;
   async function scheduleAll(pageIds) {
+    if (batchOn) return log('pending', 'Đang lên lịch một đợt khác, đợi xong rồi bấm lại.');
+    batchOn = true; if ($('plGo')) $('plGo').disabled = true;
+    try { await runBatch(pageIds); } finally { batchOn = false; if ($('plGo')) $('plGo').disabled = false; }
+  }
+  async function runBatch(pageIds) {
     $('plLog').replaceChildren();
     const only = Array.isArray(pageIds) && pageIds.length ? new Set(pageIds.map(String)) : null;
-    let list = (await DB.get(QUEUE, [])).filter(i => i.status === 'approved' && (only ? only.has(String(pageOf(i)?.id)) : inSel(i)));
+    const wanted = async () => (await DB.get(QUEUE, [])).filter(i => i.status === 'approved' && (only ? only.has(String(pageOf(i)?.id)) : inSel(i)));
+    let list = await wanted();
     if (!list.length) return log('err', 'Không có bài đã duyệt.');
     // Bài chưa có giờ, giờ đã qua / sắp tới dưới 10 phút, hoặc ngày đó Page đã đủ số bài/ngày (tính cả bài hẹn trên Meta
     // và bài đã đăng hôm nay): tự xếp sang giờ/ngày trống tiếp theo thay vì báo lỗi hay đăng dồn.
@@ -407,23 +423,22 @@
       for (const i of items) i.at = 0;
       const { n } = await assignTimes(await getSettings(), queue, items);
       for (const i of items) if (!i.at) Object.assign(i, { status: 'error', error: 'Không còn ngày trống (mỗi ngày đã đủ bài trên Meta / trong danh sách) trong các ngày đăng đã chọn. Chọn thêm ngày đăng hoặc tăng số bài/ngày.' });
-      await DB.set(QUEUE, queue);
+      await patchMany(items);
       log('pending', `${n} bài đã qua giờ hoặc trùng ngày đã có bài (trên Meta / trong danh sách) được xếp sang giờ trống tiếp theo${n < items.length ? `, ${items.length - n} bài không còn chỗ` : ''}.`);
-      list = queue.filter(i => i.status === 'approved' && inSel(i));
+      list = await wanted();
       if (!list.length) return refresh();
     }
-    if ($('plGo')) $('plGo').disabled = true;
-    let ok = 0, dup = 0;
+    let ok = 0, dup = 0, skip = 0;
     App.batchProgress?.start(list.map(i => ({ id: i.id, page: pageOf(i) || { name: i.pageName || 'Page' }, at: i.at, label: `${(pageOf(i)?.name || i.pageName || 'Page').slice(0, 40)} · ${i.at ? fmtTime(i.at) : 'chưa có giờ'}` })));
     for (const i of list) {
       App.batchProgress?.set(i.id, 'run');
-      const done = await scheduleOne(i); if (done === true) ok++; else if (done === 'dup') dup++;
+      const done = await scheduleOne(i); if (done === true) ok++; else if (done === 'dup') dup++; else if (done === 'skip') skip++;
       const after = (await DB.get(QUEUE, [])).find(x => x.id === i.id);
-      App.batchProgress?.set(i.id, done === true ? 'ok' : 'fail', done === true ? '' : (after?.error || 'Lỗi').slice(0, 140));
+      App.batchProgress?.set(i.id, done === true ? 'ok' : 'fail', done === true ? '' : (done === 'skip' ? 'Bỏ qua: bài đã bị xoá, bỏ duyệt hoặc đã lên lịch' : after?.error || 'Lỗi').slice(0, 140));
     }
     App.batchProgress?.end();
-    if ($('plGo')) $('plGo').disabled = false;
-    log(ok + dup === list.length ? 'ok' : 'err', `Đã hẹn ${ok}/${list.length} bài trên Facebook.${dup ? ` Bỏ qua ${dup} bài trùng nội dung (đã có trên Meta hoặc trong danh sách).` : ''}${ok + dup < list.length ? ' Bài lỗi ghi rõ lý do bên dưới.' : ''}`);
+    const total = list.length - skip;
+    log(ok + dup === total ? 'ok' : 'err', `Đã hẹn ${ok}/${total} bài trên Facebook.${dup ? ` Bỏ qua ${dup} bài trùng nội dung (đã có trên Meta hoặc trong danh sách).` : ''}${skip ? ` Bỏ qua ${skip} bài đã xoá hoặc bỏ duyệt.` : ''}${ok + dup < total ? ' Bài lỗi ghi rõ lý do bên dưới.' : ''}`);
     if (ok) logLinks(list.map(i => pageOf(i)).filter(Boolean));
     refresh();
   }
@@ -451,6 +466,11 @@
     return { n, byKey, days };
   }
   App.planner.assignTimes = assignTimes;
+  // Ghi giờ vừa xếp vào danh sách mới nhất: lúc chờ Meta trả lời có thể đã có bài thêm / xoá, không ghi đè cả danh sách cũ.
+  async function patchMany(items) {
+    const by = new Map(items.map(({ id, at, status, error }) => [id, { at, status, error }]));
+    await DB.set(QUEUE, (await DB.get(QUEUE, [])).map(i => by.has(i.id) ? { ...i, ...by.get(i.id) } : i));
+  }
 
   async function autoTime() {
     $('plLog').replaceChildren();
@@ -463,8 +483,8 @@
     if (timed.length && !confirm(`${timed.length} bài đã có giờ đăng. Xếp lại giờ cho cả những bài này?\n\nOK: xếp lại tất cả · Huỷ: chỉ xếp bài chưa có giờ`)) waiting = waiting.filter(i => !i.at);
     if (!waiting.length) return log('err', 'Không có bài nào chưa có giờ.');
     for (const i of waiting) { i.at = 0; if (['error', 'missed'].includes(i.status)) Object.assign(i, { status: 'approved', error: '' }); }
-    const { n, byKey, days } = await assignTimes(s, queue, waiting);
-    await DB.set(QUEUE, queue);
+    const all = [...waiting], { n, byKey, days } = await assignTimes(s, queue, waiting);
+    await patchMany(all);
     const left = [...byKey.values()].reduce((a, l) => a + l.length, 0);
     // Nói rõ lý do cho từng Page chưa xếp được (thiếu ngày trong tuần, khung giờ trống…), không chỉ báo chung chung.
     const why = [...byKey.entries()].filter(([, l]) => l.length).map(([key]) => {

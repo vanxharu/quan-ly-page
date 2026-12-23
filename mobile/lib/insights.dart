@@ -474,12 +474,16 @@ class _InsightsScreenState extends State<InsightsScreen> {
           child: line.length > 1 ? CustomPaint(size: Size.infinite, painter: SparklinePainter(line, color)) : null,
         ),
         const SizedBox(height: 4),
-        Row(
-          children: [
-            Text(c == null ? '–' : compactCount(c.cur), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-            const SizedBox(width: 6),
-            _delta(c?.pct),
-          ],
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Row(
+            children: [
+              Text(c == null ? '–' : compactCount(c.cur), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+              const SizedBox(width: 6),
+              _delta(c?.pct),
+            ],
+          ),
         ),
       ],
     ),
@@ -675,7 +679,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
       children: [
         Row(
           children: [
-            const Text('Kế hoạch hàng tuần', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const Flexible(child: Text('Kế hoạch hàng tuần', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
             const SizedBox(width: 8),
             BsTag('Còn ${daysLeftInWeek(now)} ngày', color: Bs.text, bg: Bs.bg),
           ],
@@ -741,7 +745,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 childrenPadding: const EdgeInsets.only(bottom: 10),
                 children: [
                   SizedBox(
-                    height: 92,
+                    height: MediaQuery.textScalerOf(context).scale(92),
                     child: ListView(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -759,8 +763,9 @@ class _InsightsScreenState extends State<InsightsScreen> {
                                 const Spacer(),
                                 Row(
                                   children: [
-                                    Text(!t.known ? '—' : t.goal > 0 ? '${t.done}/${t.goal}' : '${t.done}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                                    const Spacer(),
+                                    Expanded(
+                                      child: Text(!t.known ? '—' : t.goal > 0 ? '${t.done}/${t.goal}' : '${t.done}', maxLines: 1, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                                    ),
                                     taskDone(t)
                                         ? const BsTag('Đã hoàn tất', color: Bs.greenDark, bg: Bs.greenSoft)
                                         : BsTag(t.known && t.goal > 0 ? 'Chưa hoàn tất' : 'Không rõ', color: Bs.text2, bg: Bs.bg),
@@ -933,12 +938,12 @@ Future<bool> pickAndPostStory(BuildContext context, FbPage p) async {
     final bytes = await f.readAsBytes();
     video ? await publishVideoStory(p, bytes) : await publishPhotoStory(p, bytes, f.name);
     msg
-      ..hideCurrentSnackBar()
+      ..clearSnackBars()
       ..showSnackBar(SnackBar(content: Text(video ? 'Đã gửi tin video, Facebook xử lý vài phút rồi tin mới hiện.' : 'Đã đăng tin lên Page.')));
     return true;
   } catch (e) {
     msg
-      ..hideCurrentSnackBar()
+      ..clearSnackBars()
       ..showSnackBar(SnackBar(content: Text('Chưa đăng được tin: ${friendlyError(e)}')));
     return false;
   }

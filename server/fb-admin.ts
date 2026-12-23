@@ -39,6 +39,40 @@ async function db(path, { method = 'GET', body, prefer } = {}) {
   if (!r.ok) throw new Error(`db ${path.split('?')[0]}: ${r.status} ${await r.text()}`);
   const t = await r.text(); return t ? JSON.parse(t) : null;
 }
+// Sửa kho (user_vault) của một tài khoản trên bản mới nhất. Máy khác ghi xen vào giữa lúc đọc và lúc ghi (cả kho là một dòng, vài MB)
+// thì đọc lại rồi sửa lại, không đè mất đơn / báo giá máy kia vừa lưu. [edit] sửa thẳng vào data, trả false = không cần ghi.
+async function editVault(uid, edit) {
+  for (let i = 0; ; i++) {
+    const row = (await db(`user_vault?fb_user_id=eq.${uid}&select=data,updated_at`))?.[0], data = row?.data || {};
+    if (edit(data) === false) return data;
+    const body = { data, updated_at: new Date().toISOString() };
+    // shortcut: sau 5 lần vẫn bị ghi xen thì ghi đè như trước; cần khoá trong CSDL nếu nhiều máy ghi liên tục.
+    if (!row?.updated_at || i >= 5) { await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, ...body } }); return data; }
+    if ((await db(`user_vault?fb_user_id=eq.${uid}&updated_at=eq.${encodeURIComponent(row.updated_at)}&select=fb_user_id`, { method: 'PATCH', prefer: 'return=representation', body }))?.length) return data;
+  }
+}
+// Mốc giờ mới của một phần trong kho: luôn lớn hơn mốc đang lưu (đồng hồ máy khác chạy nhanh hơn vẫn nhận bản này).
+const bump = (part, at, value) => ({ at: Math.max(Number(at) || 0, Number(part?.at || 0) + 1), value });
+// Tin dài hơn 2000 ký tự bị Messenger từ chối cả tin: chia ở cuối dòng / dấu cách thành nhiều tin (như splitMessage của app).
+function splitText(text, max = 2000) {
+  const out = []; let rest = String(text || '');
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf('\n', max); if (cut < max / 2) cut = rest.lastIndexOf(' ', max); if (cut < max / 2) cut = max;
+    if (/[\uD800-\uDBFF]/.test(rest[cut - 1])) cut--;
+    out.push(rest.slice(0, cut).trimEnd()); rest = rest.slice(cut).replace(/^[ \n]+/, '');
+  }
+  if (rest.trim() || !out.length) out.push(rest);
+  return out;
+}
+// Nhắn khách bằng bot; tin dài gửi nhiều phần. Trả kết quả phần đầu: phần sau lỗi thì khách đã nhận phần đầu, không ném lỗi (thử lại sẽ nhắn trùng).
+async function tellPsid(token, psid, text) {
+  let first = null;
+  for (const part of splitText(text)) {
+    try { const r = await fb('/me/messages', token, { recipient: { id: psid }, messaging_type: 'RESPONSE', message: { text: part, metadata: 'mabot' } }); first ||= r; }
+    catch (e) { if (!first) throw e; break; }
+  }
+  return first;
+}
 async function fb(path, token, body, method = body ? 'POST' : 'GET') {
   const url = new URL(path.startsWith('http') ? path : GRAPH + path); if (token) url.searchParams.set('access_token', token);
   const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -231,7 +265,7 @@ async function followups(now = Date.now()) {
       if (!(await db('app_config', { method: 'POST', prefer: 'resolution=ignore-duplicates,return=representation', body: { key: `fu:${q.id}`, value: String(now) } }))?.length) continue;
       const msg = fillFollowup(text, q, conv.name || name);
       try {
-        const res = await fb('/me/messages', token, { recipient: { id: conv.psid }, messaging_type: 'RESPONSE', message: { text: msg.slice(0, 2000), metadata: 'mabot' } });
+        const res = await tellPsid(token, conv.psid, msg);
         await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pid, psid: conv.psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { followup: true, mabot: true } } }).catch(() => {});
         sent++;
       } catch (e) { await db('logs', { method: 'POST', body: { page_id: pid, kind: 'error', detail: { where: 'followup', message: e.message } } }).catch(() => {}); }
@@ -333,13 +367,11 @@ function doneMessage(group, text, name) {
   return `Dạ đơn ${svcName(o)} của mình đã HOÀN THÀNH ✅${o.link ? `\n• Link: ${o.link}` : ''}\n• Đã tăng: ${vn(q)}${Number.isFinite(start) && start != null ? ` (từ ${vn(start)} → ${vn(start + q)})` : ''}\nMình kiểm tra giúp shop nha. Cảm ơn mình đã tin tưởng và ủng hộ shop ạ 🙏❤️`;
 }
 // Ghi các trường đã đổi vào phần 'orders' (đọc lại bản mới nhất ngay trước khi ghi: PC/app vừa sửa thì không mất).
-async function patchOrders(uid, patches, now) {
-  const row = (await db(`user_vault?fb_user_id=eq.${uid}&select=data`))?.[0];
-  if (!row?.data?.orders?.value) return;
-  const v = row.data.orders.value, items = (v.items || []).map(o => patches[o.id] ? { ...o, ...patches[o.id], updatedAt: now } : o);
-  row.data.orders = { at: Math.max(now, Number(row.data.orders.at || 0) + 1), value: { ...v, items } };
-  await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, data: row.data, updated_at: new Date(now).toISOString() } });
-}
+const patchOrders = (uid, patches, now) => editVault(uid, d => {
+  if (!d.orders?.value) return false;
+  const v = d.orders.value;
+  d.orders = bump(d.orders, now, { ...v, items: (v.items || []).map(o => patches[o.id] ? { ...o, ...patches[o.id], updatedAt: now } : o) });
+});
 async function orderWatch(now = Date.now()) {
   const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,orders:data->orders,dn:data->donenotify`);
   const out = { checked: 0, updated: 0, notified: 0, waiting: 0 };
@@ -388,7 +420,7 @@ async function orderWatch(now = Date.now()) {
         if (!claimed?.length) continue;
         const msg = doneMessage(group, cfg.text, conv.name || name);
         try {
-          const res = await fb('/me/messages', token, { recipient: { id: conv.psid }, messaging_type: 'RESPONSE', message: { text: msg.slice(0, 2000), metadata: 'mabot' } });
+          const res = await tellPsid(token, conv.psid, msg);
           await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pid, psid: conv.psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { orderDone: true, mabot: true } } }).catch(() => {});
           for (const x of group) patch(x, { doneSentAt: now, doneWaitAt: 0 });
           out.notified++;
@@ -424,16 +456,13 @@ function orderRec(providerOrderId, provider, l, q, now) {
     note: `Đơn dịch vụ #${providerOrderId} · ${q.payCode || ''} · lên theo giờ hẹn` };
 }
 // Ghi đơn mới + báo giá (sửa hoặc bỏ) vào kho, đọc lại bản mới nhất ngay trước khi ghi.
-async function saveScheduled(uid, q, made, done, now) {
-  const row = (await db(`user_vault?fb_user_id=eq.${uid}&select=data`))?.[0];
-  if (!row?.data) return;
-  const d = row.data, part = (k, value) => { d[k] = { at: Math.max(now, Number(d[k]?.at || 0) + 1), value }; };
+const saveScheduled = (uid, q, made, done, now) => editVault(uid, d => {
+  if (!Object.keys(d).length) return false;
   const ov = d.orders?.value || { items: [], gone: {} }, qv = d.quotes?.value || { items: [], gone: {} };
-  if (made.length) part('orders', { ...ov, items: [...(ov.items || []), ...made] });
-  part('quotes', done ? { ...qv, items: (qv.items || []).filter(x => x.id !== q.id), gone: { ...(qv.gone || {}), [q.id]: now } }
+  if (made.length) d.orders = bump(d.orders, now, { ...ov, items: [...(ov.items || []), ...made] });
+  d.quotes = bump(d.quotes, now, done ? { ...qv, items: (qv.items || []).filter(x => x.id !== q.id), gone: { ...(qv.gone || {}), [q.id]: now } }
     : { ...qv, items: (qv.items || []).map(x => x.id === q.id ? { ...q, updatedAt: now } : x) });
-  await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, data: d, updated_at: new Date(now).toISOString() } });
-}
+});
 // Tin báo khách đơn đã lên theo giờ hẹn: từng dịch vụ · số lượng · mã đơn, link, tiền đã nhận (như orderDoneText của app).
 function placedText(q, made) {
   const links = [...new Set(made.map(o => o.link).filter(Boolean))], paid = Number(q.paidAmount) > 0 ? Number(q.paidAmount) : Number(q.sell || 0);
@@ -459,12 +488,16 @@ async function postStateOf(q) {
 // Khoá báo giá ngay trước khi tạo đơn (creatingAt, app và PC đều tôn trọng): đọc bản mới nhất, vì chủ shop có thể vừa bấm Tạo đơn,
 // huỷ hoặc đổi giờ. Trả báo giá mới nhất đã khoá, null = không được tạo lúc này.
 async function lockQuote(uid, q0, now) {
-  const items = (await db(`user_vault?fb_user_id=eq.${uid}&select=data`))?.[0]?.data?.quotes?.value?.items || [];
-  const q = items.find(x => x?.id === q0.id);
-  if (!q || q.state !== 'paid' || Number(q.scheduleAt) !== Number(q0.scheduleAt) || now - Number(q.creatingAt || 0) < 180e3) return null;
-  q.creatingAt = now;
-  await saveScheduled(uid, q, [], false, now);
-  return q;
+  let got = null;
+  await editVault(uid, d => {
+    got = null;
+    const q = (d.quotes?.value?.items || []).find(x => x?.id === q0.id);
+    if (!q || q.state !== 'paid' || Number(q.scheduleAt) !== Number(q0.scheduleAt) || now - Number(q.creatingAt || 0) < 180e3) return false;
+    Object.assign(q, { creatingAt: now, updatedAt: now });
+    d.quotes = bump(d.quotes, now, d.quotes.value);
+    got = q;
+  });
+  return got;
 }
 async function scheduledOrders(now = Date.now()) {
   const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,quotes:data->quotes,orders:data->orders,svcweb:data->svcweb&data->quotes->>value=like.*scheduleAt*`);
@@ -513,6 +546,9 @@ async function scheduledOrders(now = Date.now()) {
           if (dup) { l.done = { orderId: dup.id, providerOrderId: dup.providerOrderId }; l.providerOrderId = dup.providerOrderId; continue; }
           // Lần trước mất kết nối lúc tạo (app hoặc máy chủ ghi): có thể đã trừ tiền, để chủ shop kiểm tra rồi bấm tạo lại trên app.
           if (l.uncertain) { errs.push(UNSURE); continue; }
+          // Báo giá bot tạo khi gói chưa chọn máy chủ: lấy máy chủ đã gắn cho gói (như app lúc tạo đơn).
+          l.serviceId ||= (svc.packages || []).find(p => p.id === l.packageId)?.serviceId;
+          if (!l.serviceId) { l.error = `Gói ${l.displayName || ''} chưa chọn máy chủ`; errs.push(l.error); continue; }
           try {
             const res = await smmCall(svc, 'add', { service: Number(l.serviceId), link: orderTarget(svc, r.svcweb?.value, l), quantity: Number(l.qty), ...(String(l.comments || '').trim() ? { comments: l.comments } : {}) });
             const id = res?.order ?? res?.order_id ?? res?.orderId ?? res?.id;
@@ -537,7 +573,7 @@ async function scheduledOrders(now = Date.now()) {
         const token = conv && now - (Date.parse(conv.last_customer_at || '') || 0) < 23.5 * 36e5 ? await pageToken(pid) : null;
         if (!token) continue;
         const msg = placedText(q, made);
-        const res = await fb('/me/messages', token, { recipient: { id: psid }, messaging_type: 'RESPONSE', message: { text: msg, metadata: 'mabot' } });
+        const res = await tellPsid(token, psid, msg);
         await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pid, psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { scheduled: true, mabot: true } } }).catch(() => {});
       } catch (e) { await db('logs', { method: 'POST', body: { page_id: pid, kind: 'error', detail: { where: 'schedule_notify', message: e.message } } }).catch(() => {}); }
     }
@@ -567,14 +603,29 @@ async function vault_get({ userToken, have }) {
   const row = (await db(`user_vault?fb_user_id=eq.${id}&select=data,updated_at`))?.[0];
   return { user: id, data: changedParts(row?.data || {}, have), updated_at: row?.updated_at || null };
 }
-// Ghi từng phần (parts: { tên: { at, value } }); phần nào trên máy chủ mới hơn thì giữ (2 máy sửa cùng lúc không đè nhau).
+// Danh sách { items, gone } (đơn, báo giá, nhãn khách): gộp theo id như mergeList của PC / app, bản sửa sau thắng, id đã xoá không quay lại.
+// Khách đã xoá mà sau đó được gắn nhãn / ghi chú tay lại thì sống lại (id khách có dấu |); đơn, báo giá đã xoá thì không.
+const revived = (x, t) => String(x.id).includes('|') && Number(x.updatedAt || x.at || 0) > t && !!(x.manualLabels?.length || x.notes?.length || x.stage || x.orderStatus);
+const isList = v => Array.isArray(v?.items) && !!v.gone && typeof v.gone === 'object';
+function mergeLists(mine, cur) {
+  const stamp = x => Number(x?.updatedAt || x?.at || 0), gone = { ...cur.gone }, by = new Map();
+  for (const [id, t] of Object.entries(mine.gone)) gone[id] = Math.max(Number(gone[id]) || 0, Number(t) || 0);
+  for (const x of [...mine.items, ...cur.items]) { if (!x?.id || x.id in gone && !revived(x, gone[x.id])) continue; const c = by.get(x.id); if (!c || stamp(x) > stamp(c)) by.set(x.id, x); }
+  return { ...cur, ...mine, items: [...by.values()], gone };
+}
+// Ghi từng phần (parts: { tên: { at, value } }). Danh sách thì gộp (máy kia vừa thêm đơn, hoặc đồng hồ hai máy lệch nhau, không mất đơn nào);
+// phần khác thì bản trên máy chủ mới hơn được giữ.
 async function vault_set({ userToken, parts, have }) {
   const id = await fbUser(userToken);
   if (!parts || typeof parts !== 'object') throw new Error('Thiếu dữ liệu.');
   if (JSON.stringify(parts).length > 15e6) throw new Error('Dữ liệu quá lớn (tối đa 15MB, thường do ảnh trong tin mẫu).');
-  const cur = (await db(`user_vault?fb_user_id=eq.${id}&select=data`))?.[0]?.data || {};
-  for (const [k, v] of Object.entries(parts)) if (v && typeof v.at === 'number' && (!cur[k] || v.at >= (cur[k].at || 0))) cur[k] = { at: v.at, value: v.value };
-  await db('user_vault?on_conflict=fb_user_id', { method: 'POST', body: { fb_user_id: id, data: cur, updated_at: new Date().toISOString() }, prefer: 'resolution=merge-duplicates' });
+  const cur = await editVault(id, d => {
+    for (const [k, v] of Object.entries(parts)) {
+      if (!v || typeof v.at !== 'number') continue;
+      if (isList(v.value) && isList(d[k]?.value)) d[k] = bump(d[k], v.at, mergeLists(v.value, d[k].value));
+      else if (!d[k] || v.at >= (d[k].at || 0)) d[k] = { at: v.at, value: v.value };
+    }
+  });
   return { user: id, data: changedParts(cur, have) };
 }
 
@@ -816,11 +867,10 @@ async function paidWaits(now = Date.now()) {
       } catch (e) { await db('logs', { method: 'POST', body: { page_id: String(q.pageKey), kind: 'error', detail: { where: 'paid_wait', message: e.message } } }).catch(() => {}); }
       marked[q.id] = now; // lỗi gửi (quá 24 giờ…) cũng không thử lại mỗi phút
     }
-    const row = (await db(`user_vault?fb_user_id=eq.${uid}&select=data`))?.[0];
-    if (!row?.data?.quotes?.value || !Object.keys(marked).length) continue;
-    const v = row.data.quotes.value;
-    row.data.quotes = { at: Math.max(now, Number(row.data.quotes.at || 0) + 1), value: { ...v, items: (v.items || []).map(q => marked[q.id] ? { ...q, waitSentAt: marked[q.id], updatedAt: now } : q) } };
-    await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, data: row.data, updated_at: new Date(now).toISOString() } });
+    if (Object.keys(marked).length) await editVault(uid, d => {
+      const v = d.quotes?.value; if (!v) return false;
+      d.quotes = bump(d.quotes, now, { ...v, items: (v.items || []).map(q => marked[q.id] ? { ...q, waitSentAt: marked[q.id], updatedAt: now } : q) });
+    });
   }
   return { paidWaits: sent };
 }
@@ -950,4 +1000,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, orderTarget, placedText, svcName, serve };
+if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, orderTarget, placedText, svcName, editVault, splitText, serve };

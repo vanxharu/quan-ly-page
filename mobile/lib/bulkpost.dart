@@ -315,7 +315,15 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     return bulkDraftSaving = bulkDraftSaving.then((_) async => writeDraftDir(await _dir(), snap, keep: session.token != null));
   }
 
+  static Future<void>? _scheduling; // lượt "Hẹn tất cả" đang chạy (kể cả khi đã rời màn hình)
+
   Future<void> loadDraft() async {
+    // Rời màn khi đang hẹn rồi mở lại: chờ hẹn xong mới đọc nháp, không hiện lại bài đang hẹn (bấm Hẹn tất cả ra 2 bài).
+    if (_scheduling case final run?) {
+      setState(() => working = 'Đang hẹn nốt loạt bài trước…');
+      await run;
+      if (mounted) setState(() => working = '');
+    }
     try {
       await bulkDraftSaving; // màn hình trước vừa đóng còn đang lưu: chờ xong mới đọc (không đọc bản .old cũ)
       final rows = await readDraftDir(await _dir());
@@ -463,6 +471,18 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
   }
 
   Future<void> scheduleAll() async {
+    if (working.isNotEmpty) return;
+    final run = Completer<void>();
+    _scheduling = run.future;
+    try {
+      await _scheduleAll();
+    } finally {
+      _scheduling = null;
+      run.complete();
+    }
+  }
+
+  Future<void> _scheduleAll() async {
     final todo = items.where((i) => i.text.text.trim().isNotEmpty || i.image != null).toList();
     if (todo.isEmpty || working.isNotEmpty) return;
     for (final i in todo) {
@@ -606,7 +626,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
               children: [
                 Text('${n + 1}.', style: const TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(width: 6),
-                Flexible(
+                Expanded(
                   child: PopupMenuButton<FbPage>(
                     enabled: !lock,
                     tooltip: 'Đổi Page',
@@ -632,7 +652,6 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                     ),
                   ),
                 ),
-                const Spacer(),
                 ActionChip(
                   avatar: const Icon(Icons.schedule, size: 16),
                   label: Text(i.at == null ? 'Chọn giờ' : slotLabel(i.at!)),
@@ -835,8 +854,9 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
           const SizedBox(height: 16),
           Row(
             children: [
-              Text('Bài đã tạo (${items.length})', style: const TextStyle(fontWeight: FontWeight.w600)),
-              const Spacer(),
+              Expanded(
+                child: Text('Bài đã tạo (${items.length})', style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
               TextButton.icon(
                 onPressed: lock || items.isEmpty ? null : arrangeGolden,
                 icon: const Icon(Icons.auto_fix_high, size: 18),

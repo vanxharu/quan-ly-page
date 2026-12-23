@@ -15,10 +15,12 @@
     setItems: items => DB.set(key, from(items)),
     set: async v => { const g = await DB.get(GONE, {}); await DB.set(GONE, { ...g, [key]: v?.gone || {} }); await DB.set(key, from(v?.items || [])); },
     empty: v => !v?.items?.length && !Object.keys(v?.gone || {}).length });
+  // Khách đã xoá khỏi danh sách mà sau đó được gắn nhãn / ghi chú tay lại thì sống lại (id khách có dấu |); đơn, báo giá đã xoá thì không.
+  const revived = (x, t) => String(x.id).includes('|') && stamp(x) > t && !!(x.manualLabels?.length || x.notes?.length || x.stage || x.orderStatus);
   function mergeList(a, b) {
     const gone = { ...(a?.gone || {}) }; for (const [id, t] of Object.entries(b?.gone || {})) gone[id] = Math.max(gone[id] || 0, t);
     const old = Date.now() - GONE_DAYS * 864e5; for (const id in gone) if (gone[id] < old) delete gone[id];
-    const by = new Map(); for (const x of [...(a?.items || []), ...(b?.items || [])]) { if (!x?.id || gone[x.id]) continue; const c = by.get(x.id); if (!c || stamp(x) > stamp(c)) by.set(x.id, x); }
+    const by = new Map(); for (const x of [...(a?.items || []), ...(b?.items || [])]) { if (!x?.id || gone[x.id] && !revived(x, gone[x.id])) continue; const c = by.get(x.id); if (!c || stamp(x) > stamp(c)) by.set(x.id, x); }
     const order = new Map((a?.items || []).map((x, i) => [x.id, i]));
     return { items: [...by.values()].sort((x, y) => (order.get(x.id) ?? 1e9) - (order.get(y.id) ?? 1e9) || stamp(x) - stamp(y)), gone };
   }
@@ -71,6 +73,17 @@
   const oldServer = e => /Thiếu action|user_vault|schema cache|PGRST205|42P01|FB_APP_SECRET/i.test(String(e?.message || e));
   const snapshot = async () => Object.fromEntries(await Promise.all(Object.entries(PARTS).map(async ([k, p]) => [k, JSON.stringify(await p.get())])));
 
+  // Bản máy chủ mà mỗi phần cài đặt trên máy này đang dựa vào. Máy khác (điện thoại) sửa sau bản đó thì gộp theo từng mục:
+  // mục nào sửa ở đây lấy ở đây, còn lại lấy của máy kia; không gửi cả cục đè mất gói / giá / API key vừa sửa trên điện thoại.
+  const base = {};
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  function merge3(k, local, remote) {
+    const b = base[k]; if (!b || k === 'svcweb' || !remote?.value || !(remote.at > b.at)) return local;
+    const out = { ...remote.value };
+    for (const key of new Set([...Object.keys(local), ...Object.keys(b.value)])) if (!same(local[key], b.value[key])) { if (key in local) out[key] = local[key]; else delete out[key]; }
+    return out;
+  }
+
   async function push() {
     if (!V.user) return;
     const meta = await DB.get(META, {}), parts = {};
@@ -81,6 +94,9 @@
       let value = await p.get();
       if (p.list) { const m = [file0[k]?.value, remote?.[k]?.value].reduce((acc, v) => v ? mergeList(acc, v) : acc, value);
         if (JSON.stringify(m) !== JSON.stringify(value)) { applying = true; try { await p.set(m); } finally { applying = false; } last[k] = JSON.stringify(m); value = m; } }
+      else { const m = merge3(k, value, remote?.[k]);
+        if (remote?.[k]?.at > (meta.at?.[k] || 0) && !same(m, remote[k].value)) meta.at = { ...meta.at, [k]: remote[k].at + 1 }; // máy chủ chỉ nhận bản có mốc mới hơn
+        if (!same(m, value)) { applying = true; try { await p.set(m); } finally { applying = false; } last[k] = JSON.stringify(m); value = m; } }
       if (!p.empty(value) || meta.at?.[k]) parts[k] = { at: p.list ? Date.now() : meta.at?.[k] || Date.now(), value }; }
     if (!Object.keys(parts).length) return;
     if (window.metaDesktop?.vaultSet) {
@@ -88,7 +104,7 @@
       for (const [k, v] of Object.entries(parts)) if (!file[k] || v.at >= (file[k].at || 0)) file[k] = v;
       await window.metaDesktop.vaultSet(V.user, file).catch(() => {});
     }
-    try { await cloud('vault_set', { parts }); V.cloud = 'ok'; V.error = ''; }
+    try { await cloud('vault_set', { parts }); for (const [k, v] of Object.entries(parts)) base[k] = v; V.cloud = 'ok'; V.error = ''; }
     catch (e) { V.cloud = oldServer(e) ? 'old' : 'err'; V.error = e.message; }
     V.at = Date.now(); V.state = 'ok'; redraw();
   }
@@ -132,9 +148,11 @@
         const local = await p.get();
         if (best && (best.at > (mine[k] || 0) || p.empty(local))) {
           // Trên app có sửa chưa lưu cùng mốc mới hơn → giữ bản trên app.
-          if (JSON.stringify(local) !== JSON.stringify(best.value)) { await p.set(best.value); got.push(p.name); }
-          at[k] = best.at;
-        } else if (!p.empty(local) && !at[k]) at[k] = Date.now();
+          const v = best === remote[k] && base[k] && !p.empty(local) ? merge3(k, local, best) : best.value;
+          if (!same(local, v)) { await p.set(v); got.push(p.name); }
+          at[k] = same(v, best.value) ? best.at : best.at + 1; if (remote[k]) base[k] = remote[k];
+        } else if (remote[k] && remote[k].at === mine[k]) base[k] = remote[k];
+        else if (!p.empty(local) && !at[k]) at[k] = Date.now();
       }
     } finally { applying = false; }
     await DB.set(META, { user: V.user, at });

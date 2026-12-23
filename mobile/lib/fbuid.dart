@@ -32,7 +32,7 @@ bool _isFb(Uri u) => RegExp(r'(^|\.)(facebook\.com|fb\.com|fb\.me|fb\.watch)$').
 
 Uri? _uri(String link) {
   final t = link.trim();
-  return Uri.tryParse(RegExp(r'^https?://', caseSensitive: false).hasMatch(t) ? t : 'https://$t');
+  return tryLink(RegExp(r'^https?://', caseSensitive: false).hasMatch(t) ? t : 'https://$t');
 }
 
 const _postKeys = ['story_fbid', 'fbid', 'v', 'multi_permalinks'];

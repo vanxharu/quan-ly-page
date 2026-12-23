@@ -8,7 +8,7 @@
 (() => {
   if (!window.metaDesktop?.sendThread) return; // chỉ trong app máy tính
   const S = () => App.server, sb = () => S().sb, q = p => S().q(p);
-  const PHONE = /(?:\+?84|0)(?:[\s.-]?\d){9}\b/;
+  const PHONE = /(?<!\d)(?:\+?84|0)(?:[\s.-]?\d){9}\b/;
   const LINK = /(https?:\/\/|www\.|\b[a-z0-9-]+\.(com|vn|net|org|me|shop|store|xyz|info)\b)/i;
   const NUM = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
   const fold = s => String(s || '').toLowerCase().normalize('NFC').replace(/\s+/g, ' ').trim();
@@ -54,9 +54,9 @@
   const toDataUrl = async url => { const r = await fetch(url); if (!r.ok) throw Error('HTTP ' + r.status); const b = await r.blob(); return await new Promise((ok, bad) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = bad; f.readAsDataURL(b); }); };
   const send = async (id, text, image = '') => {
     const [pageId, uid] = id.split(':');
-    text = String(text || '').trim().slice(0, 2000);
-    if (text) { const arr = sent.get(id) || []; arr.push({ k: key40(text), at: Date.now() }); sent.set(id, arr.filter(x => Date.now() - x.at < 5 * 60e3)); }
-    if (text) { const r = await window.metaDesktop.sendThread({ pageId, uid, text }); if (r?.error) throw Error(r.error); }
+    text = String(text || '').trim();
+    for (const part of App.splitText(text)) { const arr = sent.get(id) || []; arr.push({ k: key40(part), at: Date.now() }); sent.set(id, arr.filter(x => Date.now() - x.at < 5 * 60e3));
+      const r = await window.metaDesktop.sendThread({ pageId, uid, text: part }); if (r?.error) throw Error(r.error); }
     if (image) {
       let data = ''; try { data = await toDataUrl(image); } catch {}
       const r = data ? await window.metaDesktop.sendThread({ pageId, uid, text: '', image: data }) : await window.metaDesktop.sendThread({ pageId, uid, text: image });

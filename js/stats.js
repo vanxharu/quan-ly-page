@@ -14,7 +14,7 @@
       $('stTitle').textContent = `Số liệu 28 ngày qua · ${App.selected().length === 1 ? App.selected()[0].name : `cộng ${App.selected().length} Page`}`;
       await guard($('stTable'), insights);
       await guard($('stHeat'), heat);
-      if (!$('stTable').querySelector('.status.err')) done();
+      if (!$('stTable').querySelector('.status.err') && !$('stHeat').querySelector('.status.err')) done();
     }
   });
   async function insights() {
@@ -53,8 +53,10 @@
   }
   async function heat() {
     const pages = App.selected();
+    let failed;
     const posts = (await pool(pages, 4, page => apiPaged(`/${page.id}/posts`, { since: Math.floor(Date.now() / 1000) - 90 * 86400, limit: 100,
-      fields: 'created_time,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)' }, page.access_token, 3).catch(() => []))).flat();
+      fields: 'created_time,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)' }, page.access_token, 3).catch(e => { failed = e; return []; }))).flat();
+    if (!posts.length && failed) throw failed;
     if (!posts.length) return $('stHeat').replaceChildren(empty('Chưa có bài trong 90 ngày qua.'));
     const cell = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => ({ n: 0, sum: 0 })));
     const byHour = Array.from({ length: 24 }, () => ({ n: 0, sum: 0 }));

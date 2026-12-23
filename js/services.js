@@ -31,6 +31,8 @@
 
   // API key sai / hết hạn: báo rõ (dải cảnh báo ở tab Dịch vụ + thông báo máy tính 1 lần), tự tắt khi gọi API lại thành công.
   const KEY_BAD = /key|api ?key|unauthori[sz]ed|forbidden|invalid|không hợp lệ|hết hạn|expired|token|xác thực|authentication|401|403|không tồn tại|incorrect/i;
+  // Lệnh tạo đơn / hỏi trạng thái hay báo "link không hợp lệ", "Incorrect order ID": không phải lỗi key.
+  const KEY_ONLY = /api ?key|unauthori[sz]ed|forbidden|token|xác thực|authentication|401|403/i;
   let apiBad = '';
   function setApiBad(msg) {
     const was = apiBad; apiBad = msg || '';
@@ -41,7 +43,7 @@
   }
   async function call(action, params = {}) {
     try { const r = await callRaw(action, params); if (apiBad) setApiBad(''); return r; }
-    catch (e) { if (KEY_BAD.test(e.message) && !/CORS|Chưa nhập API key/.test(e.message)) setApiBad(e.message.replace(/^Web dịch vụ: /, '')); throw e; }
+    catch (e) { if ((/^(balance|services)$/.test(action) ? KEY_BAD : KEY_ONLY).test(e.message) && !/CORS|Chưa nhập API key/.test(e.message)) setApiBad(e.message.replace(/^Web dịch vụ: /, '')); throw e; }
   }
   async function callRaw(action, params = {}) {
     const s = await settings();
@@ -299,19 +301,22 @@
   }
   // Theo dõi các yêu cầu bảo hành chưa xong; xong/bị từ chối thì báo.
   async function refreshRefills() {
-    const all = await DB.get(ORDERS, []); let changed = 0;
-    for (const o of all) {
+    const got = new Map(); // mã bảo hành → trạng thái mới
+    for (const o of await DB.get(ORDERS, [])) {
       const last = o.refills?.[o.refills.length - 1];
       if (!last || REFILL_DONE.test(last.status || '')) continue;
       try {
         const r = await call('refill_status', { refill: Number(last.id) || last.id });
         const st = String((Array.isArray(r) ? r[0]?.status : r?.status) || '');
-        if (st && st !== last.status) { last.status = st; last.updatedAt = Date.now(); changed++;
+        if (st && st !== last.status) { got.set(String(last.id), st);
           if (REFILL_DONE.test(st)) App.notify?.(`🛡 Bảo hành ${refillVi(st).toLowerCase()}: ${o.customer?.name || 'Khách'} · ${o.displayName || o.serviceName}`, `Đơn #${o.providerOrderId}`); }
       } catch {}
     }
-    if (changed) await DB.set(ORDERS, all);
-    return changed;
+    if (!got.size) return 0;
+    const all = await DB.get(ORDERS, []); // đọc lại sau khi hỏi web xong: đơn vừa tạo trong lúc chờ không bị ghi đè mất
+    for (const o of all) for (const r of o.refills || []) if (got.has(String(r.id))) { r.status = got.get(String(r.id)); r.updatedAt = Date.now(); }
+    await DB.set(ORDERS, all);
+    return got.size;
   }
   const estCost = (svc, qty) => svc ? (svc.unitCost || 0) * qty : 0;
   const num = v => Number(String(v ?? '').replace(/[^0-9.\-]/g, ''));
@@ -562,8 +567,8 @@
     // Tin khách gần nhất có số lượng (xét 30 tin): lấy HẾT các dịch vụ trong tin đó ("2000 tim ; 3000 view" → 2 dòng).
     const said = (messages || []).filter(m => (m.isCustomer || m.mine === false) && m.text).map(m => String(m.text)).reverse().slice(0, 30);
     for (const t of said) { const all = [];
-      for (const m of t.matchAll(/(\d+(?:[.,]\d+)?)\s*(k|nghìn|ngàn)?\s*(like|lượt thích|thích|thả tim|tim|follow|fl|theo dõi|subscriber|sub|member|thành viên|view|lượt xem|mắt|share|chia sẻ|comment|cmt|bình luận)/gi)) {
-        const qty = Math.round(Number(m[1].replace(',', '.')) * (m[2] ? 1000 : 1)), g = GUESS.find(([, re]) => re.test(m[3]));
+      for (const m of t.matchAll(new RegExp(InboxRules.QTY + '\\s*(like|lượt thích|thích|thả tim|tim|follow|fl|theo dõi|subscriber|sub|member|thành viên|view|lượt xem|mắt|share|chia sẻ|comment|cmt|bình luận)', 'gi'))) {
+        const qty = InboxRules.parseQty(m[1], m[2], m[3]), g = GUESS.find(([, re]) => re.test(m[4]));
         if (qty > 0 && g && !all.some(x => x.kind === g[0])) all.push({ kind: g[0], match: g[2], qty, said: m[0].trim() }); }
       if (all.length) return { ...all[0], all };
     }
@@ -1784,7 +1789,7 @@
     const record = async (state, extra = '') => {
       const fresh = (await quotes()).find(x => x.id === q.id);
       if (!fresh) { dlg.close(); return toast('Báo giá này đã được tạo đơn hoặc đã huỷ.', 5000); }
-      if (fresh.state === 'paid' && fresh.paidAmount !== q.paidAmount) { dlg.close(); return toast('Báo giá vừa được ghi nhận tiền ở nơi khác. Mở lại để xem số mới.', 6000); }
+      if ((fresh.paidAmount || 0) !== (q.paidAmount || 0)) { dlg.close(); return toast('Báo giá vừa được ghi nhận tiền ở nơi khác. Mở lại để xem số mới.', 6000); }
       q = fresh;
       const add = Number(amt.value) || 0, total = (q.paidAmount || 0) + add;
       Object.assign(q, { paidAmount: total, paidAt: Date.now(), state, payNote: [q.payNote, note.value.trim(), extra].filter(Boolean).join(' · ') });
@@ -1994,6 +1999,8 @@
         h('span', { className: 'hint', textContent: '⑂ Tách: chia 1 dòng ra nhiều máy chủ / link / số lượng. Tiền khách không đổi.' })),
       checks, err,
       h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end' }, h('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Để sau', onclick: () => dlg.close() }), btn));
+    if (!opts.auto && !opts.go && document.querySelector(`dialog[data-create="${q.id}"]`)) return; // bấm đúp nút Tạo đơn: không mở 2 cửa sổ
+    dlg.dataset.create = q.id;
     document.body.append(dlg); dlg.showModal(); draw();
     // "Tạo đơn luôn": bấm tạo ngay (vẫn hỏi lại 1 lần số đơn + tiền Baostar sẽ trừ). Đợi kiểm tra máy chủ trên web xong (tối đa 30 giây),
     // nếu không lúc đang kiểm tra sẽ bỏ qua dòng "Máy chủ đang bảo trì" và đặt nhầm máy chủ đang lỗi.
