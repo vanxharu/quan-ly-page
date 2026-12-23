@@ -8,8 +8,14 @@ import 'package:flutter/services.dart';
 import 'api.dart';
 import 'cloud.dart';
 
-/// Baostar từ chối đơn vì cần UID.
-bool uidError(Object e) => e is ApiError && RegExp(r'\buid\b', caseSensitive: false).hasMatch(e.message);
+/// Baostar từ chối đơn vì cần UID ("Baostar: …" = đã trả lời là không tạo).
+bool uidError(Object e) => e is ApiError && RegExp(r'^Baostar: .*\buid\b', caseSensitive: false).hasMatch(e.message);
+
+/// Baostar từ chối vì UID không đúng dạng link nó cần. Không tính lỗi kiểu "link này đang có đơn chạy": gửi lại sẽ thành đơn trùng.
+bool linkFormatError(Object e) =>
+    e is ApiError &&
+    RegExp(r'^Baostar: (?=.*(\blink\b|\burl\b|\buid\b|liên kết|đường dẫn))(?=.*(không hợp lệ|không đúng|invalid|định dạng|phải là))', caseSensitive: false)
+        .hasMatch(e.message);
 
 /// Máy chủ cần UID: Văn đã đánh dấu (svc.uidServers) → ghi chú trên web do PC đọc (svcweb.uid) → tên máy chủ có chữ UID.
 bool needsUid(String id, String name) {
@@ -17,6 +23,17 @@ bool needsUid(String id, String name) {
   if (set is Map && set[id] is bool) return set[id] as bool;
   final web = Cloud.part('svcweb')['uid'];
   return web is List && web.any((x) => '$x' == id) || RegExp(r'\buid\b', caseSensitive: false).hasMatch(name);
+}
+
+/// Link trang cá nhân / Page: máy chủ nhận link thì nhận UID cũng chạy (Văn xác nhận 23/12/2026) → ưu tiên gửi UID,
+/// trừ máy chủ Văn đã tắt UID. Link bài viết, nhóm, chia sẻ giữ nguyên link.
+bool prefersUid(String id, String link) {
+  final set = Cloud.part('svc')['uidServers'];
+  if (set is Map && set[id] == false) return false;
+  final u = _uri(link);
+  if (u == null || !RegExp(r'(^|\.)(facebook|fb)\.com$').hasMatch(u.host.toLowerCase()) || _isPost(u)) return false;
+  final segs = u.pathSegments.where((s) => s.isNotEmpty).toList();
+  return segs.length == 1 || segs.length == 3 && segs.first == 'people';
 }
 
 /// Nhớ máy chủ cần / không cần UID (dùng chung với PC và máy chủ bot).

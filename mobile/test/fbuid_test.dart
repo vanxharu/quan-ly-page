@@ -50,7 +50,7 @@ void main() {
     late String page;
     late bool Function(Map b) reject;
     late http.Client mock;
-    var code = '', n = 0;
+    var why = 'Vui lòng nhập UID', code = '', n = 0;
     Map quote() => {
       'id': 'q1', 'payCode': code, 'state': 'quote', 'at': now(), 'sell': 1000, 'pageKey': '', //
       'lines': [
@@ -62,6 +62,7 @@ void main() {
       uidCache.clear();
       code = 'DVUID${n++}'; // mã riêng từng bài: app nhớ dòng đã tạo đơn theo mã
       adds = [];
+      why = 'Vui lòng nhập UID';
       page = nickHtml;
       reject = (b) => !RegExp(r'^\d+$').hasMatch('${b['link']}');
       store = {
@@ -77,7 +78,7 @@ void main() {
         if (r.url.host == 'smm.baostar.net') {
           adds.add(b);
           return reject(b)
-              ? http.Response(jsonEncode({'success': false, 'message': 'Vui lòng nhập UID'}), 200, headers: head)
+              ? http.Response(jsonEncode({'success': false, 'message': why}), 200, headers: head)
               : http.Response(jsonEncode({'order': 9000 + adds.length}), 200);
         }
         if (b['action'] == 'vault_set') store.addAll(jsonDecode(jsonEncode(b['parts'])) as Map<String, dynamic>);
@@ -89,14 +90,34 @@ void main() {
     });
     Map line() => ((store['quotes']['value']['items'] as List).single as Map)['lines'][0] as Map;
 
+    test('máy chủ thường: link trang cá nhân gửi UID luôn; UID sai dạng → gửi lại link; đang có đơn → không gửi lại', () async {
+      await http.runWithClient(() async {
+        expect(await placeQuote(quote()), ['9001']);
+        expect(adds.single['link'], '100012345678901');
+        expect(store['svc']['value']['uidServers'], isNull);
+        for (final (msg, n) in const [('Link không hợp lệ', 2), ('Link này đang có đơn chạy', 1)]) {
+          adds.clear();
+          code = 'DV${msg.length}';
+          why = msg;
+          reject = (b) => RegExp(r'^\d+$').hasMatch('${b['link']}');
+          store['quotes']['value'] = {'items': [quote()], 'gone': {}};
+          Cloud.data = {};
+          await placeQuote(quote()).then<Object?>((_) => null, onError: (Object e) => e);
+          expect(adds, hasLength(n), reason: msg);
+        }
+      }, () => mock);
+    });
+
     test('Baostar đòi UID → tự lấy UID, gửi lại 1 lần, nhớ máy chủ, đơn vẫn giữ link', () async {
       await http.runWithClient(() async {
+        const share = 'https://www.facebook.com/share/1AbC/';
+        ((store['quotes']['value']['items'] as List).single as Map)['lines'][0]['link'] = share;
         expect(await placeQuote(quote()), ['9002']);
       }, () => mock);
-      expect([for (final a in adds) a['link']], [nick, '100012345678901']);
+      expect([for (final a in adds) a['link']], ['https://www.facebook.com/share/1AbC/', '100012345678901']);
       expect(store['svc']['value']['uidServers'], {'7': true});
       expect(store['svc']['value']['apiKey'], 'k');
-      expect((store['orders']['value']['items'] as List).single['link'], nick);
+      expect((store['orders']['value']['items'] as List).single['link'], 'https://www.facebook.com/share/1AbC/');
     });
 
     test('không lấy được UID → không gửi mò, báo lỗi; nhập tay thì tạo được', () async {

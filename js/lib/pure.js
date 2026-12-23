@@ -217,6 +217,9 @@ window.Pure = (() => {
     const v = segs[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return (html.match(new RegExp(`"userVanity":"${v}"[^{}]{0,200}"userID":"(\\d{5,30})"`, 'i')) || html.match(new RegExp(`"userID":"(\\d{5,30})"[^{}]{0,200}"userVanity":"${v}"`, 'i')) || [])[1] || '';
   }
-  return { wantsUid, linkUid, uidFromHtml, STATUS, orderTotals, summarize, rangeOf, series, topProducts, loyalCustomers, customerKey, phoneKey, csv,
+  // Link trang cá nhân / Page: máy chủ nhận link thì nhận UID cũng chạy → ưu tiên UID. Bài viết, nhóm, chia sẻ giữ link.
+  const profileLink = link => { const u = fbUrl(link); if (!u || !/(^|\.)(facebook|fb)\.com$/i.test(u.hostname) || POST_KEYS.some(k => u.searchParams.has(k))) return false;
+    const segs = u.pathname.split('/').filter(Boolean); return segs.length === 1 && !/^(permalink|story|photo)\.php$|^(watch|reel|videos|photos?)$/.test(segs[0]) || segs.length === 3 && segs[0] === 'people'; };
+  return { profileLink, wantsUid, linkUid, uidFromHtml, STATUS, orderTotals, summarize, rangeOf, series, topProducts, loyalCustomers, customerKey, phoneKey, csv,
     DEFAULT_WINDOWS, WEEKDAYS, MIN_LEAD, parseWindows, windowsLabel, hhmm, dayKeyOf, activeDays, planTimes, DEFAULT_TOPICS, summarizeTemplates: summarize_tpl };
 })();
