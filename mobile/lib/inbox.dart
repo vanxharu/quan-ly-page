@@ -18,6 +18,7 @@ import 'pageextra.dart' show blockOnPage;
 import 'theme.dart';
 import 'push.dart';
 import 'ticket.dart';
+import 'warranty.dart';
 
 /// Ảnh khách đã hỏi Graph trong phiên chạy app (khoá Conversation.key → link, '' = Facebook không có ảnh).
 /// Đăng xuất xoá (clearPicCache).
@@ -1552,6 +1553,22 @@ class _ChatScreenState extends State<ChatScreen> {
     await load();
   }
 
+  /// Bảo hành đơn cũ của khách ngay trong hội thoại.
+  Future<void> warranty() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      enableDrag: false,
+      isDismissible: false, // chạm nhầm ra ngoài lúc đang gửi: không mất kết quả
+      clipBehavior: Clip.antiAlias,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (_) => FractionallySizedBox(heightFactor: .92, child: WarrantySheet(c)),
+    );
+    if (mounted) await load();
+  }
+
   Future<void> openDetail() async {
     FocusManager.instance.primaryFocus?.unfocus();
     await Navigator.push(context, MaterialPageRoute(builder: (_) => CustomerDetailScreen(c)));
@@ -1617,6 +1634,7 @@ class _ChatScreenState extends State<ChatScreen> {
       child: Row(
         children: [
           chip(Icons.receipt_long_rounded, 'Tạo đơn đặt hàng', () => createOrder()),
+          chip(Icons.shield_outlined, 'Bảo hành', warranty),
           marked
               ? chip(Icons.how_to_reg_rounded, 'Khách hàng', _marking ? null : () => markCustomer(false), on: true)
               : chip(Icons.badge_outlined, 'Đánh dấu là khách hàng', _marking ? null : () => markCustomer(true)),

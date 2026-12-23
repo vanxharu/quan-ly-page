@@ -214,6 +214,8 @@
               } })),
               App.services ? h('button', { type: 'button', className: 'tpl-btn ib-order-btn', id: 'ibOrderBtn', title: 'Tạo đơn dịch vụ cho khách này (mở khung bên trái, vẫn xem được tin nhắn)', disabled: true,
                 onclick: () => { const c = S.conv; if (c) App.services.createDialog({ page: c.page, key: c.key, name: c.other.name || '', messages: S.messages, dock: true }); } }, icon('i-receipt')) : null,
+              App.services ? h('button', { type: 'button', className: 'tpl-btn ib-order-btn', id: 'ibWarrBtn', title: 'Bảo hành đơn cũ của khách này (nhớ máy chủ, link, số lượng đã đặt)', 'aria-label': 'Bảo hành đơn cũ', disabled: true,
+                onclick: () => { const c = S.conv; if (c) App.services.warrantyDialog({ page: c.page, key: c.key, name: c.other.name || '', messages: S.messages }); } }, icon('i-shield')) : null,
               h('button', { type: 'button', className: 'tpl-btn ib-ai-btn', id: 'ibAiBtn', title: 'Gợi ý trả lời bằng AI (ChatGPT trong app)', 'aria-label': 'Gợi ý trả lời bằng AI', onclick: () => aiSuggest() }, icon('i-spark')),
               h('textarea', { id: 'ibText', 'aria-label': 'Nội dung trả lời', placeholder: 'Nhập tin trả lời… (gõ / để chọn mẫu)', title: 'Enter gửi · Shift+Enter xuống dòng · / chọn mẫu · quá 24 giờ: tự gửi kèm thẻ Nhân viên trả lời (tới 7 ngày)', rows: 1, disabled: true, oninput: onType, onkeydown: onKey }),
               h('button', { className: 'send-btn', id: 'ibSend', disabled: true, 'aria-label': 'Gửi', onclick: send }, icon('i-send')))))));
@@ -1544,7 +1546,7 @@
     if ($('ibCTabs')) $('ibCTabs').hidden = !c; drawCTabs();
     $('ibTools')?.replaceChildren(...(c ? headTools(c) : []));
     if ($('ibMiniBtn')) $('ibMiniBtn').hidden = !c;
-    if ($('ibOrderBtn')) $('ibOrderBtn').disabled = !c;
+    for (const id of ['ibOrderBtn', 'ibWarrBtn']) if ($(id)) $(id).disabled = !c;
     if (c.zalo) return $('ibTitle').replaceChildren(h('span', { className: 'thread-head' }, custAvatar(c, 32),
       h('span', { className: 'th-text' }, h('div', { className: 'card-title', textContent: c.other.name }),
         h('div', { className: 'th-meta' }, h('span', { className: 'th-page', textContent: 'Zalo cá nhân' }))),
@@ -1705,7 +1707,7 @@
     if(!$('ibText'))return; // Đổi Page trước khi mở Hộp thư vẫn hợp lệ.
     $('ibText').value = ''; $('ibText').disabled = true; drawAttach();
     if ($('ibOrder')) $('ibOrder').hidden = true;
-    if ($('ibOrderBtn')) $('ibOrderBtn').disabled = true;
+    for (const id of ['ibOrderBtn', 'ibWarrBtn']) if ($(id)) $(id).disabled = true;
     $('ibTitle').replaceChildren('Chưa chọn hội thoại'); $('ibTools')?.replaceChildren(); $('ibReload').hidden = true; $('ibSend').disabled = true; $('ibCrm').hidden = true;
     $('ibThread').replaceChildren(empty('Chọn một hội thoại bên trái để xem tin nhắn.'));
   }

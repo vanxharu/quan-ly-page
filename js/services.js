@@ -3011,13 +3011,30 @@
     // Link khách nhắc trong tin báo tụt (5 tin gần nhất có chữ "tụt / giảm / bảo hành…") → tích sẵn; không có thì tích các link còn bảo hành.
     const said = new Set(linksIn((ctx.messages || []).filter(m => m.isCustomer || m.mine === false).slice(-5).filter(m => COMPLAIN.test(m.text || ''))).map(linkKey));
     const anySaid = groups.some(g => said.has(linkKey(g.link)));
-    const rows = groups.map(g => { const q = sumOf(g.orders, 'qty') || g.orders.reduce((t, o) => t + qtyOf(o), 0);
-      return { g, on: anySaid ? said.has(linkKey(g.link)) && (g.ok || g.canBu) : g.ok, mode: g.allOk ? 'refill' : g.canBu ? 'bu' : 'refill', bu: Math.max(10, Math.ceil(q * 0.1 / 10) * 10), res: '', cls: '' }; });
+    const buOf = new Map(); for (const o of await DB.get(ORDERS, [])) if (o.warrantyFor && (buOf.get(o.warrantyFor)?.at || 0) < o.at) buOf.set(o.warrantyFor, o); // đơn bù gần nhất của từng đơn
+    // Đơn bù nhớ sẵn máy chủ, link, số lượng đã đặt (sửa được). Khách đặt cùng link nhiều lần: chỉ tích lần mua mới nhất, không bù dồn mọi lần.
+    const rows = groups.map(g => { const os = g.orders.filter(o => o.status !== 'cancelled'), last = os[0];
+      return { g, on: anySaid ? said.has(linkKey(g.link)) && (g.ok || g.canBu) : g.ok, mode: g.allOk ? 'refill' : g.canBu ? 'bu' : 'refill', link: g.link,
+        parts: os.map(o => ({ o, sid: String(o.serviceId || ''), qty: qtyOf(o), on: o === last || !!o.payCode && o.payCode === last.payCode, done: false })), res: '', cls: '' }; });
     const dlg = h('dialog', { className: 'svc-dialog svc-bulk', onclose: () => dlg.remove() });
     const body = h('tbody'), prog = h('div', { className: 'svc-prog', hidden: true }), sum = h('div', { className: 'svc-sum' }), err = h('div', { className: 'status err', hidden: true });
     const snapIn = h('input', { type: 'checkbox', checked: !!window.metaDesktop?.svcSnap, disabled: !window.metaDesktop?.svcSnap });
     let busy = false, run = null;
     const what = g => g.orders.map(o => `${qtyOf(o).toLocaleString('vi-VN')}${o.reaction || /\((like|love|care|haha|wow|sad|angry)\)/i.test(o.displayName || '') ? ' ' + (String(o.displayName).match(/\((\w+)\)\s*$/)?.[1] || '').toLowerCase() : ''}`).join(' + ');
+    const svcOf = p => list.find(x => x.id === p.sid);
+    const buForm = r => h('div', { className: 'svc-w-form' },
+      h('label', { className: 'field' }, 'Link', h('input', { type: 'text', value: r.link, disabled: busy, onchange: e => { r.link = e.target.value.trim(); r.uidSvc = null; draw(); } })),
+      ...r.parts.map(p => { const x = svcOf(p), had = buOf.get(p.o.id), bad = p.on && !p.done && partErr(p);
+        return h('div', { className: 'svc-w-part' },
+          h('div', { className: 'row', style: 'gap:6px;flex-wrap:wrap' },
+            h('input', { type: 'checkbox', checked: p.on, disabled: busy || p.done, 'aria-label': 'Bù cho đơn #' + p.o.providerOrderId, onchange: e => { p.on = e.target.checked; draw(); } }),
+            h('span', { textContent: `Đơn #${p.o.providerOrderId} · đã đặt ${qtyOf(p.o).toLocaleString('vi-VN')}` }),
+            h('label', { className: 'row', style: 'gap:6px' }, 'Số bù', h('input', { type: 'number', min: 1, step: 1, value: p.qty, style: 'width:100px', disabled: busy || p.done || !p.on, onchange: e => { p.qty = Math.max(0, Math.floor(Number(e.target.value) || 0)); draw(); } }))),
+          h('div', { className: 'row', style: 'gap:6px' }, h('span', { className: 'hint', style: 'flex:1;min-width:0', textContent: x ? `MC ${x.id} · ${x.name}` : `Máy chủ cũ MC ${p.sid} không còn` }),
+            h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Đổi máy chủ', disabled: busy || p.done || !p.on, onclick: async () => { const v = await pickServerDialog(list, p.sid); if (v) { p.sid = String(v); r.uidSvc = null; draw(); } } })),
+          had ? h('div', { className: 'hint neg', textContent: `Đã có đơn bù #${had.providerOrderId} (${qtyOf(had).toLocaleString('vi-VN')}) ngày ${fmtTime(had.at)}` }) : null,
+          p.done ? h('div', { className: 'hint pos', textContent: '✓ Đã tạo đơn bù' }) : bad ? h('div', { className: 'hint neg', textContent: bad }) : null); }),
+      h('div', { className: 'hint', textContent: `Gốc ≈ ${money(buCost(r))} (tính chi phí bảo hành)` }));
     const draw = () => {
       body.replaceChildren(...rows.map(r => { const g = r.g, o0 = g.orders[0], plat = LINK_PLAT[platformOf(g.link)] || '';
         const chip = r.res ? h('span', { className: 'status ' + r.cls, textContent: r.res }) : h('div', {}, ...g.st.map((s, i) => h('div', { className: 'hint' + (s.ok ? ' pos' : s.code === 'cancel' ? '' : ' neg'), textContent: (g.orders.length > 1 ? `#${g.orders[i].providerOrderId}: ` : '') + (s.ok ? '✓ ' : '✗ ') + s.text })));
@@ -3025,32 +3042,34 @@
           h('td', {}, h('input', { type: 'checkbox', checked: r.on, disabled: busy, onchange: e => { r.on = e.target.checked; draw(); } })),
           h('td', { className: 'svc-bulk-link' }, plat ? platBadge(plat, 18) : null, h('span', { className: 'svc-w-link' }, h('a', { href: g.link, target: '_blank', rel: 'noopener', textContent: shortLink(g.link) }),
             h('small', { className: 'hint', textContent: `${String(o0.displayName || o0.serviceName).replace(/\s*\((\w+)\)\s*$/, '')} · ${what(g)} · ${fmtTime(g.when)}${said.has(linkKey(g.link)) ? ' · khách vừa gửi link này' : ''}` }))),
-          h('td', {}, chip, r.uidSvc && !busy ? uidAsk(r.uidSvc, g.link) : null),
+          h('td', {}, chip, r.uidSvc && !busy ? uidAsk(r.uidSvc, r.link) : null),
           h('td', {}, h('select', { disabled: busy, onchange: e => { r.mode = e.target.value; draw(); } },
             h('option', { value: 'refill', selected: r.mode === 'refill', disabled: !g.ok, textContent: '🛡 Refill Baostar' + (g.ok ? '' : ' (không được)') }),
             h('option', { value: 'bu', selected: r.mode === 'bu', textContent: '🎁 Đơn bù miễn phí' })),
-            r.mode === 'bu' ? h('label', { className: 'row', style: 'gap:6px;margin-top:4px;font-size:12px' }, 'Số bù', h('input', { type: 'number', min: 1, step: 1, value: r.bu, style: 'width:90px', disabled: busy, onchange: e => { r.bu = Math.max(1, Number(e.target.value) || 0); draw(); } })) : null,
-            r.mode === 'bu' ? h('div', { className: 'hint', textContent: `Gốc ≈ ${money(buCost(r))} (tính chi phí bảo hành)` }) : null));
+            r.mode === 'bu' ? buForm(r) : null));
       }));
       const on = rows.filter(r => r.on), nR = on.filter(r => r.mode === 'refill' && r.g.ok).length, nB = on.filter(r => r.mode === 'bu').length;
       sum.replaceChildren(h('span', {}, h('strong', { textContent: String(on.length) }), ' link'), nR ? h('span', {}, `🛡 ${nR} refill`) : null, nB ? h('span', {}, `🎁 ${nB} đơn bù · gốc ≈ ${money(on.filter(r => r.mode === 'bu').reduce((t, r) => t + buCost(r), 0))}`) : null);
-      go.disabled = busy || !on.some(r => r.mode === 'bu' || r.g.ok); go.textContent = busy ? 'Đang gửi bảo hành…' : `Bảo hành ${on.length} link`;
+      go.disabled = busy || !on.some(r => r.mode === 'bu' ? buParts(r).length : r.g.ok); go.textContent = busy ? 'Đang gửi bảo hành…' : `Bảo hành ${on.length} link`;
       prog.hidden = !run; if (run) prog.replaceChildren(h('div', { className: 'svc-prog-top' }, h('strong', { textContent: run.cur ? `Đang xử lý ${Math.min(run.done + 1, run.total)}/${run.total}…` : `Xong: ${run.ok}/${run.total} link` }),
         h('span', {}, h('span', { className: 'pos', textContent: `✓ ${run.ok}` }), run.fail ? h('span', { className: 'neg', textContent: ` · ✗ ${run.fail} lỗi` }) : null)),
         h('div', { className: 'svc-prog-bar' }, h('span', { style: `width:${Math.round(run.done / run.total * 100)}%`, className: run.fail ? 'warn' : '' })), run.last ? h('div', { className: 'hint', textContent: run.last }) : null);
     };
-    // Đơn bù: chia số bù cho các đơn của link theo tỷ lệ số lượng (vd like + love), mỗi phần ≥ mức tối thiểu của máy chủ.
-    const buParts = r => { const os = r.g.orders.filter(o => o.status !== 'cancelled'), Q = os.reduce((t, o) => t + qtyOf(o), 0) || 1;
-      return os.map(o => { const x = list.find(y => y.id === String(o.serviceId)); return [o, x, Math.max(x?.min || 1, Math.round(r.bu * qtyOf(o) / Q))]; }).filter(([, x]) => x); };
-    const buCost = r => buParts(r).reduce((t, [, x, k]) => t + estCost(x, k), 0);
+    // Đơn bù: mỗi đơn cũ đã tích là 1 đơn mới (vd like + love). Đơn đã tạo rồi thì bấm lại không tạo lần nữa.
+    const buParts = r => r.parts.filter(p => p.on && !p.done);
+    const partErr = p => { const x = svcOf(p); return !x ? 'Bấm Đổi máy chủ để chọn máy chủ khác' : p.qty < x.min || p.qty > x.max ? `Số bù phải từ ${Number(x.min).toLocaleString('vi-VN')} đến ${Number(x.max).toLocaleString('vi-VN')}`
+      : needsComments(x) && !String(p.o.comments || '').trim() ? 'Đơn cũ không lưu nội dung bình luận: hãy tạo ở nút Tạo đơn' : ''; };
+    const rowErr = r => r.mode !== 'bu' ? '' : !/^(https?:\/\/\S+|\d{5,30})$/.test(r.link) ? 'Link chưa đúng' : buParts(r).map(partErr).find(Boolean) || '';
+    const buCost = r => buParts(r).reduce((t, p) => t + estCost(svcOf(p), p.qty), 0);
     const go = h('button', { type: 'button', className: 'btn btn-primary', onclick: async () => {
-      const todo = rows.filter(r => r.on && (r.mode === 'bu' || r.g.ok)); if (!todo.length) return;
-      if (!confirm(`Bảo hành ${todo.length} link?\n\n${todo.map((r, i) => `${i + 1}. ${shortLink(r.g.link)} · ${r.mode === 'bu' ? `đơn bù ${r.bu.toLocaleString('vi-VN')}` : 'refill Baostar'}`).join('\n')}`)) return;
+      const todo = rows.filter(r => r.on && (r.mode === 'bu' ? buParts(r).length : r.g.ok)); if (!todo.length) return;
+      const wrong = todo.find(rowErr); if (wrong) { err.textContent = `${shortLink(wrong.link)}: ${rowErr(wrong)}.`; err.hidden = false; return; }
+      if (!confirm(`Bảo hành ${todo.length} link?\n\n${todo.map((r, i) => `${i + 1}. ${shortLink(r.link)} · ${r.mode === 'bu' ? buParts(r).map(p => `đơn bù ${p.qty.toLocaleString('vi-VN')} (MC ${p.sid})`).join(' + ') + ` · gốc ≈ ${money(buCost(r))}` : 'refill Baostar'}`).join('\n')}`)) return;
       busy = true; err.hidden = true; run = { total: todo.length, done: 0, ok: 0, fail: 0, cur: '', last: '' }; draw();
       const batch = { id: uid('wb'), at: Date.now(), key: ctx.key || '', name: ctx.name || '', pageKey: ctx.page?.id || '', items: [], done: false };
       for (const r of todo) {
-        run.cur = r.g.link; draw();
-        const item = { link: r.g.link, name: r.g.orders[0].displayName || r.g.orders[0].serviceName || '', mode: r.mode, refill: [], bu: [], qty: r.mode === 'bu' ? r.bu : 0 };
+        run.cur = r.link; draw(); const bu = r.mode === 'bu';
+        const item = { link: bu ? r.link : r.g.link, name: r.g.orders[0].displayName || r.g.orders[0].serviceName || '', mode: r.mode, refill: [], bu: [], qty: 0 };
         try {
           if (r.mode === 'refill') {
             // Mỗi đơn của link (vd like + love) gửi riêng, lưu ngay; đơn nào Baostar từ chối thì ghi lại, không làm hỏng các đơn khác.
@@ -3065,17 +3084,17 @@
             r.res = fails.length ? `🛡 Đã gửi refill ${item.refill.length}/${tried.length} · lỗi ${fails.join(' · ')}` : '🛡 Đã gửi refill'; r.cls = fails.length ? 'pending' : 'ok';
             if (fails.length) item.note = `${item.refill.length}/${tried.length} đơn`;
           } else {
-            for (const [o, x, k] of buParts(r)) {
-              const res = await addOrder(x, o.link, k); const oid = res?.order ?? res?.order_id ?? res?.id;
+            for (const p of buParts(r)) { const { o, qty: k } = p, x = svcOf(p);
+              const res = await addOrder(x, r.link, k, needsComments(x) ? { comments: o.comments } : {}); const oid = res?.order ?? res?.order_id ?? res?.id;
               if (!oid) throw Error(res?.error || 'Web dịch vụ không trả mã đơn.');
               const cost = estCost(x, k);
               const bo = { id: uid('ord'), at: Date.now(), updatedAt: Date.now(), source: 'service', provider: new URL((await settings()).apiUrl).hostname, providerOrderId: String(oid), payCode: '',
-                warrantyFor: o.id, warrantyBatch: batch.id, serviceId: x.id, serviceName: x.name, displayName: '🛡 Bù bảo hành · ' + (o.displayName || o.serviceName || ''), packageId: '', link: o.link,
+                warrantyFor: o.id, warrantyBatch: batch.id, serviceId: x.id, serviceName: x.name, displayName: '🛡 Bù bảo hành · ' + (o.displayName || o.serviceName || ''), packageId: '', link: r.link, comments: o.comments || '',
                 customerKey: o.customerKey, pageKey: o.pageKey, pageName: o.pageName, pageAvatar: o.pageAvatar, customer: o.customer || { name: ctx.name || '' },
                 items: [{ name: 'Bù bảo hành', qty: k, price: 0, cost: cost / k }], costManual: false, discount: 0, shipFee: 0, shipCost: 0, status: 'new', svcStatus: 'Pending', paidAmount: 0,
                 note: `Đơn bù bảo hành cho #${o.providerOrderId} (khách không trả tiền; tiền gốc là chi phí bảo hành)` };
-              await DB.set(ORDERS, [...await DB.get(ORDERS, []), bo]); item.bu.push(bo.id); }
-            r.res = `🎁 Đã tạo đơn bù ${r.bu.toLocaleString('vi-VN')}`; r.cls = 'ok';
+              p.done = true; item.qty += k; item.bu.push(bo.id); await DB.set(ORDERS, [...await DB.get(ORDERS, []), bo]); }
+            r.res = `🎁 Đã tạo đơn bù ${item.qty.toLocaleString('vi-VN')}`; r.cls = 'ok';
           }
           run.ok++; run.last = `✓ ${shortLink(r.g.link)}: ${r.res.replace(/^\S+ /, '')}`; batch.items.push(item);
         } catch (e) { if (e.unsure && r.mode === 'bu') { r.on = false; e.message += ' · ' + UNSURE; } // bỏ tích: bấm lại không tự tạo đơn bù lần nữa
@@ -3096,7 +3115,7 @@
         makeImage: snapIn.checked ? () => snapGrid(batch.items.map(it => ({ link: it.link, name: it.name })), '🛡 Ghi nhận lúc nhận bảo hành') : null });
     } });
     dlg.append(h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: '🛡 Bảo hành · ' + (ctx.name || 'Khách') }), h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
-      h('p', { className: 'hint', style: 'margin:0', textContent: 'Thời hạn theo máy chủ Baostar (tên ghi "BH 30 ngày"…), tính từ lúc đơn chạy xong; Baostar chỉ nhận refill sau 24 giờ. Không refill được thì chọn Đơn bù miễn phí: khách không trả thêm, tiền gốc tính là chi phí bảo hành.' }),
+      h('p', { className: 'hint', style: 'margin:0', textContent: 'Thời hạn theo máy chủ Baostar (tên ghi "BH 30 ngày"…), tính từ lúc đơn chạy xong; Baostar chỉ nhận refill sau 24 giờ. Không refill được thì chọn Đơn bù miễn phí: máy chủ, link, số lượng điền sẵn theo đơn cũ, sửa được; khách không trả thêm, tiền gốc tính là chi phí bảo hành.' }),
       prog,
       h('div', { className: 'scroll svc-bulk-wrap' }, h('table', { className: 'svc-table svc-bulk-table' }, h('thead', {}, h('tr', {}, ...['', 'Link · đơn', 'Bảo hành', 'Cách bù'].map(t => h('th', { textContent: t })))), body)),
       h('label', { className: 'row', style: 'gap:6px' }, snapIn, 'Chụp số like / follow hiện tại của từng link làm bằng chứng (gửi kèm tin cho khách)'),

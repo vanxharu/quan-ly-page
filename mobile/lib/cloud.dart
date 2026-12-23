@@ -308,7 +308,10 @@ Map<String, dynamic> orderRecord({required String providerOrderId, required Stri
     'shipCost': 0,
     'status': 'new',
     'svcStatus': 'Pending',
-    'note': 'Đơn dịch vụ #$providerOrderId · ${quote['payCode'] ?? 'tạo từ app Android'}',
+    'note': line['warrantyFor'] != null
+        ? 'Đơn bù bảo hành cho #${line['warrantyCode']} (khách không trả tiền; tiền gốc là chi phí bảo hành)'
+        : 'Đơn dịch vụ #$providerOrderId · ${quote['payCode'] ?? 'tạo từ app Android'}',
+    if (line['warrantyFor'] != null) 'warrantyFor': line['warrantyFor'], // như PC: không báo khách / nhắc như đơn mua
     if (quote['own'] == true) 'own': true, // tài sản của mình: không tính doanh thu / lãi
   };
 }

@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
@@ -197,7 +195,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         id = await (await BaostarStore.load()).refill('${o['providerOrderId']}');
       } catch (e) {
         // Mất kết nối / phản hồi hỏng sau khi gửi: Baostar có thể đã nhận. Không mời gửi lại như lỗi thường.
-        if (e is http.ClientException || e is SocketException || e is TimeoutException || (e is ApiError && e.message.contains('không phải JSON'))) {
+        if (placeUnsure(e)) {
           _refillUnsure = true;
           return 'Chưa rõ Baostar đã nhận yêu cầu bảo hành chưa (mất kết nối). Xem Lịch sử bảo hành trên Baostar trước khi gửi lại.';
         }

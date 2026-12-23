@@ -1,0 +1,6 @@
+TÍNH NĂNG MỚI
+• Hộp thư: nút **Bảo hành** ngay trên ô nhắn tin, cạnh Tạo đơn đặt hàng
+Mở ra là thấy các đơn cũ của khách trong 90 ngày. Chọn đơn cần bảo hành, app **nhớ sẵn máy chủ cũ, link đã đặt và số lượng**, sửa được cả ba trước khi gửi.
+• Hai cách bảo hành: nhờ Baostar bù miễn phí (khi đơn còn hạn), hoặc tạo đơn bù. Đơn bù khách không trả tiền, app hiện tiền gốc trước khi bạn đồng ý.
+• Đơn nào đã có đơn bù thì app nhắc ngay ở đơn đó để không bù hai lần.
+• Bảo hành xong app soạn sẵn tin báo khách, bạn sửa rồi bấm gửi hoặc bỏ qua.
