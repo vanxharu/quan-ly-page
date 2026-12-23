@@ -270,18 +270,12 @@ function svcName(o) {
   return emo ? `${base} ${emo}` : base;
 }
 const vn = n => Number(n || 0).toLocaleString('vi-VN');
-// Máy chủ dịch vụ cần UID: gửi l.uid (app đã lấy), không có thì lấy số có sẵn trong link Facebook (như linkUid ở js/lib/pure.js).
+// Gửi link. Chỉ máy chủ dịch vụ cần UID mới gửi UID, và chỉ l.uid chủ shop đã chốt trên app hoặc UID dán thẳng vào ô link (sai UID là mất tiền).
 function orderTarget(svc, svcweb, l) {
   const id = String(l.serviceId), need = svc.uidServers?.[id] ?? ((svcweb?.uid || []).map(String).includes(id) || /\buid\b/i.test(l.serviceName || ''));
-  if (!need || /^\d{5,30}$/.test(l.link)) return l.link; // chỉ máy chủ cần UID mới gửi UID (sai UID là mất tiền)
-  if (l.uid) return l.uid;
-  let uid = '';
-  try {
-    const u = new URL(l.link), num = v => (String(v || '').match(/^(?:\d+_)?(\d{5,30})$/) || [])[1] || '', segs = u.pathname.split('/').filter(Boolean);
-    const k = ['story_fbid', 'fbid', 'v', 'multi_permalinks'].find(x => u.searchParams.has(x));
-    if (/(^|\.)(facebook|fb)\.com$/i.test(u.hostname) && segs[0] !== 'share' && !u.searchParams.has('comment_id') && !u.searchParams.has('reply_comment_id')) uid = num(k ? u.searchParams.get(k) : segs[0] === 'profile.php' ? u.searchParams.get('id') : segs[segs.length - 1]);
-  } catch {}
-  if (!uid) throw new Error(`Máy chủ #${id} cần UID, chưa lấy được từ link. Mở app, tab Đơn hàng bấm Tạo đơn để nhập UID`);
+  if (!need) return l.link;
+  const uid = l.uid || (String(l.link).trim().match(/^(?:https?:\/\/(?:www\.|m\.)?facebook\.com\/)?(\d{5,30})\/?$/) || [])[1];
+  if (!uid) throw new Error(`Máy chủ #${id} cần UID. Mở app, tab Đơn hàng bấm tạo đơn lại để lấy hoặc dán UID`);
   return uid;
 }
 async function smmCall(svc, action, params) {

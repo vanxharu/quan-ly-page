@@ -1,0 +1,3 @@
+CẢI TIẾN
+• Tạo đơn: app gửi link như cũ. Baostar **báo cần UID** thì ngay chỗ báo lỗi có nút **Lấy UID rồi tạo lại**: bấm Lấy UID (hoặc dán tay), bấm Mở thử xem đúng người, đúng bài, rồi mới gửi. App không tự gửi UID khi bạn chưa bấm dùng.
+• Tạo đơn: bỏ dòng UID hiện dưới link cho gọn.
