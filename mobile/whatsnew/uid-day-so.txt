@@ -1,0 +1,4 @@
+SỬA LỖI
+• Tin gửi khách: dòng UID hiện **đúng dãy số**.
+Trước: dòng UID trong tin báo giá và tin báo đơn đang chạy lại là một đường link.
+Sau: dòng UID chỉ có dãy số, link bấm để mở nằm ở dòng riêng ngay bên dưới.

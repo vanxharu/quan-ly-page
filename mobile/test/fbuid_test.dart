@@ -69,7 +69,7 @@ void main() {
     client = MockClient((r) async => http.Response(r.url.path.contains('lan') ? nickHtml : 'login', 200));
     Map l(String id, String link) => {'id': id, 'displayName': 'Follow', 'qty': 100, 'sell': 1000, 'link': link};
     final q = {'payCode': 'DVX', 'sell': 3000, 'qty': 100, 'paidAmount': 0, 'lines': [l('a', nick), l('b', nick), l('c', 'https://www.facebook.com/kin')]};
-    const row = '🆔 UID: https://www.facebook.com/100012345678901';
+    const row = '🆔 UID: 100012345678901\n👉 Mở: https://www.facebook.com/100012345678901';
     expect(quoteText(q), isNot(contains('UID')));
     final done = await orderDoneMsg(q, ['1', '2', '3']);
     expect('🆔'.allMatches(done), hasLength(1));

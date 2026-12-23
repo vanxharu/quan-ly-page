@@ -239,11 +239,11 @@ Future<void> loadUids(List<Map> lines) async {
   await run().timeout(const Duration(seconds: 5), onTimeout: () {});
 }
 
-/// "🆔 UID: https://www.facebook.com/<UID>" cho từng link (không trùng): Messenger tự biến thành link bấm được.
+/// "🆔 UID: <dãy số>", dòng dưới là link mở UID đó, cho từng link (không trùng). Messenger tự biến link thành bấm được.
 List<String> uidRows(List<Map> lines) => {
   for (final l in lines)
     if ([l['uid'], l['uidShow'], linkUid('${l['link'] ?? ''}')].map((v) => '${v ?? ''}').where(RegExp(r'^\d{5,30}$').hasMatch).firstOrNull case final id?)
-      '🆔 UID: ${uidUrl(id)}',
+      '🆔 UID: $id\n👉 Mở: ${uidUrl(id)}',
 }.toList();
 
 String uidUrl(String id) => 'https://www.facebook.com/$id';

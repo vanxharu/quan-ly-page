@@ -31,6 +31,6 @@ const add=ctx.App.services.addOrder,x={id:'7',name:'Follow'};
   assert.equal(orderTarget({},null,L({link:post,uid:UID})),post,'đơn hẹn giờ ở máy chủ thường: gửi link');assert.throws(()=>orderTarget(svc,null,L({link:post})),/cần UID/);
   assert.throws(()=>orderTarget(svc,null,L({link:post+'?comment_id=33333333'})),/cần UID/,'link bình luận không lấy mã bài');assert.equal(Pure.linkUid(post+'?comment_id=33333333'),'');
   const made=['a','b','c'].map(k=>({quoteLineId:k,link:k==='c'?post:nick,displayName:'Follow',providerOrderId:k,items:[{qty:1}]}));
-  const txt=placedText({lines:[{id:'a',uidShow:UID},{id:'b',uidShow:UID},{id:'c'}]},made);assert.equal(txt.split('🆔 UID: https://www.facebook.com/'+UID+'\n').length,2,'mỗi UID một dòng');assert.equal(txt.split('🆔').length,2);
+  const txt=placedText({lines:[{id:'a',uidShow:UID},{id:'b',uidShow:UID},{id:'c'}]},made);assert.equal(txt.split('🆔 UID: '+UID+'\n👉 Mở: https://www.facebook.com/'+UID+'\n').length,2,'mỗi UID một dòng');assert.equal(txt.split('🆔').length,2);
   console.log('PASS: UID servers');
 })().catch(e=>{console.error(e);process.exitCode=1;});
