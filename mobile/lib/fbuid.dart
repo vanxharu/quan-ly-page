@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'cloud.dart';
@@ -11,12 +12,6 @@ import 'theme.dart';
 
 /// Baostar từ chối đơn vì cần UID ("Baostar: …" = đã trả lời là không tạo).
 bool uidError(Object e) => e is ApiError && RegExp(r'^Baostar: .*\buid\b', caseSensitive: false).hasMatch(e.message);
-
-/// Baostar từ chối vì UID không đúng dạng link nó cần. Không tính lỗi kiểu "link này đang có đơn chạy": gửi lại sẽ thành đơn trùng.
-bool linkFormatError(Object e) =>
-    e is ApiError &&
-    RegExp(r'^Baostar: (?=.*(\blink\b|\burl\b|\buid\b|liên kết|đường dẫn))(?=.*(không hợp lệ|không đúng|invalid|định dạng|phải là))', caseSensitive: false)
-        .hasMatch(e.message);
 
 /// Máy chủ cần UID: Văn đã đánh dấu (svc.uidServers) → ghi chú trên web do PC đọc (svcweb.uid) → tên máy chủ có chữ UID.
 bool needsUid(String id, String name) {
@@ -26,11 +21,8 @@ bool needsUid(String id, String name) {
   return web is List && web.any((x) => '$x' == id) || RegExp(r'\buid\b', caseSensitive: false).hasMatch(name);
 }
 
-/// Mọi link Facebook đều ưu tiên gửi UID (Văn chọn 23/12/2026), trừ máy chủ Văn đã tắt UID.
-bool prefersUid(String id, String link) {
-  final set = Cloud.part('svc')['uidServers'], u = _uri(link);
-  return !(set is Map && set[id] == false) && u != null && _isFb(u);
-}
+/// Link Facebook → hiện dòng UID bên dưới lúc tạo đơn.
+bool isFbLink(String link) => link.startsWith('http') && (switch (_uri(link)) { final u? => _isFb(u), _ => false });
 
 /// Nhớ máy chủ cần / không cần UID (dùng chung với PC và máy chủ bot).
 Future<void> setNeedsUid(Iterable<String> ids, bool on) => Cloud.updatePart('svc', (cur) => {
@@ -130,18 +122,16 @@ String lineServer(Map l) {
   return '${p?['serviceId'] ?? ''}';
 }
 
-/// Lấy UID cho các dòng có link Facebook (chưa tạo đơn, chưa có UID). Không tự lấy được: máy chủ bắt buộc UID thì hỏi Văn,
-/// máy chủ khác thì thôi (gửi link).
+/// Lấy UID cho các dòng ở máy chủ cần UID (chưa tạo đơn, chưa có UID); link nào không tự lấy được thì hỏi Văn.
 /// Trả {mã dòng: UID}; null = Văn bấm Huỷ.
 Future<Map<String, String>?> askUids(BuildContext context, List<Map> lines) async {
   // UID gửi lần trước bị Baostar chê → hỏi lại, không dùng lại số cũ.
   bool bad(Map l) => '${l['uid'] ?? ''}'.isNotEmpty && RegExp(r'\buid\b', caseSensitive: false).hasMatch('${l['error'] ?? ''}');
-  bool must(Map l) => needsUid(lineServer(l), '${l['serviceName'] ?? ''}');
   final need = [
     for (final l in lines)
       if (('${l['uid'] ?? ''}'.isEmpty || bad(l)) &&
           '${l['providerOrderId'] ?? (l['done'] as Map?)?['providerOrderId'] ?? ''}'.isEmpty &&
-          (must(l) || prefersUid(lineServer(l), '${l['link'] ?? ''}')))
+          needsUid(lineServer(l), '${l['serviceName'] ?? ''}'))
         l,
   ];
   final links = {for (final l in need) '${l['link'] ?? ''}'};
@@ -160,17 +150,13 @@ Future<Map<String, String>?> askUids(BuildContext context, List<Map> lines) asyn
   } finally {
     bar?.hideCurrentSnackBar();
   }
-  final ask = {for (final l in need.where((l) => must(l) || bad(l))) '${l['link'] ?? ''}'};
-  for (final l in ask.where((l) => got[l]!.isEmpty)) {
+  for (final l in links.where((l) => got[l]!.isEmpty)) {
     if (!context.mounted) return null;
     final v = await _uidDialog(context, l);
     if (v == null) return null;
     got[l] = uidCache[l] = v;
   }
-  return {
-    for (final l in need)
-      if (got['${l['link'] ?? ''}'] case final u? when u.isNotEmpty) '${l['id']}': u,
-  };
+  return {for (final l in need) '${l['id']}': got['${l['link'] ?? ''}']!};
 }
 
 /// Nhập UID tay. Trả UID, hoặc chính [link] khi Văn chọn gửi link; null = huỷ.
@@ -218,10 +204,12 @@ Future<String?> _uidDialog(BuildContext context, String link) {
 }
 
 /// Dòng "UID …" dưới link lúc tạo đơn: tự lấy khi chọn / gõ link; chạm để chép, không lấy được thì chạm để dán UID.
+/// [sends] = máy chủ đang chọn cần UID (UID này sẽ được gửi); máy chủ khác vẫn gửi link.
 /// Đặt key theo link để đổi link là lấy lại.
 class UidLine extends StatefulWidget {
   final String link;
-  UidLine(this.link) : super(key: ValueKey('uid$link'));
+  final bool sends;
+  UidLine(this.link, {this.sends = false}) : super(key: ValueKey('uid$link'));
   @override
   State<UidLine> createState() => _UidLineState();
 }
@@ -263,19 +251,33 @@ class _UidLineState extends State<UidLine> {
   @override
   Widget build(BuildContext context) {
     final v = id, ok = v != null && v.isNotEmpty && v != widget.link;
-    return InkWell(
-      onTap: v == null ? null : _tap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Text(
-          v == null
-              ? 'Đang lấy UID…'
-              : ok
-              ? 'UID: $v'
-              : 'Chưa lấy được UID, sẽ gửi link. Chạm để dán UID.',
-          style: TextStyle(fontSize: 13, fontWeight: ok ? FontWeight.w600 : FontWeight.normal, color: ok ? Bs.green : Bs.text2),
+    final send = widget.sends ? 'sẽ gửi UID này' : 'máy chủ này gửi link';
+    return Row(
+      children: [
+        Flexible(
+          child: InkWell(
+            onTap: v == null ? null : _tap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                v == null
+                    ? 'Đang lấy UID…'
+                    : ok
+                    ? 'UID: $v · $send'
+                    : 'Chưa lấy được UID${widget.sends ? '' : ', máy chủ này gửi link'}. Chạm để dán UID.',
+                style: TextStyle(fontSize: 13, color: ok && widget.sends ? Bs.green : Bs.text2),
+              ),
+            ),
+          ),
         ),
-      ),
+        if (ok)
+          TextButton(
+            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            // Trình duyệt trong app: app Facebook hay bỏ qua link https và chỉ hiện Bảng feed.
+            onPressed: () => launchUrl(Uri.parse('https://www.facebook.com/$v'), mode: LaunchMode.inAppBrowserView),
+            child: const Text('Mở thử UID'),
+          ),
+      ],
     );
   }
 }

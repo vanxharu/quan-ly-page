@@ -108,25 +108,17 @@ Future<String> placeLine(Map quote, Map line) async {
     return line['uid'] = u;
   }
 
-  var target = '${line['uid'] ?? ''}';
-  final must = needsUid(svc.id, svc.name);
-  if (target.isEmpty && must) target = await takeUid();
-  // Máy chủ thường: có UID thì gửi UID, không lấy được thì gửi link.
-  if (target.isEmpty && prefersUid(svc.id, link)) target = await fetchUid(link);
-  if (target.isEmpty) target = link;
+  // Chỉ máy chủ cần UID mới gửi UID (Văn chốt 23/12/2026: sai UID là mất tiền), máy chủ khác gửi link.
+  final had = '${line['uid'] ?? ''}';
+  final target = !needsUid(svc.id, svc.name) ? link : (had.isNotEmpty ? had : await takeUid());
   String id;
   try {
     id = await add(target);
   } catch (e) {
-    // Baostar từ chối rõ ràng (đơn chưa tạo) thì đổi cách gửi đúng một lần.
-    if (!must && target != link && linkFormatError(e)) {
-      id = await add(link); // máy chủ chỉ nhận link
-    } else if (uidError(e) && target == link && linkUid(link) != link) {
-      await setNeedsUid([svc.id], true).catchError((_) {}); // cần UID: nhớ máy chủ này
-      id = await add(await takeUid());
-    } else {
-      rethrow;
-    }
+    // Baostar từ chối vì cần UID (đơn chưa tạo): nhớ máy chủ này rồi gửi lại một lần bằng UID.
+    if (!uidError(e) || target != link || linkUid(link) == link) rethrow;
+    await setNeedsUid([svc.id], true).catchError((_) {});
+    id = await add(await takeUid());
   }
   final rec = orderRecord(providerOrderId: id, provider: Uri.parse(b.url).host, line: line, quote: quote);
   await Cloud.saveList('orders', upsert: [rec]).catchError((_) {}); // đơn đã chạy trên Baostar: lỗi lưu chung không được chặn
@@ -2359,8 +2351,6 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           // Dán thẳng UID vào ô link cũng được (lưu thành link mở được).
           svc != null && const [null, 'Facebook'].contains(platformOf('${svc!.category} ${svc!.name}')?.$1) && RegExp(r'^\d{5,30}$').hasMatch(l) ? 'https://www.facebook.com/$l' : l,
       ];
-  /// Link sẽ được đổi sang UID khi tạo đơn → hiện UID ngay dưới link.
-  bool _sendsUid(String id, String name, String l) => l.startsWith('http') && (needsUid(id, name) || prefersUid(id, l));
   bool get _needsUid => svc != null && needsUid(svc!.id, svc!.name);
 
   /// Gắn UID vào các dòng cần UID trước khi lưu báo giá / tạo đơn. false = Văn huỷ.
@@ -3247,7 +3237,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('${_shortLink('${l['link']}')} · SL ${count(l['qty'] as num)} ✎', maxLines: 1, overflow: TextOverflow.ellipsis),
-                          if (_sendsUid('${l['serviceId']}', '${l['serviceName']}', '${l['link']}')) UidLine('${l['link']}'),
+                          if (isFbLink('${l['link']}')) UidLine('${l['link']}', sends: needsUid('${l['serviceId']}', '${l['serviceName']}')),
                         ],
                       ),
                       trailing: Row(
@@ -3317,13 +3307,13 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   ),
                 ),
                 for (final l in _targets)
-                  if (_sendsUid(s.id, s.name, l)) UidLine(l),
+                  if (isFbLink(l)) UidLine(l, sends: _needsUid),
                 SwitchListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Máy chủ này cần UID'),
                   subtitle: Text(
-                    _needsUid ? 'App tự đổi link thành UID khi tạo đơn. Dán thẳng UID vào ô link cũng được.' : 'Link Facebook vẫn ưu tiên gửi UID. Bật nếu Baostar bắt buộc UID.',
+                    _needsUid ? 'App tự đổi link thành UID khi tạo đơn. Dán thẳng UID vào ô link cũng được.' : 'Đang gửi link. Bật nếu Baostar bắt buộc UID ở máy chủ này.',
                     style: const TextStyle(fontSize: 12),
                   ),
                   value: _needsUid,

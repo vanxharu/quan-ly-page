@@ -83,8 +83,9 @@
   function uidLine(link) {
     if (!Pure.fbLink(link)) return null;
     const el = h('div', { className: 'hint' });
-    const show = id => el.replaceChildren(...(id ? [h('button', { type: 'button', className: 'svc-chip on', title: 'Copy UID', textContent: 'UID: ' + id, onclick: () => navigator.clipboard?.writeText(id).then(() => toast('Đã copy UID ' + id)).catch(() => {}) })]
-      : ['Chưa lấy được UID, sẽ gửi link. ', h('input', { type: 'text', inputMode: 'numeric', placeholder: 'Dán UID', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }, 'aria-label': 'Dán UID cho ' + link, style: 'width:170px',
+    const show = id => el.replaceChildren(...(id ? [h('button', { type: 'button', className: 'svc-chip on', title: 'Copy UID', textContent: 'UID: ' + id, onclick: () => navigator.clipboard?.writeText(id).then(() => toast('Đã copy UID ' + id)).catch(() => {}) }),
+        h('a', { href: 'https://www.facebook.com/' + id, target: '_blank', rel: 'noopener', style: 'margin:0 8px', textContent: 'Mở thử UID ↗' }), 'chỉ gửi cho máy chủ cần UID']
+      : ['Chưa lấy được UID (chỉ máy chủ cần UID mới dùng). ', h('input', { type: 'text', inputMode: 'numeric', placeholder: 'Dán UID', onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }, 'aria-label': 'Dán UID cho ' + link, style: 'width:170px',
         onchange: e => { const v = Pure.linkUid(e.target.value); if (!v) return toast('UID là dãy số.'); uidSeen.set(link, v); show(v); } })]));
     const now = uidSeen.get(link) || Pure.linkUid(link);
     if (now) show(now);
@@ -101,12 +102,9 @@
   // Tạo đơn Baostar; uid = UID (hoặc link) app điện thoại đã chốt cho dòng này.
   async function addOrder(x, link, quantity, { uid: known = '', ...extra } = {}) {
     const send = target => call('add', { service: Number(x.id), link: target, quantity, ...extra });
-    const s = await settings(), must = needsUid(x, s), raw = /^\d{5,30}$/.test(link); // raw: dán thẳng UID vào ô Link
-    const tried = !known && !must && !raw && s.uidServers?.[x.id] !== false && Pure.fbLink(link); // máy chủ thường: có UID thì gửi UID
-    const target = known || (must ? await fetchUid(link) : tried ? await fetchUid(link).catch(() => link) : link);
+    const target = !needsUid(x, await settings()) ? link : known || await fetchUid(link); // chỉ máy chủ cần UID mới gửi UID (sai UID là mất tiền)
     try { return await send(target); }
     catch (e) {
-      if (!must && target !== link && /^Web dịch vụ: (?=.*(\blink\b|\burl\b|\buid\b|liên kết|đường dẫn))(?=.*(không hợp lệ|không đúng|invalid|định dạng|phải là))/i.test(e.message)) return send(link); // chỉ nhận link; lỗi "link đang có đơn" thì không gửi lại (tránh trùng)
       // Baostar từ chối vì cần UID (đơn chưa tạo): nhớ máy chủ này, gửi lại một lần bằng UID
       if (!/^Web dịch vụ: .*\buid\b/i.test(e.message) || target !== link || Pure.linkUid(link) === link) throw e;
       await setNeedsUid(x.id, true); return send(await fetchUid(link)); }
