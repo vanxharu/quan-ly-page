@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'assets.dart';
 import 'cloud.dart';
+import 'fbuid.dart';
 import 'main.dart';
 import 'theme.dart';
 import 'notify.dart' show bankAlert;
@@ -99,7 +100,25 @@ String? shortBalanceNote(num? balVnd, num cost) => balVnd == null || cost <= 0 |
 Future<String> placeLine(Map quote, Map line) async {
   final b = await BaostarStore.load();
   final svc = SmmService('${line['serviceId']}', '${line['serviceName']}', '', 0, 0, 0);
-  final id = await b.add(svc, '${line['link']}', (line['qty'] as num).toInt(), comments: '${line['comments'] ?? ''}');
+  final link = '${line['link']}';
+  Future<String> add(String target) => b.add(svc, target, (line['qty'] as num).toInt(), comments: '${line['comments'] ?? ''}');
+  Future<String> takeUid() async {
+    final u = await fetchUid(link);
+    if (u.isEmpty) throw ApiError('Máy chủ #${svc.id} cần UID mà app chưa lấy được UID từ link. Vào tab Đơn hàng bấm Tạo đơn để nhập UID');
+    return line['uid'] = u;
+  }
+
+  var target = '${line['uid'] ?? ''}';
+  if (target.isEmpty) target = needsUid(svc.id, svc.name) ? await takeUid() : link;
+  String id;
+  try {
+    id = await add(target);
+  } catch (e) {
+    // Baostar từ chối vì cần UID (đơn chưa tạo): nhớ máy chủ này rồi gửi lại một lần bằng UID.
+    if (!uidError(e) || target != link || linkUid(link) == link) rethrow;
+    await setNeedsUid([svc.id], true).catchError((_) {});
+    id = await add(await takeUid());
+  }
   final rec = orderRecord(providerOrderId: id, provider: Uri.parse(b.url).host, line: line, quote: quote);
   await Cloud.saveList('orders', upsert: [rec]).catchError((_) {}); // đơn đã chạy trên Baostar: lỗi lưu chung không được chặn
   return id;
@@ -166,6 +185,7 @@ Future<List<String>> placeQuote(
   void Function(int done, int total)? onProgress,
   void Function(List<Map> lines, int current)? onLines, // từng dòng: dòng đang tạo, dòng có providerOrderId / error
   bool retryUncertain = false, // Văn đã xác nhận: dòng "chưa rõ" (mất kết nối lần trước) vẫn tạo lại
+  Map<String, String> uids = const {}, // mã dòng → UID (askUids) cho máy chủ cần UID
 }) async {
   await Cloud.load(Cloud.token!);
   final fresh = Cloud.items('quotes').where((x) => x['id'] == quote['id']).firstOrNull;
@@ -173,6 +193,9 @@ Future<List<String>> placeQuote(
   if (why != null) throw ApiError(why);
   final q = fresh!;
   var multi = (q['lines'] as List?)?.isNotEmpty == true, lines = linesOf(q);
+  for (final l in lines) {
+    if (uids['${l['id']}'] case final u?) l['uid'] = u;
+  }
   // Báo giá bot tạo khi gói chưa chọn máy chủ: lấy máy chủ Văn đã gắn cho gói (Bảng giá bán) lúc tạo đơn.
   final pkgs = {for (final p in Cloud.part('svc')['packages'] as List? ?? []) '${(p as Map)['id']}': p};
   for (final l in lines) {
@@ -299,6 +322,8 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
         true;
     if (!context.mounted) throw PlaceError(const [], uncertainMsg);
   }
+  final uids = await askUids(context, linesOf(quote));
+  if (uids == null || !context.mounted) throw PlaceError(const [], 'Chưa tạo đơn: máy chủ này cần UID');
   final tick = ValueNotifier(0);
   var lines = linesOf(quote), at = -1;
   Object? err;
@@ -324,6 +349,7 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
     final ids = await placeQuote(
       quote,
       retryUncertain: retryUncertain,
+      uids: uids,
       onProgress: onProgress,
       onLines: (ls, i) {
         lines = ls;
@@ -1174,7 +1200,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
     for (final q in qs) {
       setState(() => busy.add('${q['id']}'));
       try {
-        final ids = await placeQuote(q, onProgress: (d, n) => mounted ? setState(() => prog['${q['id']}'] = (d, n)) : null);
+        final uids = mounted ? await askUids(context, linesOf(q)) : null;
+        if (uids == null) throw ApiError('Chưa có UID');
+        final ids = await placeQuote(q, uids: uids, onProgress: (d, n) => mounted ? setState(() => prog['${q['id']}'] = (d, n)) : null);
         ok++;
         final psid = '${q['psid'] ?? ''}'.isNotEmpty ? '${q['psid']}' : psids['${q['customerKey'] ?? ''}'] ?? '';
         await tellQuoteCustomer({...q, 'psid': psid}, orderDoneText(q, ids)).catchError((_) => false);
@@ -2183,7 +2211,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   bool more = false; // đã có dòng trong báo giá: ô nhập link lẻ thu gọn, bấm "Thêm link lẻ" mới mở
   String msg = '';
   String? platform;
-  bool busy = false;
+  bool busy = false, uidBusy = false;
 
   @override
   void dispose() {
@@ -2317,7 +2345,33 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   /// Link của dòng đang nhập: đơn tài sản cho phép nhiều link (mỗi dòng / cách nhau bởi dấu cách), đơn khách 1 link.
   List<String> get _targets =>
-      widget.own ? link.text.split(RegExp(r'\s+')).where((l) => l.isNotEmpty).toSet().toList() : [link.text.trim()];
+      [
+        for (final l in widget.own ? link.text.split(RegExp(r'\s+')).where((l) => l.isNotEmpty).toSet() : [link.text.trim()])
+          // Máy chủ cần UID: dán thẳng UID vào ô link cũng được (lưu thành link mở được).
+          _needsUid && RegExp(r'^\d{5,30}$').hasMatch(l) ? 'https://www.facebook.com/$l' : l,
+      ];
+  bool get _needsUid => svc != null && needsUid(svc!.id, svc!.name);
+
+  /// Gắn UID vào các dòng cần UID trước khi lưu báo giá / tạo đơn. false = Văn huỷ.
+  Future<bool> _uidsOk(List<Map> lines) async {
+    final uids = await askUids(context, lines);
+    if (uids == null || !mounted) return false;
+    for (final l in lines) {
+      if (uids['${l['id']}'] case final u?) l['uid'] = u;
+    }
+    return true;
+  }
+
+  Future<void> _toggleUid(bool on) async {
+    setState(() => uidBusy = true);
+    try {
+      await setNeedsUid({svc!.id, for (final x in fam) x.id}, on);
+    } catch (e) {
+      if (mounted) setState(() => msg = 'Chưa lưu được: ${friendlyError(e)}');
+    }
+    if (mounted) setState(() => uidBusy = false);
+  }
+
   num get autoSell => (unitPriceOf(svc!) * q / 5000).ceil() * 5000; // làm tròn lên 5.000đ mỗi dòng
 
   /// Đơn + dòng báo giá (mọi khách) để nhớ máy chủ / số lượng / giá lần trước.
@@ -2715,7 +2769,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final lines = _lines();
     if (lines == null) return;
     if (lines.any((l) => (l['sell'] as num) <= 0)) return setState(() => msg = 'Nhập giá bán cho từng dòng.');
-    if (!await _dupOk(lines) || !mounted) return;
+    if (!await _dupOk(lines) || !mounted || !await _uidsOk(lines)) return;
     final quote = _quote(lines)..['sentAt'] = now();
     final qr = qrUrl(invoice, quote);
     _startSteps([
@@ -2794,14 +2848,14 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     _hideKeyboard();
     final lines = _lines();
     if (lines == null) return;
-    if (!await _dupOk(lines)) return;
+    if (!await _dupOk(lines) || !mounted || !await _uidsOk(lines)) return;
     if (schedAt != null) return scheduleNow(lines);
     final quote = _quote(lines);
     if (!mounted ||
         !await confirm(
           context,
           lines.length > 1 ? 'Tạo ${lines.length} đơn Baostar?' : 'Tạo đơn Baostar?',
-          '${lines.map((l) => '${l['displayName']}\n${l['link']}\nSL ${count(l['qty'] as num)}').join('\n\n')}'
+          '${lines.map((l) => '${l['displayName']}\n${l['link']}${'${l['uid'] ?? ''}'.isEmpty || l['uid'] == l['link'] ? '' : '\nUID ${l['uid']}'}\nSL ${count(l['qty'] as num)}').join('\n\n')}'
           '\n\nTiền gốc ${money(quote['cost'] as num)}${(quote['sell'] as num) > 0 ? ' · bán ${money(quote['sell'] as num)}' : ''}'
           '${cust != null ? '\nApp sẽ nhắn ${cust!.customerName} là đơn đã chạy.' : ''}'
           '${shortBalanceNote(balVnd, quote['cost'] as num) == null ? '' : '\n\n⚠️ ${shortBalanceNote(balVnd, quote['cost'] as num)}'}',
@@ -3244,6 +3298,17 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     hintText: widget.own ? 'Dán link, mỗi dòng 1 link' : 'Dán link, hoặc chạm link bên dưới',
                     prefixIcon: const Icon(Icons.link),
                   ),
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Máy chủ này cần UID'),
+                  subtitle: Text(
+                    _needsUid ? 'App tự đổi link thành UID khi tạo đơn. Dán thẳng UID vào ô link cũng được.' : 'Bật nếu Baostar đòi nhập UID thay cho link.',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  value: _needsUid,
+                  onChanged: uidBusy || busy ? null : _toggleUid,
                 ),
                 // Lên đơn hàng loạt (đã có dòng trong báo giá): không hiện chip link, đỡ rối.
                 if (_links.isNotEmpty && cart.isEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: _linkChips()),

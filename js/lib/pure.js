@@ -185,6 +185,38 @@ window.Pure = (() => {
       return { id, title: s.title || 'Mẫu tin', sent: s.sent || 0, customers: customers.length, won, rate: customers.length ? Math.round(won / customers.length * 100) : 0, lastAt: s.lastAt || 0 };
     }).sort((a, b) => b.sent - a.sent || b.won - a.won);
   }
-  return { STATUS, orderTotals, summarize, rangeOf, series, topProducts, loyalCustomers, customerKey, phoneKey, csv,
+
+  // ── Máy chủ dịch vụ cần UID thay cho link (giống mobile/lib/fbuid.dart) ──
+  // Ghi chú kiểu "link hoặc UID" thì link vẫn dùng được → không tính là cần UID.
+  const UID = /\buid\b/i;
+  const wantsUid = (name, notes) => { const t = String(notes || '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    return UID.test(name || '') || UID.test(t) && !/(link|url)\s*(hoặc|hay|\/|,)\s*uid|uid\s*(hoặc|hay|\/|,)\s*(link|url)|(không|ko)\s[^.!]{0,20}uid/i.test(t); };
+  const POST_KEYS = ['story_fbid', 'fbid', 'v', 'multi_permalinks'];
+  const fbUrl = link => { try { const u = new URL(/^https?:\/\//i.test(link) ? link : 'https://' + link); return /(^|\.)(facebook\.com|fb\.com|fb\.me|fb\.watch)$/i.test(u.hostname) ? u : null; } catch { return null; } };
+  // UID có sẵn trong link; chỉ gõ số thì chính là UID; không có → ''.
+  function linkUid(link) {
+    link = String(link || '').trim(); if (/^\d{5,30}$/.test(link)) return link;
+    const u = fbUrl(link); if (!u) return '';
+    const num = v => (String(v || '').match(/^(?:\d+_)?(\d{5,30})$/) || [])[1] || '';
+    for (const k of POST_KEYS) if (u.searchParams.has(k)) return num(u.searchParams.get(k)); // link bài: không lấy nhầm id người đăng
+    const segs = u.pathname.split('/').filter(Boolean);
+    if (!segs.length || segs[0] === 'share') return '';
+    return num(segs[0] === 'profile.php' ? u.searchParams.get('id') : segs[segs.length - 1]);
+  }
+  // UID từ mã nguồn trang Facebook công khai; chỉ nhận dấu hiệu gắn đúng trang, không chắc → ''.
+  function uidFromHtml(html, link) {
+    const meta = re => ((html.match(re) || [])[1] || '').replace(/&amp;/g, '&');
+    const u = fbUrl(meta(/<meta[^>]+property="og:url"[^>]+content="([^"]+)"/i) || meta(/<link[^>]+rel="canonical"[^>]+href="([^"]+)"/i) || link); if (!u) return '';
+    const direct = linkUid(u.href); if (direct) return direct;
+    const only = re => { const ids = new Set([...html.matchAll(re)].map(m => m[1])); return ids.size === 1 ? [...ids][0] : ''; };
+    const segs = u.pathname.split('/').filter(Boolean);
+    if (POST_KEYS.some(k => u.searchParams.has(k)) || segs.some(s => /^(posts|permalink|permalink\.php|story\.php|videos|reel|photos?|photo\.php|watch)$/.test(s)) || /\/share\/[pvr]\//.test(link))
+      return only(/"post_id":"(\d{5,30})"/g);
+    const app = only(/content="fb:\/\/(?:profile|page|group)\/(?:\?id=)?(\d{5,30})/g); if (app) return app;
+    if (segs.length !== 1) return '';
+    const v = segs[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return (html.match(new RegExp(`"userVanity":"${v}"[^{}]{0,200}"userID":"(\\d{5,30})"`, 'i')) || html.match(new RegExp(`"userID":"(\\d{5,30})"[^{}]{0,200}"userVanity":"${v}"`, 'i')) || [])[1] || '';
+  }
+  return { wantsUid, linkUid, uidFromHtml, STATUS, orderTotals, summarize, rangeOf, series, topProducts, loyalCustomers, customerKey, phoneKey, csv,
     DEFAULT_WINDOWS, WEEKDAYS, MIN_LEAD, parseWindows, windowsLabel, hhmm, dayKeyOf, activeDays, planTimes, DEFAULT_TOPICS, summarizeTemplates: summarize_tpl };
 })();

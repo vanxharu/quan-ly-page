@@ -405,6 +405,17 @@ app.whenReady().then(async () => {
       try { return { status: r.status, json: JSON.parse(text) }; } catch { return { status: r.status, error: `API trả về không phải JSON (HTTP ${r.status}): ${text.slice(0, 160)}` }; }
     } catch (err) { return { error: 'Không gọi được API dịch vụ: ' + err.message }; }
   });
+  // Trang Facebook công khai (không cookie, không dùng phiên đăng nhập) để trang app tìm UID cho máy chủ cần UID.
+  ipcMain.handle('fb-public-html', async (e, { url } = {}) => {
+    if (!fromPage(e)) return { error: 'denied' };
+    let u; try { u = new URL(url); } catch { return { error: 'link không hợp lệ' }; }
+    if (!/(^|\.)(facebook\.com|fb\.com|fb\.me|fb\.watch)$/i.test(u.hostname)) return { error: 'Chỉ đọc được link Facebook.' };
+    u.protocol = 'https:';
+    try {
+      const r = await net.fetch(u.href, { credentials: 'omit', signal: AbortSignal.timeout(20e3), headers: { accept: 'text/html', 'accept-language': 'vi,en;q=0.8' } });
+      return { html: (await r.text()).slice(0, 5e6) };
+    } catch (err) { return { error: 'Không mở được Facebook: ' + err.message }; }
+  });
   // Ảnh cho hoá đơn dịch vụ (QR VietQR, ảnh Page): trang không đọc được ảnh khác nguồn để vẽ lên canvas,
   // nên tải ở tiến trình chính. Chỉ nhận đúng các nguồn này, tối đa 3 MB, trả data URL.
   const IMG_HOSTS = /^(img\.vietqr\.io|([\w-]+\.)+fbcdn\.net|graph\.facebook\.com|([\w-]+\.)?fbsbx\.com)$/i; // ảnh trong tin: scontent.xx.fna.fbcdn.net

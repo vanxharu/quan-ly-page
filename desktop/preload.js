@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('metaDesktop', {
   resetZalo: full => ipcRenderer.send('zalo-reset', !!full),
   openService: url => ipcRenderer.send('open-svc', url),
   svcApi: args => ipcRenderer.invoke('svc-api', args),
+  fbPublicHtml: args => ipcRenderer.invoke('fb-public-html', args || {}),
   svcCatalog: args => ipcRenderer.invoke('svc-catalog', args),
   svcTopup: args => ipcRenderer.invoke('svc-topup', args),
   svcPagePosts: args => ipcRenderer.invoke('svc-page-posts', args || {}),

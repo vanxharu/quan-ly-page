@@ -1,0 +1,8 @@
+TÍNH NĂNG MỚI
+• Tạo đơn: lên được đơn ở **máy chủ cần UID**. App tự đổi link Facebook thành UID khi tạo đơn; link nào không tự lấy được thì app hỏi để dán UID vào.
+• Tạo đơn: dưới ô link có nút gạt "Máy chủ này cần UID". Bật một lần là app **nhớ cho máy chủ đó**, máy tính và đơn hẹn giờ cũng dùng chung.
+
+SỬA LỖI
+• Máy chủ đòi UID: không lên được đơn
+Trước: app luôn gửi link nên Baostar báo lỗi, đơn nằm ở "Đã thu, chưa tạo đơn".
+Sau: Baostar báo cần UID thì app tự lấy UID và **gửi lại ngay**, lần sau gửi UID luôn.

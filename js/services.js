@@ -63,6 +63,25 @@
     }
     return j;
   }
+  // ── Máy chủ cần UID thay cho link ── s.uidServers { mã máy chủ: true/false } do bạn đánh dấu (chung với app), không có thì theo tên / ghi chú.
+  const needsUid = (x, s) => s.uidServers?.[x.id] ?? Pure.wantsUid(x.name, x.notes);
+  const setNeedsUid = async (id, on) => saveSettings({ uidServers: { ...(await settings()).uidServers, [id]: on } });
+  const uidSeen = new Map();
+  async function fetchUid(link) {
+    let id = Pure.linkUid(link) || uidSeen.get(link) || '';
+    if (!id && window.metaDesktop?.fbPublicHtml) { const r = await window.metaDesktop.fbPublicHtml({ url: link }).catch(() => null); id = r?.html ? Pure.uidFromHtml(r.html, link) : ''; if (id) uidSeen.set(link, id); }
+    if (!id) throw Error('Máy chủ này cần UID mà app chưa lấy được UID từ link: bấm ✏ Sửa, dán UID (dãy số) vào ô Link rồi thử lại.');
+    return id;
+  }
+  // Tạo đơn Baostar; uid = UID (hoặc link) app điện thoại đã chốt cho dòng này.
+  async function addOrder(x, link, quantity, { uid: known = '', ...extra } = {}) {
+    const send = target => call('add', { service: Number(x.id), link: target, quantity, ...extra });
+    const target = known || (needsUid(x, await settings()) ? await fetchUid(link) : link);
+    try { return await send(target); }
+    catch (e) { // Baostar từ chối vì cần UID (đơn chưa tạo): nhớ máy chủ này, gửi lại một lần bằng UID
+      if (!/^Web dịch vụ: .*\buid\b/i.test(e.message) || target !== link || Pure.linkUid(link) === link) throw e;
+      await setNeedsUid(x.id, true); return send(await fetchUid(link)); }
+  }
   // Danh sách dịch vụ có thể là mảng, { data: [...] }, { services: [...] } hoặc object theo mã dịch vụ.
   const asList = v => Array.isArray(v) ? v : Array.isArray(v?.data) ? v.data : Array.isArray(v?.services) ? v.services
     : v && typeof v === 'object' ? Object.values(v).filter(x => x && typeof x === 'object') : [];
@@ -1782,6 +1801,7 @@
     // Sửa tay từng dòng khi tạo đơn: số lượng, link, bình luận, tên khách thấy. Chỉ dùng cho đơn Baostar lần này — báo giá đã lưu và tiền khách không đổi
     // (đổi số lượng thì giá gốc / lãi tính lại theo số mới).
     const edits = new Map(), opened = new Set();
+    let uidCfg = await settings(); // máy chủ nào cần UID
     // Tách / thêm lúc tạo đơn: mỗi phần là 1 đơn Baostar riêng (máy chủ, link, số lượng riêng). Phần thêm không tính tiền khách (sell 0)
     // → tổng tiền khách giữ nguyên, giá gốc / lãi tính theo các phần thực tạo.
     const extras = [];
@@ -1804,6 +1824,8 @@
           inp('qty', `Số lượng${x ? ` (${Number(x.min).toLocaleString('vi-VN')}–${Number(x.max).toLocaleString('vi-VN')})` : ''}`, { type: 'number', min: 1, style: 'flex:1;min-width:120px' }),
           inp('displayName', 'Tên dịch vụ khách thấy', { style: 'flex:2;min-width:180px' })),
         inp('link', 'Link'),
+        x ? h('label', { className: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: needsUid(x, uidCfg), onchange: async e => { const on = e.target.checked; await setNeedsUid(x.id, on); uidCfg = await settings(); draw(); } }),
+          'Máy chủ này cần UID (app tự đổi link thành UID; không được thì dán UID vào ô Link)') : null,
         x && needsComments(x) ? inp('comments', 'Nội dung bình luận (mỗi dòng 1 bình luận)', { area: true }) : null,
         h('div', { className: 'row', style: 'gap:8px;align-items:center' },
           h('span', { className: 'hint', style: 'flex:1', textContent: extra ? 'Phần tách / thêm: tạo thành 1 đơn Baostar riêng, không tính thêm tiền khách. Đổi máy chủ ở nút bên trên.'
@@ -1907,7 +1929,7 @@
           const dup = (await DB.get(ORDERS, [])).find(o => o.payCode === q.payCode && (multi ? o.quoteLineId === l.id : true));
           if (dup) { l.done = { orderId: dup.id, providerOrderId: dup.providerOrderId }; l.error = ''; await saveQuote(q); run.done++; run.ok++; run.last = `✓ Đã có sẵn #${dup.providerOrderId}: ${short}`; continue; }
           try {
-            const r = await call('add', { service: Number(x.id), link: L.link, quantity: Number(L.qty), ...(needsComments(x) ? { comments: L.comments || '' } : {}) });
+            const r = await addOrder(x, L.link, Number(L.qty), { uid: L.link === l.link && !/\buid\b/i.test(l.error || '') ? l.uid : '', ...(needsComments(x) ? { comments: L.comments || '' } : {}) });
             if (r && !r.order) r.order = r.order_id ?? r.orderId ?? r.id;
             if (!r?.order) throw Error('Web dịch vụ không trả mã đơn.');
             const order = orderFor(x, L, r, q, q.lines);
@@ -2995,7 +3017,7 @@
             if (fails.length) item.note = `${item.refill.length}/${tried.length} đơn`;
           } else {
             for (const [o, x, k] of buParts(r)) {
-              const res = await call('add', { service: Number(x.id), link: o.link, quantity: k }); const oid = res?.order ?? res?.order_id ?? res?.id;
+              const res = await addOrder(x, o.link, k); const oid = res?.order ?? res?.order_id ?? res?.id;
               if (!oid) throw Error(res?.error || 'Web dịch vụ không trả mã đơn.');
               const cost = estCost(x, k);
               const bo = { id: uid('ord'), at: Date.now(), updatedAt: Date.now(), source: 'service', provider: new URL((await settings()).apiUrl).hostname, providerOrderId: String(oid), payCode: '',
@@ -3294,5 +3316,5 @@
     }
   };
 
-  App.services = { dropScan, dropGroups, quickWarranty, checkDialog, topupDialog, parseTopup, remote, autoWarranty, autoNudgeList, autoNudgeFull, autoNudgeDone, aiContext, hesitation, salesInfo, dukTexts, dukFill, dukBonus, DUK, STAGE_NAME, warrantyDialog, complaintInfo, checkWarranty, splitLinks, bulkDialog, orderedLinks, linkKey, nudgeCard, askCheck, platBadge, linkPlatform: l => LINK_PLAT[platformOf(l)] || '', createDialog, closeDock, orderStates, orderBar, inboxBox, customerPanel, pageScanDialog, refreshStatus, linksIn, call, openWeb, mapStatus, catalogProgress, noteLines, speedOf, invoiceDialog, invoiceText, paymentDialog, confirmCreate, quotes, renewQuote, vipTick, termOf, requestRefill, refreshRefills };
+  App.services = { addOrder, dropScan, dropGroups, quickWarranty, checkDialog, topupDialog, parseTopup, remote, autoWarranty, autoNudgeList, autoNudgeFull, autoNudgeDone, aiContext, hesitation, salesInfo, dukTexts, dukFill, dukBonus, DUK, STAGE_NAME, warrantyDialog, complaintInfo, checkWarranty, splitLinks, bulkDialog, orderedLinks, linkKey, nudgeCard, askCheck, platBadge, linkPlatform: l => LINK_PLAT[platformOf(l)] || '', createDialog, closeDock, orderStates, orderBar, inboxBox, customerPanel, pageScanDialog, refreshStatus, linksIn, call, openWeb, mapStatus, catalogProgress, noteLines, speedOf, invoiceDialog, invoiceText, paymentDialog, confirmCreate, quotes, renewQuote, vipTick, termOf, requestRefill, refreshRefills };
 })();
