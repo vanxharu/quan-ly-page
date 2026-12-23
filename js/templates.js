@@ -134,6 +134,7 @@
         h('div', { className: 'content', textContent: t.content }),
         h('div', { className: 'actions' },
           h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Chép', onclick: () => navigator.clipboard.writeText(App.resolveVars(t.content)).then(() => toast('Đã chép nội dung mẫu.')) }),
+          App.testButton(App.selected, (page, me) => App.sendTest(page, me.psid, App.resolveVars(t.content, { name: me.name, pageName: page.name }), t.imageData)),
           h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Sửa', onclick: () => { editing = t; this.refresh(); scrollTo({ top: 0, behavior: 'smooth' }); } }),
           h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Nhân bản', onclick: () => {
             const { id, shortcut, ...rest } = t; editing = { ...rest, title: `${t.title} (bản sao)` }; this.refresh(); scrollTo({ top: 0, behavior: 'smooth' });

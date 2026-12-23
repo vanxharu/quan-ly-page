@@ -263,6 +263,8 @@
     while(true){await ping();checkConversation();const user=users().at(-1);if(user&&submittedUser&&user!==submittedUser&&!baselineUsers.includes(user)&&!matchesStep(user))throw Error('Có tin nhắn khác trong tab ChatGPT. Đã dừng để không lấy nhầm kết quả.');const last=genericReply(wantImage)||responseAfterUser(before);
       if(last){if(!wantImage&&assistants().filter(freshTurn).some(turn=>responseTexts(turn).some(P.sourceIssue)))throw Error('GPT không đọc được nguồn Reddit. Mở công cụ tìm kiếm web trong ChatGPT rồi tạo lượt mới; chưa lưu bài thiếu nguồn.');const raw=textOf(last),text=wantImage?raw:P.findResponse(raw,job.input)||boundPostResponse();const imgs=[...last.querySelectorAll('img')].filter(validImage);const value=text+'|'+imgs.map(i=>i.currentSrc||i.src).join('|');
         if(value!==previous){previous=value;stableSince=Date.now();}
+        // Hết lượt: ChatGPT trả lời bằng một câu báo giới hạn thay cho bài / ảnh.
+        if((wantImage?!imgs.length:!text)&&!button('stop')&&Date.now()-stableSince>6000&&P.isLimit(raw))throw Error('Tài khoản ChatGPT hết hạn mức: '+raw.trim().replace(/\s+/g,' ').slice(0,200));
         if(!button('stop')&&Date.now()-stableSince>6000&&(wantImage?imgs.length:text.length))return {text,images:imgs.map(i=>i.currentSrc||i.src)};
         // JSON đã đủ bài, đúng định dạng và đứng yên 20 giây: lấy luôn dù trang còn một nút "Stop" nào đó (nút ẩn, nút giọng nói…).
         if(!wantImage&&text&&Date.now()-stableSince>20000)return {text,images:[]};

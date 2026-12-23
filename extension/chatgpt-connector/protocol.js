@@ -74,6 +74,8 @@ Giữ chính xác số điện thoại 0899779488 trong ảnh. Nếu dùng thêm
 NHÂN VẬT: có thể không có nhân vật (chỉ đồ vật, biểu tượng, đồ hoạ). Nếu có nhân vật thì BẮT BUỘC theo phong cách rõ ràng không phải ảnh chụp: hoạt hình, minh hoạ phẳng, 3D kiểu đồ chơi/chibi, linh vật, con vật cách điệu hoặc tranh vẽ — TUYỆT ĐỐI không vẽ người giống thật, không theo kiểu ảnh chụp, không giống người nổi tiếng. Mỗi ảnh một nhân vật mới khác hẳn ảnh trước (ngoại hình, màu sắc, phong cách), không lặp lại nhân vật cũ.
 Nhất quyết tuân thủ chính sách Facebook; không bịa số liệu, cam kết kết quả, logo, chứng nhận, thông tin gây hiểu lầm hoặc nội dung bị cấm. Chỉ tạo đúng MỘT ảnh cho bài này, không tạo ảnh cho các bài khác.`;
   const sourceIssue=text=>/"error"\s*:\s*"reddit_unavailable"/.test(String(text||''));
-  return {website,imageURL,validate,prompt,parse,findResponse,imagePrompt,POST_PROMPT,IMAGE_PROMPT,WORKFLOW,recentPosts,sources,sourceIssue,settings,gptHomeURL};
+  // ChatGPT báo hết lượt / đạt giới hạn (tạo ảnh hoặc nhắn tin). Chỉ xét câu ngắn, không xét bài viết dài. Giống isGptLimit của app Android.
+  const isLimit=text=>{const t=String(text||'').trim();return !!t&&t.length<=800&&/(hit|reached|exceeded) (the |your |our )?(free plan |daily |usage )?limit|usage cap|limit for (image|message)|you'?ve hit|upgrade to (chatgpt )?(plus|go|pro) to (keep|continue|create)|try again (tomorrow|after|in \d)|đạt (đến )?giới hạn|hết lượt|vượt (quá )?giới hạn|hạn mức (tạo|sử dụng)|thử lại (vào |sau )*(\d|ngày mai)/i.test(t);};
+  return {website,imageURL,validate,prompt,parse,findResponse,imagePrompt,POST_PROMPT,IMAGE_PROMPT,WORKFLOW,recentPosts,sources,sourceIssue,isLimit,settings,gptHomeURL};
 })();
 if(typeof module!=='undefined') module.exports=MetaAIProtocol;

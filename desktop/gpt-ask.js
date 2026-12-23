@@ -3,7 +3,7 @@
 // Hỏi lần lượt (hàng đợi): một cửa sổ ngầm dùng lại cho mọi lần.
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-module.exports = function createGpt({ BrowserWindow, session, url = 'https://chatgpt.com/?temporary-chat=true', saveDebug }) {
+module.exports = function createGpt({ BrowserWindow, session, url = 'https://chatgpt.com/?temporary-chat=true', saveDebug, isLimit = () => false, onLimit = async () => '' }) {
   let win = null, queue = Promise.resolve(), waiting = 0; // waiting: số việc đang xếp hàng / đang chạy
   const lineUp = opts => { if (waiting++ > 0) try { opts.onStep?.(`⏳ Đang chờ ChatGPT làm xong ${waiting - 1} việc trước (trả lời khách / nhắn khách / tạo ảnh…)`); } catch {} };
   const get = () => {
@@ -13,6 +13,8 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
     win.webContents.setWindowOpenHandler?.(() => ({ action: 'deny' }));
     return win;
   };
+  // ChatGPT báo hết lượt (thay cho câu trả lời): báo riêng để đổi sang tài khoản khác, tải lại trang không giúp gì.
+  const checkLimit = (...texts) => { const t = texts.find(isLimit); if (t) throw Object.assign(Error('Tài khoản ChatGPT hết hạn mức: ' + t.trim().slice(0, 200)), { limit: true }); };
   const js = (w, code) => w.webContents.executeJavaScript(code, true);
   async function waitFor(w, expr, ms) {
     const end = Date.now() + ms;
@@ -87,8 +89,10 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
             && !/avatar|\\/icon/i.test(i.currentSrc || i.src) && !i.closest('[data-message-author-role="user"],li[data-message-role="user"]')).pop();
           const busy = !!document.querySelector('[data-testid="stop-button"],button[aria-label="Stop streaming"],button[aria-label="Stop generating"],button[aria-label="Dừng tạo"]');
           const err = (document.querySelector('[class*="text-token-text-error"],[data-testid="error-message"]')?.innerText || '').slice(0, 200);
-          return { src: img ? (img.currentSrc || img.src) : '', busy, err }; })()`).catch(() => null);
+          const a = ${ASSIST}, said = (a[a.length - 1]?.innerText || '').slice(0, 900); // cuộc trò chuyện tạm mới mở: chỉ có câu trả lời của lần này
+          return { src: img ? (img.currentSrc || img.src) : '', busy, err, said }; })()`).catch(() => null);
         if (!r) continue;
+        if (!r.src && !r.busy) checkLimit(r.said, r.err);
         if (r.err && !r.src) throw Error('ChatGPT báo lỗi: ' + r.err);
         if (r.src && r.src !== seen) { seen = r.src; since = Date.now(); continue; } // ảnh còn đang hiện dần: chờ đứng yên
         if (seen && !r.busy && Date.now() - since > 6000) {
@@ -172,6 +176,7 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
       const page = await js(w, `(document.querySelector('main') || document.body).innerText`).catch(() => '');
       const ia = page.lastIndexOf(A), ib = page.lastIndexOf(B);
       if (ia >= 0 && ib > ia) { const seg = page.slice(ia + A.length, ib).trim(); if (/"replies"|\{/.test(seg)) return seg; }
+      if (!r.busy && !r.t.includes(A)) checkLimit(r.t, r.err);
       if (r.err && !r.t) throw Error('ChatGPT báo lỗi: ' + r.err);
       if (r.t && !r.busy && r.t === last) { if (++stable >= 2) return clean(r.t); } else stable = 0;
       last = r.t;
@@ -182,16 +187,29 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
     const why = await js(w, `(() => { const a = ${ASSIST}; return 'tin trả lời: ' + a.length + ', có mã: ' + (document.body.innerText.split(${JSON.stringify(A)}).length - 1) + ', đang viết: ' + !!document.querySelector('button[aria-label*="Stop"],[data-testid="stop-button"]') + ', trang: ' + location.pathname; })()`).catch(() => '');
     throw Error('ChatGPT trả lời quá lâu, thử lại sau. (' + why + ')');
   }
+  // Hết hạn mức → đổi tài khoản rồi làm lại, tối đa 3 lần mỗi việc.
+  const withAccounts = async (work, opts) => {
+    for (let n = 0; ; n++) try { return await work(); } catch (e) {
+      const next = e.limit && n < 3 ? await onLimit().catch(() => '') : ''; if (!next) throw e;
+      try { opts.onStep?.(`↻ Tài khoản ChatGPT hết hạn mức, đã đổi sang ${next}…`); } catch {}
+      if (win && !win.isDestroyed()) win.destroy(); win = null;
+    }
+  };
   return {
+    // Tên tài khoản đang đăng nhập, đọc ngay trong trang ChatGPT ngầm. '' = chưa đăng nhập, null = chưa đọc được.
+    async whoami() { const w = get();
+      if (!/^https:\/\/chatgpt\.com\//.test(w.webContents.getURL())) await Promise.race([w.webContents.loadURL(url).catch(() => {}), sleep(30e3)]);
+      return Promise.race([js(w, `fetch('/api/auth/session').then(r => r.ok ? r.json() : null).then(j => !j ? null : j.user ? j.user.email || j.user.name || null : '')`).catch(() => null), sleep(15e3).then(() => null)]); },
+    busy: () => waiting > 0,
     // Lỗi / treo (kể cả kẹt không trả lời) → bỏ cửa sổ ChatGPT, tải lại phiên mới và hỏi lại 1 lần. Mỗi lượt có hạn chờ cứng để hàng chờ không bị dừng mãi.
     ask(prompt, opts = {}) {
       const kill = () => { if (win && !win.isDestroyed()) win.destroy(); win = null; };
       const safe = o => { let t; const hard = o.hardMs ?? (o.timeout || 150e3) + 90e3; // 60 giây mở trang + thời gian trả lời + dư
         return Promise.race([run(prompt, o), new Promise((_, bad) => { t = setTimeout(() => { kill(); bad(Error('ChatGPT bị treo')); }, hard); })]).finally(() => clearTimeout(t)); };
       lineUp(opts);
-      const r = queue.then(async () => { try { return await safe(opts); } catch (e) { if (e.message === 'login') throw e;
+      const r = queue.then(() => withAccounts(async () => { try { return await safe(opts); } catch (e) { if (e.message === 'login' || e.limit) throw e;
         try { opts.onStep?.('↻ ChatGPT lỗi (' + String(e.message).slice(0, 60) + '), đang tải lại ChatGPT…'); } catch {}
-        kill(); return safe({ ...opts, fresh: true }); } }).finally(() => { waiting--; });
+        kill(); return safe({ ...opts, fresh: true }); } }, opts)).finally(() => { waiting--; });
       queue = r.catch(() => {}); return r; },
     // Tạo ảnh: chung hàng chờ với hỏi chữ (một cửa sổ ChatGPT). Treo / lỗi quá 4 phút → bỏ cửa sổ, tải lại ChatGPT và tạo lại 1 lần.
     image(prompt, opts = {}) {
@@ -199,9 +217,9 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
       const once = () => { let t; const hard = opts.hardMs ?? 240e3;
         return Promise.race([runImage(prompt, { ...opts, timeout: Math.max(1000, hard - 20e3) }), new Promise((_, bad) => { t = setTimeout(() => { kill(); bad(Error('ChatGPT tạo ảnh bị treo quá 4 phút')); }, hard); })]).finally(() => clearTimeout(t)); };
       lineUp(opts);
-      const r = queue.then(async () => { try { return await once(); } catch (e) { if (e.message === 'login') throw e;
+      const r = queue.then(() => withAccounts(async () => { try { return await once(); } catch (e) { if (e.message === 'login' || e.limit) throw e;
         try { opts.onStep?.('↻ Tạo ảnh lỗi (' + String(e.message).slice(0, 60) + '), đang tải lại ChatGPT…'); } catch {}
-        kill(); return once(); } }).finally(() => { waiting--; });
+        kill(); return once(); } }, opts)).finally(() => { waiting--; });
       queue = r.catch(() => {}); return r; },
     close() { if (win && !win.isDestroyed()) win.destroy(); win = null; }
   };
