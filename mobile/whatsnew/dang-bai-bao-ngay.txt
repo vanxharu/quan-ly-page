@@ -1,0 +1,7 @@
+SỬA LỖI
+• Đăng bài: báo "Đã đăng bài" chậm khi Page bật tự lên đơn
+Trước: bài đã lên Facebook rồi nhưng app vẫn quay chờ tạo xong đơn Baostar mới báo.
+Sau: bài lên là **báo ngay**, đơn Baostar tạo tiếp phía sau và hiện mã đơn trong chính hộp đó. Đóng hộp sớm mà đơn lỗi thì app gửi thông báo.
+CẢI TIẾN
+• Tự lên đơn cho bài mới nhanh hơn: không tải lại toàn bộ danh sách dịch vụ Baostar mỗi lần.
+• Đăng bài có nút Gửi tin nhắn: app nhận ra bài đã sẵn sàng sớm hơn, và ghi rõ Facebook cần 10–60 giây để bạn không phải ngồi chờ ở màn đăng.

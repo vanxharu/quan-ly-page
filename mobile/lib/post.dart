@@ -12,7 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'activity.dart';
 import 'api.dart';
-import 'assets.dart' show autoOrderNewPost;
+import 'assets.dart' show AutoOwnStore, autoOrderNewPost;
 import 'bulkpost.dart';
 import 'crm.dart' show businessSuitePackage, openInApp, openInFacebook;
 import 'gpt.dart';
@@ -635,13 +635,31 @@ class _PostScreenState extends State<PostScreen> {
     }
     final sent = text.text;
     setState(() => busy = true);
-    final results = <String>[], done = <String, String>{}; // Page đã đăng → mã bài
+    final results = <({String id, String line})>[], done = <String, String>{}; // Page đã đăng → mã bài
+    // Đơn tự lên chạy nền, không bắt hộp "Đã đăng bài" chờ Baostar: mã Page → dòng báo.
+    const waiting = '🚀 Đang tự lên đơn…';
+    final autos = <FbPage, Future<void>>{}, autoText = ValueNotifier<Map<String, String>>({});
+    String report() => [
+      for (final r in results) ...[r.line, if (autoText.value[r.id] case final t? when t.isNotEmpty) '   $t'],
+    ].join('\n');
+    final own = await AutoOwnStore.load();
+    // Hộp kết quả đã đóng (hoặc chưa kịp hiện) mà đơn lỗi sau đó: báo bằng thông báo. [shown]: các đơn đã báo trong hộp.
+    void alertLate({Set<String> shown = const {}}) {
+      for (final MapEntry(key: p, value: f) in autos.entries) {
+        if (shown.contains(p.id)) continue;
+        f.then((_) async {
+          final t = autoText.value[p.id]!;
+          if (t.startsWith('⚠️')) await plainAlert('Bài đã đăng, chưa lên được đơn', '${p.name}\n$t', channel: 'postRemind', channelName: 'Nhắc lên bài');
+        }).catchError((_) {});
+      }
+    }
+
     for (final (i, p) in pages.indexed) {
       if (pages.length > 1 && mounted) setState(() => step = ' ${i + 1}/${pages.length}');
       // Hộp thoại xác nhận / các Page trước có thể làm giờ hẹn không còn hợp lệ (dưới 10 phút): kiểm lại trước mỗi Page.
       final late = when == null ? null : scheduleTimeError(when);
       if (late != null) {
-        results.add('❌ ${p.name}: $late');
+        results.add((id: p.id, line: '❌ ${p.name}: $late'));
         continue;
       }
       try {
@@ -651,11 +669,15 @@ class _PostScreenState extends State<PostScreen> {
             : await publishPost(p, body, image: image, filename: imageName, button: button, at: when);
         final note = images.length <= 1 ? buttonNote : '';
         // Page bật tự lên đơn (Menu › Tài sản của tôi): tạo / hẹn đơn Baostar cho bài vừa đăng.
-        final auto = await autoOrderNewPost(p, done[p.id]!, when);
-        results.add('✅ ${p.name}${note.isNotEmpty ? '\n   ⚠️ $note' : ''}${auto.isNotEmpty ? '\n   $auto' : ''}');
+        final o = own[p.id];
+        if (o != null && o.on && o.ready && done[p.id]!.isNotEmpty) {
+          autoText.value = {...autoText.value, p.id: waiting};
+          autos[p] = autoOrderNewPost(p, done[p.id]!, when).then((t) => autoText.value = {...autoText.value, p.id: t});
+        }
+        results.add((id: p.id, line: '✅ ${p.name}${note.isNotEmpty ? '\n   ⚠️ $note' : ''}'));
         unawaited(ActivityLog.add(when == null ? 'post' : 'schedule', p.name, activityPostText(body, images.length, when)));
       } catch (e) {
-        results.add('❌ ${p.name}: ${postError(e)}');
+        results.add((id: p.id, line: '❌ ${p.name}: ${postError(e)}'));
       }
     }
     if (!mounted) {
@@ -667,9 +689,10 @@ class _PostScreenState extends State<PostScreen> {
           await writeDraftImages(await _draftDir(), const []);
         }
       }
+      await Future.wait(autos.values);
       await plainAlert(
         '${when == null ? 'Đăng' : 'Hẹn'} xong ${done.length}/${pages.length} Page',
-        results.join('\n'),
+        report(),
         channel: 'postRemind',
         channelName: 'Nhắc lên bài',
       ).catchError((_) {});
@@ -684,7 +707,7 @@ class _PostScreenState extends State<PostScreen> {
       if (ok == pages.length) at = null;
     });
     if (ok == pages.length) await clearDraft();
-    if (!mounted) return;
+    if (!mounted) return alertLate();
     final firstId = done.values.firstWhere((id) => id.isNotEmpty, orElse: () => '');
     await showDialog(
       context: context,
@@ -694,8 +717,11 @@ class _PostScreenState extends State<PostScreen> {
               ? (when == null ? 'Đã đăng bài' : 'Đã hẹn giờ ${fmtWhen(when)}')
               : '${when == null ? 'Đăng' : 'Hẹn'} xong $ok/${pages.length} Page',
         ),
-        content: Text(
-          [...results, if (ok > 0 && ok < pages.length) '\nChỉ còn chọn Page lỗi: bấm ${when == null ? 'Đăng' : 'Hẹn giờ'} để thử lại.'].join('\n'),
+        content: ValueListenableBuilder(
+          valueListenable: autoText,
+          builder: (_, _, _) => Text(
+            [report(), if (ok > 0 && ok < pages.length) '\nChỉ còn chọn Page lỗi: bấm ${when == null ? 'Đăng' : 'Hẹn giờ'} để thử lại.'].join('\n'),
+          ),
         ),
         actions: [
           if (ok > 0 && when != null)
@@ -711,6 +737,7 @@ class _PostScreenState extends State<PostScreen> {
         ],
       ),
     );
+    alertLate(shown: {for (final e in autoText.value.entries) if (e.value != waiting) e.key});
   }
 
   Widget gptCard() {
@@ -1016,6 +1043,15 @@ class _PostScreenState extends State<PostScreen> {
                     : '${at == null ? 'Đăng' : 'Hẹn giờ'} ${chosen.length > 1 ? 'lên ${chosen.length} Page' : 'bài'}',
               ),
             ),
+            if (busy && button)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text(
+                  'Facebook cần 10–60 giây để gắn nút Gửi tin nhắn. Bạn cứ qua mục khác trong app, đăng xong app sẽ báo.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Bs.text2, fontSize: 13),
+                ),
+              ),
             // Nút mờ: nói rõ còn thiếu gì.
             if (!lock && !can)
               Padding(

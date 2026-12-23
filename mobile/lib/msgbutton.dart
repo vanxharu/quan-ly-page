@@ -177,10 +177,10 @@ Future<String> _story(FbPage p, String userToken, String text, List<int>? image,
     if (hash.isEmpty) throw ButtonUnavailable('Facebook chưa nhận ảnh cho bài có nút Gửi tin nhắn.');
   }
   final creative = await fbPost('/$act/adcreatives', userToken, messengerCreative(p.id, text, imageHash: hash));
-  // Facebook thường mất 10–60 giây mới tạo xong bài từ mẫu quảng cáo: chờ tối đa ~90 giây.
+  // Facebook thường mất 10–60 giây mới tạo xong bài từ mẫu quảng cáo: hỏi dày lúc đầu, chờ tối đa ~90 giây.
   var story = '';
-  for (var i = 0; i < 30 && story.isEmpty; i++) {
-    if (i > 0) await Future.delayed(poll);
+  for (var i = 0; i < 40 && story.isEmpty; i++) {
+    if (i > 0) await Future.delayed(i <= 15 ? poll ~/ 3 : poll);
     story = '${(await fbGet('/${creative['id']}', userToken, {'fields': 'effective_object_story_id'}))['effective_object_story_id'] ?? ''}';
   }
   if (story.isEmpty) throw ButtonUnavailable('Facebook chưa tạo xong bài có nút Gửi tin nhắn.');

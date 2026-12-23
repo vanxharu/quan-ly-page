@@ -82,8 +82,12 @@ Future<String> autoOrderNewPost(FbPage p, String postId, DateTime? at, {Future<L
   final c = (await AutoOwnStore.load())[p.id];
   if (c == null || !c.on || !c.ready) return '';
   try {
-    final all = await (services ?? () async => (await BaostarStore.load()).services(usdRate: usdRate))();
-    final s = all.where((x) => x.id == c.serviceId).firstOrNull;
+    // Danh sách máy chủ nhớ trên máy (1 ngày) là đủ, khỏi tải lại vài nghìn dịch vụ; không thấy máy chủ mới hỏi Baostar.
+    final b = services == null ? await BaostarStore.load() : null;
+    var all = b == null ? await services!() : await cachedServices(b.key, maxAge: const Duration(days: 1));
+    SmmService? pick() => all.where((x) => x.id == c.serviceId).firstOrNull;
+    if (b != null && pick() == null) all = await freshServices(b);
+    final s = pick();
     if (s == null) throw ApiError('máy chủ #${c.serviceId} không còn trên Baostar, chọn lại ở Menu › Tài sản của tôi');
     final qty = c.qty.clamp(s.min, s.max).toInt();
     final q = ownQuote([newLine(svc: s, link: postLink(postId), qty: qty, sell: 0, displayName: friendlyName(s))], p)
@@ -99,8 +103,7 @@ Future<String> autoOrderNewPost(FbPage p, String postId, DateTime? at, {Future<L
       await Cloud.saveList('quotes', upsert: [q]);
       return '🚀 Tự lên đơn $what lúc ${whenText(when)}';
     }
-    await Cloud.saveList('quotes', upsert: [q]);
-    final ids = await placeQuote(q);
+    final ids = await placeQuote(q, isNew: true); // tự lưu báo giá kèm khoá trước khi gửi Baostar
     return '🚀 Đã tự lên đơn $what · ${ids.map((i) => '#$i').join(', ')}';
   } catch (e) {
     return '⚠️ Chưa tự lên đơn được: ${friendlyError(e)}';
