@@ -1,0 +1,35 @@
+// PC: mất kết nối đúng lúc tạo đơn (hoặc điện thoại / máy chủ đã ghi "chưa rõ", hoặc app tắt giữa chừng) thì không tự tạo lại đơn lần hai;
+// Baostar đã nhận mà máy chưa ghi được đơn thì bấm lại chỉ ghi, không tạo thêm.
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
+global.window={};global.MetaAIProtocol={};require('../../js/lib/pure.js');const Pure=window.Pure;
+const db={},els=[],asked=[];let reply,yes=()=>true,failSet=0,adds=0;
+const el=(tag,p={},...kids)=>{const e={tag,dataset:{},children:kids,style:{},classList:{add(){},remove(){},toggle(){}},append(...k){this.children.push(...k);},replaceChildren(...k){this.children=k;},querySelector:()=>null,querySelectorAll:()=>[],
+  addEventListener(){},remove(){},showModal(){this.open=true;},close(){this.open=false;},...p};els.push(e);return e;};
+const ctx=vm.createContext({h:el,$:()=>null,toast(){},local:{get:()=>null,set(){}},uid:p=>p+Math.random().toString(36).slice(2),money:n=>n+'đ',confirm:t=>{asked.push(t);return yes(t);},
+  DB:{get:async(k,f)=>structuredClone(db[k]??f),set:async(k,v)=>{if(k==='shopOrdersV1'&&failSet){failSet--;throw Error('ổ đĩa đầy');}db[k]=structuredClone(v);}},
+  App:{tab(){},tabs:{},current:()=>'',pages:[],listeners:{}},Pure,crypto,console,setInterval(){},setTimeout:f=>{setImmediate(f);return 0;},clearTimeout(){},
+  document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[],createElement:el,body:el('body'),addEventListener(){}},addEventListener(){},
+  window:{metaDesktop:{svcApi:async({body})=>{if(body.action==='add'){adds++;return reply(body);}return {status:200,json:body.action==='balance'?{balance:'9',currency:'USD'}:{}};}}},
+  Date,JSON,Number,String,Object,Array,Math,URL,Error,Promise,Map,Set,RegExp,Intl,structuredClone});
+vm.runInContext(fs.readFileSync(__dirname+'/../../js/services.js','utf8'),ctx);
+process.on('unhandledRejection',()=>{}); // khung hoá đơn mở sau khi tạo xong cần canvas thật, không thử ở đây
+const S=ctx.App.services.remote,ok=()=>({status:200,json:{order:900+adds}}),lost={error:'Không gọi được API dịch vụ: net::ERR_CONNECTION_RESET'};
+const reset=(line={},q={})=>{adds=0;asked.length=0;yes=()=>true;db.svcSettingsV1={apiKey:'K'};db.shopOrdersV1=[];
+  db.svcServicesV1={at:Date.now(),list:[{id:'7',name:'Follow',category:'Follow',rate:1,min:10,max:9999}]};
+  db.svcQuotesV1=[{id:'q',payCode:'DV1',at:Date.now(),state:'paid',sell:100,paidAmount:100,customer:{},lines:[{id:'a',serviceId:'7',displayName:'Follow',link:'https://www.facebook.com/x',qty:100,sell:100,cost:10,...line}],...q}];};
+const auto=()=>S.payAndCreate('q'),line=()=>db.svcQuotesV1[0]?.lines[0];
+// Bấm tay nút "Tạo / Thử lại" của khung vừa mở.
+const click=()=>els.filter(e=>e.tag==='button'&&/^(Tạo|Thử lại) \d+ đơn/.test(e.textContent||'')).at(-1).onclick();
+(async()=>{
+  reset();reply=()=>lost;let r=await auto();assert.equal(r.fail,1);assert.match(r.last,/Chưa rõ/);assert.ok(line().uncertain);assert.equal(adds,1);
+  reply=ok;r=await auto();assert.deepEqual([r.ok,r.fail,r.total],[0,1,1],'tự tạo: bỏ qua, báo lỗi');assert.match(r.last,/Chưa rõ/);assert.equal(adds,1);
+  yes=t=>!/Có thể đã tạo/.test(t);await click();assert.equal(adds,1,'chủ shop bấm Huỷ');
+  yes=()=>true;await click();assert.equal(adds,2,'xem rồi, đồng ý');assert.equal(db.shopOrdersV1.length,1);assert.equal(db.svcQuotesV1.length,0);
+  reset({uncertain:5});r=await auto();assert.equal(adds,0,'cờ do điện thoại / máy chủ ghi');assert.equal(asked.length,0,'tự tạo không hiện hộp hỏi');
+  reset({},{creatingAt:Date.now()-2e5});await auto();assert.equal(adds,0,'lần trước tắt giữa chừng');
+  reset();reply=()=>({error:'Không gọi được API dịch vụ: net::ERR_INTERNET_DISCONNECTED'});await auto();assert.equal(line().uncertain,undefined,'không có mạng: chắc chắn chưa gửi');
+  reply=ok;r=await auto();assert.equal(r.ok,1);
+  reset();reply=()=>({status:200,json:{error:'Số dư không đủ'}});await auto();assert.equal(line().uncertain,undefined);reply=ok;assert.equal((await auto()).ok,1);
+  reset();failSet=1;r=await auto();assert.equal(r.fail,1);assert.match(r.last,/đã tạo trên Baostar/);r=await auto();assert.equal(r.ok,1);assert.equal(adds,1,'thử lại chỉ ghi đơn');assert.equal(db.shopOrdersV1[0].providerOrderId,'901');
+  console.log('PASS: uncertain orders');process.exit();
+})().catch(e=>{console.error(e);process.exit(1);});

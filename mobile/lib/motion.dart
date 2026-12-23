@@ -307,7 +307,7 @@ class Pressable extends StatefulWidget {
 
 class _PressableState extends State<Pressable> {
   bool down = false;
-  void _set(bool v) => down == v ? null : setState(() => down = v);
+  void _set(bool v) => !mounted || down == v ? null : setState(() => down = v); // nhả tay sau khi mục đã biến mất khỏi danh sách
   @override
   Widget build(BuildContext context) => Listener(
     onPointerDown: (_) => _set(true),

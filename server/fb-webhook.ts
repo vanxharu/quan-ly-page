@@ -58,16 +58,17 @@ const fill = (text, data = {}) => String(text || '').replace(/\{\{user_(first|fu
 function stepMessage(flow, step, data) {
   // Bước không có chữ (chỉ thẻ / tin mẫu, vd nhắn riêng bình luận): gửi tên các thẻ hoặc 1 dòng ngắn, không gửi "…" trơn.
   const cards = (step.cards || []).filter(c => c.title).map(c => '• ' + c.title).join('\n');
-  const text = (fill(step.text, data).trim() || cards || ((step.buttons || []).some(b => b.title) ? '👇 Mình chọn tiếp giúp shop nhé' : 'Shop nhắn riêng bạn nè, bạn trả lời tin này để xem chi tiết nhé ❤️')).slice(0, 2000);
+  const text = (fill(step.text, data).trim() || cards || ((step.buttons || []).some(b => b.title) ? '👇 Mình chọn tiếp giúp shop nhé' : 'Shop nhắn riêng bạn nè, bạn trả lời tin này để xem chi tiết nhé ❤️'));
   const buttons = (step.buttons || []).filter(b => b.title);
   if (!buttons.length) return { text };
   const payload = b => btnPayload(flow, b);
-  if (buttons.length <= 3) return { attachment: { type: 'template', payload: { template_type: 'button', text: text.slice(0, 640),
+  // Mẫu nút chỉ nhận 640 ký tự: chữ dài hơn (vd bảng giá) thì dùng nút trả lời nhanh, khách đọc đủ chữ thay vì bị cắt giữa chừng.
+  if (buttons.length <= 3 && text.length <= 640) return { attachment: { type: 'template', payload: { template_type: 'button', text,
     buttons: buttons.map(b => b.url ? { type: 'web_url', url: b.url, title: cut(b.title, 20) } : { type: 'postback', title: cut(b.title, 20), payload: payload(b) }) } } };
   // Nút trả lời nhanh không mở được link: nút link ghi thành dòng chữ cuối tin; không có nút thường thì không gửi quick_replies rỗng.
   const links = buttons.filter(b => b.url).map(b => `👉 ${b.title}: ${b.url}`).join('\n');
   const qrs = buttons.filter(b => !b.url).slice(0, 13).map(b => ({ content_type: 'text', title: cut(b.title, 20), payload: payload(b) }));
-  return { text: (links ? text + '\n' + links : text).slice(0, 2000), ...(qrs.length ? { quick_replies: qrs } : {}) };
+  return { text: links ? text + '\n' + links : text, ...(qrs.length ? { quick_replies: qrs } : {}) };
 }
 const btnPayload = (flow, b) => b.order ? `ORDER:${b.platform ? 'p:' + b.platform : ''}` : b.next ? `STEP:${flow.id}:${b.next}` : b.flow ? `FLOW:${b.flow}` : `TEXT:${b.payload || b.title}`;
 // Thẻ trượt ngang (mẫu generic): mỗi thẻ ảnh + tiêu đề + dòng phụ + tối đa 3 nút. Messenger cho tối đa 10 thẻ.
@@ -86,7 +87,7 @@ const looksLikeAnswer = v => { const t = String(v || '').trim(); return (/\s/.te
 // data có tên khách: thay {tên} / {tên_khách} như bước kịch bản (ô soạn trên PC ghi "Dùng được {tên}").
 function ruleMessage(rule, data = {}) {
   const qr = (rule.quick_replies || []).filter(q => q.title).slice(0, 13).map(q => ({ content_type: 'text', title: cut(q.title, 20), payload: q.payload || `TEXT:${q.title}` }));
-  return { text: fill(rule.reply, data).slice(0, 2000), ...(qr.length ? { quick_replies: qr } : {}) };
+  return { text: fill(rule.reply, data), ...(qr.length ? { quick_replies: qr } : {}) };
 }
 
 // ── Gửi tin ────────────────────────────────────────────────
@@ -107,7 +108,23 @@ function shownText(message) {
   const text = message.text || p.text || '', more = btns(message.quick_replies || p.buttons);
   return [text, more].filter(Boolean).join('\n') || (message.attachment ? '[ảnh]' : '');
 }
+// Tin dài hơn 2000 ký tự bị Messenger từ chối: chia ở cuối dòng / dấu cách (bản sao splitText của fb-admin, hai hàm máy chủ đăng riêng).
+function splitText(text, max = 2000) {
+  const out = []; let rest = String(text || '');
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf('\n', max); if (cut < max / 2) cut = rest.lastIndexOf(' ', max); if (cut < max / 2) cut = max;
+    if (/[\uD800-\uDBFF]/.test(rest[cut - 1])) cut--;
+    out.push(rest.slice(0, cut).trimEnd()); rest = rest.slice(cut).replace(/^[ \n]+/, '');
+  }
+  if (rest.trim() || !out.length) out.push(rest);
+  return out;
+}
 async function send(ctx, message) {
+  if (message.text?.length > 2000) { // nút trả lời nhanh đi với phần cuối
+    const parts = splitText(message.text), text = parts.pop();
+    for (const x of parts) await send(ctx, { text: x });
+    return send(ctx, { ...message, text });
+  }
   await typing(ctx, message);
   const res = await fb(`/${ctx.pageId}/messages`, ctx.token, { recipient: { id: ctx.psid }, messaging_type: 'RESPONSE', message: { ...message, metadata: BOT_TAG } });
   // Upsert theo mid: tin vọng lại (echo) có thể lưu trước, khi đó vẫn đánh dấu by_bot cho đúng tin bot gửi.
@@ -132,7 +149,7 @@ async function runStep(ctx, flowId, stepId, data = {}, hops = 0) {
   if (step.tpl && !(await sendTemplate(ctx, step.tpl, d))) await log(ctx.pageId, 'error', { where: 'flow', message: `Không thấy tin mẫu /${step.tpl}` });
   const cards = step.cards?.length ? cardsMessage(flow, step) : null, choices = step.buttons?.length || cards;
   if (cards) {
-    if (step.text) await send(ctx, { text: fill(step.text, d).slice(0, 2000) });
+    if (step.text) await send(ctx, { text: fill(step.text, d) });
     await send(ctx, cards);
   } else if (step.text || step.buttons?.length) await send(ctx, stepMessage(flow, step, d));
   if (step.image) await sendImage(ctx, step.image);
@@ -185,7 +202,7 @@ async function sendTemplate(ctx, shortcut, data) {
     const x = v.vars[TPL_VARS[k] || k];
     return ['tên', 'tên_khách', 'name'].includes(k) || x == null || x === '' ? m : String(x);
   }), data);
-  if (text.trim()) await send(ctx, { text: text.slice(0, 2000) });
+  if (text.trim()) await send(ctx, { text });
   if (t.imageData) await sendDataImage(ctx, t.imageData).catch(e => log(ctx.pageId, 'error', { where: 'template_image', message: e.message }));
   return true;
 }
@@ -526,21 +543,22 @@ async function onMessaging(pageId, token, settings, ev, noBot = false, later = [
     await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}`, { method: 'PATCH', body: { bot_paused_until: new Date(Date.now() + (settings.pause_minutes ?? 30) * 60e3).toISOString(), flow: null } }).catch(() => {});
     await pushNewMessage(pageId, psid, conv.name, '🙋 Khách muốn gặp nhân viên', conv.pic).catch(() => {});
   }
+  const who = { name: conv.name, first: (conv.name || '').split(' ').at(-1) };
   // 1) Nút bấm / Bắt đầu
   if (payload === 'GET_STARTED') {
     if (settings.welcome_flow_id) return runStep(ctx, settings.welcome_flow_id, null);
     // Chưa chọn kịch bản chào: gửi lời chào (thay {{user_first_name}} bằng tên khách) hoặc câu trả lời mặc định.
-    const hi = String(settings.greeting || settings.fallback_text || '').replace(/\{\{user_first_name\}\}/g, (conv.name || '').split(' ').at(-1) || '').replace(/\{\{user_full_name\}\}/g, conv.name || '').replace(/\{\{[a-z_]+\}\}/g, '').replace(/ {2,}/g, ' ').trim();
-    return hi ? send(ctx, { text: hi.slice(0, 2000) }) : null;
+    const hi = fill(String(settings.greeting || settings.fallback_text || '').replace(/\{\{user_first_name\}\}/g, (conv.name || '').split(' ').at(-1) || '').replace(/\{\{user_full_name\}\}/g, conv.name || '').replace(/\{\{[a-z_]+\}\}/g, '').replace(/ {2,}/g, ' ').trim(), who);
+    return hi ? send(ctx, { text: hi }) : null;
   }
   if (payload.startsWith('FLOW:')) {
     if (await one(`flows?id=eq.${payload.slice(5)}&select=id`)) return runStep(ctx, payload.slice(5), null);
     // Nút menu trỏ tới kịch bản đã xoá: gửi câu trả lời mặc định thay vì im lặng.
-    return settings.fallback_text ? send(ctx, { text: settings.fallback_text }) : null;
+    return settings.fallback_text ? send(ctx, { text: fill(settings.fallback_text, who) }) : null;
   }
   if (payload.startsWith('ORDER:')) return orderAction(ctx, conv, payload.slice(6));
   // Mục menu trả lời chữ (vd "Gặp nhân viên"): kèm nút Tự đặt đơn để khách không phải chờ.
-  if (payload.startsWith('REPLY:')) return send(ctx, { text: fill(payload.slice(6), { name: conv.name, first: (conv.name || '').split(' ').at(-1) }).slice(0, 2000) || '…',
+  if (payload.startsWith('REPLY:')) return send(ctx, { text: fill(payload.slice(6), who) || '…',
     quick_replies: [qr('🛒 Tự đặt đơn', 'ORDER:')] });
   if (payload.startsWith('STEP:')) { const [, fid, sid] = payload.split(':'); return runStep(ctx, fid, sid, conv.flow?.data || {}); }
   // 2) Đang chờ khách trả lời câu hỏi của kịch bản / đặt đơn (link, số lượng)
@@ -563,7 +581,6 @@ async function onMessaging(pageId, token, settings, ev, noBot = false, later = [
     // hops 1: bước "next" đã bị xoá thì kết thúc, không quay lại bước đầu ngay sau khi khách trả lời.
     return step?.next ? runStep(ctx, flow.id, step.next, data, 1) : setFlow(ctx, null);
   }
-  const who = { name: conv.name, first: (conv.name || '').split(' ').at(-1) };
   // 3) Từ khoá
   const rule = matchRule(rules, said, { pageId });
   if (rule) {
@@ -578,11 +595,11 @@ async function onMessaging(pageId, token, settings, ev, noBot = false, later = [
   }
   // Mục menu cũ do app Android lưu câu trả lời dưới dạng 'text': không khớp từ khoá nào → gửi đúng chữ đó.
   // Chỉ nút menu (postback) có chữ khác tên nút; câu hỏi gợi ý (tên = câu hỏi) và nút trả lời nhanh không được nhại lại.
-  if (ev.postback && payload.startsWith('TEXT:') && said !== ev.postback.title && looksLikeAnswer(said)) return send(ctx, { text: fill(said, who).slice(0, 2000) });
+  if (ev.postback && payload.startsWith('TEXT:') && said !== ev.postback.title && looksLikeAnswer(said)) return send(ctx, { text: fill(said, who) });
   // 4) Không khớp: câu trả lời mặc định, tối đa 1 lần / 12 giờ / khách.
   if (settings.fallback_text && said) {
     const recent = await one(`messages?page_id=eq.${pageId}&psid=eq.${psid}&by_bot=eq.true&created_at=gt.${new Date(Date.now() - 12 * 3600e3).toISOString()}&select=id&limit=1`);
-    if (!recent) await send(ctx, { text: fill(settings.fallback_text, who).slice(0, 2000) });
+    if (!recent) await send(ctx, { text: fill(settings.fallback_text, who) });
   }
 }
 
@@ -670,6 +687,7 @@ async function onComment(pageId, token, settings, v) {
       // Nhắn riêng: Facebook cho 1 tin trong 7 ngày kể từ bình luận; khách trả lời thì mở khung 24 giờ bình thường.
       let msg = rule.reply ? ruleMessage(rule, { name: v.from?.name, first: (v.from?.name || '').split(' ').at(-1) }) : null;
       if (rule.flow_id) { const flow = await one(`flows?id=eq.${rule.flow_id}&select=*`); if (flow?.steps?.[0]) msg = stepMessage(flow, flow.steps[0], { name: v.from?.name }); }
+      if (msg?.text) msg.text = msg.text.slice(0, 2000); // nhắn riêng bình luận chỉ được 1 tin
       if (msg) await fb(`/${pageId}/messages`, token, { recipient: { comment_id: cid }, message: { ...msg, metadata: BOT_TAG } }).then(() => done.push('nhắn riêng')).catch(e => done.push('nhắn riêng lỗi: ' + e.message));
       await log(pageId, 'comment_reply', { post: v.post_id, user: v.from?.id, name: v.from?.name, text, rule: rule.name });
     }

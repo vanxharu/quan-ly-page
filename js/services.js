@@ -13,6 +13,8 @@
   let pingT = 0; const ping = () => { clearTimeout(pingT); pingT = setTimeout(() => App.inbox?.orderChanged?.(), 300); }; // báo Hộp thư vẽ lại thanh trạng thái đơn
   const saveQuote = async q => { q.updatedAt = Date.now(); const all = await quotes(), i = all.findIndex(x => x.id === q.id); if (i < 0) all.push(q); else all[i] = q; await DB.set(QUOTES, all); ping(); return q; };
   const dropQuote = async id => { await DB.set(QUOTES, (await quotes()).filter(x => x.id !== id)); ping(); };
+  // Gia hạn trên bản mới nhất: danh sách đang hiện có thể cũ (điện thoại vừa ghi nhận tiền hoặc huỷ), lưu bản cũ là mất.
+  const extendQuote = async q => { const f = (await quotes()).find(x => x.id === q.id); if (f) { f.expiresAt = Date.now() + QUOTE_TTL; await saveQuote(f); } App.tabs.services?.refresh?.(); };
   const expired = q => q.state === 'quote' && Date.now() > (q.expiresAt || Infinity);
   const newPayCode = () => 'DV' + Array.from(crypto.getRandomValues(new Uint8Array(6)), b => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[b % 31]).join('');
   const DEFAULTS = { home: 'https://smm.baostar.net', apiUrl: 'https://smm.baostar.net/api/v2', apiKey: '', prices: {}, usdRate: 27000 };
@@ -55,7 +57,8 @@
       try { const res = await fetch(s.apiUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); r = { status: res.status, json: await res.json() }; }
       catch (e) { throw Error('Trình duyệt chặn gọi API dịch vụ (CORS). Dùng app Windows để tạo đơn dịch vụ.'); }
     }
-    if (r.error) throw Error(r.error);
+    // unsure: đã gửi lệnh mà không đọc được trả lời (rớt mạng giữa chừng) → không biết Baostar đã làm chưa, tạo đơn thì không được tự tạo lại.
+    if (r.error) throw Object.assign(Error(r.error), { unsure: /^Không gọi được API|không phải JSON/.test(r.error) && !/INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|CONNECTION_REFUSED/.test(r.error) });
     const j = r.json;
     if (j?.error) throw Error('Web dịch vụ: ' + j.error);
     // Baostar bọc kết quả: { success, message, status, data }. API SMM chuẩn thì trả thẳng.
@@ -129,6 +132,10 @@
       if (!must) await setNeedsUid(x.id, true).catch(() => {});
       throw fail(e); }
   }
+  // Giống uncertainMsg của app Android và UNSURE của máy chủ bot (cùng cờ l.uncertain trên dòng báo giá).
+  const UNSURE = 'Chưa rõ Baostar đã tạo đơn chưa (mất kết nối lúc tạo). Xem Lịch sử đơn trên Baostar trước khi tạo lại để tránh trừ tiền 2 lần';
+  const unsureIds = q => new Set(linesOf(q).filter(l => !l.done && (l.uncertain || q.creatingAt && Date.now() - q.creatingAt >= 180e3)).map(l => l.id)); // còn khoá cũ quá 3 phút = lần trước đứt giữa chừng
+  const unsaved = new Map(); // mã báo giá|dòng → đơn Baostar đã nhận mà máy chưa ghi được: thử lại chỉ ghi, không tạo lần nữa
   // Danh sách dịch vụ có thể là mảng, { data: [...] }, { services: [...] } hoặc object theo mã dịch vụ.
   const asList = v => Array.isArray(v) ? v : Array.isArray(v?.data) ? v.data : Array.isArray(v?.services) ? v.services
     : v && typeof v === 'object' ? Object.values(v).filter(x => x && typeof x === 'object') : [];
@@ -416,7 +423,7 @@
     const m = String(svc?.name || '').match(/(\d+)\s*tháng/i);
     return m ? Number(m[1]) : /theo tháng/i.test(svc?.category || '') ? 1 : 0;
   }
-  const addMonths = (t, n) => { const d = new Date(t); d.setMonth(d.getMonth() + n); return d.getTime(); };
+  const addMonths = (t, n) => { const d = new Date(t), day = d.getDate(); d.setMonth(d.getMonth() + n); if (d.getDate() !== day) d.setDate(0); return d.getTime(); }; // 31/1 + 1 tháng = 28/2, không tràn sang 3/3
   const vsList = o => o.listPrice ? Math.round(orderSell(o) - o.listPrice) : null;
   const vsCell = o => { const d = vsList(o); return h('td', { className: 'num' + (d < 0 ? ' neg' : d > 0 ? ' pos' : ''), title: o.listPrice ? 'Giá gói / bảng giá: ' + money(o.listPrice) : 'Không có giá gói để so', textContent: d == null ? '—' : (d > 0 ? '+' : '') + money(d) }); };
   // Giá bán mặc định: gốc × (1 + k%) tính cho 1.000 đơn vị, làm tròn LÊN chục nghìn, rồi chia lại / đơn vị.
@@ -1833,8 +1840,8 @@
     const extras = [];
     const isExtra = l => extras.some(x => x.id === l.id);
     const eff = l => { const e = edits.get(l.id); return !e || l.done ? l : { ...l, ...e, ...(e.qty != null && Number(e.qty) !== Number(l.qty) ? { costManual: false } : {}) }; };
-    let balance = null, balNote = '', busy = false;
-    const sid = l => alt.get(l.id) || String(l.serviceId);
+    let balance = null, balNote = '', busy = false, auto = !!opts.auto;
+    const sid = l => alt.get(l.id) || String(l.serviceId || s.packages?.find(p => p.id === l.packageId)?.serviceId || ''); // báo giá bot tạo lúc gói chưa chọn máy chủ (như app, máy chủ bot)
     const svcOf = l => list.find(x => x.id === sid(l));
     const lines = () => [...linesOf(q).map(eff), ...extras.filter(x => !linesOf(q).some(y => y.id === x.id))];
     const setEdit = (l, k, v) => { const ex = extras.find(x => x.id === l.id); if (ex) { ex[k] = k === 'qty' ? Math.max(0, Math.round(Number(v) || 0)) : v; return; }
@@ -1930,11 +1937,17 @@
         discount: 0, shipFee: 0, shipCost: 0, status: 'new', svcStatus: 'Pending', note: `Đơn dịch vụ #${r.order} · ${q.payCode}${ls.length > 1 ? ` · dòng ${ls.findIndex(y => y.id === l.id) + 1}/${ls.length}` : ''}` };
     };
     btn.onclick = async () => {
-      const todo = lines().filter(l => !l.done && !lineCheck(l));
+      let todo = lines().filter(l => !l.done && !lineCheck(l));
       if (!todo.length) return;
       if (creating.has(q.id)) return toast('Báo giá này đang được tạo đơn ở cửa sổ khác. Đợi vài giây rồi xem lại danh sách.', 7000);
+      // Dòng "chưa rõ" (PC, điện thoại hoặc máy chủ mất kết nối lúc tạo, hay app bị tắt giữa chừng): chỉ tạo lại khi chủ shop xem rồi đồng ý; tự tạo thì bỏ qua.
+      const risk = unsureIds((await quotes()).find(y => y.id === q.id) || q), unsure = todo.filter(l => risk.has(l.id));
+      const again = new Set(unsure.length && !auto
+        && confirm(`Có thể đã tạo đơn rồi\n\nLần trước mất kết nối đúng lúc tạo (${unsure.map(l => l.displayName).join(', ')}), Baostar có thể đã tạo và trừ tiền.\nXem Lịch sử đơn trên Baostar trước.\n\nOK = chắc chắn chưa có đơn, tạo lại. Huỷ = bỏ qua dòng này.`) ? unsure.map(l => l.id) : []);
+      todo = todo.filter(l => !risk.has(l.id) || again.has(l.id));
+      if (!todo.length) { err.textContent = UNSURE; err.hidden = false; return; }
       const est = todo.reduce((t, l) => t + estCost(svcOf(l), Number(l.qty)), 0);
-      if (!confirm(`Tạo ${todo.length} đơn trên Baostar?\n\n${todo.map((l, i) => `${i + 1}. MC ${sid(l)} · ${l.displayName} · ${Number(l.qty).toLocaleString('vi-VN')}${edits.has(l.id) ? `\n   ✏ đã sửa · ${l.link}` : ''}`).join('\n')}\n\nBaostar sẽ trừ khoảng ${money(est)}.`)) return;
+      if (!auto && !confirm(`Tạo ${todo.length} đơn trên Baostar?\n\n${todo.map((l, i) => `${i + 1}. MC ${sid(l)} · ${l.displayName} · ${Number(l.qty).toLocaleString('vi-VN')}${edits.has(l.id) ? `\n   ✏ đã sửa · ${l.link}` : ''}`).join('\n')}\n\nBaostar sẽ trừ khoảng ${money(est)}.${q.scheduleAt > Date.now() ? `\n\n⏰ Báo giá này đang hẹn tự lên đơn lúc ${fmtTime(q.scheduleAt)}. Bấm OK là tạo ngay bây giờ.` : ''}`)) return;
       if (creating.has(q.id)) return toast('Báo giá này đang được tạo đơn ở cửa sổ khác.', 7000);
       creating.add(q.id); busy = true; err.hidden = true; runErr.clear();
       run = { total: todo.length, done: 0, ok: 0, fail: 0, cur: '', last: '', todo: new Set(todo.map(l => l.id)) }; draw();
@@ -1945,6 +1958,7 @@
         if (!fresh) { dlg.close(); App.tabs.services?.refresh?.(); return toast('Báo giá này đã được tạo đơn hoặc đã huỷ.', 7000); }
         if (fresh.creatingAt && Date.now() - fresh.creatingAt < 180e3) return toast('Báo giá này đang được tạo đơn ở cửa sổ khác. Đợi vài giây rồi xem lại danh sách.', 7000);
         q = fresh; q.lines = linesOf(q);
+        const risky = unsureIds(q); for (const l of q.lines) if (again.has(l.id)) delete l.uncertain; else if (risky.has(l.id)) l.uncertain ||= Date.now();
         for (const x of extras) if (!q.lines.some(y => y.id === x.id) && todo.some(t => t.id === x.id)) { const { extra, ...keep } = x; q.lines.push({ ...keep, serviceId: sid(x), split: true }); } // phần tách / thêm thành dòng thật (thử lại không tạo trùng)
         q.creatingAt = Date.now(); await saveQuote(q);
         const multi = !!fresh.lines?.length;
@@ -1955,15 +1969,20 @@
           const short = `${L.displayName} · ${Number(L.qty).toLocaleString('vi-VN')} · ${shortLink(L.link)}`;
           const dup = (await DB.get(ORDERS, [])).find(o => o.payCode === q.payCode && (multi ? o.quoteLineId === l.id : true));
           if (dup) { l.done = { orderId: dup.id, providerOrderId: dup.providerOrderId }; l.error = ''; await saveQuote(q); run.done++; run.ok++; run.last = `✓ Đã có sẵn #${dup.providerOrderId}: ${short}`; continue; }
+          const key = `${q.payCode}|${l.id}`;
           try {
-            const r = await addOrder(x, L.link, Number(L.qty), { uid: L.link === l.link && !UID_ERR.test(l.error || '') ? l.uid : '', ...(needsComments(x) ? { comments: L.comments || '' } : {}) });
-            if (r && !r.order) r.order = r.order_id ?? r.orderId ?? r.id;
-            if (!r?.order) throw Error('Web dịch vụ không trả mã đơn.');
-            const order = orderFor(x, L, r, q, q.lines);
-            await DB.set(ORDERS, [...await DB.get(ORDERS, []), order]);
-            made.push(order); l.done = { orderId: order.id, providerOrderId: order.providerOrderId }; l.error = '';
+            if (l.uncertain && !unsaved.has(key)) throw Error(UNSURE); // máy khác vừa ghi cờ này sau khi bấm
+            if (!unsaved.has(key)) {
+              const r = await addOrder(x, L.link, Number(L.qty), { uid: L.link === l.link && !UID_ERR.test(l.error || '') ? l.uid : '', ...(needsComments(x) ? { comments: L.comments || '' } : {}) });
+              if (r && !r.order) r.order = r.order_id ?? r.orderId ?? r.id;
+              if (!r?.order) throw Error('Web dịch vụ không trả mã đơn.');
+              unsaved.set(key, orderFor(x, L, r, q, q.lines));
+            }
+            const order = unsaved.get(key);
+            await DB.set(ORDERS, [...await DB.get(ORDERS, []), order]).catch(e => { throw Error(`Đơn #${order.providerOrderId} đã tạo trên Baostar nhưng máy chưa lưu được (${e.message}). Bấm Thử lại để lưu, không bị tạo thêm đơn.`); });
+            unsaved.delete(key); made.push(order); l.done = { orderId: order.id, providerOrderId: order.providerOrderId }; l.error = '';
             run.ok++; run.last = `✓ Đã tạo #${order.providerOrderId}: ${short}`;
-          } catch (e2) { l.error = e2.message; runErr.add(l.id); run.fail++; run.last = `✗ Lỗi: ${short} · ${e2.message}`; }
+          } catch (e2) { if (e2.unsure) l.uncertain = Date.now(); l.error = e2.unsure ? `${e2.message} · ${UNSURE}` : e2.message; runErr.add(l.id); run.fail++; run.last = `✗ Lỗi: ${short} · ${l.error}`; }
           run.done++; await saveQuote(q); draw();
         }
         run.cur = ''; draw();
@@ -2005,9 +2024,9 @@
     // "Tạo đơn luôn": bấm tạo ngay (vẫn hỏi lại 1 lần số đơn + tiền Baostar sẽ trừ). Đợi kiểm tra máy chủ trên web xong (tối đa 30 giây),
     // nếu không lúc đang kiểm tra sẽ bỏ qua dòng "Máy chủ đang bảo trì" và đặt nhầm máy chủ đang lỗi.
     if (opts.go) { for (let t = 0; checking && t < 150; t++) await new Promise(r => setTimeout(r, 200)); if (!btn.disabled) await btn.onclick(); }
-    // Tự tạo đơn (Telegram đã xác nhận): bấm nút tạo, tự đồng ý các hộp hỏi lại trong lúc tạo, trả kết quả.
-    if (opts.auto) { const c0 = window.confirm; window.confirm = () => true; try { await btn.onclick(); } finally { window.confirm = c0; }
-      const r = { ok: run?.ok || 0, fail: run?.fail || 0, total: run?.total || 0, last: run?.last || '' }; setTimeout(() => { if (dlg.open) dlg.close(); }, 3000); return r; }
+    // Tự tạo đơn (Telegram đã xác nhận): bấm nút tạo, không hỏi lại, trả kết quả.
+    if (auto) { await btn.onclick(); auto = false; const n = lines().filter(l => !l.done).length; // không chạy dòng nào (chưa rõ, máy chủ bảo trì…) thì cũng báo là lỗi
+      const r = run ? { ok: run.ok, fail: run.fail, total: run.total, last: run.last } : { ok: 0, fail: n, total: n, last: err.hidden ? lines().map(lineCheck).find(Boolean) || 'chưa tạo được' : err.textContent }; setTimeout(() => { if (dlg.open) dlg.close(); }, 3000); return r; }
   }
   // Nhóm các đơn cùng mã thanh toán thành 1 "đơn" để gửi khách 1 hoá đơn (lines = từng đơn).
   async function groupOf(code, orders) {
@@ -2455,7 +2474,7 @@
           h('span', { className: 'ord-hint', textContent: hint.why === 'pic' ? '📷 Khách vừa gửi ảnh, có thể là chuyển khoản: kiểm tra tài khoản' : '💬 Khách báo đã chuyển khoản: kiểm tra tài khoản' })),
           !q.sentAt ? btn('📤', () => invoiceDialog(q, 'quote'), 'btn-ghost') : null, b, cancelBtn(q)); }
       const act = q.state === 'paid' ? btn('🚀 Tạo đơn', () => confirmCreate(q))
-        : expired(q) ? btn('⏱ Gia hạn 24h', async () => { q.expiresAt = Date.now() + QUOTE_TTL; await saveQuote(q); App.tabs.services?.refresh?.(); }, 'btn-soft')
+        : expired(q) ? btn('⏱ Gia hạn 24h', () => extendQuote(q), 'btn-soft')
         : !q.sentAt ? btn('📤 Gửi báo giá', () => invoiceDialog(q, 'quote'))
         : btn('✅ Đã nhận tiền', () => paymentDialog(q));
       return h('div', { className: 'ord-bar ' + st.kind }, h('span', { className: 'ord-main', title: q.displayName }, platOfOrder(q) ? platBadge(platOfOrder(q), 16) : null, h('strong', { textContent: '#' + q.payCode }), ` · ${quoteShort(q)} · `, h('strong', { textContent: money(amountDue(q) || q.sell) }),
@@ -2472,12 +2491,12 @@
   let period = '30d', q = '', refillOk = new Set(), stF = 'all';
   let view = (() => { try { return localStorage.getItem('svView') || 'orders'; } catch { return 'orders'; } })(); // Tổng quan / Báo giá / Đơn / Giá & cài đặt
   const since = () => { const d = new Date(); if (period === '7d') return Date.now() - 7 * 864e5; if (period === '30d') return Date.now() - 30 * 864e5; if (period === 'month') return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); return 0; };
-  const quoteState = q => q.state === 'paid' ? ['Đã thu, chưa tạo đơn', 'err'] : expired(q) ? ['Hết hạn', 'pending'] : q.paidAmount ? ['Thiếu ' + money(amountDue(q)), 'pending'] : ['Chờ thanh toán', 'pending'];
+  const quoteState = q => q.state === 'paid' ? q.scheduleAt > Date.now() ? ['⏰ Tự lên đơn ' + fmtTime(q.scheduleAt), 'pending'] : ['Đã thu, chưa tạo đơn', 'err'] : expired(q) ? ['Hết hạn', 'pending'] : q.paidAmount ? ['Thiếu ' + money(amountDue(q)), 'pending'] : ['Chờ thanh toán', 'pending'];
   const quoteActions = q => h('div', { className: 'row', style: 'gap:4px;flex-wrap:wrap' },
     q.state === 'paid' ? h('button', { type: 'button', className: 'btn btn-primary btn-sm', textContent: '🚀 Tạo đơn', onclick: () => confirmCreate(q) })
       : h('button', { type: 'button', className: 'btn btn-primary btn-sm', textContent: '✅ Đã nhận tiền', onclick: () => paymentDialog(q) }),
     q.state === 'quote' ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', title: q.sentAt ? 'Đã gửi lúc ' + fmtTime(q.sentAt) : 'Gửi báo giá cho khách', textContent: q.sentAt ? '📤 Gửi lại' : '📤 Gửi', onclick: () => invoiceDialog(q, 'quote') }) : null,
-    expired(q) ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '⏱ Gia hạn 24h', onclick: async () => { q.expiresAt = Date.now() + QUOTE_TTL; await saveQuote(q); App.tabs.services?.refresh?.(); } }) : null,
+    expired(q) ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '⏱ Gia hạn 24h', onclick: () => extendQuote(q) }) : null,
     h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Huỷ', onclick: () => cancelQuote(q) }));
   // Huỷ báo giá (chưa tạo đơn Baostar). Từ Hộp thư: hỏi mở lại hộp tạo đơn với đúng các link đó để làm báo giá mới.
   async function cancelQuote(q, { fromInbox = false } = {}) {
@@ -3058,7 +3077,8 @@
             r.res = `🎁 Đã tạo đơn bù ${r.bu.toLocaleString('vi-VN')}`; r.cls = 'ok';
           }
           run.ok++; run.last = `✓ ${shortLink(r.g.link)}: ${r.res.replace(/^\S+ /, '')}`; batch.items.push(item);
-        } catch (e) { r.res = '✗ ' + e.message; r.cls = 'err'; r.uidSvc = e.uidSvc; run.fail++; run.last = `✗ ${shortLink(r.g.link)}: ${e.message}`; if (item.refill.length || item.bu.length) batch.items.push(item); }
+        } catch (e) { if (e.unsure && r.mode === 'bu') { r.on = false; e.message += ' · ' + UNSURE; } // bỏ tích: bấm lại không tự tạo đơn bù lần nữa
+          r.res = '✗ ' + e.message; r.cls = 'err'; r.uidSvc = e.uidSvc; run.fail++; run.last = `✗ ${shortLink(r.g.link)}: ${e.message}`; if (item.refill.length || item.bu.length) batch.items.push(item); }
         run.done++; draw();
       }
       run.cur = ''; busy = false;
@@ -3070,6 +3090,7 @@
         ...batch.items.map((it, i) => `   ${i + 1}. ${shortLink(it.link)} · ${it.mode === 'bu' ? `bù thêm ${it.qty.toLocaleString('vi-VN')}` : 'đã gửi bảo hành'}`),
         '', '⏳ Hệ thống bù trong 24–72 giờ, xong em báo mình ngay ạ 🙏'].join('\n');
       await new Promise(r => setTimeout(r, 900)); dlg.close();
+      if (run.fail) toast(`⚠️ ${run.fail} link chưa bảo hành xong: ${rows.filter(r => r.cls === 'err').map(r => `${shortLink(r.g.link)} ${r.res}`).join(' · ')}`, 15000);
       sendDialog({ title: '🛡 Báo khách đã nhận bảo hành', key: ctx.key, text,
         makeImage: snapIn.checked ? () => snapGrid(batch.items.map(it => ({ link: it.link, name: it.name })), '🛡 Ghi nhận lúc nhận bảo hành') : null });
     } });
