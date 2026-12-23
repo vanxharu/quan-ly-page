@@ -13,6 +13,7 @@ import 'cloud.dart';
 import 'fbuid.dart';
 import 'main.dart';
 import 'theme.dart';
+import 'ticket.dart';
 
 /// Hội thoại để nhắn khách của đơn/báo giá (Page + PSID đã lưu); null khi đơn tạo ở PC không có khách Messenger.
 Conversation? customerConv(Map o) {
@@ -165,6 +166,10 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     if (ok != true) return;
     await run(() async {
       await sendTextTo(c, text.text);
+      // Đơn huỷ / chạy thiếu: chỉ nhắn chữ, không gửi ảnh tiến độ.
+      if (o['status'] != 'cancelled' && !isPartial(o)) {
+        unawaited(sendOrderTicket(c.page, c.customerId, o['status'] == 'done' ? TicketKind.done : TicketKind.progress, [Map.of(o)]));
+      }
       // Đã tự báo khách đơn xong: máy chủ không nhắn tin hoàn thành lần nữa.
       if (o['status'] == 'done' && (o['doneSentAt'] ?? 0) == 0) {
         o['doneSentAt'] = DateTime.now().millisecondsSinceEpoch;
@@ -320,8 +325,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
     try {
       await loadUids(linesOf(widget.q));
       await sendTextTo(c, quoteText(widget.q));
-      final qr = qrUrl(invoice, widget.q);
-      if (qr.isNotEmpty) await sendImageUrl(c, qr);
+      await sendQuoteTicket(c, widget.q);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã gửi lại báo giá cho khách.')));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gửi lỗi: ${friendlyError(e)}')));

@@ -1,0 +1,4 @@
+TÍNH NĂNG MỚI
+• Ảnh gửi khách **mẫu vé tàu xanh dương**, giống bản máy tính. Gửi báo giá: khách nhận tin chữ và một ảnh có dịch vụ, tổng tiền, mã QR, số tài khoản, nội dung chuyển khoản (trước đây chỉ có ảnh mã QR).
+• Báo đã nhận tiền, nhắn trạng thái đơn, báo đơn hoàn thành từ app: sau tin chữ có **thêm ảnh** số tiền đã nhận hoặc tiến độ đơn.
+• Không tải được mã QR để vẽ ảnh thì app gửi riêng ảnh mã QR như cũ.

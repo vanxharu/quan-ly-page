@@ -16,6 +16,7 @@ import 'main.dart';
 import 'theme.dart';
 import 'notify.dart' show bankAlert;
 import 'orderdetail.dart';
+import 'ticket.dart';
 import 'topup.dart';
 
 /// API key Baostar lưu mã hoá trên máy (tự lấy từ web nếu đã nhập ở PC).
@@ -1073,7 +1074,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       try {
         // Báo giá tạo ở PC không có PSID: tìm hội thoại của khách trong hộp thư đã lưu.
         final psid = '${q['psid'] ?? ''}'.isNotEmpty ? '${q['psid']}' : psids['${q['customerKey'] ?? ''}'] ?? '';
-        if (!await tellQuoteCustomer({...q, 'psid': psid}, await orderDoneMsg(q, ids))) told = ' (chưa nhắn khách: không tìm thấy hội thoại)';
+        if (!await tellQuoteCustomer({...q, 'psid': psid}, await orderDoneMsg(q, ids), ids: ids)) told = ' (chưa nhắn khách: không tìm thấy hội thoại)';
       } catch (e) {
         told = ' (nhắn khách lỗi: ${friendlyError(e)})';
       }
@@ -1210,7 +1211,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         final ids = await placeQuote(q, uids: uids, onProgress: (d, n) => mounted ? setState(() => prog['${q['id']}'] = (d, n)) : null);
         ok++;
         final psid = '${q['psid'] ?? ''}'.isNotEmpty ? '${q['psid']}' : psids['${q['customerKey'] ?? ''}'] ?? '';
-        await tellQuoteCustomer({...q, 'psid': psid}, await orderDoneMsg(q, ids)).catchError((_) => false);
+        await tellQuoteCustomer({...q, 'psid': psid}, await orderDoneMsg(q, ids), ids: ids).catchError((_) => false);
       } catch (_) {
         fail++;
       }
@@ -1962,10 +1963,12 @@ Future<String> orderDoneMsg(Map q, List<String> ids) async {
 }
 
 /// Gửi tin cho khách của báo giá (theo Page + PSID lưu trong báo giá). Không có khách/Page → bỏ qua, trả false.
-Future<bool> tellQuoteCustomer(Map q, String text) async {
+/// Sau tin chữ, ảnh vé gửi ở nền ([kind] + [orders]; mặc định "đã nhận tiền" của báo giá), không bắt màn hình chờ.
+Future<bool> tellQuoteCustomer(Map q, String text, {TicketKind kind = TicketKind.paid, List<Map>? orders, List<String> ids = const []}) async {
   final page = session.pageById('${q['pageKey'] ?? ''}'), psid = '${q['psid'] ?? ''}';
   if (page == null || psid.isEmpty) return false;
   await sendToPsid(page, psid, text);
+  unawaited(sendOrderTicket(page, psid, kind, orders ?? [q], ids: ids));
   return true;
 }
 
@@ -2006,7 +2009,8 @@ Future<int> tellDoneOrders(List<Map> orders, {Map<String, String> psids = const 
   var n = 0;
   for (final g in groups.values) {
     try {
-      if (!await (send ?? tellQuoteCustomer)(g.first, doneGroupText(g))) continue;
+      final text = doneGroupText(g);
+      if (!await (send?.call(g.first, text) ?? tellQuoteCustomer(g.first, text, kind: TicketKind.done, orders: g))) continue;
     } catch (_) {
       continue; // quá 24 giờ / lỗi gửi: để máy chủ chờ khách nhắn lại
     }
@@ -2785,11 +2789,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     if (lines.any((l) => (l['sell'] as num) <= 0)) return setState(() => msg = 'Nhập giá bán cho từng dòng.');
     if (!await _dupOk(lines) || !mounted || !await _uidsOk(lines)) return;
     final quote = _quote(lines)..['sentAt'] = now();
-    final qr = qrUrl(invoice, quote);
     _startSteps([
       'Lưu báo giá (PC cũng thấy)',
       'Gửi tin báo giá cho ${cust!.customerName}',
-      if (qr.isNotEmpty) 'Gửi mã QR chuyển khoản ${money(quoteDue(quote))}',
+      'Gửi ảnh báo giá${qrUrl(invoice, quote).isEmpty ? '' : ' + QR'} ${money(quoteDue(quote))}',
     ]);
     var saved = false;
     try {
@@ -2798,7 +2801,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       _advance();
       await sendTextTo(cust!, quoteText(quote));
       _advance();
-      if (qr.isNotEmpty) await sendImageUrl(cust!, qr);
+      await sendQuoteTicket(cust!, quote);
       await _finish();
       if (mounted) Navigator.pop(context, OrderResult(quote: quote));
     } catch (e) {
@@ -2899,7 +2902,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       _advance();
       var told = '';
       try {
-        if (cust != null) await sendTextTo(cust!, await orderDoneMsg(quote, ids));
+        if (cust != null) {
+          await sendTextTo(cust!, await orderDoneMsg(quote, ids));
+          unawaited(sendOrderTicket(cust!.page, cust!.customerId, TicketKind.paid, [quote], ids: ids));
+        }
         await _finish();
       } catch (e) {
         told = ' (nhắn khách lỗi: ${friendlyError(e)})';
