@@ -1,4 +1,4 @@
-// Ảnh "vé tàu" gửi khách (báo giá, đã nhận tiền, tiến độ, hoàn thành), cùng mẫu với bản PC: ticket() trong js/services.js.
+// Ảnh "vé tàu" gửi khách (báo giá, đã nhận tiền, tiến độ, hoàn thành, nhận bảo hành), cùng mẫu với bản PC: ticket() trong js/services.js.
 import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -9,7 +9,7 @@ import 'api.dart';
 import 'baostar.dart';
 import 'cloud.dart';
 
-enum TicketKind { quote, paid, progress, done }
+enum TicketKind { quote, paid, progress, done, warranty }
 
 const _blue = Color(0xFF1240AB), _yellow = Color(0xFFFFD23F), _ink = Color(0xFF0E1B3D), _gray = Color(0xFF4C5A7D);
 const _bg = Color(0xFFDCE7FF), _dim = Color(0xFFC9D6F5), _line = Color(0xFFE3EAFB), _white = Color(0xFFFFFFFF);
@@ -146,6 +146,7 @@ Future<ui.Image?> _fetch(String url) async {
 }
 
 /// Ảnh PNG của báo giá [items] = [báo giá], hoặc của các đơn cùng một khách (tiến độ / hoàn thành).
+/// Bảo hành: [items] = các đơn cũ được bảo hành, 'bu' = số lượng bù (không có = Baostar bù số tụt).
 /// null khi báo giá cần mã QR mà không tải được: nơi gọi gửi thẳng ảnh QR cho Facebook tự tải.
 Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, List<String> ids = const []}) async {
   final o = items.first, inv = invoice, quote = kind == TicketKind.quote, qrLink = quote ? qrUrl(inv, o) : '';
@@ -236,6 +237,29 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
         y = end + 22;
       }
       return bye(p, y, quote ? 'Chuyển khoản xong nhắn shop một tiếng nha' : 'Cảm ơn $who đã ủng hộ shop');
+    };
+  } else if (kind == TicketKind.warranty) {
+    final bu = items.length == 1 ? (o['bu'] ?? 0) as num : 0;
+    tag = 'Bảo hành';
+    code = items.map((it) => '#${it['providerOrderId']}').join(', ');
+    label = bu > 0 ? 'Shop bù thêm' : 'Đã nhận bảo hành';
+    big = bu > 0 ? '+${count(bu)}' : '${items.length} đơn';
+    hello = 'Shop đã nhận bảo hành đơn cho $who rồi nha!';
+    main = (p, y) {
+      for (final it in items.take(12)) {
+        final b = (it['bu'] ?? 0) as num, w = p.text(b > 0 ? '+${count(b)}' : 'Bù số tụt', _r, y + 46, _ink, 800, 26, align: 1);
+        y = p.wrap(custLabel(it), _l, y + 46, _ink, 800, 28, _r - _l - w - 20, 34) + 34;
+        p.text(_link(it), _l, y, _blue, 600, 22, maxW: _r - _l);
+        p.box(_l, y += 18, _r - _l, 2, 0, _line);
+      }
+      if (items.length > 12) p.text('… và ${items.length - 12} đơn khác (xem trong tin nhắn nha)', _l, y += 38, _gray, 600, 22);
+      return y;
+    };
+    stub = (p, y) {
+      p.text('Trạng thái', _l, y += 28, _gray, 600, 24);
+      p.pill('Đang bù', y, _ink, _yellow, 22);
+      p.row('Nhận lúc', _time(now()), y += 46);
+      return bye(p, y + 12, 'Bù xong shop báo bạn liền, cảm ơn $who nha');
     };
   } else {
     final done = kind == TicketKind.done, one = items.length == 1;

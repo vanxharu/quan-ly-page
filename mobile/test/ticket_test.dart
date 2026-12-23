@@ -89,6 +89,21 @@ void main() {
           ],
           <String>[],
         ),
+        'warranty1': (
+          TicketKind.warranty,
+          [
+            {...order('11', 'done', 0, 0), 'bu': 300},
+          ],
+          <String>[],
+        ),
+        'warranty2': (
+          TicketKind.warranty,
+          [
+            {...order('11', 'done', 0, 0), 'bu': 300},
+            order('12', 'done', 0, 0),
+          ],
+          <String>[],
+        ),
         'done1': (TicketKind.done, [order('11', 'done', 1250, 0)], <String>[]),
         'done2': (TicketKind.done, [order('11', 'done', 1, 0), order('12', 'done', 1, 0)], <String>[]),
       };

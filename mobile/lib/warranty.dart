@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'api.dart';
@@ -7,6 +9,7 @@ import 'fbuid.dart';
 import 'main.dart';
 import 'orderdetail.dart' show refillDone, refillVi;
 import 'theme.dart';
+import 'ticket.dart';
 
 const _day = 86400000;
 
@@ -267,6 +270,8 @@ class _WarrantySheetState extends State<WarrantySheet> {
             ),
             const SizedBox(height: 12),
             Flexible(child: TextField(controller: text, maxLines: 8, minLines: 3)),
+            const SizedBox(height: 8),
+            const Text('Gửi kèm ảnh thông báo bảo hành.', style: TextStyle(fontSize: 13, color: Bs.text2)),
           ],
         ),
         actions: [
@@ -279,6 +284,17 @@ class _WarrantySheetState extends State<WarrantySheet> {
     final m = ScaffoldMessenger.of(context);
     try {
       await sendTextTo(widget.c, text.text);
+      unawaited(
+        sendOrderTicket(widget.c.page, widget.c.customerId, TicketKind.warranty, [
+          for (final i in sent)
+            {
+              ...i.o,
+              'customer': {'name': widget.c.customerName},
+              'link': i.free ? i.o['link'] : i.target,
+              'bu': i.free ? 0 : i.q,
+            },
+        ]),
+      );
       m.showSnackBar(const SnackBar(content: Text('Đã nhắn khách.')));
     } catch (e) {
       m.showSnackBar(SnackBar(content: Text('Đã bảo hành, nhưng nhắn khách lỗi: ${friendlyError(e)}')));
