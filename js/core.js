@@ -387,11 +387,13 @@ App.splitText = (text, max = 2000) => {
   if (rest.trim()) out.push(rest);
   return out;
 };
-async function sendRaw(page, psid, text, imageData, tag = '') {
+// Tin thử: máy chủ bỏ qua tin có dấu này, bot không im lặng với bạn.
+App.sendTest = (page, psid, text, imageData) => sendRaw(page, psid, text, imageData, '', { metadata: 'mabot' });
+async function sendRaw(page, psid, text, imageData, tag = '', extra = {}) {
   const type = tag ? { messaging_type: 'MESSAGE_TAG', tag } : { messaging_type: 'RESPONSE' };
   const parts = App.splitText(text);
   for (const [i, part] of parts.entries()) {
-    try { await api(`/${page.id}/messages`, { recipient: { id: psid }, ...type, message: { text: part } }, 'POST', page.access_token); }
+    try { await api(`/${page.id}/messages`, { recipient: { id: psid }, ...type, message: { text: part, ...extra } }, 'POST', page.access_token); }
     // unsentText: phần khách chưa nhận, để ô nhập chỉ giữ phần này (gửi lại không lặp phần đầu).
     catch (e) { if (i) Object.assign(e, { partialTextSent: true, unsentText: parts.slice(i).join('\n') }); throw e; }
   }
@@ -401,7 +403,7 @@ async function sendRaw(page, psid, text, imageData, tag = '') {
     form.append('recipient', JSON.stringify({ id: psid }));
     form.append('messaging_type', type.messaging_type);
     if (tag) form.append('tag', tag);
-    form.append('message', JSON.stringify({ attachment: { type: 'image', payload: { is_reusable: false } } }));
+    form.append('message', JSON.stringify({ attachment: { type: 'image', payload: { is_reusable: false } }, ...extra }));
     form.append('filedata', blob, `anh.${(blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`);
     try { await api(`/${page.id}/messages`, form, 'POST', page.access_token); }
     catch (e) { if (text) e.partialTextSent = true; throw e; }

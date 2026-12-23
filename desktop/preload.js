@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('metaDesktop', {
   gptImage: args => ipcRenderer.invoke('gpt-image', args),
   deepseekAsk: args => ipcRenderer.invoke('deepseek-ask', args),
   aiApi: args => ipcRenderer.invoke('ai-api', args),
+  gptAccounts: args => ipcRenderer.invoke('gpt-accounts', args || {}),
   gptLogin: () => ipcRenderer.invoke('gpt-login'),
   autoSys: cfg => ipcRenderer.invoke('auto-sys', cfg),
   autoBeat: () => ipcRenderer.send('auto-beat'),

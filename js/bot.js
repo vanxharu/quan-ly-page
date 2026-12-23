@@ -98,6 +98,13 @@
   }
 
   // ── Quy tắc (dùng chung cho từ khoá tin nhắn và bình luận) ──
+  const runFlow = flowId => (page, me) => App.fbAdmin('run_flow', { pageId: page.id, psid: me.psid, flowId });
+  // Gửi thử một quy tắc từ khoá: chạy kịch bản, hoặc gửi đúng câu trả lời + nút + ảnh như bot.
+  const testRule = r => r.flow_id ? runFlow(r.flow_id) : async (page, me) => {
+    const quick_replies = (r.quick_replies || []).map(q => ({ content_type: 'text', title: q.title, payload: q.payload }));
+    if (r.reply) for (const [i, text, all] of App.splitText(App.resolveVars(r.reply, { name: me.name, pageName: page.name })).map((t, i, l) => [i, t, l])) await App.testMessage(page, me, { text, ...(quick_replies.length && i === all.length - 1 ? { quick_replies } : {}) });
+    if (r.image_url) await App.testMessage(page, me, { attachment: { type: 'image', payload: { url: r.image_url } } });
+  };
   function ruleList(el, kind, rerender) {
     let editing = null;
     const draw = async () => {
@@ -127,7 +134,8 @@
               try { await q(sb().from('rules').update({ enabled: on }).eq('id', r.id)); toast(on ? 'Đã bật quy tắc.' : 'Đã tắt quy tắc.'); }
               catch (err) { e.target.checked = !on; toast(`Chưa lưu được: ${err.message}`, 6000); }
             } })),
-            h('td', {}, h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Sửa', onclick: () => { editing = r; draw(); } }),
+            h('td', {}, kind === 'message' ? App.testButton(() => r.page_id ? [App.pageById(r.page_id)].filter(Boolean) : App.selected(), testRule(r)) : null,
+              h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Sửa', onclick: () => { editing = r; draw(); } }),
               h('button', { className: 'btn btn-danger btn-sm', style: 'margin-left:4px', textContent: 'Xoá', onclick: saving(async () => {
                 if (!confirm('Xoá quy tắc này?')) return; await q(sb().from('rules').delete().eq('id', r.id)); draw();
               }) }))))))) : empty(kind === 'message' ? 'Chưa có quy tắc. Ví dụ: từ khoá "giá, bao nhiêu" → gửi bảng giá.' : 'Chưa có quy tắc. Ví dụ: mọi bình luận → trả lời "Shop đã inbox bạn ạ" + nhắn riêng bảng giá.'));
@@ -232,6 +240,7 @@
       h('strong', { textContent: f.name }), h('div', { className: 'hint', textContent: `${f.steps.length} bước · ${f.steps.filter(s => s.ask).map(s => ({ name: 'tên', phone: 'SĐT', address: 'địa chỉ' })[s.ask]).join(', ') || 'không hỏi thông tin'}${f.steps.some(s => s.action === 'order') ? ' · tạo đơn' : ''}` }),
       h('div', { className: 'content', textContent: f.steps[0]?.text || App.flowStepLabel(f.steps[0] || {}) }),
       h('div', { className: 'actions' }, h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Sửa', onclick: () => { editingFlow = structuredClone(f); draw(el); scrollTo({ top: 0, behavior: 'smooth' }); } }),
+        App.testButton(App.selected, runFlow(f.id)),
         h('button', { className: 'btn btn-danger btn-sm', textContent: 'Xoá', onclick: saving(async () => {
           // Quy tắc đang chạy kịch bản này sẽ trỏ vào kịch bản không còn: báo trước và gỡ liên kết để bot không im lặng.
           const using = await q(sb().from('rules').select('id,name').eq('flow_id', f.id));
@@ -313,14 +322,22 @@
   // Facebook: lệnh xoá chỉ nhận tên viết hoa (PERSISTENT_MENU, ICE_BREAKERS…) và không có GREETING; menu cố định cần app là
   // "ứng dụng chính" của Page. Lỗi menu không được làm hỏng lời chào, nút Bắt đầu và câu hỏi gợi ý.
   const NOT_PRIMARY = /ứng dụng chính|primary|default app|chưa đặt ứng dụng|not.*(primary|default).*app|thread owner/i;
+  const menuAction = (m, max) => m.type === 'url' ? { type: 'web_url', title: m.title.slice(0, max), url: m.value.trim() } : { type: 'postback', title: m.title.slice(0, max), payload: m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' ? `REPLY:${m.value.slice(0, 990)}` : `TEXT:${m.value || m.title}` };
+  const icePayload = q => q.flow_id ? `FLOW:${q.flow_id}` : q.text ? `REPLY:${q.text.slice(0, 990)}` : `TEXT:${q.question}`;
+  // Tin thử của menu cố định (tin nút, tối đa 3 nút một tin, tên nút ≤ 20 ký tự; bỏ link sai vì Facebook từ chối cả tin) và câu hỏi gợi ý (nút trả lời nhanh).
+  App.menuTestMessages = s => {
+    const items = (s.persistent_menu || []).filter(m => m.title && m.value && (m.type !== 'url' || /^https?:\/\/\S+$/i.test(m.value.trim()))), ice = (s.ice_breakers || []).filter(q => q.question), out = [];
+    for (let i = 0; i < items.length; i += 3) out.push({ attachment: { type: 'template', payload: { template_type: 'button', text: i ? '[Thử] Menu (tiếp)' : '[Thử] Menu cố định', buttons: items.slice(i, i + 3).map(m => menuAction(m, 20)) } } });
+    if (ice.length) out.push({ text: '[Thử] Câu hỏi gợi ý', quick_replies: ice.map(q => ({ content_type: 'text', title: q.question.slice(0, 20), payload: icePayload(q) })) });
+    return out;
+  };
   App.messengerProfileBody = s => {
-    const action = m => m.type === 'url' ? { type: 'web_url', title: m.title.slice(0, 30), url: m.value } : { type: 'postback', title: m.title.slice(0, 30), payload: m.type === 'flow' ? `FLOW:${m.value}` : m.type === 'reply' ? `REPLY:${m.value.slice(0, 990)}` : `TEXT:${m.value || m.title}` };
     const body = { get_started: { payload: 'GET_STARTED' } };
     if (s.greeting) body.greeting = [{ locale: 'default', text: s.greeting.slice(0, 160) }];
     const menu = (s.persistent_menu || []).filter(m => m.title && m.value).slice(0, 20);
-    if (menu.length) body.persistent_menu = [{ locale: 'default', composer_input_disabled: false, call_to_actions: menu.map(action) }];
+    if (menu.length) body.persistent_menu = [{ locale: 'default', composer_input_disabled: false, call_to_actions: menu.map(m => menuAction(m, 30)) }];
     const ice = (s.ice_breakers || []).filter(q => q.question).slice(0, 4);
-    if (ice.length) body.ice_breakers = [{ locale: 'default', call_to_actions: ice.map(q => ({ question: q.question.slice(0, 80), payload: q.flow_id ? `FLOW:${q.flow_id}` : q.text ? `REPLY:${q.text.slice(0, 990)}` : `TEXT:${q.question}` })) }];
+    if (ice.length) body.ice_breakers = [{ locale: 'default', call_to_actions: ice.map(q => ({ question: q.question.slice(0, 80), payload: icePayload(q) })) }];
     return body;
   };
   App.applyMessengerProfile = async (page, s, call = api) => {
@@ -427,7 +444,9 @@
         b.flow_id ? null : h('input', { type: 'text', value: b.text || '', placeholder: 'Bot trả lời… (trống = như khách gõ câu này)', style: 'width:240px', oninput: e => { b.text = e.target.value; } }),
         h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: '×', onclick: () => { s.ice_breakers.splice(i, 1); draw(); } }))),
       s.ice_breakers.length < 4 ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'margin-top:6px', textContent: '+ Câu hỏi gợi ý', onclick: () => { s.ice_breakers.push({ question: '' }); draw(); } }) : null,
-      h('div', { className: 'row section-gap' }, h('button', { className: 'btn btn-primary', textContent: `Lưu & áp dụng cho ${pages.length} Page`, onclick: save })),
+      h('div', { className: 'row section-gap' }, h('button', { className: 'btn btn-primary', textContent: `Lưu & áp dụng cho ${pages.length} Page`, onclick: save }),
+        // Thử được ngay cả khi chưa lưu.
+        App.testButton(() => pages, async (page, me) => { const list = App.menuTestMessages(s); if (!list.length) throw Error('Chưa có mục menu hay câu hỏi gợi ý nào điền đủ.'); for (const m of list) await App.testMessage(page, me, m); })),
       h('div', { className: 'log', id: 'bmLog' }));
     async function save(e) {
       e.target.disabled = true; $('bmLog').replaceChildren(); let blocked = false;

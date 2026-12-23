@@ -13,7 +13,7 @@ const { setupLock } = require('./app-lock');
 const { readCatalog } = require('./svc-catalog');
 const createFbPeople = require('./fb-people');
 const createFbPosts = require('./fb-posts');
-const createGpt = require('./gpt-ask');
+const createGpt = require('./gpt-ask'), createGptAccounts = require('./gpt-accounts');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const WEB = process.env.META_ASSISTANT_URL || 'https://vanxharu.github.io/quan-ly-page/';
@@ -664,7 +664,24 @@ app.whenReady().then(async () => {
   ipcMain.handle('fb-post-people', (e, args) => !fromPage(e) ? { error: 'denied' } : fbSafe ? SAFE : fbPeople.postPeople(args || {},
     p => pageView.webContents.executeJavaScript(`window.App?.scannerProgress?.(${JSON.stringify(p)})`).catch(() => {})));
   // Hộp thư › ✨ Gợi ý AI: hỏi ChatGPT ngầm bằng tài khoản ChatGPT đã đăng nhập (phiên mặc định, chung Studio AI).
-  const gpt = createGpt({ BrowserWindow, session: session.defaultSession, saveDebug: d => { try { const dir = path.join(app.getPath('downloads'), 'GetHelps-debug');
+  // Nhiều tài khoản ChatGPT (Cài đặt › Tài khoản ChatGPT): hết hạn mức thì tự đổi, trừ lúc Studio AI đang tạo bài bằng tài khoản đó.
+  const { isLimit } = require(path.join(EXT, 'protocol.js'));
+  const studioBusy = () => panelView.webContents.executeJavaScript(`!!document.getElementById('reloadFrame')?.disabled`).catch(() => false);
+  const studioReload = () => panelView.webContents.executeJavaScript(`(b => { if (b && !b.disabled && document.getElementById('gptFrame').src) b.click(); })(document.getElementById('reloadFrame'))`).catch(() => {});
+  const gptAcc = createGptAccounts({ session: session.defaultSession, file: path.join(app.getPath('userData'), 'gpt-accounts.bin'), safeStorage, whoami: () => gpt.whoami() });
+  const gptSwitched = name => { studioReload(); pageView.webContents.executeJavaScript(`toast(${JSON.stringify(name ? `Tài khoản ChatGPT hết hạn mức, đã đổi sang ${name}.` : 'Tài khoản ChatGPT hết hạn mức và không còn tài khoản khác để đổi.')}, 8000)`).catch(() => {}); };
+  // Studio AI vừa dừng vì hết hạn mức: đổi tài khoản để lần bấm tạo tiếp theo chạy được.
+  panelView.webContents.on('console-message', e => { if (e.message !== 'META_GPT_LIMIT' || !String(e.sourceId).startsWith('chrome-extension://') || gpt.busy()) return;
+    setTimeout(async () => { try { gptSwitched(await gptAcc.limited()); } catch {} }, 1500); }); // chờ Studio ghi lượt lỗi xong
+  ipcMain.handle('gpt-accounts', async (e, { op, name } = {}) => { if (!fromPage(e)) return { error: 'denied' };
+    try {
+      if (!['list', 'use', 'add', 'remove'].includes(op)) return { error: 'denied' };
+      if (op !== 'list' && (gpt.busy() || await studioBusy())) return { error: 'ChatGPT đang làm việc (trả lời khách hoặc tạo bài). Chờ xong rồi đổi tài khoản.' };
+      const r = await gptAcc[op](String(name || ''));
+      if (op !== 'list') { gpt.close(); studioReload(); } if (op === 'add') toggleStudio(true);
+      return r;
+    } catch (err) { return { error: err.message }; } });
+  const gpt = createGpt({ BrowserWindow, session: session.defaultSession, isLimit, onLimit: async () => { if (await studioBusy()) return ''; const name = await gptAcc.limited(); gptSwitched(name); return name; }, saveDebug: d => { try { const dir = path.join(app.getPath('downloads'), 'GetHelps-debug');
     require('fs').mkdirSync(dir, { recursive: true }); require('fs').writeFileSync(path.join(dir, 'chatgpt.html'), `<!-- ${d.when} ${d.url} -->\n` + d.html); } catch {} } });
   // DeepSeek API (AI dự phòng): gọi từ tiến trình chính, chỉ tới api.deepseek.com, key do trang app gửi theo từng lần (không lưu ở đây).
   ipcMain.handle('deepseek-ask', async (e, { key, body } = {}) => { if (!fromPage(e)) return { error: 'denied' };
@@ -948,7 +965,7 @@ app.whenReady().then(async () => {
   });
   layout();
   // Khoá app bằng mật khẩu (lớp phủ trên cùng); tạo sau mọi khung khác để luôn che được.
-  const appLock = setupLock({ mainWindow, focusPage: () => pageView.webContents.focus(), sessions: [ses, metaSes, zaloSes, svcSes], titleBar: TB,
+  const appLock = setupLock({ mainWindow, focusPage: () => pageView.webContents.focus(), sessions: [ses, metaSes, zaloSes, svcSes], titleBar: TB, onReset: () => gptAcc.forget(),
     // Màn khoá (màn che) có thanh trên màu riêng: đổi màu hàng nút cửa sổ cho khớp, mở khoá thì trả màu của trang.
     onShow: m => { lockShown = !!m; setOverlay(m === 'unlock' ? { color: '#1b3a55', symbolColor: '#ffffff' } : m ? { color: '#202020', symbolColor: '#ffffff' } : overlayColor); } });
   ipcMain.on('app-lock', (e, what) => { if (!fromPage(e)) return; if (what === 'settings') appLock.settings(); else if (what === 'now') appLock.lock(); });

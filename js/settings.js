@@ -45,6 +45,7 @@
           h('p', { className: 'muted', id: 'lockInfo', textContent: 'Đang đọc…' }),
           h('div', { className: 'row' }, h('button', { className: 'btn btn-primary', textContent: 'Mật khẩu & tự khoá…', onclick: () => window.metaDesktop.lockSettings() }),
             h('button', { className: 'btn btn-ghost', id: 'lockNow', textContent: 'Khoá ngay (Ctrl+L)', onclick: () => window.metaDesktop.lockNow() }))) : null,
+        window.metaDesktop?.gptAccounts ? h('div', { className: 'card', id: 'gptAccCard' }) : null,
         h('div', { className: 'card' },
           h('h3', { className: 'card-title', textContent: 'Dữ liệu' }),
           h('p', { className: 'muted', textContent: 'Dữ liệu (mẫu tin, khách, đơn, lịch đăng…) lưu trên trình duyệt này. Dùng máy/trình duyệt khác thì xuất sao lưu rồi nhập ở đó.' }),
@@ -62,7 +63,7 @@
         h('form', { className: 'card', id: 'stRules' }));
     },
     async refresh() {
-      drawRules(); App.server?.drawCard();
+      drawRules(); App.server?.drawCard(); if ($('gptAccCard')) gptAccounts();
       if (App.vault && $('vaultCard')) $('vaultCard').replaceChildren(App.vault.card());
       window.metaDesktop?.lockState?.().then(st => {
         $('lockInfo').textContent = st.enabled ? `Đang bật: khoá khi mở app${st.onMinimize ? ', khi thu nhỏ / khoá màn hình' : ''}${st.idleMinutes ? `, sau ${st.idleMinutes} phút không dùng máy` : ''}.` : 'Chưa đặt mật khẩu: ai mở máy cũng vào được app.';
@@ -70,6 +71,22 @@
       }).catch(() => {});
     }
   });
+  // App Windows: nhiều tài khoản ChatGPT (phiên đăng nhập lưu mã hoá trong app; trang này chỉ thấy tên tài khoản).
+  async function gptAccounts(op = 'list', name = '') {
+    const box = $('gptAccCard'), title = h('h3', { className: 'card-title', textContent: '💬 Tài khoản ChatGPT' });
+    if (op === 'list') box.replaceChildren(title, h('p', { className: 'muted', textContent: 'Đang đọc…' })); else box.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    let r = await window.metaDesktop.gptAccounts({ op, name }).catch(e => ({ error: e.message }));
+    if (r.error && op !== 'list') { toast(r.error, 7000); r = await window.metaDesktop.gptAccounts({ op: 'list' }).catch(e => ({ error: e.message })); }
+    else if (op === 'add') toast('Đăng nhập tài khoản ChatGPT khác ở cột Studio AI bên phải, xong bấm "Cập nhật danh sách".', 9000);
+    const btn = (text, cls, onclick) => h('button', { type: 'button', className: `btn ${cls} btn-sm`, textContent: text, onclick });
+    box.replaceChildren(title, r.error ? h('div', { className: 'status err', textContent: r.error }) : h('div', { className: 'status ' + (r.current ? 'ok' : 'pending') }, r.current ? 'Đang dùng: ' : 'Chưa đăng nhập ChatGPT', h('span', { dataset: { noI18n: '' }, textContent: r.current })),
+      ...(r.accounts || []).map(a => h('div', { className: 'row section-gap' }, h('span', { className: 'grow' }, h('strong', { dataset: { noI18n: '' }, textContent: a.name }),
+        h('span', { className: 'hint', textContent: a.expired ? ' · phiên hết hạn, đăng nhập lại' : a.hoursLeft ? ` · hết hạn mức, tự dùng lại sau khoảng ${a.hoursLeft} giờ` : '' })),
+        a.name === r.current || a.expired ? null : btn('Dùng', 'btn-soft', () => gptAccounts('use', a.name)),
+        btn(a.name === r.current ? 'Đăng xuất' : 'Xoá', 'btn-ghost', () => confirm(`Bỏ tài khoản ${a.name} khỏi app? Muốn dùng lại thì phải đăng nhập.`) && gptAccounts('remove', a.name)))),
+      h('div', { className: 'row section-gap' }, btn(r.current ? 'Thêm tài khoản' : 'Đăng nhập ChatGPT', 'btn-primary', () => gptAccounts('add')), btn('Cập nhật danh sách', 'btn-ghost', () => gptAccounts())),
+      h('p', { className: 'hint', textContent: 'Tài khoản đang dùng hết hạn mức thì app tự đổi sang tài khoản khác trong danh sách. Studio AI đang tạo dở thì dừng và đổi tài khoản, bạn bấm tạo lại.' }));
+  }
   async function doImport(file) {
     if (!file) return;
     $('stLog').replaceChildren();

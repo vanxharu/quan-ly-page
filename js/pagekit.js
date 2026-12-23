@@ -40,6 +40,40 @@
     if (Object.values(r || {}).some(v => v === false)) throw Error('Facebook chưa chặn được người này.');
   };
 
+  // ── Gửi thử: gửi qua Page về Messenger của chính bạn (hội thoại của bạn với Page) để xem đúng như khách thấy ──
+  const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  // Danh sách chọn trong hộp thoại; đóng mà chưa chọn = null.
+  const choose = (title, hint, list) => new Promise(done => {
+    const dlg = App.dialog(title, hint ? h('p', { className: 'hint', textContent: hint }) : null, h('div', { className: 'list', style: 'max-height:50vh;overflow:auto' },
+      ...(list.length ? list.map(([text, value]) => h('button', { type: 'button', className: 'btn btn-ghost', style: 'width:100%;justify-content:flex-start;margin-bottom:6px', dataset: { noI18n: '' }, textContent: text, onclick: () => { done(value); dlg.close(); } })) : [empty('Chưa có hội thoại nào.')])));
+    dlg.addEventListener('close', () => done(null));
+  });
+  // Nhớ người nhận lần trước; chưa có thì tìm hội thoại trùng tên Facebook của bạn, không chắc chắn thì cho chọn.
+  async function testTarget(page, pick) {
+    const key = 'testTo_' + page.id; let me = null;
+    if (!pick) try { me = JSON.parse(local.get(key)); } catch {}
+    if (me?.psid) return me;
+    const [convs, mine] = await Promise.all([App.inbox.convsFor(page, { low: false }).catch(e => { if (e.cache) return e.cache; throw e; }), api('/me', { fields: 'name' }, 'GET', App.userToken)]);
+    const list = convs.filter(c => /^\d+$/.test(c.other?.id || '')), own = list.filter(c => sameName(c.other.name, mine.name));
+    const c = !pick && own.length === 1 ? own[0] : await choose('Gửi thử tới ai?', 'Chọn hội thoại của bạn với Page (nhắn Page 1 tin từ tài khoản cá nhân nếu chưa thấy).', [...own, ...list.filter(c => !own.includes(c))].map(c => [c.other.name || c.other.id, c]));
+    if (!c) return null;
+    me = { psid: c.other.id, name: c.other.name || '' }; local.set(key, JSON.stringify(me)); return me;
+  }
+  // send(page, me): nhiều Page thì hỏi gửi qua Page nào.
+  App.testSend = async (pages, send, pick = false) => {
+    const page = pages.length > 1 ? await choose('Gửi thử qua Page nào?', '', pages.map(p => [p.name, p])) : pages[0]; if (!page) return pages.length ? null : toast('Chọn Page trước.');
+    let me = null, text;
+    try { me = await testTarget(page, pick); if (!me) return; await send(page, me); text = `Đã gửi thử tới ${me.name}. Mở Messenger để xem.`; }
+    catch (e) {
+      text = [10, 551].includes(Number(e.code)) || /outside|24 giờ/i.test(e.message)
+        ? `Không gửi được tới ${me?.name || 'bạn'}: Facebook chỉ cho Page nhắn trong 24 giờ kể từ tin cuối người đó nhắn. Nhắn Page 1 tin rồi thử lại, hoặc đổi người nhận.` : 'Gửi thử lỗi: ' + e.message;
+    }
+    const dlg = App.dialog('Gửi thử', h('p', { textContent: text }), h('div', { className: 'row', style: 'justify-content:flex-end' },
+      h('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Đổi người nhận', onclick: () => { dlg.close(); App.testSend([page], send, true); } }), h('button', { type: 'button', className: 'btn btn-primary', textContent: 'Xong', onclick: () => dlg.close() })));
+  };
+  App.testButton = (pages, send) => h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Gửi thử', title: 'Gửi về Messenger của bạn để xem trước', onclick: async e => { const b = e.target; b.disabled = true; try { await App.testSend(pages(), send); } finally { b.disabled = false; } } });
+  App.testMessage = (page, me, message) => api(`/${page.id}/messages`, { recipient: { id: me.psid }, messaging_type: 'RESPONSE', message: { ...message, metadata: 'mabot' } }, 'POST', page.access_token);
+
   // ── Reel, tin (story), video dài ──
   App.publishClip = async (page, file, kind, text = '') => {
     const t = page.access_token;

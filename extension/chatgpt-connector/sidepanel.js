@@ -58,7 +58,7 @@
     if(message.type==='FRAME_DIAGNOSTIC'){lastFrameInfo=message;return;}
     if(message.type==='FRAME_RUN_ACK'&&(message.jobId===frameJobId||message.jobId===pendingRun?.id||message.jobId===state.panelJob?.id)){frameAck=true;clearTimeout(runAckTimer);pendingRun=null;$('frameStatus').textContent='GPT đã nhận lệnh';return;}
     if(message.type==='FRAME_CLAIMED'&&(message.jobId===frameJobId||message.jobId===state.panelJob?.id)){frameClaimed=true;$('frameStatus').textContent='Đang theo dõi lượt tạo';return;}
-    if(message.type==='FRAME_ERROR'&&(message.jobId===frameJobId||message.jobId===state.panelJob?.id||message.jobId===pendingRun?.id)){notice(message.error||'Không giao được lệnh cho GPT.',true);call('PANEL_FRAME_ERROR',{jobId:message.jobId,error:message.error}).then(load).catch(()=>{});return;}
+    if(message.type==='FRAME_ERROR'&&(message.jobId===frameJobId||message.jobId===state.panelJob?.id||message.jobId===pendingRun?.id)){notice(message.error||'Không giao được lệnh cho GPT.',true);if(P.isLimit(message.error))console.info('META_GPT_LIMIT');call('PANEL_FRAME_ERROR',{jobId:message.jobId,error:message.error}).then(load).catch(()=>{});return;}
     if(message.type!=='FRAME_READY')return;
     acceptFrameReady(message);
   });
