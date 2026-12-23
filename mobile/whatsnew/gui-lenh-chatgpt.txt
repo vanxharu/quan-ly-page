@@ -1,0 +1,13 @@
+SỬA LỖI
+• ChatGPT tạo bài và ảnh: **lệnh tạo ảnh không được gửi**
+Trước: Bài vừa hiện xong, app tưởng lệnh vẽ ảnh đã gửi trong khi ChatGPT chưa nhận, chờ 5 phút rồi báo "ChatGPT không tạo ảnh (có thể hết lượt)".
+Sau: App chờ ChatGPT viết xong hẳn rồi mới gửi lệnh vẽ ảnh, và chỉ chờ ảnh khi lệnh đã gửi thật.
+• ChatGPT tạo bài và ảnh: báo "Không gửi được lời nhắc"
+Trước: Trang ChatGPT mở chậm hoặc nút Gửi còn mờ là app bỏ cuộc sớm, bạn phải bấm Thử lại.
+Sau: App chờ lâu hơn, nhập lại lời nhắc khi nút Gửi còn mờ, và **tự mở lại ChatGPT gửi lại một lần** trước khi báo lỗi. Bài đã viết xong thì giữ nguyên.
+• ChatGPT tạo bài: bấm nhầm nút Dừng, gửi trùng lệnh
+Trước: Nút Dừng nằm đúng chỗ nút Gửi nên app có thể bấm nhầm, làm bài đang viết bị cắt ngang.
+Sau: App phân biệt hai nút và không gửi lại khi ChatGPT đã nhận lệnh.
+• ChatGPT tạo bài: yêu cầu dài
+Trước: Prompt hoặc chủ đề dài có thể làm trang ChatGPT không mở được.
+Sau: App mở trang trống rồi tự nhập yêu cầu dài vào ô soạn.

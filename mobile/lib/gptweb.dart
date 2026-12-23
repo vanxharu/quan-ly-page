@@ -24,8 +24,19 @@ const _ua = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML,
 
 const _editor =
     '''[...document.querySelectorAll('#prompt-textarea,[data-testid="prompt-textarea"],div[contenteditable="true"].ProseMirror,textarea#mobile-composer-prompt,form textarea')].find(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })''';
+/// Nút Gửi của ô soạn. ChatGPT dùng CHUNG một nút (#composer-submit-button) cho Gửi / Dừng / Giọng nói, chỉ đổi data-testid và nhãn:
+/// phải loại nút Dừng, bấm nhầm là cắt ngang bài đang viết mà lệnh mới không được gửi.
 const _send =
-    '''(() => { const e = $_editor, f = e && e.closest('form'); return document.querySelector('[data-testid="send-button"],[data-testid="fruitjuice-send-button"],#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="Send message"],button[aria-label="Gửi lời nhắc"],button[aria-label="Gửi tin nhắn"]') || (f && f.querySelector('button[type=submit]')); })()''';
+    '''(() => { const e = $_editor; if (!e) return null; let box = e.closest('form');
+      for (let p = e.parentElement, i = 0; !box && p && i < 8; p = p.parentElement, i++) if (p.querySelector('button')) box = p;
+      const name = b => (b.getAttribute('aria-label') || '') + ' ' + (b.dataset.testid || '');
+      const ok = b => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !/stop|dừng|ngừng|voice|speech|dictat|giọng|đọc chính tả/i.test(name(b)); };
+      const pick = (root, sel) => root ? [...root.querySelectorAll(sel)].find(ok) : null;
+      const known = '[data-testid="send-button"],[data-testid="fruitjuice-send-button"],#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="Send message"],button[aria-label="Gửi lời nhắc"],button[aria-label="Gửi tin nhắn"]';
+      return pick(box, known) || pick(document, known) || [...(box ? box.querySelectorAll('button') : [])].find(b => ok(b) && /^(send|gửi)/i.test((b.getAttribute('aria-label') || '').trim())) || pick(box, 'button[type=submit]') || null; })()''';
+
+/// Nút Gửi bấm được chưa (ChatGPT có lúc chỉ đặt aria-disabled).
+const _canSend = '''(b => !!b && !b.disabled && b.getAttribute('aria-disabled') !== 'true')''';
 
 /// So ô soạn với lời nhắc, nới lỏng: bỏ khoảng trắng / ký tự ẩn, chuẩn hoá Unicode (NFC); ô soạn điện thoại có thể thêm bớt xuống dòng,
 /// khoảng trắng. Không khớp nếu ô soạn có mã GHn KHÁC (bản nháp cũ của lần trước).
@@ -65,6 +76,14 @@ const _err = '''(document.querySelector('[class*="text-token-text-error"],[data-
 /// Tài khoản ChatGPT đã đăng nhập trong app (email/tên), lưu để hiện trong Cài đặt; '' = chưa đăng nhập.
 Future<String> savedGptAccount() async => (await SharedPreferences.getInstance()).getString('gptAccount') ?? '';
 Future<void> saveGptAccount(String a) async => (await SharedPreferences.getInstance()).setString('gptAccount', a);
+
+/// Không gửi được lời nhắc (chưa có gì được gửi đi): màn ChatGPT tự mở lại trang và gửi lại một lần.
+class GptSendFailed implements Exception {
+  final String message;
+  GptSendFailed(this.message);
+  @override
+  String toString() => message;
+}
 
 class LoginNeeded implements Exception {
   @override
@@ -150,6 +169,9 @@ class GptWeb {
     );
 
   bool _image = false;
+
+  /// Không điền lời nhắc qua địa chỉ trang (lần gửi trước đã lỗi): app tự nhập vào ô soạn.
+  bool plain = false;
   Future<void> load({bool image = false}) {
     _image = image;
     return c.loadRequest(Uri.parse(image ? chatgptImageUrl : chatgptUrl));
@@ -264,39 +286,56 @@ class GptWeb {
   /// Dán lời nhắc và bấm Gửi, kiểm tra đã gửi thật (trang ChatGPT có thể chưa nhận nút Gửi khi vừa tải).
   /// [token]: chuỗi chỉ có trong lời nhắc lần này (mã GHn): chỉ coi là đã gửi khi chuỗi đó hiện trên trang (ngoài ô soạn).
   /// Không dùng số tin / địa chỉ /c/ / nút Dừng: ChatGPT có thể tự mở lại đoạn chat cũ sau khi tải, làm các dấu hiệu đó đổi dù chưa gửi gì.
-  Future<void> _submit(String prompt, void Function(String) step, {String? token}) async {
+  Future<void> _submit(String prompt, void Function(String) step, {String? token, bool fresh = false}) async {
     // Đã ở trong một đoạn chat (/c/…: gửi tiếp lệnh tạo ảnh) thì địa chỉ không đổi khi gửi: không dùng địa chỉ để đoán đã gửi.
     final inChat = await _try(r"/\/(c|uc)\//.test(location.pathname)", false) == true;
     // Vừa mở trang (chưa ở đoạn chat nào): chờ trang tải xong mới lấy mốc. Đang ở đoạn chat (bài vừa viết xong): gửi lệnh tạo ảnh ngay.
     if (!inChat) await _settle();
+    // ChatGPT còn đang viết dở (vd vài chữ cuối của bài vừa đọc xong): nút Dừng chiếm chỗ nút Gửi, chờ viết xong mới gửi được.
+    var busy = await _try('/*busy*/ !!$_stop', false) == true;
+    for (var i = 0; i < 40 && busy; i++) {
+      await _sleep(500);
+      busy = await _try('/*busy*/ !!$_stop', false) == true;
+    }
     final users0 = await _try(_users, 0);
     step('Đang gửi lời nhắc cho ChatGPT…');
     final want = jsonEncode(prompt), tok = jsonEncode(token ?? '');
     // Đếm số lần đầu lời nhắc (40 ký tự đầu, bỏ khoảng trắng) hiện trên trang, không tính ô soạn: tăng lên = tin của mình đã hiện (đã gửi).
     // Không phụ thuộc giao diện ChatGPT (bản điện thoại không khớp bộ chọn tin người dùng / nút Dừng).
-    final count = '''(() => { const n = s => s.replace(/\\s+/g, ''), fp = ${token != null ? jsonEncode(token) : 'n($want).slice(0, 40)'}, e = $_editor;
+    // Chữ trong ô soạn kiểu TEXTAREA (giao diện 11/2026) không nằm trong innerText của trang: không được trừ.
+    final count = '''(() => { const n = s => s.replace(/\\s+/g, ''), fp = ${token != null ? jsonEncode(token) : 'n($want).slice(0, 40)'}, e = $_editor, m = document.querySelector('main') || document.body;
         const cnt = s => { let c = 0, i = 0; while ((i = s.indexOf(fp, i)) >= 0) { c++; i += fp.length; } return c; };
-        return cnt(n((document.querySelector('main') || document.body).innerText)) - (e ? cnt(n(e.value ?? e.innerText ?? '')) : 0); })()''';
+        return cnt(n(m.innerText)) - (e && e.tagName !== 'TEXTAREA' && m.contains(e) ? cnt(n(e.innerText || '')) : 0); })()''';
     final shown0 = await _try('/*base*/ $count', 0);
+    // [fresh]: mã vừa sinh ra cho lần này, chưa thể có sẵn trên trang. Mã đã hiện ngoài ô soạn = ChatGPT tự gửi lời nhắc điền qua địa chỉ
+    // (?q=) trước khi app kịp lấy mốc: gửi thêm lần nữa sẽ trùng lệnh hoặc cắt ngang bài đang viết.
+    final sentAlready = fresh ? '''($count > 0 && !String(($_editor || {}).value ?? ($_editor || {}).innerText ?? '').includes($tok))''' : 'false';
+    final stopSign = busy ? 'false' : '!!$_stop'; // nút Dừng có sẵn từ trước khi gửi không phải dấu hiệu đã gửi
     // "typed" chỉ khi ô soạn chứa ĐÚNG lời nhắc của lần này. Ô soạn có chữ khác (bản nháp ChatGPT còn giữ từ lần trước) → "other": dán đè, không gửi nhầm.
     Future<String> state() async =>
-        '${await _try('''(() => { if (${token != null ? 'false' : "$_users > ${users0 is num ? users0 : 0} || (${!inChat} && /\\/(c|uc)\\//.test(location.pathname)) || $_stop"}
-          || $count > ${shown0 is num ? shown0 : 0}) return 'sent';
+        '${await _try('''(() => { if (${token != null ? 'false' : "$_users > ${users0 is num ? users0 : 0} || (${!inChat} && /\\/(c|uc)\\//.test(location.pathname)) || $stopSign"}
+          || $count > ${shown0 is num ? shown0 : 0} || $sentAlready) return 'sent';
         const e = $_editor, has = e ? (e.value ?? e.innerText ?? '') : '';
         return !has.trim() ? 'empty' : $_same(has, $want, false, $tok) ? 'typed' : 'other'; })()''', 'empty')}';
-    Future<void> paste() => _try('''(() => { const e = $_editor; if (!e) return false; const want = $want, has = (e.value ?? e.innerText ?? '').trim();
-        if ($_same(has, want, false, $tok)) return true;
+    // [redo]: ô soạn có chữ nhưng nút Gửi vẫn mờ (trang chưa ghi nhận chữ): xoá rồi nhập lại từ đầu.
+    Future<void> paste({bool redo = false}) => _try('''(() => { const e = $_editor; if (!e) return false; const want = $want, has = (e.value ?? e.innerText ?? '').trim();
+        if (!$redo && $_same(has, want, false, $tok)) return true;
+        if ($redo) $_setEditor(e, '', () => !(e.value ?? e.innerText ?? '').trim());
         return $_setEditor(e, want, () => $_same(e.value ?? e.innerText, want, false, $tok)); })()''');
     if (!inChat) await _sleep(1000);
-    for (var i = 0; i < 6; i++) {
+    var why = 'ô soạn không nhận lời nhắc', redo = false;
+    // Máy / mạng chậm: trang ChatGPT có thể mất vài chục giây mới nhận chữ và nút Gửi, nên thử đủ lâu (~1 phút).
+    for (var i = 0; i < 12; i++) {
       final st = await state();
       if (st == 'sent') return;
-      if (st != 'typed') await paste();
-      await _sleep((inChat && i == 0 ? 300 : 600) + i * 400);
+      if (st != 'typed' || redo) await paste(redo: redo);
+      redo = false;
+      await _sleep(min(2400, (inChat && i == 0 ? 300 : 600) + i * 400));
       // Chỉ bấm Gửi khi ô soạn chứa ĐÚNG lời nhắc lần này: không gửi nhầm bản nháp cũ ChatGPT còn giữ.
       final st2 = await state();
       if (st2 == 'sent') return;
       if (st2 != 'typed') {
+        why = 'ô soạn không nhận lời nhắc';
         final d = await _try('''(() => { const e = $_editor; if (!e) return 'không thấy ô soạn'; const has = e.value ?? e.innerText ?? '';
           return e.tagName + '#' + e.id + '.' + String(e.className).slice(0, 40) + ' dài=' + has.length + '/' + $want.length
             + ' so=' + $_same(has, $want, true) + ' đầu=' + JSON.stringify(has.slice(0, 80)) + ' cuối=' + JSON.stringify(has.slice(-80)); })()''');
@@ -304,7 +343,25 @@ class GptWeb {
         diagPage = '${await _try("(document.querySelector('main') || document.body).innerText.slice(-3000)", '')}';
         continue;
       }
-      final clicked = await _try('(() => { const b = $_send; if (b && !b.disabled) { b.click(); return true; } return false; })()', false) == true;
+      // Lần bấm thứ hai trở đi: phát đủ chuỗi sự kiện chạm như ngón tay, phòng khi trang không nhận click() đơn.
+      Future<bool> click() async =>
+          await _try('''(() => { const b = $_send; if (!$_canSend(b)) return false;
+            if ($i % 2) for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) b.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, button: 0 }));
+            b.click(); return true; })()''', false) ==
+          true;
+      var clicked = await click();
+      for (var t = 0; t < 8 && !clicked; t++) {
+        await _sleep(400);
+        clicked = await click();
+      }
+      if (!clicked) {
+        redo = true;
+        why = 'nút Gửi chưa bấm được';
+        _log('nút Gửi chưa bấm được: ${await _try('''(() => { const b = $_send, e = $_editor, f = e && (e.closest('form') || e.parentElement?.parentElement);
+          return (b ? 'có nút, mờ' : 'không thấy nút') + ' · ' + [...(f ? f.querySelectorAll('button') : [])].slice(0, 8).map(x => (x.dataset.testid || x.id || '') + '/' + (x.getAttribute('aria-label') || '') + (x.disabled ? '/mờ' : '')).join(' | '); })()''')}');
+        continue;
+      }
+      why = 'nút Gửi không phản hồi';
       var emptied = 0;
       var s2 = '';
       for (var t = 0; t < (token == null ? 20 : 40); t++) {
@@ -313,16 +370,17 @@ class GptWeb {
         if (s2 == 'sent') return;
         // Đã bấm Gửi và ô soạn chứa lời nhắc bị xoá trắng (ChatGPT xoá ô soạn khi gửi): coi là đã gửi, không dán + gửi lại (tránh gửi 2 lần).
         // Có mã riêng ([token]) thì chờ mã hiện trên trang: ô soạn trống còn có thể do ChatGPT mở lại đoạn chat cũ.
-        if (token == null && clicked && s2 == 'empty' && ++emptied >= 2) return;
+        if (token == null && s2 == 'empty' && ++emptied >= 2) return;
         if (t >= 6 && s2 == 'typed') break;
       }
       // Đã bấm Gửi, ô soạn trống mà chưa thấy mã: không gửi lại (tránh gửi 2 lần); [ask] tự gửi lại một lần nếu mã mãi không hiện.
-      if (token != null && clicked && s2 == 'empty') {
+      if (token != null && s2 == 'empty') {
         _log('đã bấm Gửi nhưng chưa thấy mã $token trên trang');
         return;
       }
+      _log('đã bấm Gửi (lần ${i + 1}) nhưng ChatGPT chưa nhận ($s2)');
     }
-    throw Exception('Không gửi được lời nhắc cho ChatGPT (nút Gửi không phản hồi). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
+    throw GptSendFailed('Không gửi được lời nhắc cho ChatGPT ($why). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
   }
 
   /// Xoá bản nháp lời nhắc cũ ChatGPT lưu trong bộ nhớ trang (localStorage / sessionStorage): ChatGPT khôi phục bản nháp đó vào ô soạn
@@ -358,12 +416,14 @@ class GptWeb {
     if (runner == null) {
       step('Đang mở đoạn chat mới…');
       await _forgetDrafts();
-      await c.loadRequest(promptUrl(full));
+      // Địa chỉ quá dài (chữ có dấu dài gấp 6-9 lần khi mã hoá) thì máy chủ ChatGPT từ chối mở trang: mở trang trống, app tự nhập lời nhắc.
+      final prefilled = promptUrl(full);
+      await (plain || '$prefilled'.length > 6000 ? load(image: _image) : c.loadRequest(prefilled));
       await _sleep(2500);
       await ready(step);
     }
     // Không xoá được bản nháp cũ (ô soạn giữ lời nhắc bài trước): giống hệt lời nhắc lần này thì gửi luôn với mã cũ.
-    final old = await _draftCode(full);
+    final old = await _draftCode(full), code = n;
     if (old != null && old != n) {
       _log('ô soạn giữ bản nháp giống lời nhắc, dùng mã cũ GH$old thay GH$n');
       n = old;
@@ -372,7 +432,7 @@ class GptWeb {
     final a = '⟦GH$n⟧', b = '⟦/GH$n⟧';
     final before = await _try('$_assist.length', 0);
     try {
-      await _submit(full, step, token: 'GH$n');
+      await _submit(full, step, token: 'GH$n', fresh: n == code);
       step('ChatGPT đang viết bài…');
       var pageAnswer = '';
       var missing = 0, resent = false;
@@ -426,7 +486,7 @@ class GptWeb {
           _log('không thấy mã GH$n trên trang, gửi lại lời nhắc');
           resent = true;
           missing = 0;
-          await _submit(full, step, token: 'GH$n');
+          await _submit(full, step, token: 'GH$n', fresh: n == code);
           step('ChatGPT đang viết bài…');
         } else if (page.contains('GH$n')) {
           missing = 0;
@@ -658,6 +718,7 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
   // Lỗi xảy ra sau khi đã rời app thì tự thử lại một lần khi người dùng mở lại app (không bắt bấm Thử lại).
   bool _wentAway = false, _retryOnBack = false;
   int _autoRetries = 0;
+  bool _resent = false; // đã tự mở lại trang và gửi lại sau lỗi gửi lệnh
   bool get _foreground => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   @override
@@ -757,6 +818,7 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
     await GptWebScreenBg.start(step.isEmpty ? 'Đang tạo bài…' : step);
     var done = '';
     String? switchTo;
+    var resend = false;
     try {
       if (widget.postPrompt != null && text == null) {
         final t = cleanWebAnswer(await web.ask(widget.postPrompt!, say));
@@ -796,6 +858,15 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
         }
         done = 'Tài khoản ChatGPT hết hạn mức. Bấm để mở app.';
       }
+    } on GptSendFailed catch (e) {
+      // Chưa có gì được gửi đi: mở lại trang ChatGPT và gửi lại một lần, lần nữa vẫn lỗi mới báo. Bài đã viết xong thì giữ, chỉ làm lại ảnh.
+      if (mounted && !_resent) {
+        _resent = resend = web.plain = true;
+        say('Chưa gửi được lệnh, đang mở lại ChatGPT để gửi lại…');
+      } else {
+        if (mounted) setState(() => error = e.message);
+        done = 'Tạo bài bị lỗi. Bấm để mở app xem.';
+      }
     } on LoginNeeded {
       await saveGptAccount('');
       // Màn hình đã đóng (dispose đã huỷ _watch): không tạo Timer mới chạy mãi sau khi đóng.
@@ -828,6 +899,7 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
       setState(() => account = switchTo);
       return retry();
     }
+    if (resend && mounted) return retry();
     // Lỗi do rời app nhưng người dùng đã quay lại rồi: thử lại ngay.
     if (_retryOnBack && _foreground && mounted) {
       _retryOnBack = false;
@@ -911,7 +983,14 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
             if (widget.loginOnly)
               TextButton(onPressed: () => Navigator.pop(context), child: const Text('Xong'))
             else if (login || error.isNotEmpty)
-              TextButton(onPressed: running ? null : (login ? run : retry), child: Text(login ? 'Tiếp tục' : 'Thử lại')),
+              TextButton(onPressed: running
+                    ? null
+                    : login
+                    ? run
+                    : () {
+                        _resent = false;
+                        retry();
+                      }, child: Text(login ? 'Tiếp tục' : 'Thử lại')),
           ],
         ),
         body: Column(

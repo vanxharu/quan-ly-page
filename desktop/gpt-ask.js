@@ -22,8 +22,12 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
   // ChatGPT có 2 kiểu giao diện: cũ (ô ProseMirror #prompt-textarea, tin [data-message-author-role]) và mới 11/2026
   // (ô textarea "Ask ChatGPT", nút gửi aria-label "Send message" trong form, tin li[data-message-role="assistant"] có data-message-complete khi xong).
   const EDITOR = `[...document.querySelectorAll('#prompt-textarea,[data-testid="prompt-textarea"],div[contenteditable="true"].ProseMirror,textarea#mobile-composer-prompt,form textarea')].find(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })`;
+  // ChatGPT dùng chung một nút (#composer-submit-button) cho Gửi / Dừng / Giọng nói: phải loại nút Dừng, bấm nhầm là cắt ngang bài đang viết.
   const SEND = `(() => { const e = ${EDITOR}, f = e && e.closest('form');
-    return document.querySelector('[data-testid="send-button"],[data-testid="fruitjuice-send-button"],#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="Send message"],button[aria-label="Gửi lời nhắc"],button[aria-label="Gửi tin nhắn"]') || (f && f.querySelector('button[type=submit]')); })()`;
+    const ok = b => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !/stop|dừng|ngừng|voice|speech|dictat|giọng/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.dataset.testid || '')); };
+    const pick = (root, sel) => root ? [...root.querySelectorAll(sel)].find(ok) : null;
+    const known = '[data-testid="send-button"],[data-testid="fruitjuice-send-button"],#composer-submit-button,button[aria-label="Send prompt"],button[aria-label="Send message"],button[aria-label="Gửi lời nhắc"],button[aria-label="Gửi tin nhắn"]';
+    return pick(f, known) || pick(document, known) || pick(f, 'button[type=submit]') || null; })()`;
   const ASSIST = `[...document.querySelectorAll('[data-message-author-role="assistant"],li[data-message-role="assistant"]')]`;
 
   async function run(prompt, { timeout = 150e3, onStep, fresh } = {}) {
@@ -112,26 +116,42 @@ module.exports = function createGpt({ BrowserWindow, session, url = 'https://cha
     step('Đang gửi câu hỏi cho ChatGPT…');
     // Trang ChatGPT mới dựng sẵn từ máy chủ rồi mới "gắn" xử lý: bấm Gửi quá sớm thì không có tác dụng.
     // Nên: dán → bấm Gửi → kiểm tra đã gửi chưa (có tin của mình / ô soạn trống / đổi địa chỉ); chưa thì đợi rồi làm lại.
-    const paste = () => js(w, `(() => { const e = ${EDITOR}; if (!e) return false; e.focus();
-      const want = ${JSON.stringify(prompt)}, has = (e.value ?? e.innerText ?? '').trim();
-      if (has === want.trim()) return true;
-      if (e.tagName === 'TEXTAREA') { const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(e, want); e.dispatchEvent(new Event('input', { bubbles: true })); }
-      else { document.execCommand('selectAll', false); document.execCommand('insertText', false, want); }
-      return (e.value ?? e.innerText ?? '').trim().length > 20; })()`).catch(() => false);
+    // Ô soạn có đúng lời nhắc lần này không (bỏ qua khoảng trắng / dấu câu); chữ khác là bản nháp cũ, phải thay chứ không gửi.
+    // Sau khi app đã nhập (pasted) thì nới lỏng: ChatGPT có thể tự đổi vài ký tự (gạch đầu dòng, số thứ tự).
+    let pasted = false;
+    const same = () => `((e, want) => { const n = s => String(s || '').normalize('NFC').replace(/[^\\p{L}\\p{N}]+/gu, ''); if (!e) return false;
+      const h = n(e.value ?? e.innerText), t = n(want), k = h.length / (t.length || 1);
+      return h === t || (${pasted} && k > .9 && k < 1.1 && h.includes(t.slice(0, 20)) && h.includes(t.slice(-20))); })(${EDITOR}, ${JSON.stringify(prompt)})`;
+    // redo: ô soạn đủ chữ mà nút Gửi vẫn mờ (trang chưa ghi nhận chữ) → xoá rồi nhập lại.
+    const paste = async redo => { const ok = await js(w, `(() => { const e = ${EDITOR}; if (!e) return false; e.focus();
+      const want = ${JSON.stringify(prompt)};
+      if (!${!!redo} && ${same()}) return true;
+      if (e.tagName === 'TEXTAREA') { const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+        for (const v of ['', want]) { set.call(e, v); e.dispatchEvent(new Event('input', { bubbles: true })); } }
+      else { document.execCommand('selectAll', false); document.execCommand('delete', false); document.execCommand('insertText', false, want); }
+      return (e.value ?? e.innerText ?? '').trim().length > 20; })()`).catch(() => false); pasted = true; return ok; };
     // Đã gửi khi: có tin của mình mới, hiện nút Dừng (đang viết), hoặc đổi sang địa chỉ cuộc trò chuyện.
     // Chưa thấy dấu hiệu: ô soạn còn nguyên lời nhắc → bấm Gửi lại (chưa gửi nên không bị trùng); ô soạn bị xoá (trang vừa dựng lại) → dán lại.
     const state = () => js(w, `(() => { if (${USERS} > ${Number(users0) || 0} || /\\/(c|uc)\\//.test(location.pathname) ||
         document.querySelector('[data-testid="stop-button"],button[aria-label="Stop streaming"],button[aria-label="Stop generating"],button[aria-label="Dừng tạo"]')) return 'sent';
-      const e = ${EDITOR}; return e && (e.value ?? e.innerText ?? '').trim() ? 'typed' : 'empty'; })()`).catch(() => 'empty');
+      const e = ${EDITOR}; return !e || !(e.value ?? e.innerText ?? '').trim() ? 'empty' : ${same()} ? 'typed' : 'other'; })()`).catch(() => 'empty');
     await sleep(1500);
-    let sent = false;
-    for (let i = 0; i < 6 && !sent; i++) {
+    let sent = false, redo = false;
+    for (let i = 0; i < 10 && !sent; i++) {
       const st = await state(); if (st === 'sent') { sent = true; break; }
-      if (st !== 'typed' && !await paste() && w.webContents.insertText) { await js(w, `${EDITOR}?.focus()`).catch(() => {}); w.webContents.focus?.(); await w.webContents.insertText(prompt); }
-      await sleep(600 + i * 400);
-      const clicked = await js(w, `(() => { const b = ${SEND}; if (b && !b.disabled) { b.click(); return true; } return false; })()`).catch(() => false);
-      if (!clicked && w.webContents.sendInputEvent) { w.webContents.focus?.(); w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' }); w.webContents.sendInputEvent({ type: 'char', keyCode: '\r' }); w.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' }); }
-      for (let t = 0; t < 20 && !sent; t++) { await sleep(400); const s2 = await state(); sent = s2 === 'sent'; if (!sent && t >= 6 && s2 === 'typed') break; }
+      if ((st !== 'typed' || redo) && !await paste(redo) && w.webContents.insertText) {
+        await js(w, `(() => { const e = ${EDITOR}; if (!e) return; e.focus(); if (e.select) e.select(); else document.execCommand('selectAll', false); })()`).catch(() => {});
+        w.webContents.focus?.(); await w.webContents.insertText(prompt); }
+      redo = false;
+      await sleep(Math.min(2200, 600 + i * 400));
+      const ready = await state(); if (ready === 'sent') { sent = true; break; }
+      if (ready !== 'typed') continue; // ô soạn chưa có đúng lời nhắc: không bấm Gửi
+      const click = () => js(w, `(() => { const b = ${SEND}; if (b && !b.disabled && b.getAttribute('aria-disabled') !== 'true') { b.click(); return true; } return false; })()`).catch(() => false);
+      let clicked = await click();
+      for (let t = 0; t < 5 && !clicked; t++) { await sleep(400); clicked = await click(); }
+      if (!clicked) { redo = true;
+        if (w.webContents.sendInputEvent) { w.webContents.focus?.(); w.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' }); w.webContents.sendInputEvent({ type: 'char', keyCode: '\r' }); w.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' }); } }
+      for (let t = 0; t < 20 && !sent; t++) { await sleep(400); const s2 = await state(); sent = s2 === 'sent'; if (!sent && t >= 6 && s2 !== 'empty') break; }
     }
     if (!sent) throw Error('Không gửi được câu hỏi cho ChatGPT (nút Gửi không phản hồi). Mở Studio AI xem ChatGPT có đang bắt đăng nhập / xác minh không.');
   }
