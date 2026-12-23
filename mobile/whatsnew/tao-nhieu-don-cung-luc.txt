@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Tạo đơn Baostar: báo giá nhiều đơn được gửi **4 đơn cùng lúc** thay vì chờ xong từng đơn. Các đơn cùng một link vẫn chạy lần lượt để không bị trùng.

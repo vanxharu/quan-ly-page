@@ -80,6 +80,37 @@ void main() {
     expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
   });
 
+  test('nhiều dòng: gửi cùng lúc, tối đa placeParallel; cùng link thì lần lượt; lỗi một dòng không ảnh hưởng dòng khác', () async {
+    var now_ = 0, most = 0;
+    final open = <String>{}, seen = <String>[];
+    final q = quote('DVPAR', 10);
+    final ls = q['lines'] as List;
+    ls[1]['link'] = ls[2]['link'] = ls[0]['link']; // 3 dòng đầu cùng link
+    final steps = <String>[];
+    final err = await placeQuote(
+      q,
+      isNew: true,
+      onProgress: (d, n) => steps.add('$d/$n'),
+      place: (_, l) async {
+        expect(open.add('${l['link']}'), isTrue, reason: 'cùng link không được gửi song song');
+        seen.add('${l['id']}');
+        if (++now_ > most) most = now_;
+        await Future.delayed(const Duration(milliseconds: 20));
+        now_--;
+        open.remove('${l['link']}');
+        if (l['id'] == 'l4') throw ApiError('Baostar: Số dư không đủ');
+        return 'B${l['id']}';
+      },
+    ).then<Object?>((_) => null, onError: (Object e) => e);
+    expect(most, placeParallel);
+    expect(seen.toSet(), hasLength(10));
+    expect(seen, hasLength(10), reason: 'mỗi dòng đúng một lần');
+    expect((err as PlaceError).ids, ['Bl0', 'Bl1', 'Bl2', 'Bl3', 'Bl5', 'Bl6', 'Bl7', 'Bl8', 'Bl9'], reason: 'mã đơn theo thứ tự dòng');
+    expect(steps, [for (var i = 0; i <= 10; i++) '$i/10']);
+    final saved = vault('quotes').single as Map;
+    expect([saved['creatingAt'], (saved['lines'] as List)[4]['error'], (saved['lines'] as List)[4]['uncertain']], [0, 'Baostar: Số dư không đủ', null]);
+  });
+
   test('rớt mạng ngay sau khi Baostar nhận đơn: đơn còn trên máy, tạo lại không gửi Baostar lần nữa', () async {
     downAfterAdd = true;
     expect(await placeQuote(quote('DVDOWN', 2), isNew: true), hasLength(2));

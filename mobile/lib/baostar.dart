@@ -236,6 +236,10 @@ String? placedId(Map q, Map l, List<Map> orders, {required bool multi}) {
   return o == null ? null : '${o['providerOrderId']}';
 }
 
+/// Số đơn gửi Baostar cùng lúc khi báo giá có nhiều dòng.
+/// shortcut: 4 là ước lượng vì chưa biết giới hạn của Baostar, giảm nếu Baostar báo gửi quá nhanh.
+const placeParallel = 4;
+
 /// Tạo đơn còn lỗi một phần: ids = mã đơn đã có (kể cả lần trước).
 const uncertainMsg = 'Chưa rõ Baostar đã tạo đơn chưa (mất kết nối lúc tạo). Xem Lịch sử đơn trên Baostar trước khi tạo lại để tránh trừ tiền 2 lần';
 
@@ -261,14 +265,14 @@ class PlaceError implements Exception {
 }
 
 /// Khách đã trả tiền: đọc lại báo giá trên kho (PC có thể đã huỷ / đã tạo đơn / đang tạo), tạo đơn cho mọi dòng chưa có,
-/// rồi bỏ báo giá khỏi danh sách chờ. Trả mã đơn của mọi dòng. Dòng lỗi → báo giá ở "Đã thu, chưa tạo đơn" để thử lại.
+/// (tối đa [placeParallel] đơn cùng lúc) rồi bỏ báo giá khỏi danh sách chờ. Trả mã đơn của mọi dòng. Dòng lỗi → báo giá ở "Đã thu, chưa tạo đơn" để thử lại.
 /// [onProgress] (đã xong, tổng) sau mỗi dòng, để hiện tiến trình khi tạo hàng loạt.
 /// [isNew] = báo giá vừa lập, chưa có trong kho: lưu kèm khoá một lần, khỏi tải kho đối chiếu.
 Future<List<String>> placeQuote(
   Map quote, {
   Future<String> Function(Map quote, Map line) place = _addLine,
   void Function(int done, int total)? onProgress,
-  void Function(List<Map> lines, int current)? onLines, // từng dòng: dòng đang tạo, dòng có providerOrderId / error
+  void Function(List<Map> lines, Set<Map> running)? onLines, // các dòng đang gửi Baostar; dòng xong có providerOrderId / error
   bool retryUncertain = false, // Văn đã xác nhận: dòng "chưa rõ" (mất kết nối lần trước) vẫn tạo lại
   Map<String, String> uids = const {}, // mã dòng → UID (askUids) cho máy chủ cần UID
   bool isNew = false,
@@ -329,21 +333,19 @@ Future<List<String>> placeQuote(
     rethrow;
   }
   if (!Cloud.items('quotes').any((x) => x['id'] == q['id'])) throw ApiError(quoteBlock(null, 0)!); // bị huỷ đúng lúc lưu
-  final ids = <String>[], errors = <String>[];
+  final errors = <String>[];
   String? orderIdOf(String pid) => Cloud.items('orders').where((o) => '${o['providerOrderId']}' == pid).firstOrNull?['id']?.toString();
-  var done = 0;
-  onProgress?.call(0, lines.length);
   for (final l in lines) {
-    if (done > 0) onProgress?.call(done, lines.length);
-    onLines?.call(lines, done);
-    done++;
+    if (lineOrderId(l).isEmpty) l['error'] = ''; // lỗi lần trước, không hiện cho dòng đang chờ tới lượt
+  }
+  Future<void> run(Map l) async {
     final key = '${q['payCode']}|${l['id']}';
     var id = placedId(q, l, Cloud.items('orders'), multi: multi) ?? _placed[key];
     if (id == null && l['uncertain'] != null && !retryUncertain) {
       // Lần trước mất kết nối sau khi gửi lệnh tạo đơn: Baostar có thể đã tạo và trừ tiền. Không tự tạo lại.
       l['error'] = uncertainMsg;
       errors.add(uncertainMsg);
-      continue;
+      return;
     }
     if (id == null) {
       // Loạt dài: gia hạn khoá trước khi quá 3 phút, không thì PC / máy chủ tưởng lần tạo này đã đứt.
@@ -364,7 +366,7 @@ Future<List<String>> placeQuote(
         l['error'] = sure ? friendlyError(e) : '${friendlyError(e)} · $uncertainMsg';
         errors.add(l['error']);
         if (!sure) await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
-        continue;
+        return;
       }
     }
     l.remove('uncertain');
@@ -372,10 +374,31 @@ Future<List<String>> placeQuote(
     l['providerOrderId'] = id;
     l['done'] = {...?(l['done'] as Map?), 'providerOrderId': id};
     l['error'] = '';
-    ids.add(id);
   }
-  onProgress?.call(lines.length, lines.length);
-  onLines?.call(lines, lines.length);
+
+  // Gửi nhiều đơn cùng lúc; các dòng cùng link vẫn lần lượt (Baostar hay chặn link đang có đơn, và tránh trừ tiền trùng).
+  final groups = <String, List<Map>>{};
+  for (final l in lines) {
+    groups.putIfAbsent(normLink('${l['link'] ?? ''}'), () => []).add(l);
+  }
+  final queue = groups.values.toList(), running = <Map>{};
+  var done = 0;
+  onProgress?.call(0, lines.length);
+  Future<void> worker() async {
+    while (queue.isNotEmpty) {
+      for (final l in queue.removeAt(0)) {
+        running.add(l);
+        onLines?.call(lines, running);
+        await run(l);
+        running.remove(l);
+        onProgress?.call(++done, lines.length);
+        onLines?.call(lines, running);
+      }
+    }
+  }
+
+  await Future.wait([for (var i = 0; i < placeParallel; i++) worker()]);
+  final ids = [for (final l in lines) if ('${l['error'] ?? ''}'.isEmpty) lineOrderId(l)];
   await flushOrders().catchError((_) {}); // đơn phải vào kho trước khi báo giá được bỏ / mở khoá
   for (final l in lines) {
     if (l['done'] case final Map d) d['orderId'] ??= orderIdOf('${d['providerOrderId']}');
@@ -424,7 +447,7 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
   final uids = await askUids(context, linesOf(quote));
   if (uids == null || !context.mounted) throw PlaceError(const [], 'Chưa tạo đơn: máy chủ này cần UID');
   final tick = ValueNotifier(0);
-  var lines = linesOf(quote), at = -1;
+  var lines = linesOf(quote), running = <Map>{};
   Object? err;
   var finished = false;
   BuildContext? sheetCtx;
@@ -438,7 +461,7 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
         canPop: false,
         child: ValueListenableBuilder(
           valueListenable: tick,
-          builder: (c, _, _) => _PlaceList(lines, at, finished, err, onClose: () => Navigator.pop(c), onUid: () => Navigator.pop(c, true)),
+          builder: (c, _, _) => _PlaceList(lines, running, finished, err, onClose: () => Navigator.pop(c), onUid: () => Navigator.pop(c, true)),
         ),
       );
     },
@@ -451,9 +474,9 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
       uids: uids,
       isNew: isNew,
       onProgress: onProgress,
-      onLines: (ls, i) {
+      onLines: (ls, now) {
         lines = ls;
-        at = i;
+        running = now;
         bump();
       },
     );
@@ -477,11 +500,11 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
 /// máy rung nhẹ mỗi đơn xong; xong cả loạt thì vòng thành dấu ✓ (lỗi: dấu ! đỏ).
 class _PlaceList extends StatefulWidget {
   final List<Map> lines;
-  final int at;
+  final Set<Map> running;
   final bool finished;
   final Object? err;
   final VoidCallback onClose, onUid;
-  const _PlaceList(this.lines, this.at, this.finished, this.err, {required this.onClose, required this.onUid});
+  const _PlaceList(this.lines, this.running, this.finished, this.err, {required this.onClose, required this.onUid});
 
   @override
   State<_PlaceList> createState() => _PlaceListState();
@@ -505,11 +528,12 @@ class _PlaceListState extends State<_PlaceList> {
     }
     _lastOk = n;
     _lastFinished = widget.finished;
-    // Nhiều đơn: tự cuộn tới dòng đang tạo.
-    if (widget.at != _lastAt && widget.at >= 0) {
-      _lastAt = widget.at;
+    // Nhiều đơn: tự cuộn tới dòng đầu tiên đang tạo.
+    final at = widget.lines.indexWhere(widget.running.contains);
+    if (at != _lastAt && at >= 0) {
+      _lastAt = at;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final c = rowKeys[widget.at]?.currentContext;
+        final c = rowKeys[at]?.currentContext;
         if (c != null && c.mounted) Scrollable.ensureVisible(c, duration: Motion.normal, curve: Motion.curve, alignment: .5);
       });
     }
@@ -520,7 +544,7 @@ class _PlaceListState extends State<_PlaceList> {
     final lines = widget.lines, finished = widget.finished, err = widget.err, n = ok;
     final title = finished
         ? (err == null ? 'Đã tạo $n/${lines.length} đơn' : 'Tạo xong $n/${lines.length} đơn, có lỗi')
-        : 'Đang tạo đơn ${lines.isEmpty ? 0 : (n + 1).clamp(1, lines.length)}/${lines.length}…';
+        : 'Đang tạo ${lines.length} đơn, xong $n…';
     return SafeArea(
       child: AnimatedSize(
         duration: Motion.normal,
@@ -555,7 +579,7 @@ class _PlaceListState extends State<_PlaceList> {
                         ),
                         const SizedBox(height: 8),
                         SmoothProgress(
-                          value: lines.isEmpty ? null : (finished ? 1 : (n + (widget.at >= 0 ? .4 : 0)) / lines.length),
+                          value: lines.isEmpty ? null : (finished ? 1 : (n + widget.running.length * .4) / lines.length),
                           color: finished ? (err == null ? Bs.green : Bs.red) : Bs.blue,
                         ),
                       ],
@@ -603,15 +627,15 @@ class _PlaceListState extends State<_PlaceList> {
 
   Widget _row(Map l, int i) {
     final id = '${l['providerOrderId'] ?? ''}', e = '${l['error'] ?? ''}';
-    final done = id.isNotEmpty, bad = !done && e.isNotEmpty && (i < widget.at || widget.finished);
-    final running = !done && !bad && i == widget.at && !widget.finished;
+    final running = widget.running.contains(l) && !widget.finished;
+    final done = id.isNotEmpty, bad = !done && !running && e.isNotEmpty;
     return AnimatedContainer(
       key: rowKeys.putIfAbsent(i, GlobalKey.new),
       duration: Motion.normal,
       curve: Motion.curve,
       margin: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
-        color: running
+        color: running && !done
             ? Bs.blueSoft
             : done
             ? Bs.greenSoft.withValues(alpha: .6)
