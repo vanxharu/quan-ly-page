@@ -626,7 +626,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
               children: [
                 Text('${n + 1}.', style: const TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(width: 6),
-                Flexible(
+                Expanded(
                   child: PopupMenuButton<FbPage>(
                     enabled: !lock,
                     tooltip: 'Đổi Page',
@@ -652,7 +652,6 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                     ),
                   ),
                 ),
-                const Spacer(),
                 ActionChip(
                   avatar: const Icon(Icons.schedule, size: 16),
                   label: Text(i.at == null ? 'Chọn giờ' : slotLabel(i.at!)),
@@ -855,8 +854,9 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
           const SizedBox(height: 16),
           Row(
             children: [
-              Text('Bài đã tạo (${items.length})', style: const TextStyle(fontWeight: FontWeight.w600)),
-              const Spacer(),
+              Expanded(
+                child: Text('Bài đã tạo (${items.length})', style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
               TextButton.icon(
                 onPressed: lock || items.isEmpty ? null : arrangeGolden,
                 icon: const Icon(Icons.auto_fix_high, size: 18),

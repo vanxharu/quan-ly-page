@@ -1340,6 +1340,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         bottom: loadingBar(loading || syncing),
       ),
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: null, // màn chính giữ nhiều tab cùng lúc, trùng thẻ hiệu ứng
         onPressed: () async {
           final r = await Navigator.push<OrderResult>(context, MaterialPageRoute(builder: (_) => const NewOrderScreen()));
           if (r?.error != null) {
@@ -3220,8 +3221,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           ),
         ),
         const SizedBox(width: 8),
-        Text(t, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-        const Spacer(),
+        Expanded(
+          child: Text(t, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+        ),
         ?trailing,
       ],
     ),
@@ -3593,41 +3595,46 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   else
                   Row(
                     children: [
+                      Text(n > 1 ? 'Tổng $n dòng' : 'Khách trả', style: const TextStyle(color: Bs.text2)),
+                      const SizedBox(width: 8),
+                      // Tổng tiền lớn: thu nhỏ cho vừa thay vì tràn khỏi màn.
                       Expanded(
-                        child: Text(
-                          n > 1 ? 'Tổng $n dòng' : 'Khách trả',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Bs.text2),
-                        ),
-                      ),
-                      // Chạm tổng tiền để sửa giá bán cuối cho khách (vd làm tròn, giảm giá đơn nhiều link).
-                      InkWell(
-                        onTap: busy ? null : () => editTotal(total),
-                        borderRadius: BorderRadius.circular(8),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
                           child: Row(
-                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (finalTotal != null && sum != finalTotal) ...[
-                                Text(
-                                  money(sum),
-                                  style: const TextStyle(fontSize: 12, color: Bs.text3, decoration: TextDecoration.lineThrough),
+                              // Chạm tổng tiền để sửa giá bán cuối cho khách (vd làm tròn, giảm giá đơn nhiều link).
+                              InkWell(
+                                onTap: busy ? null : () => editTotal(total),
+                                borderRadius: BorderRadius.circular(8),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (finalTotal != null && sum != finalTotal) ...[
+                                        Text(
+                                          money(sum),
+                                          style: const TextStyle(fontSize: 12, color: Bs.text3, decoration: TextDecoration.lineThrough),
+                                        ),
+                                        const SizedBox(width: 6),
+                                      ],
+                                      Text(
+                                        total > 0 ? money(total) : '—',
+                                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: cs.primary),
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Icon(Icons.edit, size: 16, color: cs.primary),
+                                    ],
+                                  ),
                                 ),
-                                const SizedBox(width: 6),
-                              ],
-                              Text(
-                                total > 0 ? money(total) : '—',
-                                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: cs.primary),
                               ),
-                              const SizedBox(width: 2),
-                              Icon(Icons.edit, size: 16, color: cs.primary),
+                              if (total > 0) ...[const SizedBox(width: 8), _pill('lãi ${money(total - totalCost)}', total >= totalCost ? Bs.green : Bs.red)],
                             ],
                           ),
                         ),
                       ),
-                      if (total > 0) ...[const SizedBox(width: 8), _pill('lãi ${money(total - totalCost)}', total >= totalCost ? Bs.green : Bs.red)],
                     ],
                   ),
                   if (stepNames.isEmpty) _balanceRow(totalCost),
@@ -3739,9 +3746,11 @@ class _CustomerPickerState extends State<_CustomerPicker> {
 
 /// Lịch sử báo giá + đơn của khách đang chat (chung với PC), mới nhất trước.
 Future<void> showCustomerHistory(BuildContext context, Conversation c) async {
-  final wait = ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đang tải đơn…'), duration: Duration(minutes: 3)));
+  // Đang hiện thông báo khác thì "Đang tải đơn…" xếp hàng sau: xoá cả hàng, không đóng nhầm cái đang hiện.
+  final msg = ScaffoldMessenger.of(context)..clearSnackBars();
+  msg.showSnackBar(const SnackBar(content: Text('Đang tải đơn…'), duration: Duration(minutes: 3)));
   await Cloud.load(session.token!).catchError((_) {}); // lỗi mạng: dùng bản đã lưu trên máy
-  wait.close();
+  msg.clearSnackBars();
   if (!context.mounted) return;
   final all = customerHistory(c.customerId, crmKey(c.page.id, c.customerName), quotes: Cloud.items('quotes'), orders: Cloud.items('orders'));
   final orders = all.where((x) => !x.containsKey('state'));

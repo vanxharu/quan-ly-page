@@ -592,12 +592,12 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
         await publishReel(p, await f.readAsBytes(), box.text.trim());
       }
       m
-      ..hideCurrentSnackBar()
+      ..clearSnackBars()
       ..showSnackBar(SnackBar(content: Text('Đã gửi $kind, Facebook xử lý video vài phút rồi mới hiện.')));
       if (mounted) load();
     } catch (e) {
       m
-      ..hideCurrentSnackBar()
+      ..clearSnackBars()
       ..showSnackBar(SnackBar(content: Text('Chưa đăng được $kind: ${friendlyError(e)}')));
     }
   }

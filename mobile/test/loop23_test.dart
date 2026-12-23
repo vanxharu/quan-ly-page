@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -7,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
+import 'package:quanlypage/flows.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -93,5 +95,19 @@ void main() {
       },
     );
     expect([for (final x in m['items'] as List) x['id']], ['1|lan']);
+  });
+
+  testWidgets('kịch bản: nút mới thêm chọn được "Đặt đơn"', (t) async {
+    t.view.physicalSize = const Size(1200, 6000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(const MaterialApp(home: FlowEditScreen({'id': 'f1', 'name': 'Thử', 'steps': [{'id': 's1', 'text': 'một'}]})));
+    await t.tap(find.text('Nút').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('sang bước').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Đặt đơn').last);
+    await t.pumpAndSettle();
+    expect(find.text('Nền tảng'), findsOneWidget);
   });
 }

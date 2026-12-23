@@ -515,6 +515,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
             ),
             DropdownButtonFormField<String>(
               initialValue: tpls.contains('${s['tpl'] ?? ''}') ? '${s['tpl']}' : null,
+              isExpanded: true,
               decoration: const InputDecoration(labelText: 'Gửi tin mẫu (chữ + ảnh)'),
               items: [
                 const DropdownMenuItem(value: '', child: Text('— không —')),
@@ -534,6 +535,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     initialValue: '${s['ask'] ?? ''}',
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Hỏi khách'),
                     items: const [
                       DropdownMenuItem(value: '', child: Text('không hỏi')),
@@ -556,13 +558,13 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
               children: [
                 if (buttons.length < 13 && cards.isEmpty)
                   TextButton.icon(
-                    onPressed: () => setState(() => buttons.add({'title': ''})),
+                    onPressed: () => setState(() => buttons.add(<String, dynamic>{'title': ''})),
                     icon: const Icon(Icons.smart_button_outlined),
                     label: const Text('Nút'),
                   ),
                 if (cards.length < 10 && buttons.isEmpty)
                   TextButton.icon(
-                    onPressed: () => setState(() => cards.add({'title': '', 'buttons': <Map>[]})),
+                    onPressed: () => setState(() => cards.add(<String, dynamic>{'title': '', 'buttons': <Map>[]})),
                     icon: const Icon(Icons.view_carousel_outlined),
                     label: const Text('Thẻ có ảnh'),
                   ),
@@ -576,6 +578,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
 
   Widget _target(String label, dynamic value, void Function(String?) set) => DropdownButtonFormField<String>(
     initialValue: ids.contains('$value') ? '$value' : '',
+    isExpanded: true,
     decoration: InputDecoration(labelText: label),
     items: [
       const DropdownMenuItem(value: '', child: Text('— kết thúc —')),
@@ -617,6 +620,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
             flex: 3,
             child: DropdownButtonFormField<String>(
               initialValue: kind,
+              isExpanded: true,
               decoration: const InputDecoration(labelText: 'Khi bấm'),
               items: [
                 const DropdownMenuItem(value: 'step', child: Text('sang bước')),
@@ -639,6 +643,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
               ),
               'order' => DropdownButtonFormField<String>(
                 initialValue: '${b['platform'] ?? ''}',
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Nền tảng'),
                 items: [
                   const DropdownMenuItem(value: '', child: Text('khách chọn')),
@@ -695,6 +700,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
               Expanded(
                 child: DropdownButtonFormField<String>(
                   initialValue: images.map((k) => '$botImg/$k.jpg').contains(img) ? img : '',
+                  isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Ảnh thẻ'),
                   items: [
                     const DropdownMenuItem(value: '', child: Text('— không / link riêng —')),
@@ -727,7 +733,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
           if (btns.length < 3)
             Align(
               alignment: Alignment.centerLeft,
-              child: TextButton.icon(onPressed: () => setState(() => btns.add({'title': ''})), icon: const Icon(Icons.add), label: const Text('Nút trên thẻ')),
+              child: TextButton.icon(onPressed: () => setState(() => btns.add(<String, dynamic>{'title': ''})), icon: const Icon(Icons.add), label: const Text('Nút trên thẻ')),
             ),
         ],
       ),

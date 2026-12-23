@@ -55,6 +55,8 @@ const TONES = ['blue', 'green', 'amber', 'purple', 'pink', 'teal', 'orange', 're
 const toneOf = name => LABEL_TONE[norm(name)] || TONES[[...norm(name)].reduce((x, ch) => (x * 31 + ch.codePointAt(0)) >>> 0, 7) % TONES.length];
 const tag = (text, onRemove) => h('span', { className: 'tag tone-' + toneOf(text) }, text, onRemove ? h('button', { type: 'button', textContent: '×', title: 'Bỏ nhãn', onclick: onRemove }) : null);
 
+// Bấm nút mà việc phía sau lỗi (mất mạng, không chép được…) và không chỗ nào bắt: báo ra thay vì im lặng. Việc nền thì thôi.
+addEventListener?.('unhandledrejection', e => { if (navigator.userActivation?.isActive && e.reason?.name !== 'AbortError') toast('Chưa làm được: ' + (e.reason?.message || e.reason), 6000); });
 function toast(text, ms = 2600) {
   document.querySelector('.toast')?.remove();
   const el = h('div', { className: 'toast', role: 'status', textContent: text });

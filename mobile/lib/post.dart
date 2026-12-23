@@ -513,9 +513,6 @@ class _PostScreenState extends State<PostScreen> {
       final fresh = await GptSettings.load();
       if (mounted) setState(() => gpt = fresh);
     }
-    for (final c in [key, tm, im, pp, ip]) {
-      c.dispose();
-    }
   }
 
   Future<void> setViaBs(bool v) async {
@@ -1196,7 +1193,6 @@ Future<Set<String>?> showPagePicker(
     ),
   );
   // Chọn nhiều Page: vuốt đóng bảng cũng giữ các Page đã tích.
-  q.dispose();
   if (single && done != true) return null;
   return picked;
 }
