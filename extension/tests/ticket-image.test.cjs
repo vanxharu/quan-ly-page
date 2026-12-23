@@ -1,10 +1,10 @@
 // Ảnh gửi khách kiểu vé tàu: số tiền, số tài khoản, nội dung CK phải hiện đủ; chưa xong hết đơn thì không hiện 100%.
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
-const src=fs.readFileSync(__dirname+'/../../js/services.js','utf8').replace('App.services = {','App.image = invoiceImage; App.services = {');
+const src=fs.readFileSync(__dirname+'/../../js/services.js','utf8').replace('App.services = {','App.image = invoiceImage; App.warr = warrantyImage; App.services = {');
 global.window={};global.MetaAIProtocol={};require('../../js/lib/pure.js');
 let drawn=[];
 const pen=()=>new Proxy({font:''},{get:(t,k)=>k in t?t[k]:k==='measureText'?s=>({width:String(s).length*Number(/ (\d+)px/.exec(t.font)[1])*.6}):k==='fillText'?s=>drawn.push(String(s)):()=>{},set:(t,k,v)=>(t[k]=v,true)});
-const ctx=vm.createContext({DB:{get:async(k,f)=>f,set:async()=>{}},App:{tab:()=>{},tabs:{},current:()=>'',pageById:()=>null,pageAvatarUrl:()=>''},Pure:window.Pure,window:{},setInterval:()=>{},setTimeout:()=>{},
+const ctx=vm.createContext({DB:{get:async(k,f)=>k==='shopOrdersV1'?[{id:'a',providerOrderId:'501'},{id:'b',warrantyFor:'a',providerOrderId:'900'}]:f,set:async()=>{}},App:{tab:()=>{},tabs:{},current:()=>'',pageById:()=>null,pageAvatarUrl:()=>''},Pure:window.Pure,window:{},setInterval:()=>{},setTimeout:()=>{},
   fetch:async()=>({ok:false}),money:v=>Math.round(v).toLocaleString('vi-VN')+'đ',fmtTime:()=>'05:52 23/12/2026',
   document:{fonts:{load:async()=>[]},createElement:()=>({getContext:pen,toDataURL:()=>'data:image/png;base64,'})},URL});
 vm.runInContext(src,ctx);
@@ -17,5 +17,10 @@ const draw=async(o,kind,inv={})=>{drawn=[];const r=await ctx.App.image({customer
   const ln=(remains,status)=>({displayName:'Like',qty:1000,order:{qty:1000,startCount:0,remains,status}});
   assert.ok((await draw({lines:[ln(0,'done'),ln(1,'shipping')]},'progress')).t.has('99%'),'not 100% while one order still runs');
   assert.ok((await draw({lines:[ln(0,'done'),ln(0,'done')]},'done')).t.has('Đã chạy đủ'));
+  const warr=async(items,kind)=>{drawn=[];await ctx.App.warr({at:1,name:'Lan',items},kind);return drawn;};
+  const bu={link:'https://facebook.com/a',name:'Follow BH 30 ngày',qty:300,refill:[],bu:['b']},rf={...bu,qty:0,refill:['a'],bu:[]};
+  const one=await warr([bu],'got');for(const s of ['Bảo hành','+300','#501','Đang bù'])assert.ok(one.includes(s),'warranty shows '+s);assert.ok(!one.join().includes('900'),'mã đơn cũ, không phải mã đơn bù');
+  assert.ok((await warr([bu,rf],'got')).includes('2 link'));
+  for(const k of ['auto','done'])assert.doesNotMatch((await warr([rf],k)).join('|'),/bảo hành|\bBH\b/i,'ảnh app tự gửi không nhắc bảo hành');
   console.log('PASS: ticket image: money, account and transfer note whole, bank block only when payable, 100% only when all done.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

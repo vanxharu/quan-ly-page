@@ -1,0 +1,3 @@
+TÍNH NĂNG MỚI
+• Bảo hành trong hộp thư: khi báo khách, app gửi kèm **ảnh thông báo bảo hành**
+Ảnh cùng kiểu vé tàu xanh với ảnh báo giá, ghi mã đơn, dịch vụ, link và số lượng được bù. Bấm Không nhắn thì không gửi gì.

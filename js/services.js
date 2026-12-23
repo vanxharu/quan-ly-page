@@ -1597,6 +1597,31 @@
     render(true);
     return c.toDataURL('image/png');
   }
+  const plainName = n => String(n || '').normalize('NFC').replace(/[\s([|·-]*(?:không\s+)?(?:bảo\s*hành|\bk?bh)(?!\p{L})(?:\s*\d+\s*(?:ngày|tháng|năm|d|m)?(?!\p{L}))?[)\]]*/giu, '').trim(); // "Follow | BH 30 ngày" → "Follow"
+  // Ảnh báo bảo hành của một lượt (batch). kind: 'got' = vừa nhận; 'auto' / 'done' = app tự nhắn, chữ trên ảnh không nhắc bảo hành.
+  // snap: ghép thêm ảnh chụp thật các link ở dưới (app Windows), không chụp được thì chỉ có vé.
+  async function warrantyImage(b, kind = 'got', snap = true) {
+    const vn = n => Number(n).toLocaleString('vi-VN'), who = b.name || 'bạn', got = kind === 'got', done = kind === 'done', its = b.items, bu = got && its.length === 1 && its[0].qty || 0;
+    const by = new Map((await DB.get(ORDERS, [])).map(o => [o.id, o])), old = [...its.flatMap(it => it.refill.map(id => by.get(id))), ...its.flatMap(it => it.bu.map(id => by.get(by.get(id)?.warrantyFor)))];
+    const card = await ticket({ pageKey: b.pageKey, pageName: old[0]?.pageName, pageAvatar: old[0]?.pageAvatar }, (await settings()).invoice || {}, {
+      tag: got ? 'Bảo hành' : 'Hỗ trợ đơn', code: old.filter(Boolean).map(o => '#' + o.providerOrderId).join(', '), label: bu ? 'Shop bù thêm' : got ? 'Đã nhận bảo hành' : done ? 'Đã xử lý xong' : 'Đã nhận xử lý', big: bu ? '+' + vn(bu) : `${its.length} link`,
+      hello: got ? `Shop đã nhận bảo hành đơn cho ${who} rồi nha!` : done ? `Đơn của ${who} xử lý xong rồi nha!` : `Shop đang xử lý đơn cho ${who} nha!`,
+      main: (p, y) => { const { L, R } = p;
+        for (const it of its.slice(0, 12)) { const w = got ? p.text(it.qty ? '+' + vn(it.qty) : 'Bù số tụt', R, y + 46, TK.ink, 800, 26, 'right') + 20 : 0; y += 12;
+          for (const t of p.wrap(String((got ? it.name : plainName(it.name)) || 'Dịch vụ'), R - L - w, tkFont(800, 28))) { y += 34; p.text(t, L, y, TK.ink, 800, 28); }
+          y += 34; p.text(p.fit(shortLink(it.link), R - L, tkFont(600, 22)), L, y, TK.blue, 600, 22); y += 18; p.box(L, y, R - L, 2, 0, TK.line); }
+        if (its.length > 12) { y += 38; p.text(`… và ${its.length - 12} link khác (xem trong tin nhắn nha)`, L, y, TK.gray, 600, 22); }
+        return y; },
+      stub: (p, y) => { y += 28; p.text('Trạng thái', p.L, y, TK.gray, 600, 24); p.pill(done ? 'Xong' : got ? 'Đang bù' : 'Đang xử lý', p.R, y, done ? '#fff' : TK.ink, done ? TK.blue : TK.yellow);
+        y = p.row(done ? 'Xong lúc' : 'Nhận lúc', fmtTime(done ? b.done || Date.now() : b.at), y + 46) + 12;
+        for (const l of p.wrap(done ? 'Bạn kiểm tra lại giúp shop nha, cần gì cứ nhắn shop' : `Xong shop báo bạn liền, cảm ơn ${who} nha`, p.R - p.L, tkFont(700, 22))) { y += 32; p.text(l, p.L, y, TK.blue, 700, 22); }
+        return y; } });
+    const g = snap ? await snapGrid(its, '📸 Số hiện tại của các link').catch(() => null) : null; if (!g?.dataUrl) return card;
+    const [a, s] = await Promise.all([loadImg(card), loadImg(g.dataUrl)]); if (!a || !s) return card;
+    const c = document.createElement('canvas'), x = c.getContext('2d'), sh = Math.round(s.height * a.width / s.width); c.width = a.width; c.height = a.height + sh;
+    x.drawImage(a, 0, 0); x.drawImage(s, 0, a.height, a.width, sh);
+    return c.toDataURL('image/jpeg', .9);
+  }
   // Ảnh báo tiến độ / hoàn thành: gọn, không có tiền. Thanh tiến độ to (đã lên / tổng, %), số ban đầu → hiện tại, trạng thái.
   async function progressImage(o, inv, kind) {
     const vn = n => Number(n || 0).toLocaleString('vi-VN'), who = o.customer?.name || 'bạn';
@@ -2366,8 +2391,7 @@
     if (n.kind === 'wdone') { const b = (await warrBatches()).find(x => 'wb:' + x.id === n.ref); if (!b) return null;
       const text = ['✅ ĐÃ XỬ LÝ XONG', `Dạ shop đã xử lý xong ${b.items.length} link cho mình rồi ạ:`, ...b.items.map((it, i) => `   ${i + 1}. ${shortLink(it.link)} · ✓`), '', 'Mình kiểm tra lại giúp em nha, có gì cần hỗ trợ cứ nhắn em ạ 🙏'].join('\n');
       if (!withImage) return { text, hasImage: true, image: '' };
-      const g = await snapGrid(b.items.map(it => ({ link: it.link, name: it.name })), '✅ Đã xử lý xong').catch(() => null);
-      return { text, hasImage: true, image: g?.dataUrl || '' }; }
+      return { text, hasImage: true, image: await warrantyImage(b, 'done').catch(() => '') }; }
     const orders = await DB.get(ORDERS, []), group = n.ref && String(n.ref).startsWith('pc:') ? orders.filter(o => o.payCode === String(n.ref).slice(3)) : orders.filter(o => o.id === n.ref);
     const o = group[0], qs = n.kind === 'paid' ? (await quotes()).find(q => q.id === n.ref) : null;
     if (n.kind === 'paid') return qs ? { text: `Dạ em đã nhận được ${money(qs.paidAmount || qs.sell)} của mình rồi ạ 🙏 Cảm ơn mình đã tin tưởng shop! Em lên đơn ${shortSvc(qs)} cho mình ngay đây ạ.` } : null;
@@ -2992,13 +3016,13 @@
     const dlg = h('dialog', { className: 'svc-dialog svc-invoice', onclose: () => dlg.remove() });
     const ta = h('textarea', { rows: 11, value: text }), img = h('img', { alt: '', className: 'svc-inv-img', hidden: !image, src: image || '' }), hint = h('div', { className: 'hint' });
     const withImg = h('input', { type: 'checkbox', checked: true }); let pic = image;
-    if (makeImage) { hint.textContent = '📸 Đang chụp ảnh thực tế các link…'; makeImage().then(r => { if (r?.dataUrl) { pic = r.dataUrl; img.src = pic; img.hidden = false; hint.textContent = ''; } else hint.textContent = '📸 Không chụp được ảnh thực tế, gửi chữ thôi.'; }).catch(() => { hint.textContent = '📸 Không chụp được ảnh.'; }); }
+    if (makeImage) { hint.textContent = '📸 Đang tạo ảnh…'; makeImage().then(r => { if (r?.dataUrl) { pic = r.dataUrl; img.src = pic; img.hidden = false; hint.textContent = ''; } else hint.textContent = '📸 Không tạo được ảnh, gửi chữ thôi.'; }).catch(() => { hint.textContent = '📸 Không tạo được ảnh, gửi chữ thôi.'; }); }
     const canSend = key && App.inbox?.openKey?.() === key;
     const send = h('button', { type: 'button', className: 'btn btn-primary', textContent: '📨 Gửi cho khách', disabled: !canSend, title: canSend ? '' : 'Mở hội thoại của khách này trong Hộp thư để gửi thẳng',
       onclick: async () => { send.disabled = true; const ok = await App.inbox.compose({ key, text: ta.value.trim(), image: withImg.checked ? pic : '' });
         if (ok === true) { toast('Đã gửi vào hội thoại.'); dlg.close(); } else { send.disabled = false; toast('Chưa gửi được: ' + (typeof ok === 'string' ? ok : 'hội thoại không còn mở.'), 7000); } } });
     dlg.append(h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: title }), h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
-      h('div', { className: 'svc-inv-grid' }, h('div', { className: 'field' }, 'Tin nhắn (sửa được)', ta, h('label', { className: 'row', style: 'gap:6px;font-weight:500' }, withImg, 'Gửi kèm ảnh thực tế')), h('div', {}, img, hint)),
+      h('div', { className: 'svc-inv-grid' }, h('div', { className: 'field' }, 'Tin nhắn (sửa được)', ta, h('label', { className: 'row', style: 'gap:6px;font-weight:500' }, withImg, 'Gửi kèm ảnh')), h('div', {}, img, hint)),
       h('div', { className: 'row', style: 'gap:8px;justify-content:flex-end;flex-wrap:wrap' },
         h('button', { type: 'button', className: 'btn btn-ghost', textContent: '📋 Copy chữ', onclick: () => navigator.clipboard.writeText(ta.value).then(() => toast('Đã copy.')) }), send));
     document.body.append(dlg); dlg.showModal();
@@ -3112,7 +3136,7 @@
       await new Promise(r => setTimeout(r, 900)); dlg.close();
       if (run.fail) toast(`⚠️ ${run.fail} link chưa bảo hành xong: ${rows.filter(r => r.cls === 'err').map(r => `${shortLink(r.g.link)} ${r.res}`).join(' · ')}`, 15000);
       sendDialog({ title: '🛡 Báo khách đã nhận bảo hành', key: ctx.key, text,
-        makeImage: snapIn.checked ? () => snapGrid(batch.items.map(it => ({ link: it.link, name: it.name })), '🛡 Ghi nhận lúc nhận bảo hành') : null });
+        makeImage: async () => ({ dataUrl: await warrantyImage(batch, 'got', snapIn.checked) }) });
     } });
     dlg.append(h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: '🛡 Bảo hành · ' + (ctx.name || 'Khách') }), h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Đóng', textContent: '×', onclick: () => dlg.close() })),
       h('p', { className: 'hint', style: 'margin:0', textContent: 'Thời hạn theo máy chủ Baostar (tên ghi "BH 30 ngày"…), tính từ lúc đơn chạy xong; Baostar chỉ nhận refill sau 24 giờ. Không refill được thì chọn Đơn bù miễn phí: máy chủ, link, số lượng điền sẵn theo đơn cũ, sửa được; khách không trả thêm, tiền gốc tính là chi phí bảo hành.' }),
@@ -3273,8 +3297,9 @@
       '', '⏳ Hệ thống bù trong 24–72 giờ, xong em báo mình ngay ạ 🙏'].join('\n');
     toast(`🛡 Đã gửi bảo hành ${batch.items.length} link${fails.length ? ` (lỗi: ${fails.join(' · ')})` : ''}.`, 6000);
     if (!notify || !key) return batch;
-    try { await App.inbox.auto.sendKey(key, text); toast('Đã nhắn khách: shop đã bảo hành.', 4000); }
-    catch { sendDialog({ title: '🛡 Báo khách đã bảo hành', key, text }); } // không gửi thẳng được (khách không có trong danh sách…) → mở khung gửi
+    const makeImage = async () => ({ dataUrl: await warrantyImage(batch) });
+    try { await App.inbox.auto.sendKey(key, text, (await makeImage().catch(() => null))?.dataUrl || ''); toast('Đã nhắn khách: shop đã bảo hành.', 4000); }
+    catch { sendDialog({ title: '🛡 Báo khách đã bảo hành', key, text, makeImage }); } // không gửi thẳng được (khách không có trong danh sách…) → mở khung gửi
     return batch;
   }
   // Kiểm tra đơn của khách + gửi hỗ trợ Baostar (ngay tại hội thoại khách khiếu nại).
@@ -3336,8 +3361,7 @@
     await saveBatch(batch);
     const text = ['🛠 HỖ TRỢ ĐƠN HÀNG', `Dạ shop đã nhận xử lý ${batch.items.length} link cho mình ạ:`, ...batch.items.map((it, i) => `   ${i + 1}. ${shortLink(it.link)} · đang xử lý`),
       '', '⏳ Hệ thống xử lý trong 24–72 giờ, xong em báo mình ngay ạ 🙏'].join('\n');
-    const img = await snapGrid(batch.items.map(it => ({ link: it.link, name: it.name })), '🛠 Số hiện tại của các link').catch(() => null);
-    return { text, image: img?.dataUrl || '', n: batch.items.length, fails };
+    return { text, image: await warrantyImage(batch, 'auto').catch(() => ''), n: batch.items.length, fails };
   }
   // Gợi ý đơn đang chờ gửi (đã bắt đầu / xong / đã nhận tiền / bảo hành xong…) → nội dung đầy đủ (kèm ảnh) để gửi tự động.
   const autoNudgeList = async () => (await nudges()).filter(n => n.key && Date.now() - n.at < 3 * 864e5);
