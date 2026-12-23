@@ -156,17 +156,21 @@ async function vaultOf(uid, keys) {
   return Object.fromEntries(keys.map(k => [k, row?.[k]?.value || {}]));
 }
 // Sửa 1 báo giá trong phần 'quotes' (đọc lại bản mới nhất ngay trước khi ghi, như saveScheduled của fb-admin).
+// Có máy khác ghi kho xen vào giữa lúc đọc và lúc ghi thì đọc lại rồi sửa lại (như editVault của fb-admin): không đè mất đơn vừa lưu.
 async function saveQuote(uid, id, change) {
-  const row = await one(`user_vault?fb_user_id=eq.${uid}&select=data`);
-  if (!row?.data) return null;
-  const d = row.data, now = Date.now(), qv = d.quotes?.value || { items: [], gone: {} };
-  const items = qv.items || [], cur = items.find(x => x.id === id), next = typeof change === 'function' ? change(cur) : change;
-  if (!next) return cur;
-  const gone = next.gone ? { ...(qv.gone || {}), [id]: now } : qv.gone || {};
-  const list = next.gone ? items.filter(x => x.id !== id) : cur ? items.map(x => x.id === id ? { ...x, ...next, updatedAt: now } : x) : [...items, { ...next, updatedAt: now }];
-  d.quotes = { at: Math.max(now, Number(d.quotes?.at || 0) + 1), value: { ...qv, items: list, gone } };
-  await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, data: d, updated_at: new Date(now).toISOString() } });
-  return list.find(x => x.id === id) || null;
+  for (let i = 0; ; i++) {
+    const row = await one(`user_vault?fb_user_id=eq.${uid}&select=data,updated_at`);
+    if (!row?.data) return null;
+    const d = row.data, now = Date.now(), qv = d.quotes?.value || { items: [], gone: {} };
+    const items = qv.items || [], cur = items.find(x => x.id === id), next = typeof change === 'function' ? change(cur) : change;
+    if (!next) return cur;
+    const gone = next.gone ? { ...(qv.gone || {}), [id]: now } : qv.gone || {};
+    const list = next.gone ? items.filter(x => x.id !== id) : cur ? items.map(x => x.id === id ? { ...x, ...next, updatedAt: now } : x) : [...items, { ...next, updatedAt: now }];
+    d.quotes = { at: Math.max(now, Number(d.quotes?.at || 0) + 1), value: { ...qv, items: list, gone } };
+    const body = { data: d, updated_at: new Date().toISOString() }, saved = list.find(x => x.id === id) || null;
+    if (!row.updated_at || i >= 5) { await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, ...body } }); return saved; }
+    if ((await db(`user_vault?fb_user_id=eq.${uid}&updated_at=eq.${encodeURIComponent(row.updated_at)}&select=fb_user_id`, { method: 'PATCH', prefer: 'return=representation', body }))?.length) return saved;
+  }
 }
 
 // ── Tin mẫu: chữ + ảnh (ảnh là data URL trên app/PC → tải lên Facebook 1 lần, nhớ attachment_id theo Page) ──
@@ -431,6 +435,10 @@ async function pushNewMessage(pageId, psid, name, text, pic = '') {
   const sa = JSON.parse(raw), [auth, page] = await Promise.all([fcmToken(sa), pageQ]);
   const title = `${name || 'Khách'} · ${page?.name || 'Page'}`;
   const data = { pageId: String(pageId), psid: String(psid), name: String(name || ''), pic: String(pic || ''), text: String(text || '').slice(0, 1000), at: new Date().toISOString(), title, pageName: String(page?.name || '') };
+  // FCM từ chối tin quá 4096 byte (chữ có dấu 2–3 byte, link ảnh dài): bỏ ảnh rồi cắt bớt chữ, thông báo vẫn tới máy.
+  const big = () => new TextEncoder().encode(JSON.stringify(data)).length > 3000;
+  if (big()) data.pic = '';
+  while (big() && data.text) data.text = [...data.text].slice(0, -50).join('');
   // Mã "d:…": app mới tự hiện thông báo có ô Trả lời → chỉ gửi dữ liệu, ưu tiên cao. Mã thường: Android tự hiện thông báo như cũ.
   const msgFor = tok => tok.startsWith('d:')
     ? { token: tok.slice(2), data, android: { priority: 'HIGH', collapse_key: `${pageId}_${psid}` } }
@@ -438,8 +446,8 @@ async function pushNewMessage(pageId, psid, name, text, pic = '') {
   await Promise.all(devices.map(async d => {
     const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, { method: 'POST', headers: { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: msgFor(d.token) }) });
-    // Máy đã gỡ app / mã hết hạn → xoá để lần sau khỏi gửi.
-    if (r.status === 404 || r.status === 400) { const e = await r.text(); if (/UNREGISTERED|INVALID_ARGUMENT/.test(e)) await db(`push_devices?token=eq.${encodeURIComponent(d.token)}`, { method: 'DELETE' }).catch(() => {}); }
+    // Máy đã gỡ app / mã hết hạn → xoá để lần sau khỏi gửi. Lỗi 400 khác (vd tin quá lớn) không phải lỗi của máy: giữ mã, không thì máy mất thông báo.
+    if (r.status === 404 || r.status === 400) { const e = await r.text(); if (/UNREGISTERED|registration token/i.test(e)) await db(`push_devices?token=eq.${encodeURIComponent(d.token)}`, { method: 'DELETE' }).catch(() => {}); }
   }));
 }
 
