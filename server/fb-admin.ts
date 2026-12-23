@@ -274,7 +274,7 @@ const vn = n => Number(n || 0).toLocaleString('vi-VN');
 function orderTarget(svc, svcweb, l) {
   const id = String(l.serviceId), need = svc.uidServers?.[id] ?? ((svcweb?.uid || []).map(String).includes(id) || /\buid\b/i.test(l.serviceName || ''));
   if (l.uid) return l.uid;
-  if (!need) return l.link;
+  if (!need || /^\d{5,30}$/.test(l.link)) return l.link;
   let uid = '';
   try {
     const u = new URL(l.link), num = v => (String(v || '').match(/^(?:\d+_)?(\d{5,30})$/) || [])[1] || '', segs = u.pathname.split('/').filter(Boolean);

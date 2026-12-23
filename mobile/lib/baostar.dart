@@ -109,15 +109,24 @@ Future<String> placeLine(Map quote, Map line) async {
   }
 
   var target = '${line['uid'] ?? ''}';
-  if (target.isEmpty) target = needsUid(svc.id, svc.name) ? await takeUid() : link;
+  final must = needsUid(svc.id, svc.name);
+  if (target.isEmpty && must) target = await takeUid();
+  final tried = target.isEmpty && prefersUid(svc.id, link); // máy chủ thường: có UID thì gửi UID, không lấy được thì gửi link
+  if (tried) target = await fetchUid(link);
+  if (target.isEmpty) target = link;
   String id;
   try {
     id = await add(target);
   } catch (e) {
-    // Baostar từ chối vì cần UID (đơn chưa tạo): nhớ máy chủ này rồi gửi lại một lần bằng UID.
-    if (!uidError(e) || target != link || linkUid(link) == link) rethrow;
-    await setNeedsUid([svc.id], true).catchError((_) {});
-    id = await add(await takeUid());
+    // Baostar từ chối rõ ràng (đơn chưa tạo) thì đổi cách gửi đúng một lần.
+    if (tried && target != link && linkFormatError(e)) {
+      id = await add(link); // máy chủ chỉ nhận link
+    } else if (uidError(e) && target == link && linkUid(link) != link) {
+      await setNeedsUid([svc.id], true).catchError((_) {}); // cần UID: nhớ máy chủ này
+      id = await add(await takeUid());
+    } else {
+      rethrow;
+    }
   }
   final rec = orderRecord(providerOrderId: id, provider: Uri.parse(b.url).host, line: line, quote: quote);
   await Cloud.saveList('orders', upsert: [rec]).catchError((_) {}); // đơn đã chạy trên Baostar: lỗi lưu chung không được chặn
@@ -2347,8 +2356,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   List<String> get _targets =>
       [
         for (final l in widget.own ? link.text.split(RegExp(r'\s+')).where((l) => l.isNotEmpty).toSet() : [link.text.trim()])
-          // Máy chủ cần UID: dán thẳng UID vào ô link cũng được (lưu thành link mở được).
-          _needsUid && RegExp(r'^\d{5,30}$').hasMatch(l) ? 'https://www.facebook.com/$l' : l,
+          // Dán thẳng UID vào ô link cũng được (lưu thành link mở được).
+          svc != null && const [null, 'Facebook'].contains(platformOf('${svc!.category} ${svc!.name}')?.$1) && RegExp(r'^\d{5,30}$').hasMatch(l) ? 'https://www.facebook.com/$l' : l,
       ];
   bool get _needsUid => svc != null && needsUid(svc!.id, svc!.name);
 
@@ -3304,7 +3313,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Máy chủ này cần UID'),
                   subtitle: Text(
-                    _needsUid ? 'App tự đổi link thành UID khi tạo đơn. Dán thẳng UID vào ô link cũng được.' : 'Bật nếu Baostar đòi nhập UID thay cho link.',
+                    _needsUid ? 'App tự đổi link thành UID khi tạo đơn. Dán thẳng UID vào ô link cũng được.' : 'Link trang cá nhân / Page vẫn ưu tiên gửi UID. Bật nếu Baostar bắt buộc UID.',
                     style: const TextStyle(fontSize: 12),
                   ),
                   value: _needsUid,

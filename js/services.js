@@ -76,9 +76,13 @@
   // Tạo đơn Baostar; uid = UID (hoặc link) app điện thoại đã chốt cho dòng này.
   async function addOrder(x, link, quantity, { uid: known = '', ...extra } = {}) {
     const send = target => call('add', { service: Number(x.id), link: target, quantity, ...extra });
-    const target = known || (needsUid(x, await settings()) ? await fetchUid(link) : link);
+    const s = await settings(), must = needsUid(x, s), raw = /^\d{5,30}$/.test(link); // raw: dán thẳng UID vào ô Link
+    const tried = !known && !must && !raw && s.uidServers?.[x.id] !== false && Pure.profileLink(link); // máy chủ thường: có UID thì gửi UID
+    const target = known || (must ? await fetchUid(link) : tried ? await fetchUid(link).catch(() => link) : link);
     try { return await send(target); }
-    catch (e) { // Baostar từ chối vì cần UID (đơn chưa tạo): nhớ máy chủ này, gửi lại một lần bằng UID
+    catch (e) {
+      if (tried && target !== link && /^Web dịch vụ: (?=.*(\blink\b|\burl\b|\buid\b|liên kết|đường dẫn))(?=.*(không hợp lệ|không đúng|invalid|định dạng|phải là))/i.test(e.message)) return send(link); // chỉ nhận link; lỗi "link đang có đơn" thì không gửi lại (tránh trùng)
+      // Baostar từ chối vì cần UID (đơn chưa tạo): nhớ máy chủ này, gửi lại một lần bằng UID
       if (!/^Web dịch vụ: .*\buid\b/i.test(e.message) || target !== link || Pure.linkUid(link) === link) throw e;
       await setNeedsUid(x.id, true); return send(await fetchUid(link)); }
   }

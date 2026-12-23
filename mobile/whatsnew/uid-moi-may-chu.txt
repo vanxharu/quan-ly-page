@@ -1,0 +1,3 @@
+CẢI TIẾN
+• Tạo đơn: link trang cá nhân / Page Facebook được **ưu tiên gửi bằng UID** ở mọi máy chủ, không cần bật nút "Máy chủ này cần UID". Không lấy được UID thì gửi link như cũ.
+• Tạo đơn: dán thẳng **UID vào ô link** ở máy chủ Facebook nào cũng được.
