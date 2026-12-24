@@ -613,7 +613,7 @@ body.dark-mode .tone-gray{background:#2a2a2a;color:#d4d4d4}
 .svc-bulk-table .hint.pos{color:var(--ok-text)}.svc-bulk-table .hint.neg{color:var(--err-text)}
 .svc-inbox-warr{margin-bottom:8px}
 /* Dụ khách chốt đơn */
-.ib-stages{display:flex;align-items:center;gap:6px;padding:2px 12px 6px;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
+.ib-stages{flex:none;display:flex;align-items:center;gap:6px;padding:2px 12px 6px;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
 .ib-stages::-webkit-scrollbar{display:none}
 .ib-stage-l{font-size:11px;color:var(--text-secondary);margin-right:2px}
 .ib-stages .chip{height:24px;padding:0 8px;font-size:12px;display:inline-flex;align-items:center;gap:5px}

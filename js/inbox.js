@@ -530,6 +530,8 @@
   function watchThreadScroll() {
     const t = $('ibThread'); if (!t || t.__ga) return; t.__ga = true;
     t.addEventListener('load', () => { if (Date.now() < (S.stickUntil || 0) || S.atBottom) t.scrollTop = t.scrollHeight; }, true); // ảnh tải xong
+    // Thanh gợi ý / cảnh báo 24 giờ hiện sau làm khung tin thấp đi: đang ở đáy thì giữ tin cuối trong tầm nhìn.
+    new ResizeObserver(() => { if (S.atBottom) t.scrollTop = t.scrollHeight; }).observe(t);
     t.addEventListener('scroll', () => { S.atBottom = nearBottom(t); if (S.atBottom && $('ibNewMsg')) $('ibNewMsg').hidden = true; }, { passive: true });
   }
   // Ngay dưới link trong tin của khách: nút tạo đơn với đúng link đó (mở khung tạo đơn bên trái, link điền sẵn).
@@ -1776,6 +1778,7 @@
       drawWindow(c);
       if(App.noteCustomerConversation?.(c.page,{...c,messages:{data:msgs}},c.other))refreshPictureEvidence(c);
       queuePics([c]);
+      watchThreadScroll();
       const thread = $('ibThread'), oldTop = thread.scrollTop;
       const atBottom = thread.scrollHeight - thread.clientHeight - oldTop < 70;
       const me = m => m.from?.id === c.page.id;
@@ -1790,6 +1793,7 @@
       drawSeen(c);
       loadSeen(c);
       thread.scrollTop = !silent || atBottom ? thread.scrollHeight : oldTop;
+      if (!silent || atBottom) { S.stickUntil = Date.now() + (silent ? 1200 : 2500); S.atBottom = true; }
       c.unread_count = 0;
       S.messages = msgs.map(m => ({ isCustomer: m.from?.id !== c.page.id, text: m.message || '', ts: new Date(m.created_time).getTime() || 0 })); drawBulk();
       S.lastMsgs = msgs.slice(-6).map(m => ({ mine: m.from?.id === c.page.id, text: m.message || '', pic: !!m.attachments, ts: Date.parse(m.created_time) || 0 })); pushMini();
