@@ -103,4 +103,21 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
     expect(await watchTick(1, show: show), false);
   });
+
+  test('Máy chủ mở lại: quét Facebook lượt cuối rồi mới dừng, không sót tin vừa tới', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'fbToken': 'x',
+      'pages': jsonEncode([
+        {'id': 'P', 'name': 'Shop', 'token': 't', 'picture': ''},
+      ]),
+    });
+    SharedPreferences.setMockInitialValues({
+      watchMarksKey: jsonEncode({'P': at(0).millisecondsSinceEpoch}),
+    });
+    mockNet(() => 200, () => [conv('u', [('u', 'còn không shop', at(10))])]);
+    final shown = <String>[];
+    expect(await watchTick(30, show: (d) async => shown.add('${d['text']}')), false);
+    expect(shown, ['còn không shop']);
+    expect((await SharedPreferences.getInstance()).getString(watchMarksKey), isNull);
+  });
 }
