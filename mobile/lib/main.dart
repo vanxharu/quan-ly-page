@@ -28,6 +28,7 @@ import 'testsend.dart';
 import 'taskbar.dart';
 import 'theme.dart';
 import 'update.dart';
+import 'watch.dart';
 
 const storage = FlutterSecureStorage();
 final navKey = GlobalKey<NavigatorState>();
@@ -150,6 +151,7 @@ class Session extends ChangeNotifier {
     Cloud.clearCache();
     Cloud.token = null;
     await Push.unregister();
+    await Watch.signedOut();
     for (final k in [
       'fbToken',
       'pages',
@@ -243,6 +245,7 @@ void main() {
     session.signOut(keepBaostar: true);
   };
   onPostReminderTap = () => navKey.currentState?.push(MaterialPageRoute(builder: (_) => const PostScreen()));
+  Watch.init(() => session.token);
   session.restore().then((_) async {
     if (session.token != null) Push.register(session.token!);
     // Mở app bằng thông báo nhắc lên bài (khi app đang tắt hẳn).
@@ -747,6 +750,16 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                         },
                         child: const Text('Bật'),
                       ),
+              ),
+            ),
+            ValueListenableBuilder(
+              valueListenable: Watch.off,
+              builder: (_, off, _) => SwitchListTile(
+                secondary: const BsIcon(Icons.sync, color: Bs.blue),
+                title: const Text('Tự báo tin khi máy chủ bot khoá'),
+                subtitle: const Text('Chạy nền, hỏi Facebook mỗi phút, tốn pin hơn. Máy chủ mở lại thì tự dừng.'),
+                value: !off,
+                onChanged: (v) => Watch.setOff(!v),
               ),
             ),
             ValueListenableBuilder(

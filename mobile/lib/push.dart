@@ -10,6 +10,7 @@ import 'inbox.dart';
 import 'main.dart';
 import 'notify.dart';
 import 'theme.dart';
+import 'watch.dart';
 
 // Cấu hình Firebase do CI truyền vào (--dart-define, lấy từ secret GOOGLE_SERVICES_JSON). Thiếu → app chạy, chỉ không có thông báo.
 const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
@@ -106,7 +107,13 @@ class Push {
       pagesChanged();
       _offerBattery();
     } catch (e) {
-      status.value = 'Lỗi bật thông báo: ${friendlyError(e)}';
+      status.value = serverLocked.value
+          ? 'Máy chủ bot đang khoá: app tự hỏi Facebook, tin báo chậm khoảng 1 phút.'
+          : 'Lỗi bật thông báo: ${friendlyError(e)}';
+      if (serverLocked.value) {
+        await Watch.sync();
+        _offerBattery();
+      }
     }
   }
 
@@ -171,10 +178,15 @@ class Push {
       plainAlert(n.title ?? '', n.body ?? '').catchError((_) {});
       return;
     }
-    incoming.value = Map.of(m.data);
-    if (ChatOpen.key == '${m.data['pageId']}_${m.data['psid']}') return; // đang mở đúng khách: tin đã hiện trong khung chat
+    deliver(Map.of(m.data));
+  }
+
+  /// Tin khách mới lúc app đang mở (máy chủ đẩy tới, hoặc app tự hỏi Facebook khi máy chủ khoá).
+  static Future<void> deliver(Map<String, dynamic> d) async {
+    incoming.value = d;
+    if (ChatOpen.key == '${d['pageId']}_${d['psid']}') return; // đang mở đúng khách: tin đã hiện trong khung chat
     // Đang mở app nhưng ở màn khác: vẫn hiện thông báo nổi (có ô Trả lời) như khi app chạy nền.
-    showMessage(Map.of(m.data)).catchError((_) {});
+    await showMessage(d).catchError((_) {});
   }
 
   static Future<void> _open(RemoteMessage m) => _openData(m.data);

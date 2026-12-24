@@ -1,0 +1,6 @@
+SỬA LỖI
+• Máy chủ bot bị khoá: điện thoại vẫn báo tin khách
+Trước: máy chủ bot bị khoá thì **không có thông báo**, tin mới không tự hiện, phải kéo xuống mới thấy.
+Sau: app tự hỏi thẳng Facebook. Đang mở app thì tin mới tự hiện sau khoảng 30 giây; tắt màn hình hoặc thoát app thì **vẫn có thông báo**, chậm khoảng 1 phút. Khi đó có một dòng "Đang tự báo tin khách" ở thanh thông báo, máy chủ mở lại thì tự tắt.
+• Chạy nền kiểu này tốn pin hơn. Tắt được ở Cài đặt › Thông báo › Tự báo tin khi máy chủ bot khoá.
+• Khởi động lại điện thoại thì **mở app một lần** để chạy tiếp.
