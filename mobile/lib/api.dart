@@ -18,6 +18,9 @@ class ApiError implements Exception {
   final int? subcode; // error_subcode của Graph (vd 2018344: Page chưa chấp nhận Điều khoản liên hệ)
   ApiError(this.message, [this.code, this.subcode]);
   bool get tokenExpired => code == 190;
+
+  /// Máy chủ bot bị Supabase khoá (HTTP 402): chắc chắn không máy nào ghi được kho, khác với rớt mạng.
+  bool get locked => code == 402;
   @override
   String toString() => message;
 }
@@ -610,7 +613,11 @@ Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {D
       fresh.close();
     }
   }
-  if (r.statusCode == 402) serverLocked.value = true;
+  // Supabase khoá cả project khi vượt hạn mức gói: mọi lời gọi trả 402 cho tới chu kỳ mới hoặc khi nâng gói.
+  if (r.statusCode == 402) {
+    serverLocked.value = true;
+    throw ApiError('Supabase đang tạm khoá máy chủ bot vì vượt hạn mức gói (lỗi 402). Xem supabase.com › Usage; tự mở lại khi sang chu kỳ mới hoặc khi nâng gói.', 402);
+  }
   if (r.statusCode < 400) serverLocked.value = false;
   final j = _json(r.body);
   if (j['error'] != null) {
@@ -619,8 +626,6 @@ Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {D
     if (bad) onTokenExpired?.call();
     throw ApiError(msg, bad ? 190 : null);
   }
-  // Supabase khoá cả project khi vượt hạn mức gói: mọi lời gọi trả 402 cho tới chu kỳ mới hoặc khi nâng gói.
-  if (r.statusCode == 402) throw ApiError('Supabase đang tạm khoá máy chủ bot vì vượt hạn mức gói (lỗi 402). Xem supabase.com › Usage; tự mở lại khi sang chu kỳ mới hoặc khi nâng gói.');
   if (r.statusCode >= 400) throw ApiError('Máy chủ trả lỗi HTTP ${r.statusCode}');
   return j;
 }

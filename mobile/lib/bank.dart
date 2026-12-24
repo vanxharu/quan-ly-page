@@ -318,7 +318,7 @@ class _BankLogScreenState extends State<BankLogScreen> {
     try {
       await Cloud.load(Cloud.token!);
     } catch (err) {
-      return snack('Không đọc được báo giá: ${friendlyError(err)}');
+      if (err is! ApiError || !err.locked) return snack('Không đọc được báo giá: ${friendlyError(err)}');
     }
     if (!mounted) return;
     final waiting = Cloud.items('quotes').where((q) => (q['state'] ?? 'quote') == 'quote').toList()

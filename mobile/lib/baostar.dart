@@ -265,6 +265,13 @@ class PlaceError implements Exception {
   String toString() => message;
 }
 
+/// Hỏi trước khi tạo đơn lúc máy chủ khoá cho báo giá đã có từ trước: máy này không biết PC đã tạo đơn chưa.
+const lockedAsk = 'Máy chủ đang bị khoá nên điện thoại không biết máy tính đã tạo đơn cho báo giá này chưa. Chỉ tạo khi chắc chắn máy tính CHƯA tạo, không thì bị trừ tiền 2 lần';
+
+/// Báo giá đã thu, hẹn giờ, máy chủ đã nhận: máy chủ mở lại là tự lên đơn ngay, trước khi biết điện thoại đã tạo hay huỷ.
+bool serverWillPlace(Map q) => q['state'] == 'paid' && scheduleOf(q) > 0 && !Cloud.isMine('quotes', q['id']);
+const serverWillPlaceMsg = 'Báo giá này đã hẹn giờ trên máy chủ. Máy chủ mở lại sẽ tự lên đơn, nên giờ không tạo hay huỷ trên điện thoại được (tránh trừ tiền 2 lần)';
+
 /// Khách đã trả tiền: đọc lại báo giá trên kho (PC có thể đã huỷ / đã tạo đơn / đang tạo), tạo đơn cho mọi dòng chưa có,
 /// (tối đa [placeParallel] đơn cùng lúc) rồi bỏ báo giá khỏi danh sách chờ. Trả mã đơn của mọi dòng. Dòng lỗi → báo giá ở "Đã thu, chưa tạo đơn" để thử lại.
 /// [onProgress] (đã xong, tổng) sau mỗi dòng, để hiện tiến trình khi tạo hàng loạt.
@@ -277,15 +284,24 @@ Future<List<String>> placeQuote(
   bool retryUncertain = false, // Văn đã xác nhận: dòng "chưa rõ" (mất kết nối lần trước) vẫn tạo lại
   Map<String, String> uids = const {}, // mã dòng → UID (askUids) cho máy chủ cần UID
   bool isNew = false,
+  bool lockedOk = false, // Văn đã xác nhận [lockedAsk]
 }) async {
+  var locked = false;
   if (!isNew) {
-    await Cloud.load(Cloud.token!);
+    try {
+      await Cloud.load(Cloud.token!);
+    } on ApiError catch (e) {
+      if (!e.locked) rethrow; // rớt mạng: PC / máy chủ vẫn có thể đang tạo đơn này
+      locked = true;
+    }
     await flushOrders(); // đơn lần trước chưa lưu được phải có trong kho trước khi xét dòng nào đã tạo (không tạo trùng)
   }
   final fresh = isNew ? quote : Cloud.items('quotes').where((x) => x['id'] == quote['id']).firstOrNull;
   final why = quoteBlock(fresh, now());
   if (why != null) throw ApiError(why);
   final q = fresh!;
+  if (locked && serverWillPlace(q)) throw ApiError(serverWillPlaceMsg);
+  if (locked && !lockedOk && !Cloud.isMine('quotes', q['id'])) throw ApiError(lockedAsk);
   var multi = (q['lines'] as List?)?.isNotEmpty == true, lines = linesOf(q);
   for (final l in lines) {
     if (_cutOff(q) && lineOrderId(l).isEmpty) l['uncertain'] ??= now();
@@ -323,6 +339,7 @@ Future<List<String>> placeQuote(
     q['paidAmount'] = q['sell'];
     q['paidAt'] = now();
   }
+  if (locked) q['scheduleAt'] = 0; // tạo ngay, máy chủ mở lại không lên theo giờ hẹn nữa
   q['creatingAt'] = now(); // khoá như PC: PC không tạo đơn cùng lúc
   try {
     await Cloud.saveList('quotes', upsert: [q]);
@@ -451,6 +468,10 @@ Future<List<String>> placeWithProgress(
         true;
     if (!context.mounted) throw PlaceError(const [], uncertainMsg);
   }
+  final lockedOk = serverLocked.value && !isNew;
+  if (lockedOk && !serverWillPlace(quote) && !Cloud.isMine('quotes', quote['id'])) {
+    if (!await confirm(context, 'Máy tính chưa tạo đơn này?', '$lockedAsk.') || !context.mounted) throw PlaceError(const [], 'Chưa tạo đơn');
+  }
   final uids = await askUids(context, linesOf(quote));
   if (uids == null || !context.mounted) throw PlaceError(const [], 'Chưa tạo đơn: máy chủ này cần UID');
   final tick = ValueNotifier(0);
@@ -509,6 +530,7 @@ Future<List<String>> placeWithProgress(
       retryUncertain: retryUncertain,
       uids: uids,
       isNew: isNew,
+      lockedOk: lockedOk,
       onProgress: onProgress,
       onLines: (ls, now) {
         lines = ls;
@@ -1203,10 +1225,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
     try {
       await Cloud.load(session.token!);
       error = '';
-      await flushOrders().catchError((_) {});
     } catch (e) {
-      error = 'Không đọc được dữ liệu chung: ${friendlyError(e)}';
+      error = e is ApiError && e.locked
+          ? 'Máy chủ đang bị khoá. Vẫn báo giá và tạo đơn được: lưu trên máy này, máy chủ mở lại thì tự đồng bộ. '
+                'Điện thoại và máy tính chưa thấy đơn của nhau, đừng lên cùng một đơn ở cả hai máy.'
+          : 'Không đọc được dữ liệu chung: ${friendlyError(e)}';
     }
+    if (error.isEmpty || serverLocked.value) await flushOrders().catchError((_) {});
     if (mounted) setState(() => loading = false);
     await loadBalance();
   }
@@ -1228,7 +1253,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   Future<void> paid(Map q) async {
     // Báo giá có hẹn giờ: khách trả tiền thì chỉ ghi nhận, máy chủ tự lên đơn đúng giờ (kể cả khi tắt app).
-    if (q['state'] != 'paid' && scheduledLater(q)) {
+    if (q['state'] != 'paid' && scheduledLater(q) && !serverLocked.value) {
       if (!await confirm(
         context,
         'Đã nhận ${money(quoteDue(q))} từ ${q['customer']?['name'] ?? 'khách'}?',
@@ -1277,6 +1302,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Future<void> cancel(Map q) async {
+    if (serverLocked.value && serverWillPlace(q)) return snack(serverWillPlaceMsg);
     // Khách đã trả / đã có đơn chạy một phần: nói rõ trước khi xoá (xoá rồi không còn dấu vết tiền đã thu, dòng đơn chưa chạy).
     final placed = linesOf(q).where((l) => lineOrderId(l).isNotEmpty).length;
     final warn = [
@@ -1369,12 +1395,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
       bal = balanceVnd(b, cur);
     } catch (_) {}
     if (!mounted) return;
-    final warn = shortBalanceNote(bal, cost);
+    final warn = shortBalanceNote(bal, cost), lockedOk = serverLocked.value;
     if (!await confirm(
       context,
       'Chạy lại ${qs.length} báo giá lỗi?',
       '${qs.map((q) => '• ${q['customer']?['name'] ?? 'Khách'} · ${q['payCode']}').join('\n')}'
-          '${warn != null ? '\n\n⚠️ $warn' : ''}',
+          '${warn != null ? '\n\n⚠️ $warn' : ''}${lockedOk ? '\n\n⚠️ $lockedAsk.' : ''}',
     )) {
       return;
     }
@@ -1386,7 +1412,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       try {
         final uids = mounted ? await askUids(context, linesOf(q)) : null;
         if (uids == null) throw ApiError('Chưa có UID');
-        final ids = await placeQuote(q, uids: uids, onProgress: (d, n) => mounted ? setState(() => prog['${q['id']}'] = (d, n)) : null);
+        final ids = await placeQuote(q, uids: uids, lockedOk: lockedOk, onProgress: (d, n) => mounted ? setState(() => prog['${q['id']}'] = (d, n)) : null);
         task.update(ok: ++ok);
         final psid = '${q['psid'] ?? ''}'.isNotEmpty ? '${q['psid']}' : psids['${q['customerKey'] ?? ''}'] ?? '';
         await tellQuoteCustomer({...q, 'psid': psid}, await orderDoneMsg(q, ids), ids: ids).catchError((_) => false);
@@ -3027,7 +3053,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     if (!await _dupOk(lines) || !mounted || !await _uidsOk(lines)) return;
     final quote = _quote(lines)..['sentAt'] = now();
     _startSteps([
-      'Lưu báo giá (PC cũng thấy)',
+      serverLocked.value ? 'Lưu báo giá trên máy này' : 'Lưu báo giá (PC cũng thấy)',
       'Gửi tin báo giá cho ${cust!.customerName}',
       'Gửi ảnh báo giá${qrUrl(invoice, quote).isEmpty ? '' : ' + QR'} ${money(quoteDue(quote))}',
     ]);
@@ -3117,7 +3143,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       return;
     }
     _startSteps([
-      widget.own ? 'Lưu đơn tài sản (PC cũng thấy)' : 'Lưu báo giá đã thu tiền',
+      widget.own ? (serverLocked.value ? 'Lưu đơn tài sản trên máy này' : 'Lưu đơn tài sản (PC cũng thấy)') : 'Lưu báo giá đã thu tiền',
       lines.length > 1 ? 'Tạo ${lines.length} đơn trên Baostar' : 'Tạo đơn trên Baostar',
       if (cust != null) 'Nhắn ${cust!.customerName} đơn đã chạy',
     ]);

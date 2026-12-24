@@ -204,6 +204,7 @@ bool isAccountPrefKey(String k) =>
     k.startsWith('msgs_') ||
     k.startsWith('chatx_') ||
     k.startsWith(orderUnsavedKey) ||
+    k == Cloud.waitKey ||
     k.startsWith('testTo_');
 
 /// Tệp nháp trên máy của tài khoản: ảnh nháp bài đăng (post.dart) và thư mục nháp đăng hàng loạt.
@@ -844,7 +845,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 style: TextStyle(color: Bs.red, fontWeight: FontWeight.w600),
               ),
               onTap: () async {
-                if (await confirm(context, 'Đăng xuất?', 'Phải đăng nhập Facebook lại; API key Baostar trên máy sẽ bị xoá.')) session.signOut();
+                if (await confirm(context, 'Đăng xuất?', 'Phải đăng nhập Facebook lại; API key Baostar trên máy sẽ bị xoá.${Cloud.hasWaiting ? '\n\n⚠️ Máy đang giữ đơn / báo giá CHƯA đồng bộ vì máy chủ bị khoá: đăng xuất là mất.' : ''}')) session.signOut();
               },
             ),
           ],

@@ -6,6 +6,7 @@ import 'dart:isolate';
 import 'dart:math';
 
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 
@@ -71,8 +72,85 @@ class Cloud {
       if (gen != _gen) return;
       data = cached;
     }
+    // Đọc lại mỗi lần tải: luồng nhận chuyển khoản chạy ở isolate khác, phải thấy đơn màn chính vừa giữ trên máy.
+    final wait = await _readWait().catchError((_) => _wait);
+    if (gen != _gen) return;
+    _wait = wait;
+    data = _withWait(data);
     final r = await server('vault_get', {'userToken': userToken, 'have': _have()}, timeout: vaultTimeout);
     _merge(r['data'] as Map? ?? {}, userToken, gen);
+    if (_wait.isNotEmpty) _serial(_sendWait).ignore(); // máy chủ đã mở lại
+  }
+
+  // ── Máy chủ bị khoá (402): thay đổi của danh sách (báo giá, đơn, nhãn khách) giữ trên máy, mở lại thì gửi ──
+
+  static const waitKey = 'vaultWait';
+
+  /// Phần chưa gửi: { tên danh sách: { items, gone, mine } }; mine = id lập lúc máy chủ khoá (máy khác chưa từng thấy).
+  static Map _wait = {};
+  static bool get hasWaiting => _wait.isNotEmpty;
+  static bool isMine(String k, Object? id) => (_wait[k]?['mine'] as List? ?? const []).contains('$id');
+
+  static Future<Map> _readWait() async {
+    final p = await SharedPreferences.getInstance();
+    await p.reload();
+    return jsonDecode(p.getString(waitKey) ?? '{}') as Map;
+  }
+
+  static Future<void> _writeWait(Map w) async {
+    final p = await SharedPreferences.getInstance();
+    final s = jsonEncode(w);
+    if (!await (w.isEmpty ? p.remove(waitKey) : p.setString(waitKey, s))) throw ApiError('Không ghi được vào bộ nhớ máy');
+    _wait = jsonDecode(s) as Map; // bản riêng: nơi gọi còn sửa tiếp báo giá đang giữ
+  }
+
+  /// Kho [d] kèm phần chưa gửi. Giữ nguyên mốc "at" của máy chủ để lần tải sau vẫn nhận đúng phần đổi.
+  static Map _withWait(Map d) => _wait.isEmpty
+      ? d
+      : {
+          ...d,
+          for (final e in _wait.entries)
+            e.key: {
+              'at': (d[e.key] as Map?)?['at'],
+              // Máy chủ chưa có danh sách dạng gộp được: bỏ "gone" để lần lưu sau vẫn gửi đủ cả danh sách.
+              'value': mergeList((d[e.key] as Map?)?['value'] as Map?, e.value as Map)..removeWhere((k, _) => k == 'gone' && !_isList((d[e.key] as Map?)?['value'] as Map? ?? {})),
+            },
+        };
+
+  static Future<void> _keep(String k, List<Map> upsert, List<String> remove, int gen) async {
+    if (k == 'quotes' && upsert.any((q) => _num(q['scheduleAt']) > now())) {
+      throw ApiError('Máy chủ đang bị khoá nên không tự lên đơn theo giờ hẹn được. Bỏ giờ hẹn, tới giờ bấm Tạo đơn');
+    }
+    final w = await _readWait(), known = {for (final x in items(k)) '${x['id']}'};
+    if (gen != _gen) return; // đã đăng xuất
+    _stampNew(k, upsert);
+    final t = now();
+    await _writeWait({
+      ...w,
+      k: {
+        ...mergeList(w[k] as Map?, {
+          'items': upsert,
+          'gone': {for (final id in remove) id: t},
+        }),
+        'mine': [
+          ...?(w[k] as Map?)?['mine'] as List?,
+          for (final x in upsert)
+            if (!known.contains('${x['id']}')) '${x['id']}',
+        ],
+      },
+    });
+    data = _withWait(data);
+  }
+
+  /// Gửi phần giữ trên máy, giữ nguyên mốc sửa: máy khác sửa sau thì bản kia thắng, id đã xoá thì máy kia cũng xoá.
+  static Future<void> _sendWait() async {
+    final gen = _gen;
+    for (final k in [..._wait.keys]) {
+      final mine = {'items': _wait[k]['items'], 'gone': _wait[k]['gone']};
+      await _set('$k', _isList(part('$k')) ? mine : mergeList(part('$k'), mine));
+      if (gen != _gen) return;
+      await _writeWait({..._wait}..remove(k));
+    }
   }
 
   static Map<String, dynamic> _have() => {
@@ -89,6 +167,7 @@ class Cloud {
       for (final e in changed.entries)
         if (at(e.value) >= at(data[e.key])) e.key: e.value,
     };
+    data = _withWait(data);
     _writeCache(userToken, gen);
   }
 
@@ -126,6 +205,7 @@ class Cloud {
     _gen++;
     _loading = null;
     data = {};
+    _wait = {};
     token = null;
     await _writing; // lần ghi đang chờ không được tạo lại file sau khi đã xoá (dữ liệu khách còn trên máy sau đăng xuất)
     try {
@@ -151,7 +231,16 @@ class Cloud {
 
   /// Ghi danh sách: đọc bản mới nhất trên máy chủ, gộp với thay đổi của app rồi lưu (máy khác sửa cùng lúc không mất).
   static Future<void> saveList(String k, {List<Map> upsert = const [], List<String> remove = const []}) =>
-      _serial(() => _saveList(k, upsert: upsert, remove: remove));
+      _serial(() async {
+        final gen = _gen;
+        try {
+          await _saveList(k, upsert: upsert, remove: remove);
+        } on ApiError catch (e) {
+          if (!e.locked) rethrow;
+          return _keep(k, upsert, remove, gen);
+        }
+        if (_wait.isNotEmpty) await _sendWait().catchError((_) {}); // lỗi thì còn trên máy, lần tải sau gửi lại
+      });
 
   static Future<void> _saveList(String k, {List<Map> upsert = const [], List<String> remove = const []}) async {
     // Máy chủ tự gộp danh sách theo id (mergeLists trong fb-admin): chỉ gửi mục vừa đổi, khỏi tải kho trước mỗi lần lưu.
@@ -166,18 +255,22 @@ class Cloud {
   static bool _isList(Map v) => v['items'] is List && v['gone'] is Map;
 
   static Future<void> _sendList(String k, List<Map> upsert, List<String> remove, bool delta) async {
+    _stampNew(k, upsert);
+    final mine = {
+      'items': upsert,
+      'gone': {for (final id in remove) id: now()},
+    };
+    // Máy chủ chưa có danh sách này (hoặc dạng cũ thiếu "gone") thì không gộp: gửi đủ cả danh sách.
+    await _set(k, delta ? mine : mergeList(part(k), mine));
+  }
+
+  static void _stampNew(String k, List<Map> upsert) {
     final t = now();
     // Bản sửa phải có mốc lớn hơn bản đang lưu: hai lần ghi cùng một mili giây (vd khoá tạo đơn rồi mở khoá ngay) thì bản sau vẫn thắng.
     final old = {for (final x in (part(k)['items'] as List? ?? const []).whereType<Map>()) '${x['id']}': _stamp(x)};
     for (final x in upsert) {
       x['updatedAt'] = max(t, (old['${x['id']}'] ?? 0) + 1);
     }
-    final mine = {
-      'items': upsert,
-      'gone': {for (final id in remove) id: t},
-    };
-    // Máy chủ chưa có danh sách này (hoặc dạng cũ thiếu "gone") thì không gộp: gửi đủ cả danh sách.
-    await _set(k, delta ? mine : mergeList(part(k), mine));
   }
 
   /// Ghi phần dạng bảng khoá → giá trị (nhãn khách): gộp từng khoá theo mốc "at".
