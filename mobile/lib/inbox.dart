@@ -196,8 +196,21 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     ChatDrafts.load().then((_) => mounted ? setState(() {}) : null);
     // Đang mở app: hỏi máy chủ bot mỗi 15 giây (một lời gọi CSDL, không tốn hạn mức Facebook).
     _poll = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (appVisible && session.token != null && !loading) serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
+      if (appVisible && session.token != null && !loading) _pull(full: ++_polls % 20 == 0).catchError((_) {});
     });
+  }
+
+  int _polls = 0;
+  DateTime? _newest; // tin mới nhất máy chủ đã trả (giờ máy chủ)
+
+  /// Hỏi máy chủ bot. Lượt thường chỉ lấy hội thoại có tin mới; lượt đủ (5 phút/lần, mở lại app, tải lại) lấy cả danh sách
+  /// để cập nhật cả chỗ đã đọc / tạm dừng bot ở máy khác.
+  Future<void> _pull({bool full = true}) async {
+    final list = await serverConversations(session.token!, session.pages, since: full ? null : _newest?.subtract(const Duration(minutes: 1)));
+    for (final c in list) {
+      if (_newest == null || c.updated.isAfter(_newest!)) _newest = c.updated;
+    }
+    _merge(list);
   }
 
   Timer? _poll;
@@ -228,7 +241,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.paused && _saveTimer != null) _writeCache(); // sắp vào nền: lưu ngay, máy có thể tắt app
     if (s == AppLifecycleState.resumed) Push.batteryOk(); // quay về từ bảng cho phép chạy nền
-    if (s == AppLifecycleState.resumed && session.token != null && !loading) serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
+    if (s == AppLifecycleState.resumed && session.token != null && !loading) _pull().catchError((_) {});
   }
 
   String _pageIds = '';
@@ -307,7 +320,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     errors.clear();
     try {
       // 1) Máy chủ bot: một lời gọi, có tên + ảnh khách. 2) Facebook: từng Page song song, Page lỗi không chặn Page khác.
-      final fromServer = serverConversations(session.token!, session.pages).then(_merge).catchError((_) {});
+      final fromServer = _pull().catchError((_) {});
       final fromGraph = Future.wait(
         session.pages.map(
           (p) => loadConversations(p).then(_merge).catchError((e) {
@@ -749,9 +762,11 @@ class _ChatScreenState extends State<ChatScreen> {
       // Chỉ chờ khi đang gửi; tin gửi lỗi (vẫn nằm trong pending để chạm gửi lại) không được chặn việc tải tin mới.
       if (!appVisible || session.token == null || pending.any((m) => !failed.containsKey(m))) return;
       try {
-        final r = await serverMessages(session.token!, c);
+        final r = await serverMessages(session.token!, c, last: _serverLast);
         // So với lần hỏi máy chủ trước (giờ máy chủ lưu luôn trễ hơn giờ Facebook nên không so giờ được).
-        if (!mounted || r.messages.isEmpty || _mark(r.messages) == _serverMark) return;
+        if (!mounted || r.messages.isEmpty) return;
+        _serverLast = r.messages.last.at;
+        if (_mark(r.messages) == _serverMark) return;
         _serverMark = _mark(r.messages);
         load();
       } catch (_) {}
@@ -786,6 +801,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   List<Message> srv = []; // tin máy chủ bot trả lần trước: có chữ + tên nút của tin bot gửi dạng nút / thẻ
   AppLifecycleListener? _life;
+  DateTime? _serverLast;
   String? _serverMark; // tin cuối máy chủ trả lần trước
   String _mark(List<Message> m) => '${m.length}|${m.last.at.millisecondsSinceEpoch}|${m.last.text}';
 
@@ -952,7 +968,10 @@ class _ChatScreenState extends State<ChatScreen> {
           .then((r) {
             if (!mounted || gen < _srvApplied) return;
             _srvApplied = gen;
-            if (r.messages.isNotEmpty) _serverMark = _mark(r.messages);
+            if (r.messages.isNotEmpty) {
+              _serverMark = _mark(r.messages);
+              _serverLast = r.messages.last.at;
+            }
             srv = r.messages;
             setState(() {
               if (fromGraph) msgs = withBotText(msgs, srv, c.page.id);

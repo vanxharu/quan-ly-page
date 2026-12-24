@@ -74,12 +74,16 @@
     const u = user(); if (!u || !sb()) return setState('');
     await ensure();
     const meta = await DB.get(META, {});
-    const { data: row, error } = await sb().from('user_templates').select('data,updated_at').eq('user_id', u.id).maybeSingle();
+    const read = cols => sb().from('user_templates').select(cols).eq('user_id', u.id).maybeSingle();
+    // Hỏi mốc trước: bộ mẫu có ảnh nặng vài MB, chỉ tải khi máy chủ có bản khác.
+    let { data: row, error } = await read('updated_at');
     if (error) return setState('err', error.message);
     const sameUser = meta.user === u.id;
     // Máy chủ chưa có, hoặc máy này có sửa chưa đẩy lên → đẩy bộ ở máy lên.
     if (!row || (sameUser && meta.dirty)) return push();
     if (sameUser && meta.at === row.updated_at) return setState('ok');
+    ({ data: row, error } = await read('data,updated_at'));
+    if (error || !row) return setState('err', error?.message || 'Chưa đọc được bộ mẫu.');
     applying = true; // bộ trên máy chủ mới hơn (hoặc đổi tài khoản) → thay bộ trên máy
     try { for (const k of SYNC_KEYS) if (Array.isArray(row.data?.[k])) await DB.set(k, row.data[k]); } finally { applying = false; }
     await DB.set(META, { user: u.id, at: row.updated_at, dirty: false }); setState('ok');

@@ -67,9 +67,26 @@
   async function cloud(action, extra = {}) {
     if (!sb()) throw new Error('Không kết nối được máy chủ.');
     const { data, error } = await sb().functions.invoke('fb-admin', { body: { action, userToken: App.userToken, ...extra } });
-    if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch {} throw new Error(msg); }
+    if (error) { let msg = App.server.limitError?.(error) || error.message; try { msg = (await error.context.json()).error || msg; } catch {} throw new Error(msg); }
     if (data?.error) throw new Error(data.error);
     return data;
+  }
+  // Bản sao kho trên máy chủ (giữ trong bộ nhớ): gửi mốc từng phần đã có để máy chủ chỉ trả phần đổi, không tải lại vài MB ảnh tin mẫu mỗi lần.
+  let copy = { user: '', data: {} };
+  const have = () => Object.fromEntries(Object.entries(copy.data).map(([k, v]) => [k, v?.at]));
+  async function pull() {
+    if (copy.user !== V.user) copy = { user: V.user, data: {} };
+    const mine = copy, r = await cloud('vault_get', { have: have() });
+    mine.data = { ...mine.data, ...(r.data || {}) };
+    return JSON.parse(JSON.stringify(mine.data));
+  }
+  // So nội dung, bỏ qua thứ tự khoá (CSDL jsonb xếp lại khoá). Danh sách: mọi mục và mọi id đã xoá ở máy này đã có trên máy chủ.
+  const canon = v => JSON.stringify(v, (_k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x);
+  function saved(p, value, there) {
+    if (!there?.value) return false;
+    if (!p.list) return canon(value) === canon(there.value);
+    const by = new Map((there.value.items || []).map(x => [x.id, canon(x)])), gone = there.value.gone || {};
+    return by.size === value.items.length && value.items.every(x => by.get(x.id) === canon(x)) && Object.entries(value.gone || {}).every(([id, t]) => gone[id] >= t);
   }
   const oldServer = e => /Thiếu action|user_vault|schema cache|PGRST205|42P01|FB_APP_SECRET/i.test(String(e?.message || e));
   const snapshot = async () => Object.fromEntries(await Promise.all(Object.entries(PARTS).map(async ([k, p]) => [k, JSON.stringify(await p.get())])));
@@ -89,7 +106,7 @@
     if (!V.user) return;
     const meta = await DB.get(META, {}), parts = {};
     // Danh sách: kéo bản trên máy chủ về gộp trước khi gửi (máy khác vừa thêm đơn thì không bị mất).
-    let remote = null; try { remote = (await cloud('vault_get')).data || {}; } catch {}
+    let remote = null; try { remote = await pull(); } catch {}
     const file0 = window.metaDesktop?.vaultGet ? (await window.metaDesktop.vaultGet(V.user).catch(() => null))?.data || {} : {};
     for (const [k, p] of Object.entries(PARTS)) {
       let value = await p.get();
@@ -105,7 +122,11 @@
       for (const [k, v] of Object.entries(parts)) if (!file[k] || v.at >= (file[k].at || 0)) file[k] = v;
       await window.metaDesktop.vaultSet(V.user, file).catch(() => {});
     }
-    try { await cloud('vault_set', { parts }); for (const [k, v] of Object.entries(parts)) base[k] = v; V.cloud = 'ok'; V.error = ''; }
+    // Phần máy chủ đã có y hệt thì không gửi: gửi lại chỉ đổi mốc, làm mọi máy khác phải tải lại phần đó.
+    const send = Object.fromEntries(Object.entries(parts).filter(([k, v]) => !saved(PARTS[k], v.value, remote?.[k])));
+    try {
+      if (Object.keys(send).length) { const mine = copy, r = await cloud('vault_set', { parts: send, have: have() }); mine.data = { ...mine.data, ...(r.data || {}) }; }
+      for (const [k, v] of Object.entries(parts)) base[k] = send[k] || remote[k]; V.cloud = 'ok'; V.error = ''; }
     catch (e) { V.cloud = oldServer(e) ? 'old' : 'err'; V.error = e.message; }
     V.at = Date.now(); V.state = 'ok'; redraw();
   }
@@ -136,7 +157,7 @@
     const meta = await DB.get(META, {}), mine = meta.user === V.user ? meta.at || {} : {}; // đổi tài khoản Facebook: bản trên app coi như cũ nhất
     const file = window.metaDesktop?.vaultGet ? (await window.metaDesktop.vaultGet(V.user).catch(() => null))?.data || {} : {};
     let remote = {};
-    try { remote = (await cloud('vault_get')).data || {}; V.cloud = 'ok'; V.error = ''; } catch (e) { V.cloud = oldServer(e) ? 'old' : 'err'; V.error = e.message; }
+    try { remote = await pull(); V.cloud = 'ok'; V.error = ''; } catch (e) { V.cloud = oldServer(e) ? 'old' : 'err'; V.error = e.message; }
     const at = { ...mine }, got = [];
     applying = true;
     try {

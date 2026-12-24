@@ -207,9 +207,10 @@ String convSignature(Iterable<Conversation> list) => [
 ].join('\n');
 
 /// Hộp thư từ máy chủ bot: một lời gọi cho mọi Page (chỉ Page đã "Kết nối Page" với máy chủ).
-Future<List<Conversation>> serverConversations(String userToken, List<FbPage> pages) async {
+/// [since]: chỉ lấy hội thoại có tin từ mốc này (hỏi định kỳ, khỏi tải lại cả 300 hội thoại).
+Future<List<Conversation>> serverConversations(String userToken, List<FbPage> pages, {DateTime? since}) async {
   final byId = {for (final p in pages) p.id: p};
-  final rows = (await server('inbox', {'userToken': userToken}))['conversations'] as List? ?? [];
+  final rows = (await server('inbox', {'userToken': userToken, 'since': ?since?.toUtc().toIso8601String()}))['conversations'] as List? ?? [];
   return [
     for (final r in rows.whereType<Map>())
       if (byId['${r['page_id']}'] != null) Conversation.fromRow(byId['${r['page_id']}']!, r),
@@ -217,8 +218,9 @@ Future<List<Conversation>> serverConversations(String userToken, List<FbPage> pa
 }
 
 /// Tin nhắn từ máy chủ bot + mốc khách đã xem (readAt) và lần cuối khách nhắn (đã nhận tin trước đó).
-Future<({List<Message> messages, DateTime? readAt, DateTime? lastCustomer, DateTime? deliveredAt})> serverMessages(String userToken, Conversation c) async {
-  final j = await server('inbox', {'userToken': userToken, 'pageId': c.page.id, 'psid': c.customerId});
+Future<({List<Message> messages, DateTime? readAt, DateTime? lastCustomer, DateTime? deliveredAt})> serverMessages(String userToken, Conversation c, {DateTime? last}) async {
+  // last: giờ tin cuối đã có; máy chủ không có tin mới hơn thì trả danh sách rỗng.
+  final j = await server('inbox', {'userToken': userToken, 'pageId': c.page.id, 'psid': c.customerId, 'last': ?last?.toUtc().toIso8601String()});
   final rows = j['messages'] as List? ?? [];
   return (
     messages: [
@@ -577,6 +579,8 @@ Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {D
     if (bad) onTokenExpired?.call();
     throw ApiError(msg, bad ? 190 : null);
   }
+  // Supabase khoá cả project khi vượt hạn mức gói: mọi lời gọi trả 402 cho tới chu kỳ mới hoặc khi nâng gói.
+  if (r.statusCode == 402) throw ApiError('Supabase đang tạm khoá máy chủ bot vì vượt hạn mức gói (lỗi 402). Xem supabase.com › Usage; tự mở lại khi sang chu kỳ mới hoặc khi nâng gói.');
   if (r.statusCode >= 400) throw ApiError('Máy chủ trả lỗi HTTP ${r.statusCode}');
   return j;
 }

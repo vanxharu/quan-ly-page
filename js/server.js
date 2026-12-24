@@ -5,10 +5,12 @@
   const KEY = 'sb_publishable_MWXmQ59hooGPVZEtGaqkIA_XOvzsxlZ'; // khoá công khai, bảng đã bật RLS
   const sb = window.supabase?.createClient(URL, KEY);
   const S = App.server = { sb, user: null, ready: false, livePages: new Set() };
+  // Supabase trả 402 cho mọi lời gọi khi project vượt hạn mức gói (dung lượng tải…): nói rõ thay vì "non-2xx status code".
+  S.limitError = e => e?.context?.status === 402 ? 'Supabase đang tạm khoá máy chủ bot vì vượt hạn mức gói (lỗi 402). Xem supabase.com › Usage; tự mở lại khi sang chu kỳ mới hoặc khi nâng gói.' : '';
   S.call = async (action, body = {}) => {
     const { data, error } = await sb.functions.invoke('fb-admin', { body: { action, ...body } });
     if (error) {
-      let msg = error.message;
+      let msg = S.limitError(error) || error.message;
       try { msg = (await error.context.json()).error || msg; } catch {}
       throw new Error(msg);
     }

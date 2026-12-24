@@ -267,8 +267,9 @@ const fillFollowup = (t, q, name) => String(t).replace(/\{tên\}/g, String(name 
   .replace(/\{mã\}/g, q.payCode || '').replace(/\{tiền\}/g, Math.max(0, Number(q.sell || 0) - Number(q.paidAmount || 0)).toLocaleString('vi-VN'));
 // Tìm khách theo đúng tên (không phân biệt hoa thường): thoát % _ \ để ilike không coi là ký tự đại diện.
 const likeName = n => encodeURIComponent(n.replace(/[*,()]/g, '').replace(/[\\%_]/g, '\\$&'));
-async function followups(now = Date.now()) {
-  const rows = await db(`user_vault?select=fb_user_id,fu:data->followup,quotes:data->quotes&data->followup->value->>enabled=eq.true`);
+const NEVER = 9e15;
+async function followups(now = Date.now(), rows = null) {
+  rows ||= await db(`user_vault?select=fb_user_id,fu:data->followup,quotes:data->quotes&data->followup->value->>enabled=eq.true`);
   let sent = 0;
   for (const r of rows || []) {
     const cfg = r.fu?.value || {}, hours = Math.min(20, Math.max(1, Number(cfg.hours) || 3)), text = String(cfg.text || '').trim();
@@ -391,18 +392,22 @@ function doneMessage(group, text, name) {
   return `Dạ đơn ${svcName(o)} của mình đã HOÀN THÀNH ✅${o.link ? `\n• Link: ${o.link}` : ''}\n• Đã tăng: ${vn(q)}${Number.isFinite(start) && start != null ? ` (từ ${vn(start)} → ${vn(start + q)})` : ''}\nMình kiểm tra giúp shop nha. Cảm ơn mình đã tin tưởng và ủng hộ shop ạ 🙏❤️`;
 }
 // Ghi các trường đã đổi vào phần 'orders' (đọc lại bản mới nhất ngay trước khi ghi: PC/app vừa sửa thì không mất).
-const patchOrders = (uid, patches, now) => editVault(uid, d => {
+// Trả mốc "at" mới của phần đơn nếu không máy nào sửa đơn từ lúc đọc (readAt) tới lúc ghi; có sửa xen vào → null, lượt sau đọc lại.
+const patchOrders = async (uid, patches, now, readAt) => { let same = false; const saved = await editVault(uid, d => {
   if (!d.orders?.value) return false;
-  const v = d.orders.value;
+  const v = d.orders.value; same = d.orders.at === readAt;
   d.orders = bump(d.orders, now, { ...v, items: (v.items || []).map(o => patches[o.id] ? { ...o, ...patches[o.id], updatedAt: now } : o) });
-});
-async function orderWatch(now = Date.now()) {
-  const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,orders:data->orders,dn:data->donenotify`);
+}); return same ? saved.orders?.at ?? null : null; };
+// Mỗi dòng trong rows nhận thêm plan: { at, next, st, waits } cho cronVaults biết khi nào mới cần đọc lại cả phần đơn.
+const PROGRESS_SAVE = 2 * 36e5;
+async function orderWatch(now = Date.now(), rows = null) {
+  rows ||= await db(`user_vault?select=fb_user_id,svc:data->svc,orders:data->orders,dn:data->donenotify`);
   const out = { checked: 0, updated: 0, notified: 0, waiting: 0 };
   for (const r of rows || []) {
     const uid = String(r.fb_user_id || ''), svc = r.svc?.value || {}, cfg = r.dn?.value || {}, gone = r.orders?.value?.gone || {};
     if (!/^\d+$/.test(uid)) continue;
     const items = (r.orders?.value?.items || []).filter(o => o?.id && !gone[o.id] && o.source === 'service');
+    const plan = r.plan = { at: r.orders?.at ?? null, next: NEVER, st: {}, waits: [] }, by = t => { plan.next = Math.min(plan.next, t); };
     const patches = {}, patch = (o, p) => { if (Object.keys(p).length) { patches[o.id] = { ...(patches[o.id] || {}), ...p }; Object.assign(o, p); } };
     // 1. Hỏi API trạng thái đơn chưa xong (tạo trong 30 ngày).
     const open = items.filter(o => o.providerOrderId && !SVC_FINAL.test(o.svcStatus || '') && now - Number(o.at || 0) < 30 * 864e5);
@@ -423,13 +428,16 @@ async function orderWatch(now = Date.now()) {
         if (o.status !== 'done' || !/^completed$/i.test(o.svcStatus || '') || o.doneSentAt || o.warrantyFor || isVip(o) || !/^\d+$/.test(String(o.pageKey || ''))) continue;
         const at = Number(o.completedAt || 0);
         // Chờ 8 phút sau khi xong: PC đang bật kế hoạch tự động có thể đã gửi tin hoàn thành (kèm ảnh) và ghi doneSentAt.
-        if (!at || at < since || now - at < 8 * 60e3 || now - at > 7 * 864e5) continue;
+        if (!at || at < since || now - at > 7 * 864e5) continue;
+        if (now - at < 8 * 60e3) { by(at + 8 * 60e3); continue; }
         const ref = o.payCode && Number(o.groupSize) > 1 ? 'pc:' + o.payCode : o.id;
         if (!groups.has(ref)) groups.set(ref, ref.startsWith('pc:') ? items.filter(x => x.payCode === o.payCode) : [o]);
       }
       for (const [ref, group] of groups) {
         if (!group.every(x => SVC_FINAL.test(x.svcStatus || ''))) continue; // báo giá nhiều dịch vụ: chờ xong hết rồi báo 1 tin
+        if (!group.some(x => x.doneSentAt)) for (const x of group) if (now - Number(x.completedAt || 0) < 8 * 60e3) by(Number(x.completedAt) + 8 * 60e3);
         if (group.some(x => x.doneSentAt || now - Number(x.completedAt || 0) < 8 * 60e3)) continue; // đơn cuối cũng chờ 8 phút; PC đã báo 1 đơn trong nhóm thì thôi
+        if (out.notified >= 30) by(now);
         if (!/^[\w:.-]{1,100}$/.test(ref) || out.notified >= 30) continue;
         const o = group.find(x => x.status === 'done'), pid = String(o.pageKey), name = String(o.customer?.name || '');
         const conv = o.psid ? (await db(`conversations?page_id=eq.${pid}&psid=eq.${encodeURIComponent(o.psid)}&select=psid,name,last_customer_at`))?.[0]
@@ -437,6 +445,8 @@ async function orderWatch(now = Date.now()) {
         const lastCust = Date.parse(conv?.last_customer_at || '') || 0, token = conv ? await pageToken(pid) : null;
         if (!conv || !token || now - lastCust > 23.5 * 36e5) { // quá 24 giờ / Page chưa nối máy chủ: chờ khách nhắn lại
           for (const x of group) if (!x.doneWaitAt) patch(x, { doneWaitAt: now });
+          // Có mã khách và Page đã nối: lượt sau chỉ hỏi "khách này nhắn lại chưa"; không thì 30 phút xem lại một lần.
+          if (conv && token) plan.waits.push([pid, String(conv.psid)]); else by(now + 30 * 60e3);
           out.waiting++; continue;
         }
         // Giữ khoá trước khi gửi (2 lượt cron chạy chồng không gửi 2 lần); gửi lỗi thì trả khoá để thử lại lượt sau.
@@ -449,12 +459,14 @@ async function orderWatch(now = Date.now()) {
           for (const x of group) patch(x, { doneSentAt: now, doneWaitAt: 0 });
           out.notified++;
         } catch (e) {
+          by(now); // gửi lỗi: lượt sau thử lại
           await db(`app_config?key=eq.${encodeURIComponent('od:' + ref)}`, { method: 'DELETE' }).catch(() => {});
           await db('logs', { method: 'POST', body: { page_id: pid, kind: 'error', detail: { where: 'order_done', ref, message: e.message } } }).catch(() => {});
         }
       }
     }
-    if (Object.keys(patches).length) { out.updated += Object.keys(patches).length; await patchOrders(uid, patches, now); }
+    if (Object.keys(patches).length) { out.updated += Object.keys(patches).length; plan.at = await patchOrders(uid, patches, now, plan.at); }
+    for (const o of open) if (!SVC_FINAL.test(o.svcStatus || '')) { plan.st[String(o.providerOrderId)] = String(o.svcStatus || ''); if (svc.apiKey) by(now + PROGRESS_SAVE); }
   }
   return out;
 }
@@ -624,8 +636,17 @@ async function fbUser(userToken) {
 }
 // have = { phần: at } máy đã có: chỉ trả phần đổi (app điện thoại giữ bản sao, khỏi tải lại vài MB ảnh tin mẫu mỗi lần).
 const changedParts = (data, have) => !have || typeof have !== 'object' ? data : Object.fromEntries(Object.entries(data).filter(([k, v]) => have[k] !== v?.at));
+// Máy đã có bản sao: hỏi mốc của từng phần trước, chỉ đọc từ CSDL phần đã đổi. Phần mới thêm vào kho phải ghi tên vào đây.
+const VAULT_PARTS = ['orders', 'quotes', 'crm', 'crmApp', 'tpl', 'vars', 'svc', 'svcweb', 'auto', 'shop', 'inbox', 'plan', 'followup', 'donenotify'];
 async function vault_get({ userToken, have }) {
   const id = await fbUser(userToken);
+  if (have && typeof have === 'object' && Object.keys(have).length) {
+    const names = [...new Set([...VAULT_PARTS, ...Object.keys(have)])].filter(k => /^\w{1,40}$/.test(k));
+    const ats = (await db(`user_vault?fb_user_id=eq.${id}&select=updated_at,${names.map(k => `${k}:data->${k}->at`).join(',')}`))?.[0] || {};
+    const changed = names.filter(k => ats[k] != null && ats[k] !== have[k]);
+    const row = changed.length ? (await db(`user_vault?fb_user_id=eq.${id}&select=${changed.map(k => `${k}:data->${k}`).join(',')}`))?.[0] || {} : {};
+    return { user: id, data: Object.fromEntries(changed.filter(k => row[k]).map(k => [k, row[k]])), updated_at: ats.updated_at || null };
+  }
   const row = (await db(`user_vault?fb_user_id=eq.${id}&select=data,updated_at`))?.[0];
   return { user: id, data: changedParts(row?.data || {}, have), updated_at: row?.updated_at || null };
 }
@@ -741,10 +762,15 @@ async function userPages(userToken) {
   const ids = [...new Set(((await db(`push_devices?fb_user_id=eq.${id}&select=page_ids`)) || []).flatMap(r => r.page_ids || []))];
   return cacheSet(pagesCache, userToken, ids.length ? ids : await myPages(userToken));
 }
-async function inbox({ userToken, pageId, psid }) {
+// since: chỉ hội thoại có tin mới từ mốc đó. last: giờ tin cuối máy đã có → không có tin mới thì trả rỗng, khỏi gửi lại 50 tin mỗi 10 giây.
+async function inbox({ userToken, pageId, psid, since, last }) {
   const ids = await userPages(userToken);
   if (pageId) {
     if (!/^\d+$/.test(String(pageId)) || !/^\d+$/.test(String(psid)) || !ids.includes(String(pageId))) throw new Error('Không có quyền xem hội thoại này.');
+    if (last && Date.parse((await db(`messages?page_id=eq.${pageId}&psid=eq.${psid}&order=created_at.desc&limit=1&select=created_at`))?.[0]?.created_at) === Date.parse(last)) {
+      await db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}&unread=gt.0`, { method: 'PATCH', body: { unread: 0 } }).catch(() => {});
+      return { messages: [], same: true };
+    }
     const [messages, conv, dlv] = await Promise.all([
       db(`messages?page_id=eq.${pageId}&psid=eq.${psid}&order=created_at.desc&limit=50&select=from_page,text,created_at`),
       db(`conversations?page_id=eq.${pageId}&psid=eq.${psid}&select=read_watermark,last_customer_at&limit=1`).catch(() => []),
@@ -756,7 +782,7 @@ async function inbox({ userToken, pageId, psid }) {
     return { messages, readAt: conv?.[0]?.read_watermark || null, lastCustomerAt: conv?.[0]?.last_customer_at || null, deliveredAt: dlv?.[0]?.value || null };
   }
   if (!ids.length) return { conversations: [] };
-  return { conversations: await db(`conversations?page_id=in.(${ids.join(',')})&last_customer_at=not.is.null&order=last_at.desc&limit=300&select=page_id,psid,name,pic,last_text,last_at,unread,last_customer_at,bot_paused_until`) };
+  return { conversations: await db(`conversations?page_id=in.(${ids.join(',')})&last_customer_at=not.is.null${Number.isNaN(Date.parse(since)) ? '' : `&last_at=gte.${new Date(since).toISOString()}`}&order=last_at.desc&limit=300&select=page_id,psid,name,pic,last_text,last_at,unread,last_customer_at,bot_paused_until`) };
 }
 
 // App Android: bình luận khách mà webhook đã lưu (logs kind=comment_in) trong `days` ngày gần nhất, chỉ Page của người dùng.
@@ -873,8 +899,8 @@ async function run_flow({ userToken, pageId, psid, flowId, stepId }) {
 }
 
 // ── Khách bấm "Tôi đã chuyển khoản" trên báo giá của bot mà 10 phút chưa thấy tiền (app chưa tự nhận): nhắn khách chờ admin, 1 lần ──
-async function paidWaits(now = Date.now()) {
-  const rows = await db(`user_vault?select=fb_user_id,quotes:data->quotes&data->quotes->>value=like.*saidPaidAt*`);
+async function paidWaits(now = Date.now(), rows = null) {
+  rows ||= await db(`user_vault?select=fb_user_id,quotes:data->quotes&data->quotes->>value=like.*saidPaidAt*`);
   let sent = 0;
   for (const r of rows || []) {
     const uid = String(r.fb_user_id || ''), due = (r.quotes?.value?.items || []).filter(q => q.state === 'quote' && Number(q.saidPaidAt) > 0 && !q.waitSentAt
@@ -899,6 +925,61 @@ async function paidWaits(now = Date.now()) {
     });
   }
   return { paidWaits: sent };
+}
+
+// ── Các việc định kỳ dựa vào kho (báo giá, đơn) ──
+// Cron chạy mỗi phút. Đọc cả phần báo giá + đơn mỗi lượt tốn dung lượng tải của Supabase (vượt hạn mức gói → mọi lời gọi trả 402),
+// nên mỗi lượt chỉ đọc mốc "at" của từng phần. Kho không đổi và chưa tới giờ có việc (ghi ở app_config 'cron:<uid>') thì bỏ qua.
+// Giờ sớm nhất cần xem lại phần báo giá: hẹn lên đơn, báo "chưa thấy tiền" sau 10 phút, nhắc khách chưa chuyển khoản.
+function quotesNext(quotes, fu, now) {
+  const gone = quotes?.value?.gone || {}, cfg = fu?.value || {}, wait = Math.min(20, Math.max(1, Number(cfg.hours) || 3)) * 36e5;
+  const remind = cfg.enabled === true && String(cfg.text || '').trim();
+  let next = NEVER; const by = t => { next = Math.min(next, t); };
+  for (const q of quotes?.value?.items || []) {
+    if (!q || gone[q.id]) continue;
+    if (q.state === 'paid' && Number(q.scheduleAt) > 0) by(Number(q.scheduleAt));
+    if (q.state !== 'quote') continue;
+    if (Number(q.saidPaidAt) > 0 && !q.waitSentAt && now - Number(q.saidPaidAt) < 23 * 36e5) by(Number(q.saidPaidAt) + 10 * 60e3 + 1);
+    // Đã tới giờ nhắc mà vẫn còn trong danh sách (đã nhắc, hoặc khách đang trao đổi): 30 phút xem lại một lần.
+    if (remind && now - Number(q.at) <= 22 * 36e5) by(now - Number(q.at) < wait ? Number(q.at) + wait : now + 30 * 60e3);
+  }
+  return next;
+}
+async function cronVaults(now = Date.now(), watch = true) {
+  const out = {}, add = r => { for (const [k, v] of Object.entries(r)) out[k] = typeof v === 'number' ? (out[k] || 0) + v : v; };
+  const heads = (await db('user_vault?select=fb_user_id,q:data->quotes->at,f:data->followup->at,o:data->orders->at,s:data->svc->at,d:data->donenotify->at')) || [];
+  const marks = new Map(((await db('app_config?key=like.cron:*&select=key,value')) || []).map(m => [m.key, m.value]));
+  let scheduled = false;
+  for (const h of heads) {
+    const uid = String(h.fb_user_id || ''), key = `cron:${uid}`; if (!/^\d+$/.test(uid)) continue;
+    const before = marks.get(key) || '{}'; let m = {}; try { m = JSON.parse(before) || {}; } catch {}
+    if (h.q != null && (m.qv !== `${h.q}|${h.f}` || now >= m.qn)) try {
+      const rows = (await db(`user_vault?fb_user_id=eq.${uid}&select=fb_user_id,quotes:data->quotes,fu:data->followup`)) || [], r = rows[0] || {};
+      if (!scheduled && (r.quotes?.value?.items || []).some(q => q?.state === 'paid' && Number(q.scheduleAt) > 0 && Number(q.scheduleAt) <= now)) { scheduled = true; add(await scheduledOrders(now)); }
+      add(await paidWaits(now, rows));
+      if (r.fu?.value?.enabled === true) add(await followups(now, rows));
+      m.qv = `${r.quotes?.at ?? null}|${r.fu?.at ?? null}`; m.qn = quotesNext(r.quotes, r.fu, now);
+    } catch (e) { out.quoteError = e.message; }
+    if (watch && h.o != null) try {
+      let due = m.ov !== `${h.o}|${h.s}|${h.d}` || now >= m.on;
+      if (!due && Object.keys(m.st || {}).length) {
+        const s = (await db(`user_vault?fb_user_id=eq.${uid}&select=apiKey:data->svc->value->>apiKey,apiUrl:data->svc->value->>apiUrl`))?.[0];
+        // Đơn đang chạy: chỉ hỏi Baostar trạng thái; có đơn đổi trạng thái mới đọc kho.
+        const st = s?.apiKey ? await svcStatuses(s, Object.keys(m.st)).catch(() => ({})) : {};
+        due = Object.entries(m.st).some(([id, was]) => st[id]?.status && !st[id].error && String(st[id].status) !== was);
+      }
+      if (!due && m.waits?.length) due = !!(await db(`conversations?page_id=in.(${[...new Set(m.waits.map(w => w[0]))].join(',')})&psid=in.(${[...new Set(m.waits.map(w => w[1]))].join(',')})&last_customer_at=gt.${new Date(m.oAt || 0).toISOString()}&select=psid&limit=1`))?.length;
+      if (due) {
+        const rows = (await db(`user_vault?fb_user_id=eq.${uid}&select=fb_user_id,svc:data->svc,orders:data->orders,dn:data->donenotify`)) || [], r = rows[0] || {};
+        add(await orderWatch(now, rows));
+        const p = r.plan || { at: null, next: NEVER, st: {}, waits: [] };
+        Object.assign(m, { ov: `${p.at}|${r.svc?.at ?? null}|${r.dn?.at ?? null}`, on: p.next, st: p.st, waits: p.waits, oAt: now });
+      }
+    } catch (e) { out.orderWatchError = e.message; }
+    const after = JSON.stringify(m);
+    if (after !== before) await db('app_config?on_conflict=key', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key, value: after } }).catch(() => {});
+  }
+  return out;
 }
 
 async function bot({ userToken, pageId, enabled, psid, minutes }) {
@@ -998,10 +1079,7 @@ async function serve(req) {
     if (!want || cronKey !== want) return json({ error: 'Sai khoá.' }, 401);
     try {
       const out = await publish_due();
-      Object.assign(out, await scheduledOrders().catch(e => ({ scheduleError: e.message })));
-      Object.assign(out, await paidWaits().catch(e => ({ paidWaitError: e.message })));
-      if (new Date().getUTCMinutes() % 5 === 0) Object.assign(out, await followups().catch(e => ({ followupError: e.message })));
-      if (new Date().getUTCMinutes() % 3 === 0) Object.assign(out, await orderWatch().catch(e => ({ orderWatchError: e.message })));
+      Object.assign(out, await cronVaults(Date.now(), new Date().getUTCMinutes() % 3 === 0).catch(e => ({ vaultError: e.message })));
       return json(out);
     } catch (e) { return json({ error: e.message }, 500); }
   }
@@ -1026,4 +1104,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, doneMessage, statusPatch, scheduledOrders, orderTarget, placedText, svcName, editVault, splitText, serve };
+if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, cronVaults, quotesNext, doneMessage, statusPatch, scheduledOrders, orderTarget, placedText, svcName, editVault, splitText, serve };
