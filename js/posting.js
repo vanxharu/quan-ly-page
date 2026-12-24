@@ -93,8 +93,9 @@
       let todo=list.filter(page=>!sent.ids.has(page.id));
       if(!todo.length){if(!confirm('Bài này vừa gửi lên các Page đang chọn rồi. Gửi thêm lần nữa?'))return;todo=list;}
       else if(todo.length<list.length)log('pending',`Bỏ qua ${list.length-todo.length} Page đã có bài này.`);
-      for(const page of todo){try{const result=await App.publish(page,text,file,when?Math.floor(when/1000):0,{messageButton});sent.ids.add(page.id);log('ok',`✓ ${page.name}: ${when?'đã hẹn '+fmtTime(when):'đã đăng'} (${result.post_id||result.id})`);
-        $('poLog').append(h('div',{className:'row'},App.metaLink(when?App.metaScheduledUrl(page.id):App.metaPostUrl(result.post_id||result.id),when?'Xem lịch hẹn trên Meta ↗':'Xem bài ↗')));}catch(e){log('err',`✗ ${page.name}: ${e.message}`);}}
+      const task=App.task?.('post',`📣 ${when?'Hẹn':'Đăng'} bài lên ${todo.length} Page`,todo.length);
+      try{for(const page of todo){task?.say('Đang gửi: '+page.name);try{const result=await App.publish(page,text,file,when?Math.floor(when/1000):0,{messageButton});sent.ids.add(page.id);task?.step('ok',page.name);log('ok',`✓ ${page.name}: ${when?'đã hẹn '+fmtTime(when):'đã đăng'} (${result.post_id||result.id})`);
+        $('poLog').append(h('div',{className:'row'},App.metaLink(when?App.metaScheduledUrl(page.id):App.metaPostUrl(result.post_id||result.id),when?'Xem lịch hẹn trên Meta ↗':'Xem bài ↗')));}catch(e){task?.step('fail',`${page.name}: ${e.message}`);log('err',`✗ ${page.name}: ${e.message}`);}}}finally{task?.end();}
     }catch(e){log('err','Chưa gửi được bài: '+e.message);}finally{publishing=false;refresh();}
   }
   async function toQueue(){
@@ -156,7 +157,9 @@
       if (!posts.length) return toast('Không có bài hẹn nào để huỷ.');
       if (!confirm(`Huỷ và xoá ${posts.length} ${label} trên Facebook? Bài sẽ không được đăng và không khôi phục được.`)) return;
       const gone = [], failed = [];
-      await pool(posts, 3, async p => { try { await App.dropScheduled(p); gone.push(p.id); } catch (e) { failed.push(`${p.page.name}: ${e.message}`); } });
+      const task = App.task?.('cancel', `🗑 Huỷ ${posts.length} bài hẹn`, posts.length);
+      await pool(posts, 3, async p => { try { await App.dropScheduled(p); gone.push(p.id); task?.step('ok'); } catch (e) { failed.push(`${p.page.name}: ${e.message}`); task?.step('fail', failed.at(-1)); } });
+      task?.end(failed[0]);
       await syncQueue(gone); SC.selected.clear();
       toast(`Đã huỷ ${gone.length}/${posts.length} bài hẹn.${failed.length ? ' Lỗi: ' + failed.slice(0, 3).join('; ') : ''}`, 6000);
       await this.refresh();

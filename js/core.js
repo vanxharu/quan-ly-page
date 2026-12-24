@@ -433,6 +433,33 @@ App.adAccount = async () => {
 };
 // App Windows: điền sẵn trình soạn bài Business Suite (ảnh + nội dung) ở cột bên; bạn bật "Gửi tin nhắn", chọn giờ và bấm Đăng.
 // Không cần tài khoản quảng cáo. Chờ tới khi bạn đăng xong (trang rời trình soạn) rồi mới sang bài tiếp theo.
+// Thanh tiến trình trên đầu nội dung: mọi việc chạy hàng loạt ghim ở đây, chuyển tab nào cũng thấy, giữ tới khi bấm ✕ (✕ chỉ ẩn thanh, việc vẫn chạy).
+// key trùng = lần chạy mới thay thanh cũ. open: bấm vào thanh (mặc định quay lại tab đã bấm chạy); gán lại t.open được. stop: hiện nút Dừng.
+App.task = (key, title, total, { open, stop } = {}) => {
+  let dock = $('taskDock');
+  if (!dock) {
+    $('main').prepend(dock = h('div', { id: 'taskDock', className: 'task-dock', role: 'region', 'aria-label': 'Tiến trình đang chạy' }));
+    new ResizeObserver(() => document.documentElement.style.setProperty('--task-dock-h', dock.offsetHeight + 'px')).observe(dock);
+  }
+  const from = App.current(), n = { ok: 0, fail: 0, skip: 0 }; let ended = false, text = 'Đang chạy…';
+  const ico = h('span', { className: 'task-ico' }), sum = h('span', { className: 'task-sum' }), note = h('span', { className: 'task-note' }), fill = h('span');
+  const stopBtn = stop ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Dừng', onclick: () => { stopBtn.disabled = true; stop(); } }) : null;
+  const el = h('div', { className: 'task-row', dataset: { task: key } },
+    h('button', { type: 'button', className: 'task-main', title: 'Bấm để xem chi tiết', onclick: () => t.open() }, ico, h('b', { textContent: title }), sum, note),
+    stopBtn, h('button', { type: 'button', className: 'icon-btn task-x', title: 'Đóng thanh này (việc đang chạy vẫn chạy tiếp)', 'aria-label': 'Đóng thanh tiến trình', textContent: '✕', onclick: () => el.remove() }),
+    h('div', { className: 'svc-prog-bar' }, fill));
+  const paint = () => { const done = n.ok + n.fail + n.skip;
+    el.dataset.state = !ended ? 'run' : n.fail || done < total ? 'warn' : 'ok';
+    ico.textContent = { run: '⏳', warn: '⚠', ok: '✓' }[el.dataset.state];
+    sum.textContent = `${done}/${total}` + (n.ok ? ` · ✓ ${n.ok}` : '') + (n.fail ? ` · ✗ ${n.fail} lỗi` : '') + (n.skip ? ` · bỏ qua ${n.skip}` : '');
+    note.textContent = note.title = text; fill.style.width = `${total ? Math.round(done / total * 100) : 0}%`; };
+  const t = { open: open || (() => App.show(from)),
+    say(s) { text = s; paint(); },
+    step(state, s) { n[state]++; if (s) text = s; paint(); }, // state: ok | fail | skip
+    end(s) { if (ended) return; ended = true; stopBtn?.remove(); text = s || (n.ok + n.fail + n.skip < total ? 'Đã dừng giữa chừng' : 'Đã xong'); paint(); } };
+  dock.querySelector(`[data-task="${CSS.escape(key)}"]`)?.remove(); dock.append(el); paint();
+  return t;
+};
 // Thanh tiến độ đăng qua Business Suite (góc dưới phải): từng bước ✓ / đang làm / ✗, app Windows báo về qua App.composeProgress.
 // Bảng tiến độ góc dưới phải: phần "lượt nhiều bài" (#cpBatch) + phần các bước của bài đang đăng qua Business Suite (#cpSteps).
 const ICON = { wait: '○', run: '⏳', ok: '✓', fail: '✗', manual: '✋' }, TONE = { ok: 'var(--green,#059669)', fail: 'var(--red,#DC2626)', manual: 'var(--amber,#D97706)', run: 'var(--brand,#6D28D9)' };
@@ -441,11 +468,11 @@ const progressBox = () => {
   if (!box) {
     box = h('div', { id: 'composeProgress', className: 'cp-box', role: 'status', 'aria-live': 'polite' },
       h('div', { className: 'cp-head' }, h('span', { className: 'cp-head-ico', textContent: '📅' }), h('strong', { id: 'cpTitle' }),
-        h('button', { type: 'button', className: 'icon-btn cp-x', 'aria-label': 'Ẩn bảng tiến độ', textContent: '✕', onclick: () => box.remove() })),
+        h('button', { type: 'button', className: 'icon-btn cp-x', 'aria-label': 'Ẩn bảng tiến độ', textContent: '✕', onclick: () => { box.hidden = true; } })),
       h('div', { id: 'cpBatch' }), h('div', { id: 'cpSteps' }));
     document.body.append(box);
   }
-  clearTimeout(box._hide);
+  if (!box._batch) box.hidden = false; // đang chạy cả lượt mà đã ẩn thì không tự bật lại (thanh trên đầu vẫn chạy)
   return box;
 };
 const bar = (id, pct, color) => h('div', { className: 'cp-track' }, h('div', { id, className: 'cp-fill', style: `width:${pct}%;${color ? 'background:' + color : ''}` }));
@@ -475,13 +502,15 @@ App.batchProgress = {
     $('cpSteps').replaceChildren();
     $('cpBatch').replaceChildren(h('div', { className: 'cp-sum' }, h('span', { id: 'cpBatchSum' }), h('span', { id: 'cpBatchPct', className: 'cp-pct' })), bar('cpBatchBar', 0),
       h('ol', { id: 'cpBatchList', className: 'cp-posts' }, ...items.map(postRow)));
-    box._batch = items.length; this.sum();
+    box._batch = items.length; box.hidden = false; this.sum();
+    this.task = App.task('schedule', `📅 Lên lịch ${items.length} bài`, items.length, { open: () => { App.show('planner'); box.hidden = false; } });
   },
   set(id, state, note = '') {
     const li = $('cpBatchList')?.querySelector(`[data-item="${CSS.escape(String(id))}"]`); if (!li) return;
     li.dataset.state = state; li.querySelector('.cp-icon').textContent = ICON[state] || '○'; li.querySelector('.cp-badge-txt').textContent = BADGE[state] || '';
     li.querySelector('.cp-note').textContent = note;
-    if (state === 'run') li.scrollIntoView({ block: 'nearest' });
+    const name = li.querySelector('.cp-post-name').textContent;
+    if (state === 'run') { li.scrollIntoView({ block: 'nearest' }); this.task.say(`Đang lên lịch: ${name}`); } else this.task.step(state, note ? `${name}: ${note}` : name);
     this.sum();
   },
   sum() {
@@ -491,7 +520,7 @@ App.batchProgress = {
     $('cpBatchBar').style.width = `${pct}%`;
     $('cpBatchBar').style.background = n('fail') ? 'var(--amber,#D97706)' : done === all.length ? 'var(--green,#059669)' : '';
   },
-  end() { const box = $('composeProgress'); if (!box) return; box._batch = 0; $('cpSteps').replaceChildren(); $('cpTitle').textContent += ' · xong'; },
+  end() { this.task?.end(); const box = $('composeProgress'); if (!box) return; box._batch = 0; $('cpSteps').replaceChildren(); $('cpTitle').textContent += ' · xong'; },
 };
 // Các bước của một bài đăng qua facebook.com / Business Suite (nằm dưới danh sách lượt nếu đang đăng nhiều bài).
 App.composeSteps = (page, { image, text, when, messageButton = true, route = 'web' }) => {
@@ -517,7 +546,7 @@ App.composeProgress = ({ id, state, note = '', route = '' }) => {
   paintRow(li, state, state === 'fail' && !note ? 'Chưa làm được: mở cột Meta để làm tay' : note);
   const all = [...box.querySelectorAll('#cpList [data-step]')];
   $('cpBar').style.width = `${Math.round(all.filter(x => x.dataset.state === 'ok').length / all.length * 100)}%`;
-  if (id === 'publish' && state === 'ok') { $('cpBar').style.background = 'var(--green,#059669)'; if (!box._batch) box._hide = setTimeout(() => box.remove(), 8000); }
+  if (id === 'publish' && state === 'ok') { $('cpBar').style.background = 'var(--green,#059669)'; }
 };
 // Đăng / lên lịch qua giao diện facebook.com (app Windows): ưu tiên www.facebook.com/post/create với tư cách Page,
 // chưa được thì Business Suite. opts.fallback: 'manual' = mở cột Meta để bạn làm tay; 'api' = báo notPosted để đăng bằng Graph API.

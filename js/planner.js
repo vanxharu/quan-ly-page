@@ -432,13 +432,12 @@
     }
     let ok = 0, dup = 0, skip = 0;
     App.batchProgress?.start(list.map(i => ({ id: i.id, page: pageOf(i) || { name: i.pageName || 'Page' }, at: i.at, label: `${(pageOf(i)?.name || i.pageName || 'Page').slice(0, 40)} · ${i.at ? fmtTime(i.at) : 'chưa có giờ'}` })));
-    for (const i of list) {
+    try { for (const i of list) {
       App.batchProgress?.set(i.id, 'run');
       const done = await scheduleOne(i); if (done === true) ok++; else if (done === 'dup') dup++; else if (done === 'skip') skip++;
       const after = (await DB.get(QUEUE, [])).find(x => x.id === i.id);
       App.batchProgress?.set(i.id, done === true ? 'ok' : 'fail', done === true ? '' : (done === 'skip' ? 'Bỏ qua: bài đã bị xoá, bỏ duyệt hoặc đã lên lịch' : after?.error || 'Lỗi').slice(0, 140));
-    }
-    App.batchProgress?.end();
+    } } finally { App.batchProgress?.end(); }
     const total = list.length - skip;
     log(ok + dup === total ? 'ok' : 'err', `Đã hẹn ${ok}/${total} bài trên Facebook.${dup ? ` Bỏ qua ${dup} bài trùng nội dung (đã có trên Meta hoặc trong danh sách).` : ''}${skip ? ` Bỏ qua ${skip} bài đã xoá hoặc bỏ duyệt.` : ''}${ok + dup < total ? ' Bài lỗi ghi rõ lý do bên dưới.' : ''}`);
     if (ok) logLinks(list.map(i => pageOf(i)).filter(Boolean));
