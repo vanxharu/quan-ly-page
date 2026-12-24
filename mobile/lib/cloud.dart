@@ -89,6 +89,8 @@ class Cloud {
   /// Phần chưa gửi: { tên danh sách: { items, gone, mine } }; mine = id lập lúc máy chủ khoá (máy khác chưa từng thấy).
   static Map _wait = {};
   static bool get hasWaiting => _wait.isNotEmpty;
+  /// Số mục (thêm / sửa / xoá) của danh sách [k] còn giữ trên máy.
+  static int waiting(String k) => {for (final x in _wait[k]?['items'] as List? ?? const []) '${x['id']}', ...?(_wait[k]?['gone'] as Map?)?.keys}.length;
   static bool isMine(String k, Object? id) => (_wait[k]?['mine'] as List? ?? const []).contains('$id');
 
   static Future<Map> _readWait() async {
@@ -155,10 +157,16 @@ class Cloud {
   static Future<void> _sendWait() async {
     final gen = _gen;
     for (final k in [..._wait.keys]) {
-      final mine = {'items': _wait[k]['items'], 'gone': _wait[k]['gone']};
+      final sent = _wait[k];
+      if (sent == null) continue;
+      final mine = {'items': sent['items'], 'gone': sent['gone']};
       await _set('$k', _isList(part('$k')) ? mine : mergeList(part('$k'), mine));
       if (gen != _gen) return;
-      await _writeWait({..._wait}..remove(k));
+      // Đọc lại: luồng nhận chuyển khoản (isolate khác) có thể vừa giữ thêm đơn trong lúc gửi, phần đó để lần sau gửi, không xoá.
+      final left = await _readWait();
+      if (gen != _gen) return;
+      if (jsonEncode(left[k]) == jsonEncode(sent)) left.remove(k);
+      await _writeWait(left);
     }
   }
 

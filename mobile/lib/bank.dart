@@ -356,7 +356,7 @@ class _BankLogScreenState extends State<BankLogScreen> {
     );
     if (!ok) return;
     try {
-      await markBankPaid(q);
+      await markBankPaid(await freshQuote(q)); // bảng chọn mở lâu: báo giá có thể đã đổi
     } catch (err) {
       return snack('Chưa ghi được, thử lại: ${friendlyError(err)}');
     }

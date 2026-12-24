@@ -107,17 +107,20 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   // Đơn đã đổi (có thể đã báo khách) nhưng lưu lên máy chủ lỗi: bấm lại thì lưu tiếp, không nhắn khách lần nữa.
   bool unsaved = false;
 
+  /// Màn mở lâu: máy chủ bot có thể đã cập nhật và báo khách đơn xong. Lấy bản mới nhất trước khi sửa (không ghi bản cũ đè lên, không nhắn khách lần 2).
+  Future<void> _fresh() async {
+    if (unsaved) return;
+    final f = (await freshOrders([o])).first;
+    if (!identical(f, o)) {
+      o
+        ..clear()
+        ..addAll(f);
+    }
+  }
+
   Future<String> updateStatus() async {
     final b = await BaostarStore.load();
-    // Màn mở lâu: máy chủ bot có thể đã cập nhật và báo khách đơn xong. Lấy bản mới nhất trước (không nhắn khách lần 2).
-    if (!unsaved) {
-      final f = (await freshOrders([o])).first;
-      if (!identical(f, o)) {
-        o
-          ..clear()
-          ..addAll(f);
-      }
-    }
+    await _fresh();
     var told = 0;
     // Yêu cầu bảo hành đang chờ: hỏi luôn đã bù xong chưa (không thì dùng riêng điện thoại sẽ kẹt ở "chưa xong", không gửi lại được).
     final last = (o['refills'] as List?)?.lastOrNull;
@@ -171,25 +174,31 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       }
       // Đã tự báo khách đơn xong: máy chủ không nhắn tin hoàn thành lần nữa.
       if (o['status'] == 'done' && (o['doneSentAt'] ?? 0) == 0) {
+        await _fresh();
         o['doneSentAt'] = DateTime.now().millisecondsSinceEpoch;
         o['doneWaitAt'] = 0;
-        await Cloud.saveList('orders', upsert: [o]).catchError((_) {});
+        await Cloud.saveList('orders', upsert: [o]).then((_) => unsaved = false).catchError((_) => unsaved = true);
       }
       return 'Đã nhắn khách.';
     });
   }
 
   // Như requestRefill của PC: không gửi khi yêu cầu trước chưa xong; lưu refills[] để PC theo dõi kết quả.
-  Future<void> refill() async {
+  bool get _refilling {
     final last = (o['refills'] as List?)?.lastOrNull;
-    if (last is Map && !refillDone.hasMatch('${last['status'] ?? ''}')) {
-      return snack('Đơn này đang có yêu cầu bảo hành chưa xong. Bấm Cập nhật trạng thái để xem Baostar bù tới đâu.');
-    }
+    return last is Map && !refillDone.hasMatch('${last['status'] ?? ''}');
+  }
+
+  Future<void> refill() async {
+    const wait = 'Đơn này đang có yêu cầu bảo hành chưa xong. Bấm Cập nhật trạng thái để xem Baostar bù tới đâu.';
+    if (_refilling) return snack(wait);
     final again = _refillUnsure
         ? '\n\nLần gửi trước mất kết nối: Baostar có thể đã nhận yêu cầu. Xem Lịch sử bảo hành trên Baostar trước khi gửi lại.'
         : '';
     if (!await confirm(context, 'Bảo hành đơn #${o['providerOrderId']}?', 'Gửi yêu cầu Baostar bù số lượng tụt (miễn phí).\n\n${o['link'] ?? ''}$again')) return;
     await run(() async {
+      await _fresh();
+      if (_refilling) return wait; // máy tính vừa gửi yêu cầu cho chính đơn này
       final String id;
       try {
         id = await (await BaostarStore.load()).refill('${o['providerOrderId']}');
@@ -208,7 +217,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       ];
       try {
         await Cloud.saveList('orders', upsert: [o]);
+        unsaved = false;
       } catch (e) {
+        unsaved = true; // Cập nhật trạng thái thì lưu tiếp, không lấy bản trên máy chủ (chưa có yêu cầu này) đè lên
         // Yêu cầu đã gửi: báo rõ để PC / lần sau còn biết (đơn này đang có yêu cầu chưa xong ngay trên máy này).
         return 'Đã gửi yêu cầu bảo hành (mã $id) nhưng chưa lưu được lên máy chủ (${friendlyError(e)}): PC chưa thấy yêu cầu này.';
       }

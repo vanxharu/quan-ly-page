@@ -1,0 +1,18 @@
+CẢI TIẾN
+• Tab Đơn hàng: khi máy chủ bị khoá, hiện rõ **còn mấy đơn, mấy báo giá đang giữ trên máy** chưa đồng bộ, để biết lúc nào chưa nên gỡ app.
+SỬA LỖI
+• Tạo đơn: Baostar trả lời mà không có mã đơn
+Trước: app coi như chưa tạo, bấm "Chạy lại báo giá lỗi" là gửi thêm lần nữa, có thể bị trừ tiền 2 lần.
+Sau: app ghi **"chưa rõ"**, bảo xem Lịch sử đơn trên Baostar trước và chỉ tạo lại khi bạn đồng ý.
+• Tạo đơn: bấm hai lần lúc mạng chậm
+Trước: báo giá gói VIP tự tách cảm xúc, thu nhỏ bảng tạo đơn rồi bấm tạo lần nữa lúc còn đang tải thì có thể ra hai loạt đơn.
+Sau: lần bấm sau được báo là đang tạo, chỉ có một loạt đơn.
+• Báo giá: gia hạn, ghi đã thu, huỷ khi màn hình mở lâu
+Trước: máy tính hoặc máy chủ vừa ghi khách đã trả tiền, bấm Gia hạn trên điện thoại thì báo giá quay về "chờ chuyển khoản"; huỷ thì không cảnh báo khách đã trả.
+Sau: app lấy bản mới nhất trước khi sửa, đang tạo đơn thì không cho huỷ.
+• Chi tiết đơn: gửi bảo hành hoặc nhắn khách khi màn hình mở lâu
+Trước: ghi thông tin cũ đè lên, khách có thể nhận tin "đơn xong" lần nữa; yêu cầu bảo hành chưa lưu được thì bị quên khi bấm Cập nhật trạng thái.
+Sau: giữ đủ thông tin mới và nhớ yêu cầu đã gửi.
+• Đăng xuất lúc mất mạng
+Trước: đơn vừa tạo chưa kịp lưu lên máy chủ bị xoá mất khi đăng xuất.
+Sau: app chờ lưu xong mới cho đăng xuất.

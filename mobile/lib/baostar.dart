@@ -166,6 +166,9 @@ Future<void> _flushing = Future.value();
 /// Lần lượt từng lượt: lượt sau thấy đơn lượt trước đã lưu, không gửi lại.
 Future<void> flushOrders() => _flushing = _flushing.catchError((_) {}).then((_) => _flushOrders());
 
+/// Còn đơn giữ trên máy chưa vào dữ liệu chung (đăng xuất là mất).
+Future<bool> ordersUnsaved() async => (await SharedPreferences.getInstance()).getKeys().any((k) => k.startsWith(orderUnsavedKey));
+
 Future<void> _flushOrders() async {
   final p = await SharedPreferences.getInstance();
   await p.reload(); // luồng nhận chuyển khoản ghi ở isolate khác
@@ -226,6 +229,19 @@ String? quoteBlock(Map? fresh, int t) {
   return null;
 }
 
+/// Bản mới nhất của báo giá trước khi sửa: màn mở lâu thì máy tính / máy chủ có thể đã ghi thu tiền, tạo đơn; ghi bản cũ là xoá mất.
+/// Báo giá không còn sửa được / đang tạo đơn → ném lỗi nói lý do. Máy chủ khoá thì dùng bản trên máy.
+Future<Map> freshQuote(Map q) async {
+  try {
+    await Cloud.load(Cloud.token!);
+  } on ApiError catch (e) {
+    if (!e.locked) rethrow;
+  }
+  final f = Cloud.items('quotes').where((x) => x['id'] == q['id']).firstOrNull, why = quoteBlock(f, now());
+  if (why != null) throw ApiError(why);
+  return f!;
+}
+
 /// Mã đơn Baostar đã có cho dòng (PC ghi l.done; app cũ ghi providerOrderId; hoặc đơn cùng mã thanh toán + dòng), null = chưa có.
 /// multi = báo giá có lines từ đầu; báo giá cũ 1 dịch vụ thì mọi đơn cùng mã thanh toán là của nó (như PC).
 String? placedId(Map q, Map l, List<Map> orders, {required bool multi}) {
@@ -253,9 +269,10 @@ List<Map> uncertainLines(Map quote) => [
     if ((l['uncertain'] != null || _cutOff(quote)) && lineOrderId(l).isEmpty) l,
 ];
 
-/// Lỗi mạng / đọc phản hồi sau khi gửi lệnh: Baostar có thể đã nhận. ApiError khác = Baostar đã trả lời là không nhận.
+/// Lỗi mạng / đọc phản hồi sau khi gửi lệnh: Baostar có thể đã nhận. Trả lời không báo lỗi mà thiếu mã đơn (vd máy chủ web lỗi 500 giữa chừng)
+/// cũng là chưa rõ. ApiError khác = Baostar đã trả lời là không nhận.
 bool placeUnsure(Object e) =>
-    (e is ApiError && e.message.contains('không phải JSON')) || e is http.ClientException || e is SocketException || e is TimeoutException;
+    (e is ApiError && RegExp('không phải JSON|không trả mã đơn').hasMatch(e.message)) || e is http.ClientException || e is SocketException || e is TimeoutException;
 
 class PlaceError implements Exception {
   final List<String> ids;
@@ -273,20 +290,11 @@ const lockedAsk = 'Máy chủ đang bị khoá nên điện thoại không biế
 bool serverWillPlace(Map q) => q['state'] == 'paid' && scheduledLater(q) && !Cloud.isMine('quotes', q['id']);
 const serverWillPlaceMsg = 'Báo giá này đã hẹn giờ trên máy chủ. Máy chủ đang khoá, tới giờ hẹn thì nút Tạo đơn sẽ mở để bấm tay (tránh trừ tiền 2 lần)';
 
-/// Khách đã trả tiền: đọc lại báo giá trên kho (PC có thể đã huỷ / đã tạo đơn / đang tạo), tạo đơn cho mọi dòng chưa có,
-/// (tối đa [placeParallel] đơn cùng lúc) rồi bỏ báo giá khỏi danh sách chờ. Trả mã đơn của mọi dòng. Dòng lỗi → báo giá ở "Đã thu, chưa tạo đơn" để thử lại.
-/// [onProgress] (đã xong, tổng) sau mỗi dòng, để hiện tiến trình khi tạo hàng loạt.
-/// [isNew] = báo giá vừa lập, chưa có trong kho: lưu kèm khoá một lần, khỏi tải kho đối chiếu.
-Future<List<String>> placeQuote(
-  Map quote, {
-  Future<String> Function(Map quote, Map line) place = _addLine,
-  void Function(int done, int total)? onProgress,
-  void Function(List<Map> lines, Set<Map> running)? onLines, // các dòng đang gửi Baostar; dòng xong có providerOrderId / error
-  bool retryUncertain = false, // Văn đã xác nhận: dòng "chưa rõ" (mất kết nối lần trước) vẫn tạo lại
-  Map<String, String> uids = const {}, // mã dòng → UID (askUids) cho máy chủ cần UID
-  bool isNew = false,
-  bool lockedOk = false, // Văn đã xác nhận [lockedAsk]
-}) async {
+/// Báo giá đang ở bước khoá (chưa lưu xong creatingAt) trong app này.
+final _locking = <String>{};
+
+/// Bước đầu của [placeQuote]: đối chiếu kho, chuẩn bị các dòng rồi lưu khoá creatingAt. Trả (báo giá, các dòng, có lines từ đầu).
+Future<(Map, List<Map>, bool)> _lockQuote(Map quote, {required Map<String, String> uids, required bool isNew, required bool lockedOk}) async {
   var locked = false;
   if (!isNew) {
     try {
@@ -352,6 +360,34 @@ Future<List<String>> placeQuote(
     rethrow;
   }
   if (!Cloud.items('quotes').any((x) => x['id'] == q['id'])) throw ApiError(quoteBlock(null, 0)!); // bị huỷ đúng lúc lưu
+  return (q, lines, multi);
+}
+
+/// Khách đã trả tiền: đọc lại báo giá trên kho (PC có thể đã huỷ / đã tạo đơn / đang tạo), tạo đơn cho mọi dòng chưa có,
+/// (tối đa [placeParallel] đơn cùng lúc) rồi bỏ báo giá khỏi danh sách chờ. Trả mã đơn của mọi dòng. Dòng lỗi → báo giá ở "Đã thu, chưa tạo đơn" để thử lại.
+/// [onProgress] (đã xong, tổng) sau mỗi dòng, để hiện tiến trình khi tạo hàng loạt.
+/// [isNew] = báo giá vừa lập, chưa có trong kho: lưu kèm khoá một lần, khỏi tải kho đối chiếu.
+Future<List<String>> placeQuote(
+  Map quote, {
+  Future<String> Function(Map quote, Map line) place = _addLine,
+  void Function(int done, int total)? onProgress,
+  void Function(List<Map> lines, Set<Map> running)? onLines, // các dòng đang gửi Baostar; dòng xong có providerOrderId / error
+  bool retryUncertain = false, // Văn đã xác nhận: dòng "chưa rõ" (mất kết nối lần trước) vẫn tạo lại
+  Map<String, String> uids = const {}, // mã dòng → UID (askUids) cho máy chủ cần UID
+  bool isNew = false,
+  bool lockedOk = false, // Văn đã xác nhận [lockedAsk]
+}) async {
+  // Từ lúc bấm tới lúc lưu xong khoá creatingAt có thể lâu (mạng chậm, tải danh sách máy chủ): bấm lần nữa không được tạo thêm loạt đơn thứ hai.
+  final id = '${quote['id']}';
+  if (!_locking.add(id)) throw ApiError('Báo giá này đang được tạo đơn. Chờ xong rồi xem lại tab Đơn hàng.');
+  final Map q;
+  final List<Map> lines;
+  final bool multi;
+  try {
+    (q, lines, multi) = await _lockQuote(quote, uids: uids, isNew: isNew, lockedOk: lockedOk);
+  } finally {
+    _locking.remove(id);
+  }
   final errors = <String>[];
   String? orderIdOf(String pid) => Cloud.items('orders').where((o) => '${o['providerOrderId']}' == pid).firstOrNull?['id']?.toString();
   for (final l in lines) {
@@ -1061,6 +1097,15 @@ final _cancelled = RegExp('cancel|refund', caseSensitive: false);
 /// Báo giá đã thu đủ tiền (bản sao: lưu lỗi thì báo giá đang hiện không bị đổi thành "đã thu" trong khi máy chủ chưa biết).
 Map<String, dynamic> paidQuote(Map q) => {...q, 'state': 'paid', 'paidAmount': q['sell'], 'paidAt': now()};
 
+/// Đơn / báo giá đang giữ trên máy này, chưa lên máy chủ (máy tính chưa thấy). '' = đã đồng bộ hết.
+String waitingText() {
+  final what = [
+    for (final (k, name) in const [('orders', 'đơn'), ('quotes', 'báo giá')])
+      if (Cloud.waiting(k) case final n when n > 0) '$n $name',
+  ].join(', ');
+  return what.isEmpty ? '' : 'Đang giữ trên máy này: $what chưa đồng bộ. Đừng xoá dữ liệu app hay gỡ app; máy chủ mở lại thì tự gửi lên.';
+}
+
 class OrdersScreen extends StatefulWidget {
   const OrdersScreen({super.key});
   @override
@@ -1233,6 +1278,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           : 'Không đọc được dữ liệu chung: ${friendlyError(e)}';
     }
     if (error.isEmpty || serverLocked.value) await flushOrders().catchError((_) {});
+    if (error.isEmpty) await Cloud.flushWaiting(); // máy chủ vừa mở lại: gửi xong mới vẽ, không hiện nhầm "chưa đồng bộ"
     if (mounted) setState(() => loading = false);
     await loadBalance();
   }
@@ -1263,10 +1309,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
       )) {
         return;
       }
-      await Cloud.saveList(
-        'quotes',
-        upsert: [paidQuote(q)],
-      ).then((_) => snack('Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}')).catchError((e) => snack(friendlyError(e)));
+      try {
+        await Cloud.saveList('quotes', upsert: [paidQuote(await freshQuote(q))]);
+        snack('Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}');
+      } catch (e) {
+        snack(friendlyError(e));
+      }
       return reload();
     }
     final ok = await confirm(
@@ -1299,11 +1347,22 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   /// Như PC: báo giá hết hạn mà khách vẫn chuyển → gia hạn thêm 24h.
   Future<void> extend(Map q) async {
-    await Cloud.saveList('quotes', upsert: [{...q, 'expiresAt': now() + 24 * 3600000}]).catchError((e) => snack(friendlyError(e)));
+    try {
+      await Cloud.saveList('quotes', upsert: [{...await freshQuote(q), 'expiresAt': now() + 24 * 3600000}]);
+    } catch (e) {
+      snack(friendlyError(e));
+    }
     reload();
   }
 
   Future<void> cancel(Map q) async {
+    try {
+      q = await freshQuote(q); // khách có thể vừa chuyển khoản / máy tính đang tạo đơn: cảnh báo đúng, không xoá giữa chừng
+    } catch (e) {
+      snack(friendlyError(e));
+      return reload();
+    }
+    if (!mounted) return;
     if (serverLocked.value && serverWillPlace(q)) return snack(serverWillPlaceMsg);
     // Khách đã trả / đã có đơn chạy một phần: nói rõ trước khi xoá (xoá rồi không còn dấu vết tiền đã thu, dòng đơn chưa chạy).
     final placed = linesOf(q).where((l) => lineOrderId(l).isNotEmpty).length;
@@ -1564,6 +1623,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       ],
                     ),
                     if (error.isNotEmpty) errorBanner(error, margin: const EdgeInsets.all(4)),
+                    if (waitingText() case final w when w.isNotEmpty) errorBanner(w, color: Bs.blue, margin: const EdgeInsets.all(4)),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
                       child: SearchBar(
