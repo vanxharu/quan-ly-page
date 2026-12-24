@@ -1,0 +1,9 @@
+TÍNH NĂNG MỚI
+• **Báo giá và tạo đơn được cả khi máy chủ bị khoá**: đơn lưu ngay trên điện thoại, tắt app vẫn còn. Máy chủ mở lại thì mở app là tự đồng bộ sang máy tính.
+• Báo giá có từ trước khi khoá: app hỏi lại "Máy tính chưa tạo đơn này?" trước khi tạo, vì lúc khoá hai máy **chưa thấy đơn của nhau**. Đừng lên cùng một đơn ở cả hai máy kẻo bị trừ tiền 2 lần.
+• Lúc máy chủ khoá chưa hẹn giờ lên đơn được, và báo giá đã hẹn giờ từ trước thì để máy chủ tự lên khi mở lại.
+
+SỬA LỖI
+• Tạo đơn khi máy chủ khoá:
+Trước: bấm Gửi báo giá hoặc Tạo đơn thì báo lỗi máy chủ 402, không làm được gì.
+Sau: báo giá và đơn chạy bình thường, tab Đơn hàng có dòng nhắc máy chủ đang khoá.
