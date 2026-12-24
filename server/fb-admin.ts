@@ -592,7 +592,7 @@ async function scheduledOrders(now = Date.now()) {
           try {
             const res = await smmCall(svc, 'add', { service: Number(l.serviceId), link: orderTarget(svc, r.svcweb?.value, l), quantity: Number(l.qty), ...(String(l.comments || '').trim() ? { comments: l.comments } : {}) });
             const id = res?.order ?? res?.order_id ?? res?.orderId ?? res?.id;
-            if (!id) throw new Error('Web dịch vụ không trả mã đơn.');
+            if (!id) throw Object.assign(new Error('Web dịch vụ không trả mã đơn.'), { unsure: true }); // không báo lỗi mà thiếu mã: có thể đã trừ tiền
             const rec = orderRec(id, provider, l, q, now);
             made.push(rec); l.done = { orderId: rec.id, providerOrderId: String(id) }; l.providerOrderId = String(id); l.error = '';
           } catch (e) { l.error = e.unsure ? `${e.message} · ${UNSURE}` : e.message; if (e.unsure) l.uncertain = now; errs.push(l.error); }

@@ -125,7 +125,10 @@
     const must = needsUid(x, await settings()), target = must ? uidSeen.get(link) || known || ownUid(link) : link;
     const fail = e => Object.assign(e, { uidSvc: x }); // nơi gọi hiện ô UID ngay ở dòng lỗi
     if (!target) throw fail(Error('Máy chủ này cần UID: bấm Lấy UID hoặc dán UID rồi thử lại.'));
-    try { return await call('add', { service: Number(x.id), link: target, quantity, ...extra }); }
+    try { const r = await call('add', { service: Number(x.id), link: target, quantity, ...extra }), order = r?.order ?? r?.order_id ?? r?.orderId ?? r?.id;
+      // Không báo lỗi mà thiếu mã đơn (vd 500 {"message":"Server Error"}): có thể đã trừ tiền, coi là chưa rõ như placeUnsure của app và máy chủ bot.
+      if (!order) throw Object.assign(Error(`Web dịch vụ không trả mã đơn${r?.message ? ` (${r.message})` : ''}.`), { unsure: true });
+      return { ...r, order }; }
     catch (e) {
       if (!/^Web dịch vụ: .*\buid\b/i.test(e.message)) throw e;
       uidSeen.delete(link); uidEls.delete(uidKey(x, link));
@@ -1852,6 +1855,8 @@
     let q = q0;
     const gate = await App.vault?.orderGate?.(q);
     if (gate && (gate.block || opts.auto || !confirm(gate.ask))) { const last = gate.block || gate.ask; if (gate.block || opts.auto) toast(last, 9000); return { ok: 0, fail: 1, total: 1, last }; }
+    q = (await quotes()).find(x => x.id === q0.id); // orderGate vừa đồng bộ: máy khác có thể đã tạo đơn hoặc huỷ
+    if (!q) { const last = 'Báo giá này đã được tạo đơn hoặc đã huỷ.'; toast(last, 7000); App.tabs.services?.refresh?.(); return { ok: 0, fail: 1, total: 1, last }; }
     const s = await settings();
     let list = []; try { list = await services(); } catch (e) { return toast(e.message, 7000); }
     const dlg = h('dialog', { className: 'svc-dialog', onclose: () => dlg.remove() });
@@ -2004,8 +2009,6 @@
             if (l.uncertain && !unsaved.has(key)) throw Error(UNSURE); // máy khác vừa ghi cờ này sau khi bấm
             if (!unsaved.has(key)) {
               const r = await addOrder(x, L.link, Number(L.qty), { uid: L.link === l.link && !UID_ERR.test(l.error || '') ? l.uid : '', ...(needsComments(x) ? { comments: L.comments || '' } : {}) });
-              if (r && !r.order) r.order = r.order_id ?? r.orderId ?? r.id;
-              if (!r?.order) throw Error('Web dịch vụ không trả mã đơn.');
               unsaved.set(key, orderFor(x, L, r, q, q.lines));
             }
             const order = unsaved.get(key);
@@ -2023,7 +2026,8 @@
           await dropQuote(q.id);
           if (q.renewOf) { const all = await DB.get(ORDERS, []), old = all.find(o => o.id === q.renewOf); if (old) { old.renewedBy = made[0]?.id || q.lines[0].done.orderId; await DB.set(ORDERS, all); } }
           await new Promise(r => setTimeout(r, 1200)); // để thấy "Xong: n/n" trước khi chuyển sang khung gửi khách
-          const away = !dlg.open; dlg.close(); // đã thu nhỏ để làm việc khác: không bật khung gửi khách che màn hình, bấm thanh trên đầu mới mở toast(`Đã tạo ${q.lines.length > 1 ? `đủ ${q.lines.length} đơn` : `đơn #${made[0]?.providerOrderId || ''}`} trên Baostar.`, 5000);
+          const away = !dlg.open; dlg.close(); // đã thu nhỏ để làm việc khác: không bật khung gửi khách che màn hình, bấm thanh trên đầu mới mở
+          toast(`Đã tạo ${q.lines.length > 1 ? `đủ ${q.lines.length} đơn` : `đơn #${made[0]?.providerOrderId || ''}`} trên Baostar.`, 5000);
           await refreshStatus(made).catch(() => {});
           App.tabs.services?.refresh?.();
           const group = await groupOf(q.payCode);
@@ -3034,7 +3038,9 @@
     document.body.append(dlg); dlg.showModal();
   }
   // Hộp bảo hành: mỗi link 1 dòng (các đơn cùng link, kể cả từng cảm xúc), kiểm tra hạn, chọn Refill / Đơn bù, chạy hàng loạt có tiến độ.
+  const warrRun = new Map(); // khách đang chạy bảo hành (hộp đã thu nhỏ): bấm Bảo hành lại thì mở hộp đó, không tạo đơn bù lần nữa
   async function warrantyDialog(ctx = {}) {
+    if (warrRun.has(ctx.key)) return warrRun.get(ctx.key)();
     let list = []; try { list = await services(); } catch (e) { return toast(e.message, 7000); }
     const groups = await warrGroups(ctx.key);
     if (!groups.length) return toast('Khách này chưa có đơn dịch vụ nào trong 90 ngày.', 5000);
@@ -3096,7 +3102,8 @@
       const wrong = todo.find(rowErr); if (wrong) { err.textContent = `${shortLink(wrong.link)}: ${rowErr(wrong)}.`; err.hidden = false; return; }
       if (!confirm(`Bảo hành ${todo.length} link?\n\n${todo.map((r, i) => `${i + 1}. ${shortLink(r.link)} · ${r.mode === 'bu' ? buParts(r).map(p => `đơn bù ${p.qty.toLocaleString('vi-VN')} (MC ${p.sid})`).join(' + ') + ` · gốc ≈ ${money(buCost(r))}` : 'refill Baostar'}`).join('\n')}`)) return;
       busy = true; err.hidden = true; run = { total: todo.length, done: 0, ok: 0, fail: 0, cur: '', last: '' }; draw();
-      const task = App.task?.('warranty:' + (ctx.key || ''), `🛡 Bảo hành ${todo.length} link${ctx.name ? ' · ' + ctx.name : ''}`, todo.length, { open: () => { if (dlg.open) return; document.body.append(dlg); dlg.showModal(); draw(); } });
+      const reopen = () => { if (dlg.open) return; document.body.append(dlg); dlg.showModal(); draw(); }; warrRun.set(ctx.key, reopen);
+      const task = App.task?.('warranty:' + (ctx.key || ''), `🛡 Bảo hành ${todo.length} link${ctx.name ? ' · ' + ctx.name : ''}`, todo.length, { open: reopen });
       const batch = { id: uid('wb'), at: Date.now(), key: ctx.key || '', name: ctx.name || '', pageKey: ctx.page?.id || '', items: [], done: false };
       for (const r of todo) {
         run.cur = r.link; draw(); task?.say('Đang xử lý: ' + shortLink(r.link)); const bu = r.mode === 'bu';
@@ -3116,8 +3123,7 @@
             if (fails.length) item.note = `${item.refill.length}/${tried.length} đơn`;
           } else {
             for (const p of buParts(r)) { const { o, qty: k } = p, x = svcOf(p);
-              const res = await addOrder(x, r.link, k, needsComments(x) ? { comments: o.comments } : {}); const oid = res?.order ?? res?.order_id ?? res?.id;
-              if (!oid) throw Error(res?.error || 'Web dịch vụ không trả mã đơn.');
+              const res = await addOrder(x, r.link, k, needsComments(x) ? { comments: o.comments } : {}), oid = res.order;
               const cost = estCost(x, k);
               const bo = { id: uid('ord'), at: Date.now(), updatedAt: Date.now(), source: 'service', provider: new URL((await settings()).apiUrl).hostname, providerOrderId: String(oid), payCode: '',
                 warrantyFor: o.id, warrantyBatch: batch.id, serviceId: x.id, serviceName: x.name, displayName: '🛡 Bù bảo hành · ' + (o.displayName || o.serviceName || ''), packageId: '', link: r.link, comments: o.comments || '',
@@ -3132,7 +3138,7 @@
           r.res = '✗ ' + e.message; r.cls = 'err'; r.uidSvc = e.uidSvc; run.fail++; run.last = `✗ ${shortLink(r.g.link)}: ${e.message}`; if (item.refill.length || item.bu.length) batch.items.push(item); }
         run.done++; draw(); task?.step(r.cls === 'err' ? 'fail' : 'ok', run.last);
       }
-      run.cur = ''; busy = false;
+      run.cur = ''; busy = false; warrRun.delete(ctx.key);
       if (batch.items.length) { await DB.set(WARR, [...(await warrBatches()).filter(b => Date.now() - b.at < 60 * 864e5), batch]); App.tabs.services?.refresh?.(); App.inbox?.orderChanged?.(); }
       draw();
       if (!batch.items.length) { err.textContent = 'Chưa bảo hành được link nào (lỗi ghi ở từng dòng). Đổi sang Đơn bù miễn phí hoặc thử lại sau.'; err.hidden = false; task?.end('Chưa bảo hành được link nào. Bấm vào đây để xem lỗi'); return; }

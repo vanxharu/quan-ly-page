@@ -104,6 +104,7 @@
       sent++; task?.say(`Đang gửi: ${c.other.name || 'Khách'}`);
       try {
         await App.sendMessage(c.page, c.other.id, body, tpl?.imageData);
+        [...$('bkList').querySelectorAll('input')].filter(x => x.value === `${c.page.id}|${c.other.id}`).forEach(x => { x.checked = false; }); // bấm gửi lại chỉ gửi khách còn thiếu
         if (tpl) await App.recordTemplateUse(tpl, c.key);
         await App.crm.update(c.key, { pageId: c.page.id, pageName: c.page.name, name: c.other.name, psid: c.other.id, lastBulkAt: Date.now() });
         ok++; task?.step('ok', `Đã gửi: ${c.other.name || 'Khách'}`); log('ok', `✓ ${c.other.name}${tpl ? ' · ' + tpl.title : ''}`);

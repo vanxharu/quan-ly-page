@@ -441,7 +441,7 @@ App.task = (key, title, total, { open, stop } = {}) => {
     $('main').prepend(dock = h('div', { id: 'taskDock', className: 'task-dock', role: 'region', 'aria-label': 'Tiến trình đang chạy' }));
     new ResizeObserver(() => document.documentElement.style.setProperty('--task-dock-h', dock.offsetHeight + 'px')).observe(dock);
   }
-  const from = App.current(), n = { ok: 0, fail: 0, skip: 0 }; let ended = false, text = 'Đang chạy…';
+  const from = App.current(), n = { ok: 0, fail: 0, skip: 0 }; let ended = false, text = 'Đang chạy…'; const t0 = Date.now();
   const ico = h('span', { className: 'task-ico' }), sum = h('span', { className: 'task-sum' }), note = h('span', { className: 'task-note' }), fill = h('span');
   const stopBtn = stop ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Dừng', onclick: () => { stopBtn.disabled = true; stop(); } }) : null;
   const el = h('div', { className: 'task-row', dataset: { task: key } },
@@ -451,7 +451,8 @@ App.task = (key, title, total, { open, stop } = {}) => {
   const paint = () => { const done = n.ok + n.fail + n.skip;
     el.dataset.state = !ended ? 'run' : n.fail || done < total ? 'warn' : 'ok';
     ico.textContent = { run: '⏳', warn: '⚠', ok: '✓' }[el.dataset.state];
-    sum.textContent = `${done}/${total}` + (n.ok ? ` · ✓ ${n.ok}` : '') + (n.fail ? ` · ✗ ${n.fail} lỗi` : '') + (n.skip ? ` · bỏ qua ${n.skip}` : '');
+    const left = ended || !done ? 0 : Math.round((Date.now() - t0) / done * (total - done) / 60e3); // ước theo tốc độ từ đầu, từ 1 phút mới hiện
+    sum.textContent = `${done}/${total}` + (n.ok ? ` · ✓ ${n.ok}` : '') + (n.fail ? ` · ✗ ${n.fail} lỗi` : '') + (n.skip ? ` · bỏ qua ${n.skip}` : '') + (left > 0 ? ` · còn ~${left} phút` : '');
     note.textContent = note.title = text; fill.style.width = `${total ? Math.round(done / total * 100) : 0}%`; };
   const t = { open: open || (() => App.show(from)),
     say(s) { text = s; paint(); },

@@ -781,18 +781,20 @@
     const goal = h('textarea', { rows: 2 }), cLimit = num(cfg.limit, 64), cMin = num(cfg.dmin), cMax = num(cfg.dmax);
     const body = h('tbody'), prog = h('div', { className: 'svc-prog', hidden: true }), info = h('div', { className: 'hint' });
     const draftBtn = h('button', { type: 'button', className: 'btn btn-soft' }), go = h('button', { type: 'button', className: 'btn btn-primary' });
-    let rows = [], busy = false, stop = false;
+    let rows = [], busy = false, stop = false; const sentRows = new Map(); // khách đã gửi trong hộp này: đổi bộ lọc vẫn nhớ, không gửi lần nữa
     const textHint = () => { const m = fMode.value; goal.placeholder = m === 'ai' ? 'Mục tiêu / ý chính cho AI' : 'Mẫu tin: {ten} tên khách · {tang} % tặng · {ma} mã báo giá · {tien} số tiền · {dv} dịch vụ';
       goal.value = m === 'ai' ? MASS_GOAL[fGroup.value] : MASS_TPL[fGroup.value]; draftBtn.textContent = m === 'tpl' ? '📝 Điền mẫu cho các khách đã chọn' : '✨ AI soạn tin cho các khách đã chọn'; };
     const filter = () => {
+      if (busy) return;
       const g = fGroup.value, a = Number(fMin.value) || 0, b = fMax.value === '' ? 1e9 : Number(fMax.value);
       rows = S.convs.filter(c => { const st = S.stages?.get(c.id) || {}, d = day(c);
         return (g === 'reply' ? c.fromCustomer : g === 'all' ? true : st[g]) && d >= a && d <= b + 1e-9
           && (!fPage.value || String(c.page?.id || platOf(c)) === fPage.value) && (!fLabel.value || (S.crm?.[c.key]?.labels || []).includes(fLabel.value)); })
-        .slice(0, 300).map(c => ({ c, on: true, text: '', res: '' }));
+        .slice(0, 300).map(c => sentRows.get(c.id) || { c, on: true, text: '', res: '' });
       draw();
     };
     const draw = () => {
+      for (const el of [fGroup, fPage, fLabel, fMin, fMax]) el.disabled = busy;
       body.replaceChildren(...rows.map(r => h('tr', {}, h('td', {}, h('input', { type: 'checkbox', checked: r.on, disabled: busy, onchange: e => { r.on = e.target.checked; foot(); } })),
         h('td', { style: 'min-width:120px' }, r.c.other.name || 'Khách', h('div', { className: 'hint' }, (r.c.page?.name || (platOf(r.c) === 'zalo' ? 'Zalo' : '')) + ' · ' + (day(r.c) < 1 ? 'hôm nay' : Math.floor(day(r.c)) + ' ngày'))),
         h('td', { style: 'width:100%' }, h('textarea', { rows: 2, className: 'ib-mass-text', value: r.text, placeholder: '(chưa soạn)', disabled: busy, oninput: e => { r.text = e.target.value; foot(); } }),
@@ -861,9 +863,12 @@
       if ((sent.n[pk] || 0) >= lim) { r.res = '⏸ Page đã đủ ' + lim + ' tin hôm nay'; draw(); return 'limit'; }
       r.res = '⏳ Đang gửi'; draw();
       try {
-        const m = withPrice(r.text.trim(), r.pt, r.c); await sendQuiet(r.c, m.text, m.image || '');
-        r.res = '✓ Đã gửi' + (r.pt ? ' + bảng giá' : ''); sent.n[pk] = (sent.n[pk] || 0) + 1; await DB.set(MASS_SENT, sent); draw(); return 'sent';
-      } catch (e) { r.res = '✗ ' + (e.message || e); draw(); return 'err'; }
+        const m = withPrice(r.text.trim(), r.pt, r.c); let miss = '';
+        // Chữ đã tới khách mà ảnh lỗi: tính là đã gửi, bấm gửi lại không lặp chữ.
+        await sendQuiet(r.c, m.text, m.image || '').catch(e => { if (e.unsentText || !e.partialTextSent && !/^Chữ đã gửi/.test(e.message)) throw e; miss = ' chữ, ảnh chưa gửi được'; });
+        r.res = '✓ Đã gửi' + (miss || (r.pt ? ' + bảng giá' : '')); sentRows.set(r.c.id, r); sent.n[pk] = (sent.n[pk] || 0) + 1; await DB.set(MASS_SENT, sent); draw(); return 'sent';
+      } catch (e) { if (e.unsentText) { r.text = e.unsentText; r.pt = null; } // tin dài: khách đã nhận phần đầu, gửi lại chỉ gửi phần còn thiếu
+        r.res = '✗ ' + (e.message || e); draw(); return 'err'; }
     };
     const STEP = { sent: 'ok', limit: 'skip', err: 'fail' }, pause = async ms => { for (const end = Date.now() + ms; Date.now() < end && !stop;) await wait(200); };
     const send = async () => {

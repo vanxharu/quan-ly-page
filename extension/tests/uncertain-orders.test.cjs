@@ -25,6 +25,10 @@ const click=()=>els.filter(e=>e.tag==='button'&&/^(Tạo|Thử lại) \d+ đơn/
   reply=ok;r=await auto();assert.deepEqual([r.ok,r.fail,r.total],[0,1,1],'tự tạo: bỏ qua, báo lỗi');assert.match(r.last,/Chưa rõ/);assert.equal(adds,1);
   yes=t=>!/Có thể đã tạo/.test(t);await click();assert.equal(adds,1,'chủ shop bấm Huỷ');
   yes=()=>true;await click();assert.equal(adds,2,'xem rồi, đồng ý');assert.equal(db.shopOrdersV1.length,1);assert.equal(db.svcQuotesV1.length,0);
+  // Trả lời không báo lỗi mà thiếu mã đơn (máy chủ web lỗi 500): cũng là chưa rõ, bấm lại phải hỏi trước.
+  for(const json of [{message:'Server Error'},{success:true,data:{}},null]){reset();reply=()=>({status:500,json});await auto();assert.ok(line().uncertain,'thiếu mã đơn: '+JSON.stringify(json));reply=ok;await auto();assert.equal(adds,1,'tự tạo không thử lại');}
+  yes=t=>!/Có thể đã tạo/.test(t);await click();assert.equal(adds,1);
+  reset();reply=()=>({status:200,json:{success:true,data:{order_id:77}}});assert.equal((await auto()).ok,1);assert.equal(db.shopOrdersV1[0].providerOrderId,'77');reply=ok;
   reset({uncertain:5});r=await auto();assert.equal(adds,0,'cờ do điện thoại / máy chủ ghi');assert.equal(asked.length,0,'tự tạo không hiện hộp hỏi');
   reset({},{creatingAt:Date.now()-2e5});await auto();assert.equal(adds,0,'lần trước tắt giữa chừng');
   reset();reply=()=>({error:'Không gọi được API dịch vụ: net::ERR_INTERNET_DISCONNECTED'});await auto();assert.equal(line().uncertain,undefined,'không có mạng: chắc chắn chưa gửi');
@@ -34,6 +38,8 @@ const click=()=>els.filter(e=>e.tag==='button'&&/^(Tạo|Thử lại) \d+ đơn/
   // Máy chủ bị khoá, báo giá cũ: máy tính không tạo; máy chủ vừa mở lại: tự tạo thì dừng, bấm tay thì hỏi.
   reset();ctx.App.vault={orderGate:async()=>({block:'chỉ tạo trên điện thoại'})};r=await auto();assert.deepEqual([adds,r.fail,r.last],[0,1,'chỉ tạo trên điện thoại']);
   ctx.App.vault={orderGate:async()=>({ask:'điện thoại đã đồng bộ chưa'})};await auto();assert.equal(adds,0);assert.equal(asked.length,0);
-  ctx.App.vault={orderGate:async()=>null};assert.equal((await auto()).ok,1);
+  // Bấm tạo đơn thì kho đồng bộ và thấy điện thoại đã tạo rồi: không tạo nữa.
+  reset();ctx.App.vault={orderGate:async()=>{db.svcQuotesV1=[];return null;}};r=await auto();assert.equal(adds,0);assert.match(r.last,/đã được tạo đơn/);
+  reset();ctx.App.vault={orderGate:async()=>null};assert.equal((await auto()).ok,1);
   console.log('PASS: uncertain orders');process.exit();
 })().catch(e=>{console.error(e);process.exit(1);});
