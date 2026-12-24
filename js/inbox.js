@@ -748,7 +748,19 @@
         it.pending.length ? 'Báo giá chờ: ' + it.pending.map(x => cut(x.replace(/^- /, ''), 120)).join(' | ') : '',
         'Hội thoại gần đây:', it.msgs.slice(-8).map(m => (m.isCustomer ? 'Khách: ' : 'Shop: ') + (cut(m.text, 220) || '[ảnh]')).join('\n') || '(không có)', ''])].filter(x => x !== '').join('\n');
   }
+  // Gửi thẳng cho khách, không mở hội thoại trên màn hình: đang làm việc khác không bị nhảy khách, không đụng ô nhập.
+  async function sendQuiet(c, text, image) {
+    if (c.bs) {
+      const r = await window.metaDesktop.sendThread({ pageId: String(c.page.id), uid: c.uid, text, image: image ? await asDataUrl(image) : '' });
+      if (r?.error) throw Error(r.error === 'login' ? (c.zalo ? 'Chưa đăng nhập Zalo trong app.' : 'Chưa đăng nhập Business Suite trong app.') : r.error);
+      bsCache.delete(c.page.id);
+    } else await App.sendMessage(c.page, c.other.id, text, image, { lastCustomerAt: c.lastCustomerAt }); // tin tự động: không gắn thẻ HUMAN_AGENT
+    c.fromCustomer = false;
+    if (S.conv?.id === c.id) (c.bs ? openBs(c, { silent: true }) : openConv(c, { silent: true })).catch(() => {});
+  }
+  let massBack = null; // đang chạy một lượt: mở lại hộp của lượt đó, không chạy 2 lượt song song
   async function massDialog(preset) {
+    if (massBack) return massBack();
     const P = App.services, cfg = { limit: 50, dmin: 20, dmax: 40, ...(await DB.get(MASS_CFG, {})) };
     if (!S.stages) await computeStages().catch(() => {});
     const day = c => (Date.now() - new Date(c.updated_time || 0)) / 864e5;
@@ -786,6 +798,14 @@
       draftBtn.disabled = busy || !sel.length; const auto = typeof autoChk !== 'undefined' && autoChk.checked, left = sel.filter(r => !r.res.startsWith('✓')).length;
       go.disabled = busy || !(auto ? left : ready.length); go.textContent = busy ? 'Đang chạy…' : auto ? `⚡ Soạn & gửi ${left} khách` : `📨 Gửi ${ready.length} tin`; };
     const wait = ms => new Promise(r => setTimeout(r, ms));
+    // Một lượt soạn / gửi: hiện trên thanh tiến trình, đóng hộp vẫn chạy tiếp; bấm thanh để mở lại hộp.
+    let task = null;
+    const say = s => { prog.textContent = s; task?.say(s); };
+    const reopen = () => { if (App.current() !== 'inbox') App.show('inbox'); if (dlg.open) return; document.body.append(dlg); dlg.showModal(); draw(); };
+    const runTask = async (title, total, fn) => {
+      busy = true; stop = false; massBack = reopen; prog.hidden = false; task = App.task('mass', title, total, { open: reopen, stop: () => { stop = true; } }); draw();
+      try { await fn(); } catch (e) { say('✗ Dừng vì lỗi: ' + e.message); } finally { busy = false; massBack = null; task.end(prog.textContent); draw(); }
+    };
     // AI soạn cho một nhóm khách (1 lần hỏi ChatGPT). Trả về false nếu phải dừng (chưa đăng nhập ChatGPT).
     let aiBase = null;
     const aiPart1 = async (part, fresh) => {
@@ -805,7 +825,7 @@
     const aiPart = async part => {
       for (let k = 0; k < 3; k++) {
         const left = part.filter(r => !r.text.trim()); if (!left.length || stop) return true;
-        if (k) { left.forEach(r => { r.res = `↻ Lỗi, mở phiên ChatGPT mới (lần ${k + 1})…`; }); draw(); prog.textContent = `↻ AI lỗi, đang mở phiên ChatGPT mới để soạn lại ${left.length} khách…`; }
+        if (k) { left.forEach(r => { r.res = `↻ Lỗi, mở phiên ChatGPT mới (lần ${k + 1})…`; }); draw(); say(`↻ AI lỗi, đang mở phiên ChatGPT mới để soạn lại ${left.length} khách…`); }
         if (!await aiPart1(left, k > 0)) return false;
       }
       return true;
@@ -815,14 +835,15 @@
       const todo = rows.filter(r => r.on && !r.res.startsWith('✓')); if (!todo.length) return;
       if (fMode.value === 'tpl') { todo.forEach(fillTpl); return draw(); }
       if (!App.hasAI()) return toast('AI cần app Get Helps trên Windows (dùng ChatGPT đăng nhập trong app).', 6000);
-      busy = true; stop = false; prog.hidden = false; draw();
-      try {
+      await runTask(`✨ Soạn tin cho ${todo.length} khách`, todo.length, async () => {
         for (let i = 0; i < todo.length && !stop; i += 5) {
-          prog.textContent = `✨ AI đang soạn ${Math.min(i + 5, todo.length)}/${todo.length}… (mỗi lượt 5 khách, 10–40 giây)`;
-          if (!await aiPart(todo.slice(i, i + 5))) { stop = true; break; }
+          say(`✨ AI đang soạn ${Math.min(i + 5, todo.length)}/${todo.length}… (mỗi lượt 5 khách, 10–40 giây)`);
+          const part = todo.slice(i, i + 5);
+          if (!await aiPart(part)) { stop = true; break; }
+          part.forEach(r => task.step(r.text.trim() ? 'ok' : 'fail'));
         }
-        prog.textContent = stop ? 'Đã dừng soạn.' : 'Soạn xong: đọc lại, sửa hoặc bỏ tích từng khách rồi bấm Gửi.';
-      } finally { busy = false; draw(); }
+        say(stop ? 'Đã dừng soạn.' : 'Soạn xong: đọc lại, sửa hoặc bỏ tích từng khách rồi bấm Gửi.');
+      });
     };
     draftBtn.onclick = () => draft();
     const limits = async () => { const lim = Math.max(1, Number(cLimit.value) || 50), d1 = Math.max(3, Number(cMin.value) || 20), d2 = Math.max(d1, Number(cMax.value) || d1);
@@ -833,24 +854,23 @@
       if ((sent.n[pk] || 0) >= lim) { r.res = '⏸ Page đã đủ ' + lim + ' tin hôm nay'; draw(); return 'limit'; }
       r.res = '⏳ Đang gửi'; draw();
       try {
-        if (!App.inbox.openId(r.c.id)) throw new Error('không còn trong danh sách');
-        for (let t = 0; t < 60 && !(S.conv?.id === r.c.id && S.draftReady); t++) await wait(250);
-        const m = withPrice(r.text.trim(), r.pt, r.c), ok = await App.inbox.compose({ key: r.c.key, text: m.text, image: m.image, autoSend: true });
-        if (ok !== true) throw new Error(ok);
+        const m = withPrice(r.text.trim(), r.pt, r.c); await sendQuiet(r.c, m.text, m.image || '');
         r.res = '✓ Đã gửi' + (r.pt ? ' + bảng giá' : ''); sent.n[pk] = (sent.n[pk] || 0) + 1; await DB.set(MASS_SENT, sent); draw(); return 'sent';
       } catch (e) { r.res = '✗ ' + (e.message || e); draw(); return 'err'; }
     };
+    const STEP = { sent: 'ok', limit: 'skip', err: 'fail' }, pause = async ms => { for (const end = Date.now() + ms; Date.now() < end && !stop;) await wait(200); };
     const send = async () => {
       const { lim, d1, d2 } = await limits();
       const todo = rows.filter(r => r.on && r.text.trim() && !r.res.startsWith('✓')); if (!todo.length) return;
       if (!confirm(`Gửi ${todo.length} tin? Mỗi tin cách nhau ${d1}–${d2} giây (khoảng ${Math.round(todo.length * (d1 + d2) / 2 / 60)} phút), tối đa ${lim} tin/Page/ngày.`)) return;
-      busy = true; stop = false; prog.hidden = false; draw(); let i = 0;
-      for (const r of todo) {
-        if (stop) break; i++; prog.textContent = `Đang gửi ${i}/${todo.length}: ${r.c.other.name || 'Khách'}…`;
-        const st = await sendOne(r, lim);
-        if (st !== 'limit' && i < todo.length && !stop) await wait((d1 + Math.random() * (d2 - d1)) * 1000);
-      }
-      busy = false; prog.textContent = stop ? 'Đã dừng.' : `Xong: ${rows.filter(r => r.res.startsWith('✓')).length} tin đã gửi.`; draw();
+      await runTask(`📣 Nhắn ${todo.length} khách`, todo.length, async () => { let i = 0;
+        for (const r of todo) {
+          if (stop) break; i++; say(`Đang gửi ${i}/${todo.length}: ${r.c.other.name || 'Khách'}…`);
+          const st = await sendOne(r, lim); task.step(STEP[st]);
+          if (st !== 'limit' && i < todo.length) await pause((d1 + Math.random() * (d2 - d1)) * 1000);
+        }
+        say(stop ? 'Đã dừng.' : `Xong: ${rows.filter(r => r.res.startsWith('✓')).length} tin đã gửi.`);
+      });
     };
     // Soạn xong gửi luôn: từng khách một: AI soạn (10–40 giây) → gửi ngay → khách tiếp theo.
     // Thời gian AI soạn chính là giãn cách giữa 2 tin (mỗi khách mỗi khác, tự nhiên). Dùng mẫu chung thì chờ theo ô "Chờ giữa 2 tin".
@@ -859,27 +879,28 @@
       const todo = rows.filter(r => r.on && !r.res.startsWith('✓')); if (!todo.length) return;
       if (ai && !App.hasAI()) return toast('AI cần app Get Helps trên Windows (dùng ChatGPT đăng nhập trong app).', 6000);
       if (!confirm(`Soạn và gửi luôn cho ${todo.length} khách, không duyệt từng tin?\n` + (ai ? 'Mỗi khách: AI soạn xong (khoảng 10–40 giây) là gửi ngay; thời gian soạn chính là giãn cách giữa 2 tin.' : `Mỗi tin cách nhau ${d1}–${d2} giây.`) + `\nTối đa ${lim} tin/Page/ngày.`)) return;
-      busy = true; stop = false; prog.hidden = false; draw(); let i = 0, n = 0;
-      try {
+      let i = 0, n = 0;
+      await runTask(`⚡ Soạn & nhắn ${todo.length} khách`, todo.length, async () => {
         for (const r of todo) {
           if (stop) break; i++;
           const pk = String(r.c.page?.id || platOf(r.c)), sent = await sentToday();
-          if ((sent.n[pk] || 0) >= lim) { r.res = '⏸ Page đã đủ ' + lim + ' tin hôm nay'; draw(); continue; }
-          prog.textContent = `⚡ ${i}/${todo.length} · ${r.c.other.name || 'Khách'}: ${r.text.trim() ? 'đang gửi' : ai ? 'AI đang soạn' : 'đang gửi'}… (đã gửi ${n})`;
+          if ((sent.n[pk] || 0) >= lim) { r.res = '⏸ Page đã đủ ' + lim + ' tin hôm nay'; draw(); task.step('skip'); continue; }
+          say(`⚡ ${i}/${todo.length} · ${r.c.other.name || 'Khách'}: ${r.text.trim() ? 'đang gửi' : ai ? 'AI đang soạn' : 'đang gửi'}… (đã gửi ${n})`);
           const t0 = Date.now();
           if (!r.text.trim()) { if (ai) { if (!await aiPart([r])) { stop = true; break; } } else fillTpl(r); }
-          if (!r.text.trim() || stop) continue;
-          if ((await sendOne(r, lim)) === 'sent') n++;
+          if (stop) break; if (!r.text.trim()) { task.step('fail'); continue; }
+          const st = await sendOne(r, lim); task.step(STEP[st]); if (st === 'sent') n++;
           // AI soạn quá nhanh (< 8 giây) thì đợi thêm cho đủ, tránh gửi dồn dập.
-          if (i < todo.length && !stop) await wait(ai ? Math.max(0, 8000 - (Date.now() - t0)) + Math.random() * 3000 : (d1 + Math.random() * (d2 - d1)) * 1000);
+          if (i < todo.length) await pause(ai ? Math.max(0, 8000 - (Date.now() - t0)) + Math.random() * 3000 : (d1 + Math.random() * (d2 - d1)) * 1000);
         }
-      } finally { busy = false; prog.textContent = stop ? `Đã dừng · đã gửi ${n} tin.` : `Xong: đã gửi ${n} tin.`; draw(); }
+        say(stop ? `Đã dừng · đã gửi ${n} tin.` : `Xong: đã gửi ${n} tin.`);
+      });
     };
     const autoChk = h('input', { type: 'checkbox', checked: !!cfg.auto, onchange: () => { delayBox.hidden = autoChk.checked && fMode.value !== 'tpl'; foot(); } });
     const autoLab = h('label', { className: 'ib-mass-auto', title: 'Mỗi khách: soạn xong là gửi ngay, không dừng lại để duyệt' }, autoChk, ' ⚡ Soạn xong gửi luôn (không cần duyệt)');
     go.onclick = () => autoChk.checked ? autoRun() : send();
     const master = h('input', { type: 'checkbox', checked: true, title: 'Chọn hết / bỏ hết', 'aria-label': 'Chọn hết', onchange: e => { rows.forEach(r => { if (!r.res.startsWith('✓')) r.on = e.target.checked; }); draw(); } });
-    const dlg = h('dialog', { className: 'svc-dialog svc-bulk ib-mass', onclose: () => { stop = true; dlg.remove(); } });
+    const dlg = h('dialog', { className: 'svc-dialog svc-bulk ib-mass', onclose: () => dlg.remove() });
     const lab = (t, el) => h('label', { className: 'ib-mass-f' }, h('span', {}, t), el);
     const delayBox = lab('Chờ giữa 2 tin (giây)', h('span', { className: 'row', style: 'gap:4px' }, cMin, '–', cMax)); delayBox.hidden = autoChk.checked && fMode.value !== 'tpl';
     [fGroup, fPage, fLabel, fMin, fMax].forEach(el => el.addEventListener('change', () => { if (el === fGroup) textHint(); filter(); }));
@@ -893,7 +914,7 @@
       h('div', { className: 'svc-bulk-scroll' }, h('table', { className: 'svc-tbl' }, h('thead', {}, h('tr', {}, h('th', {}, master), h('th', { className: 'hint', style: 'text-align:left' }, 'Khách'), h('th', { className: 'hint', style: 'text-align:left' }, 'Tin nhắn (sửa được)'), h('th', {}))), body)), prog,
       h('div', { className: 'ib-mass-row' }, lab('Tối đa / Page / ngày', cLimit), delayBox, autoLab,
         h('span', { className: 'grow' }), h('button', { type: 'button', className: 'btn btn-ghost', textContent: 'Dừng', onclick: () => { stop = true; } }), go),
-      h('div', { className: 'hint' }, 'Meta hạn chế nhắn cho khách im lặng quá 24 giờ / 7 ngày; gửi quá nhiều tin giống nhau có thể bị khoá tính năng nhắn tin của Page. Khi đang gửi, app mở lần lượt từng hội thoại.'));
+      h('div', { className: 'hint' }, 'Meta hạn chế nhắn cho khách im lặng quá 24 giờ / 7 ngày; gửi quá nhiều tin giống nhau có thể bị khoá tính năng nhắn tin của Page. Đóng hộp này thì app vẫn gửi tiếp, xem ở thanh trên đầu.'));
     document.body.append(dlg); dlg.showModal(); textHint(); filter();
   }
   // ── Khách không gửi link (gửi ảnh chụp bài / "bài đầu luôn"): tìm bài trên trang khách, so ảnh, xin link ──

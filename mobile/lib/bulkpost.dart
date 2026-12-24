@@ -21,6 +21,7 @@ import 'main.dart';
 import 'msgbutton.dart' show bookedTimes;
 import 'post.dart';
 import 'posts.dart';
+import 'taskbar.dart';
 import 'theme.dart';
 
 class BulkItem {
@@ -175,7 +176,7 @@ class SchedProgressDialog extends StatelessWidget {
         _ => const Icon(Icons.schedule, color: Bs.text2, size: 20),
       };
       return AlertDialog(
-        title: Text('Đang hẹn $n bài'),
+        title: Text(done < n ? 'Đang hẹn $n bài' : 'Đã chạy xong $n bài'),
         content: SizedBox(
           width: double.maxFinite,
           child: Column(
@@ -232,7 +233,7 @@ class SchedProgressDialog extends StatelessWidget {
             ],
           ),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Ẩn (vẫn hẹn tiếp)'))],
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(done < n ? 'Ẩn (vẫn hẹn tiếp)' : 'Đóng'))],
       );
     },
   );
@@ -523,20 +524,36 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     // Bảng tiến trình chi tiết (logo Page, giờ, trạng thái từng bài); Ẩn thì vẫn hẹn tiếp.
     final rows = [for (final i in todo) SchedRow(i.page, i.at)];
     final tick = ValueNotifier(0);
+    final task = AppTask('schedule', 'Hẹn ${todo.length} bài', todo.length);
     void mark(BulkItem i, String state, [String error = '']) {
       final r = rows[todo.indexOf(i)];
       r
         ..state = state
         ..error = error;
       tick.value++;
+      task.update(
+        ok: rows.where((r) => r.state == 'ok').length,
+        fail: rows.where((r) => r.state == 'err').length,
+        note: state == 'run' ? 'Đang hẹn: ${i.page.name}' : null,
+      );
     }
 
-    var shown = true;
-    bsDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => SchedProgressDialog(rows: rows, tick: tick),
-    ).whenComplete(() => shown = false);
+    var shown = false;
+    void show(BuildContext at) {
+      shown = true;
+      bsDialog<void>(
+        context: at,
+        barrierDismissible: false,
+        builder: (_) => SchedProgressDialog(rows: rows, tick: tick),
+      ).whenComplete(() => shown = false);
+    }
+
+    // Bấm thanh trên đầu: mở lại bảng chi tiết từng bài, ở màn nào cũng được.
+    task.onOpen = () {
+      final at = navKey.currentContext;
+      if (!shown && at != null) show(at);
+    };
+    show(context);
     final ok = await scheduleEach(
       todo,
       (i, text) async {
@@ -573,6 +590,14 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         mark(i, 'err', err);
         update(() => i.error = err);
       },
+    );
+    final warn = notes.length + imgNotes.length;
+    task.end(
+      ok < todo.length
+          ? 'Bài lỗi còn trong Tạo nhiều bài kèm lý do'
+          : warn > 0
+          ? 'Đã hẹn xong, $warn bài cần xem lại nút nhắn tin / ảnh ở Bài đã lên lịch'
+          : null,
     );
     await saveDraft();
     unawaited(loadBooked());

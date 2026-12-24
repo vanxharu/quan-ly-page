@@ -25,6 +25,7 @@ import 'pricelist.dart';
 import 'inbox.dart';
 import 'push.dart';
 import 'testsend.dart';
+import 'taskbar.dart';
 import 'theme.dart';
 import 'update.dart';
 
@@ -141,6 +142,7 @@ class Session extends ChangeNotifier {
     token = null;
     pages = [];
     TestSend.forget();
+    AppTask.list.value = const []; // có tên khách / Page của tài khoản cũ
     // Đóng các màn đang mở (Cài đặt…) để thấy màn đăng nhập; xoá dữ liệu tài khoản cũ để tài khoản sau không dùng nhầm.
     navKey.currentState?.popUntil((r) => r.isFirst);
     vault = null;
@@ -262,7 +264,7 @@ class App extends StatelessWidget {
     navigatorKey: navKey,
     title: 'Quản lý Page',
     theme: Bs.theme(),
-    builder: (_, child) => KeyboardInsetFix(child: child!),
+    builder: (_, child) => TaskDock(child: KeyboardInsetFix(child: child!)),
     home: ListenableBuilder(
       listenable: session,
       // Mở app / đăng nhập / đăng xuất: đổi màn bằng hiện mờ dần thay vì nhảy cái rụp.

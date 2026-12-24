@@ -14,6 +14,7 @@ import 'assets.dart';
 import 'cloud.dart';
 import 'fbuid.dart';
 import 'main.dart';
+import 'taskbar.dart';
 import 'theme.dart';
 import 'notify.dart' show bankAlert;
 import 'orderdetail.dart';
@@ -419,8 +420,14 @@ Future<List<String>> placeQuote(
 }
 
 /// Tạo đơn cho báo giá và hiện danh sách từng đơn: chờ / đang tạo / đã tạo #mã / lỗi. Xong hết thì tự đóng,
-/// có lỗi thì để Văn xem rồi bấm Đóng (lỗi vẫn ném ra cho nơi gọi).
-Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Function(int done, int total)? onProgress, bool isNew = false}) async {
+/// có lỗi thì để Văn xem rồi bấm Đóng (lỗi vẫn ném ra cho nơi gọi). Bấm Thu nhỏ: vẫn tạo tiếp, xem ở thanh trên đầu ([onHide]: nơi gọi tự đóng màn của mình).
+Future<List<String>> placeWithProgress(
+  BuildContext context,
+  Map quote, {
+  void Function(int done, int total)? onProgress,
+  bool isNew = false,
+  VoidCallback? onHide,
+}) async {
   // Dòng "chưa rõ" (QA-501): hỏi Văn trước khi tạo lại, vì Baostar có thể đã tạo và trừ tiền.
   final unsure = uncertainLines(quote);
   var retryUncertain = false;
@@ -450,23 +457,52 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
   var lines = linesOf(quote), running = <Map>{};
   Object? err;
   var finished = false;
-  BuildContext? sheetCtx;
-  final sheet = showModalBottomSheet<bool>(
-    context: context,
+  Route? route; // bảng đang hiện, null = đã thu nhỏ / đã đóng
+  var hidden = false;
+  Future<bool?> show(BuildContext at) => showModalBottomSheet<bool>(
+    context: at,
     isDismissible: false,
     enableDrag: false,
     builder: (c) {
-      sheetCtx = c;
+      route = ModalRoute.of(c);
       return PopScope(
         canPop: false,
         child: ValueListenableBuilder(
           valueListenable: tick,
-          builder: (c, _, _) => _PlaceList(lines, running, finished, err, onClose: () => Navigator.pop(c), onUid: () => Navigator.pop(c, true)),
+          builder: (c, _, _) => _PlaceList(
+            lines,
+            running,
+            finished,
+            err,
+            onClose: () => Navigator.pop(c),
+            onUid: hidden ? null : () => Navigator.pop(c, true), // đã thu nhỏ: nơi gọi không còn chờ, lấy UID ở tab Đơn hàng
+            onHide: () {
+              hidden = true;
+              Navigator.pop(c);
+              if (context.mounted) onHide?.call();
+            },
+          ),
         ),
       );
     },
-  );
-  void bump() => tick.value++;
+  ).whenComplete(() => route = null);
+  final task = AppTask('order:${quote['id']}', 'Tạo ${lines.length} đơn · ${quote['customer']?['name'] ?? quote['payCode'] ?? 'Khách'}', lines.length);
+  task.onOpen = () {
+    final at = navKey.currentContext;
+    if (route == null && at != null) show(at);
+  };
+  final sheet = show(context);
+  void bump() {
+    tick.value++;
+    final now = running.firstOrNull;
+    task.update(
+      ok: lines.where((l) => lineOrderId(l).isNotEmpty).length,
+      fail: lines.where((l) => lineOrderId(l).isEmpty && !running.contains(l) && '${l['error'] ?? ''}'.isNotEmpty).length,
+      total: lines.length,
+      note: now == null ? null : 'Đang tạo: ${now['displayName']} · ${_shortLink('${now['link']}')}',
+    );
+  }
+
   try {
     final ids = await placeQuote(
       quote,
@@ -482,17 +518,24 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
     );
     finished = true;
     bump();
+    task
+      ..onOpen = null
+      ..end('Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}');
     await Future.delayed(const Duration(milliseconds: 600));
-    if (sheetCtx?.mounted == true) Navigator.pop(sheetCtx!);
+    // Có thể đã mở màn khác đè lên bảng: bỏ đúng bảng này, không đóng nhầm màn đang xem.
+    if (route case final r?) r.isCurrent ? r.navigator?.pop() : r.navigator?.removeRoute(r);
+    if (!hidden && lines.length == 1) task.close(); // 1 đơn, vừa xem xong trên bảng: không để lại thanh
     return ids;
   } catch (e) {
     finished = true;
     err = e;
     bump();
+    task.end(friendlyError(e));
+    if (hidden) rethrow;
     final again = await sheet; // để Văn xem dòng nào lỗi
     if (again != true || !context.mounted) rethrow;
     // Lấy UID: hỏi UID rồi chạy lại các dòng chưa có đơn, theo báo giá mới nhất trên kho.
-    return placeWithProgress(context, Cloud.items('quotes').where((q) => q['id'] == quote['id']).firstOrNull ?? quote, onProgress: onProgress);
+    return placeWithProgress(context, Cloud.items('quotes').where((q) => q['id'] == quote['id']).firstOrNull ?? quote, onProgress: onProgress, onHide: onHide);
   }
 }
 
@@ -503,8 +546,9 @@ class _PlaceList extends StatefulWidget {
   final Set<Map> running;
   final bool finished;
   final Object? err;
-  final VoidCallback onClose, onUid;
-  const _PlaceList(this.lines, this.running, this.finished, this.err, {required this.onClose, required this.onUid});
+  final VoidCallback onClose, onHide;
+  final VoidCallback? onUid;
+  const _PlaceList(this.lines, this.running, this.finished, this.err, {required this.onClose, required this.onHide, this.onUid});
 
   @override
   State<_PlaceList> createState() => _PlaceListState();
@@ -595,6 +639,7 @@ class _PlaceListState extends State<_PlaceList> {
                 children: [for (var i = 0; i < lines.length; i++) FadeSlideIn(index: i, child: _row(lines[i], i))],
               ),
             ),
+            if (!finished) TextButton.icon(onPressed: widget.onHide, icon: const Icon(Icons.close_fullscreen, size: 18), label: const Text('Thu nhỏ (vẫn tạo tiếp)')),
             if (finished && err != null)
               FadeSlideIn(
                 child: Column(
@@ -606,7 +651,7 @@ class _PlaceListState extends State<_PlaceList> {
                     ),
                     Padding(
                       padding: const EdgeInsets.all(12),
-                      child: uidLines(lines).isEmpty
+                      child: widget.onUid == null || uidLines(lines).isEmpty
                           ? FilledButton(onPressed: widget.onClose, child: const Text('Đóng'))
                           : Row(
                               children: [
@@ -1334,22 +1379,25 @@ class _OrdersScreenState extends State<OrdersScreen> {
       return;
     }
     var ok = 0, fail = 0;
+    final task = AppTask('retry', 'Chạy lại ${qs.length} báo giá', qs.length);
     for (final q in qs) {
-      setState(() => busy.add('${q['id']}'));
+      if (mounted) setState(() => busy.add('${q['id']}'));
+      task.update(note: 'Đang tạo đơn cho ${q['customer']?['name'] ?? 'Khách'} · ${q['payCode']}');
       try {
         final uids = mounted ? await askUids(context, linesOf(q)) : null;
         if (uids == null) throw ApiError('Chưa có UID');
         final ids = await placeQuote(q, uids: uids, onProgress: (d, n) => mounted ? setState(() => prog['${q['id']}'] = (d, n)) : null);
-        ok++;
+        task.update(ok: ++ok);
         final psid = '${q['psid'] ?? ''}'.isNotEmpty ? '${q['psid']}' : psids['${q['customerKey'] ?? ''}'] ?? '';
         await tellQuoteCustomer({...q, 'psid': psid}, await orderDoneMsg(q, ids), ids: ids).catchError((_) => false);
       } catch (_) {
-        fail++;
+        task.update(fail: ++fail);
       }
       busy.remove('${q['id']}');
       prog.remove('${q['id']}');
       if (mounted) setState(() {});
     }
+    task.end(fail > 0 ? 'Mở báo giá lỗi trong tab Đơn hàng để xem lý do' : null);
     snack(fail == 0 ? 'Đã chạy lại xong $ok báo giá' : 'Chạy lại: $ok xong, $fail vẫn lỗi (mở báo giá xem lý do)');
     reload();
   }
@@ -3089,6 +3137,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
           if (stepAt == 0) _advance(); // đã lưu báo giá, bắt đầu tạo đơn
           if (n > 1 && mounted) setState(() => stepNames[1] = '$step ($d/$n)');
         },
+        onHide: () => Navigator.pop(context, OrderResult(note: 'Đang tạo đơn, xem thanh tiến trình trên đầu')),
       );
       _advance();
       var told = '';
@@ -3100,6 +3149,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         await _finish();
       } catch (e) {
         told = ' (nhắn khách lỗi: ${friendlyError(e)})';
+        AppTask.find('order:${quote['id']}')?.update(note: 'Đã tạo đơn$told');
         await _finish(failed: true);
       }
       if (mounted)

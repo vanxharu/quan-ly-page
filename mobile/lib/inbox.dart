@@ -15,6 +15,7 @@ import 'flows.dart' show flowsCall, stepLabel;
 import 'main.dart';
 import 'orderdetail.dart' show OrderDetailScreen;
 import 'pageextra.dart' show blockOnPage;
+import 'taskbar.dart';
 import 'theme.dart';
 import 'push.dart';
 import 'ticket.dart';
@@ -1309,6 +1310,7 @@ class _ChatScreenState extends State<ChatScreen> {
           unawaited(sendOrderTicket(c.page, c.customerId, TicketKind.paid, [q], ids: ids));
         } catch (e) {
           told = ' (nhắn khách lỗi: ${friendlyError(e)})';
+          AppTask.find('order:${q['id']}')?.update(note: 'Đã tạo đơn$told');
         }
         say('Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}$told');
       }

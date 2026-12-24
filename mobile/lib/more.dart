@@ -12,6 +12,7 @@ import 'dashboard.dart';
 import 'inbox.dart';
 import 'insights.dart';
 import 'main.dart';
+import 'taskbar.dart';
 import 'theme.dart';
 
 class MoreScreen extends StatelessWidget {
@@ -142,19 +143,18 @@ class _BulkScreenState extends State<BulkScreen> {
   String status = '';
   bool loading = false, sending = false, stop = false, showList = true;
   int done = 0, total = 0; // đã xử lý / tổng khách của lượt đang gửi
-  final _got = <String>{}; // khách đã nhận (hoặc có thể đã nhận) trong màn này: tải lại danh sách không tự tick lại
+  static AppTask? _task; // lượt gửi đang chạy, kể cả khi đã rời màn hình
+  static final _got = <String>{}; // khách đã nhận (hoặc có thể đã nhận) từ lúc mở màn: tải lại danh sách không tự tick lại
 
   @override
   void initState() {
     super.initState();
+    if (_task?.ended ?? true) {
+      _got.clear();
+      _textSent.clear();
+    }
     box.addListener(() => setState(() {}));
     load();
-  }
-
-  @override
-  void dispose() {
-    stop = true; // rời màn hình = dừng gửi
-    super.dispose();
   }
 
   Future<void> load() async {
@@ -182,13 +182,24 @@ class _BulkScreenState extends State<BulkScreen> {
     ..clear()
     ..addAll(_list.map((c) => c.key).where((k) => !_got.contains(k)));
 
-  final _textSent = <String, String>{}; // khách → chữ đã gửi được trong màn này
+  static final _textSent = <String, String>{}; // khách → chữ đã gửi được từ lúc mở màn
 
   Future<void> send() async {
     final targets = _list.where((c) => picked.contains(c.key)).toList();
     final text = box.text.trim(), bytes = image?.imageBytes;
     if (targets.isEmpty || (text.isEmpty && bytes == null)) return;
-    if (!await confirm(context, 'Gửi cho ${targets.length} khách?', 'Gửi lần lượt, mỗi khách cách nhau khoảng 2 giây. Có thể bấm Dừng bất cứ lúc nào.')) return;
+    // Lượt trước còn chạy ở nền: không chạy song song, tránh một khách nhận 2 lần.
+    if (_task?.ended == false) return setState(() => status = 'Lượt gửi trước chưa xong, xem thanh tiến trình trên đầu.');
+    if (!await confirm(
+      context,
+      'Gửi cho ${targets.length} khách?',
+      'Gửi lần lượt, mỗi khách cách nhau khoảng 2 giây. Rời màn hình vẫn gửi tiếp, bấm Dừng bất cứ lúc nào.',
+    )) {
+      return;
+    }
+    if (!mounted || sending || _task?.ended == false) return;
+    final token = session.token;
+    final task = _task = AppTask('bulk', 'Nhắn ${targets.length} khách', targets.length, onStop: () => mounted ? setState(() => stop = true) : stop = true);
     setState(() {
       sending = true;
       stop = false;
@@ -199,8 +210,10 @@ class _BulkScreenState extends State<BulkScreen> {
     });
     var ok = 0, fail = 0, unsure = 0;
     for (final c in targets) {
-      if (stop || !mounted) break;
-      setState(() => result[c.key] = null);
+      if (stop || session.token != token) break; // đăng xuất thì thôi
+      task.update(note: 'Đang gửi: ${c.customerName}');
+      result[c.key] = null;
+      if (mounted) setState(() {});
       try {
         // Chữ đã tới khách ở lần trước (lần đó ảnh lỗi): gửi lại chỉ gửi ảnh, khách không nhận chữ 2 lần.
         if (text.isNotEmpty && _textSent[c.key] != text) {
@@ -209,20 +222,21 @@ class _BulkScreenState extends State<BulkScreen> {
         }
         // Gắn mã bot (test: true) để máy chủ không coi là nhân viên chat tay rồi cho bot im lặng với cả danh sách.
         if (bytes != null) await sendImage(c, bytes, 'mau.jpg', test: true);
-        ok++;
+        task.update(ok: ++ok);
         result[c.key] = true;
         _got.add(c.key);
         picked.remove(c.key); // bấm gửi lại (sau Dừng) không nhắn trùng khách đã nhận
       } on ApiError catch (e) {
-        fail++;
+        task.update(fail: ++fail, note: '${c.customerName}: ${friendlyError(e)}');
         result[c.key] = false;
         // Meta báo vượt giới hạn: dừng để không bị khoá tính năng nhắn tin.
         if ([4, 17, 32, 613].contains(e.code) || '${e.code}'.startsWith('800')) {
-          if (mounted) setState(() => status = 'Dừng vì Meta giới hạn: ${e.message}');
+          status = 'Dừng vì Meta giới hạn: ${e.message}';
+          task.end(status);
           break;
         }
       } catch (e) {
-        fail++;
+        task.update(fail: ++fail, note: '${c.customerName}: ${friendlyError(e)}');
         result[c.key] = false;
         // Rớt mạng / hết giờ chờ: Facebook có thể đã nhận tin. Bỏ chọn khách này để bấm Gửi lại không nhắn trùng;
         // muốn gửi lại thì mở hội thoại xem tin đã tới chưa rồi tick lại.
@@ -242,6 +256,7 @@ class _BulkScreenState extends State<BulkScreen> {
       }
       await Future.delayed(Duration(milliseconds: 1500 + Random().nextInt(1000)));
     }
+    if (!task.ended) task.end(unsure > 0 ? '$unsure khách mất mạng lúc gửi, có thể đã nhận: xem hội thoại trước khi gửi lại' : null);
     if (mounted) setState(() => sending = false);
   }
 
@@ -333,15 +348,7 @@ class _BulkScreenState extends State<BulkScreen> {
     final cs = Theme.of(context).colorScheme;
     final sample = list.where((c) => picked.contains(c.key)).firstOrNull;
     final preview = fillTemplate(box.text, sample?.customerName ?? 'Khách', session.vault?.vars ?? const {}, pageName: sample?.page.name ?? '');
-    return PopScope(
-      canPop: !sending,
-      onPopInvokedWithResult: (did, _) async {
-        if (did || !await confirm(context, 'Dừng gửi?', 'Đã xong $done/$total khách. Rời màn hình thì các khách còn lại chưa nhận được tin.')) return;
-        setState(() => sending = false); // vòng gửi tự dừng khi màn đóng (dispose đặt stop)
-        await WidgetsBinding.instance.endOfFrame;
-        if (context.mounted) Navigator.pop(context);
-      },
-      child: Scaffold(
+    return Scaffold(
       appBar: AppBar(title: const Text('Gửi hàng loạt'), actions: [if (session.pages.length > 1) _pagePill()], bottom: loadingBar(loading)),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
@@ -365,7 +372,7 @@ class _BulkScreenState extends State<BulkScreen> {
                   width: double.infinity,
                   child: sending
                       ? OutlinedButton.icon(
-                          onPressed: () => setState(() => stop = true),
+                          onPressed: stop ? null : () => _task?.stop(),
                           icon: const Icon(Icons.stop_circle_outlined),
                           label: const Text('Dừng'),
                         )
@@ -524,7 +531,6 @@ class _BulkScreenState extends State<BulkScreen> {
             ),
           ],
         ),
-      ),
       ),
     );
   }
