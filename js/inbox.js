@@ -535,6 +535,8 @@
   function watchThreadScroll() {
     const t = $('ibThread'); if (!t || t.__ga) return; t.__ga = true;
     t.addEventListener('load', () => { if (Date.now() < (S.stickUntil || 0) || S.atBottom) t.scrollTop = t.scrollHeight; }, true); // ảnh tải xong
+    // Thanh gợi ý / cảnh báo 24 giờ hiện sau làm khung tin thấp đi: đang ở đáy thì giữ tin cuối trong tầm nhìn.
+    new ResizeObserver(() => { if (S.atBottom) t.scrollTop = t.scrollHeight; }).observe(t);
     t.addEventListener('scroll', () => { S.atBottom = nearBottom(t); if (S.atBottom && $('ibNewMsg')) $('ibNewMsg').hidden = true; }, { passive: true });
   }
   // Ngay dưới link trong tin của khách: nút tạo đơn với đúng link đó (mở khung tạo đơn bên trái, link điền sẵn).
@@ -1749,6 +1751,7 @@
   // Nhãn dán: Facebook trả link ảnh trong shares.
   const isPicLink = u => /^https:\/\/[^/]*\bfbcdn\.net\/.*\.(png|jpe?g|gif|webp)(\?|$)/i.test(u);
   function drawThread(c, { silent = false, keepTop = false } = {}) {
+    watchThreadScroll();
     const msgs = threadMsgs(), thr = S.thr, thread = $('ibThread'), oldTop = thread.scrollTop, oldH = thread.scrollHeight;
     const atBottom = oldH - thread.clientHeight - oldTop < 70;
     const me = m => m.from?.id === c.page.id, att = a => {
@@ -1765,6 +1768,7 @@
           isBlank(m) && !thr.bot.get(m.id) ? '(nhãn dán / tin đặc biệt)' : null)); }, me, m => Date.parse(m.created_time) || 0));
     drawSeen(c);
     thread.scrollTop = keepTop ? thread.scrollHeight - oldH + oldTop : !silent || atBottom ? thread.scrollHeight : oldTop;
+    if (keepTop) { S.stickUntil = 0; S.atBottom = false; } else if (!silent || atBottom) { S.stickUntil = Date.now() + (silent ? 1200 : 2500); S.atBottom = true; }
     thread.onscroll = () => { if (thread.scrollTop < 40 && S.conv?.id === c.id && S.thr?.next && !S.thr.failed && thread.scrollHeight > thread.clientHeight + 40) loadOlder(S.conv); };
     S.messages = msgs.map(m => ({ isCustomer: !me(m), text: [m.message, isPicLink(shareOf(m)) ? '' : shareOf(m)].filter(Boolean).join(' '), ts: new Date(m.created_time).getTime() || 0 })); drawBulk();
     S.lastMsgs = msgs.slice(-6).map(m => ({ mine: me(m), text: m.message || thr.bot.get(m.id) || '', pic: !!m.attachments, ts: Date.parse(m.created_time) || 0 })); pushMini();

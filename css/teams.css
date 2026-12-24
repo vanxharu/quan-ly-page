@@ -174,6 +174,7 @@ body.teams #ibTitle .th-btn{display:none}
 .tm-cacts{display:flex;align-items:center;gap:4px;margin:0 0 10px auto;flex:none}
 .tm-cacts .btn,.tm-cacts .icon-btn,.tm-cacts a{height:32px}
 body.teams .split>.card:last-child>.card-head>#ibReload{order:9}
+body.teams #ibTools{margin-bottom:12px}
 /* Tab Đơn & dịch vụ: thanh khách hàng chiếm cả khung */
 body.teams .split[data-cview=chat] #ibCrm{display:none!important}
 body.teams .split[data-cview=crm] .thread-wrap,body.teams .split[data-cview=crm] .composer{display:none!important}
