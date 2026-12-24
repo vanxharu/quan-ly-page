@@ -28,11 +28,15 @@ final _intlPhone = RegExp(r'\+\s*84[\s.\-]?[1-9](?:[\s.\-]?\d){7,9}(?![\d.,]*\d)
 
 /// Số tiền vào: "+10,000 VND", "+ 10.000đ", "PS:+10,000". Không có dấu + (tiền ra / không rõ) → null.
 num? bankAmount(String text) {
-  final m = RegExp(r'\+\s*(\d[\d.,]*)').firstMatch(text.replaceAll(_intlPhone, ' '));
-  if (m == null) return null;
-  // "+50,000.00.": dấu chấm cuối câu không phải của số tiền.
-  final raw = m[1]!.replaceFirst(RegExp(r'[.,]+$'), '').replaceFirst(RegExp(r'[.,]\d{2}$'), '').replaceAll(RegExp(r'[.,]'), ''); // bỏ phần lẻ "10,000.00"
-  return num.tryParse(raw);
+  num? least;
+  for (final m in RegExp(r'\+\s*(\d[\d.,]*)').allMatches(text.replaceAll(_intlPhone, ' '))) {
+    // "+50,000.00.": dấu chấm cuối câu không phải của số tiền.
+    final raw = m[1]!.replaceFirst(RegExp(r'[.,]+$'), '').replaceFirst(RegExp(r'[.,]\d{2}$'), '').replaceAll(RegExp(r'[.,]'), ''); // bỏ phần lẻ "10,000.00"
+    final v = num.tryParse(raw);
+    // Nhiều số "+": lấy số nhỏ nhất. Khách tự gõ nội dung chuyển khoản, ghi "+9.000.000" không được tính là đã trả.
+    if (v != null && (least == null || v < least)) least = v;
+  }
+  return least;
 }
 
 /// Mã ngân hàng ngắn: chỉ khớp khi đứng thành nguyên một từ ("com.vib.myvib2" có, "com.vibe.chat" không).
@@ -62,6 +66,9 @@ bool isBankApp(String pkg, String app) {
   return false;
 }
 
+/// Ví có trò chuyện: tin nhắn của người lạ cũng hiện thành thông báo của ví, gõ "+500.000 DV…" là giả được tiền vào.
+bool isChatWallet(String pkg, String app) => RegExp(r'momo|zalopay').hasMatch('$pkg $app'.toLowerCase());
+
 /// Kết quả khớp 1 thông báo: báo giá (null = không thấy), mã, số tiền.
 typedef BankMatch = ({Map? quote, String code, num amount});
 
@@ -80,7 +87,7 @@ BankMatch? matchBank(String text, List<Map> quotes) {
 /// Số dư Baostar (VND hoặc USD theo tỉ giá) đủ trả giá gốc báo giá.
 bool enoughBalance(num bal, String cur, num cost, num rate) => (cur.toUpperCase() == 'USD' ? bal * rate : bal) >= cost;
 
-/// Kết quả xử lý 1 thông báo (ghi vào Lịch sử nhận tiền). kind: ok | short | dup | nomatch | nocode | out
+/// Kết quả xử lý 1 thông báo (ghi vào Lịch sử nhận tiền). kind: ok | check | short | dup | nomatch | nocode | out
 /// (+ 'error': chưa xử lý được, xem bankErrorLog).
 typedef BankResult = ({String kind, String label, Map? quote, String code, num? amount, List<String> codes});
 
@@ -139,7 +146,7 @@ Future<void> bankMain() async {
 
 /// Xử lý lần lượt (2 thông báo sát nhau không chạy song song).
 Future<void> processBank() => _running = (_running ?? Future.value()).then((_) => _process()).catchError((Object e) {
-  debugPrint('bank: lỗi xử lý thông báo ngân hàng: $e');
+  debugPrint('bank: lỗi xử lý thông báo ngân hàng: ${friendlyError(e)}');
 });
 
 /// Xử lý từng thông báo riêng: một mục lỗi (Cloud/máy chủ/Baostar) không làm mất các mục còn lại của hàng chờ
@@ -169,7 +176,7 @@ Map bankErrorLog(Map i, Object e, Object at) {
 }
 
 Future<void> _failed(Map i, Object e) async {
-  debugPrint('bank: không xử lý được thông báo của ${i['pkg']}: $e');
+  debugPrint('bank: không xử lý được thông báo của ${i['pkg']}: ${friendlyError(e)}');
   final entry = bankErrorLog(i, e, now());
   try {
     await addBankLog(entry);
@@ -212,7 +219,10 @@ Future<void> _process() async {
 }
 
 Future<void> _handle(Map i, bool auto) async {
-  final r = classifyBank('${i['text']}', Cloud.items('quotes'));
+  var r = classifyBank('${i['text']}', Cloud.items('quotes'));
+  if (r.kind == 'ok' && isChatWallet('${i['pkg']}', '${i['app']}')) {
+    r = (kind: 'check', label: 'Ví báo có tiền, mở ví kiểm tra rồi gán tay', quote: r.quote, code: r.code, amount: r.amount, codes: r.codes);
+  }
   final from = '${i['app']}'.isEmpty ? '${i['pkg']}' : '${i['app']}';
   await addBankLog({'at': now(), 'app': from, 'pkg': '${i['pkg']}', 'amount': r.amount, 'codes': r.codes, 'kind': r.kind, 'label': r.label})
       .catchError((_) {}); // lỗi ghi lịch sử không được chặn nhận tiền
@@ -225,6 +235,10 @@ Future<void> _handle(Map i, bool auto) async {
   final name = '${q['customer']?['name'] ?? 'khách'}';
   if (r.kind == 'short') {
     await bankAlert('Khách chuyển thiếu: $name', 'Nhận ${money(amount)}, báo giá $code cần ${money(quoteDue(q))}. Kiểm tra rồi xác nhận tay.');
+    return;
+  }
+  if (r.kind == 'check') {
+    await bankAlert('$from báo nhận ${money(amount)} · $name', 'Mở ví xem tiền đã vào thật chưa, rồi bấm vào đây để gán cho báo giá $code.', openLog: true);
     return;
   }
   await markBankPaid(q);
@@ -297,7 +311,7 @@ class _BankLogScreenState extends State<BankLogScreen> {
 
   static Color color(String kind) => switch (kind) {
     'ok' || 'dup' => Bs.green,
-    'short' => Bs.amber,
+    'short' || 'check' => Bs.amber,
     'nocode' || 'nomatch' || 'error' => Bs.red,
     _ => Bs.text2,
   };
@@ -412,7 +426,7 @@ class _BankLogScreenState extends State<BankLogScreen> {
                                       crossAxisAlignment: WrapCrossAlignment.center,
                                       children: [
                                         BsTag('${e['label']}', color: color('${e['kind']}')),
-                                        if (['nocode', 'nomatch', 'error'].contains(e['kind']) && e['amount'] != null)
+                                        if (['nocode', 'nomatch', 'error', 'check'].contains(e['kind']) && e['amount'] != null)
                                           TextButton(onPressed: () => assign(e), child: const Text('Gán cho báo giá…')),
                                       ],
                                     ),

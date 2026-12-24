@@ -22,7 +22,7 @@ jobs:
             echo "::error::Chưa có secret SUPABASE_ACCESS_TOKEN (Settings › Secrets and variables › Actions)."
             exit 1
           fi
-      - uses: supabase/setup-cli@v1
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1, ghim: bước sau dùng khoá quản trị Supabase
         with:
           version: 2.65.5 # cố định: "latest" phải hỏi GitHub API, hay lỗi "rate limit exceeded"
       - name: Deploy

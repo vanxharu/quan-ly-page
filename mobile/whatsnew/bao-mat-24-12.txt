@@ -1,0 +1,10 @@
+CẢI TIẾN
+• Bảo mật: khi chuyển dữ liệu sang điện thoại mới, tin nhắn khách và đơn hàng của app **không bị chép theo**. Máy mới chỉ cần đăng nhập lại.
+• Bảo mật: khoá API Baostar chỉ được gửi qua địa chỉ https, người dùng chung Wi-Fi không đọc được.
+SỬA LỖI
+• Tự nhận chuyển khoản: chặn khách **giả số tiền** trong nội dung chuyển khoản
+Trước: thông báo ngân hàng có nhiều số dạng "+…" thì app lấy số đầu tiên, có thể là số khách tự gõ.
+Sau: app lấy số nhỏ nhất, chuyển thiếu thì báo thiếu chứ không tự lên đơn.
+• Tiền vào MoMo, ZaloPay: phải xác nhận tay
+Trước: người lạ nhắn tin trong ví kiểu "+500.000 DV…" cũng có thể được tính là đã trả và tự lên đơn Baostar.
+Sau: app báo để bạn mở ví kiểm tra, rồi bấm Gán cho báo giá. Thông báo của app ngân hàng vẫn tự nhận như cũ.

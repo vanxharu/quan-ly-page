@@ -7,6 +7,7 @@ const D=new Date(Date.now()-864e5).toISOString().slice(0,10);
   const req=[],bodies={};
   global.fetch=async(url,o={})=>{url=String(url);req.push(url);if(o.body)bodies[url]=JSON.parse(o.body);let out=[];
     if(url.includes('debug_token'))out={data:{is_valid:true,app_id:'1062977306762250',user_id:'77'}};
+    else if(url.includes('/me/accounts'))out={data:[{id:'1'},{id:'2'}]};
     else if(url.includes('/rest/v1/push_devices'))out=[{page_ids:['1','2']},{page_ids:['2']}];
     else if(url.includes('/rest/v1/conversations'))out=[{page_id:'1',psid:'9',name:'Lan',read_watermark:'2026-12-14T05:00:00Z'}];
     else if(url.includes('/rest/v1/messages')&&url.includes('created_at=gte'))out=[{page_id:'1',psid:'9',from_page:false,created_at:`${D}T02:10:00Z`},{page_id:'1',psid:'9',from_page:false,created_at:`${D}T02:20:00Z`},{page_id:'1',psid:'8',from_page:true,created_at:`${D}T03:00:00Z`}];

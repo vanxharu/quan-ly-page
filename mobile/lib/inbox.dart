@@ -1052,7 +1052,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (v == 'unreact') return react(m, null);
     if (v == 'link') {
       final l = linksIn(m.text).first;
-      final fb = RegExp(r'(facebook\.com|fb\.com|fb\.watch|fb\.me)').hasMatch(Uri.tryParse(l)?.host ?? '');
+      final fb = RegExp(r'(^|\.)(facebook\.com|fb\.com|fb\.watch|fb\.me)$').hasMatch(Uri.tryParse(l)?.host ?? '');
       final ok = fb ? await openInFacebook(l) : await launchUrl(Uri.parse(l), mode: LaunchMode.externalApplication).catchError((_) => false);
       if (!ok && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Không mở được link')));
       return;

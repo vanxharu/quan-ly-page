@@ -8,6 +8,8 @@ import 'package:quanlypage/testsend.dart';
 import 'package:quanlypage/update.dart';
 
 void main() {
+  test('API key Baostar không gửi qua http thường', () => expect(Baostar('k', 'http://smm.baostar.net/api/v2').call('balance'), throwsA(isA<ApiError>())));
+
   test('Baostar wrapper and errors', () {
     expect(
       unwrapSmm({

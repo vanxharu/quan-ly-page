@@ -11,6 +11,12 @@ void main() {
     expect(bankAmount('PS:+10.000đ'), 10000);
     expect(bankAmount('+150,000.00 VND'), 150000);
     expect(bankAmount('TK -10,000 DV28SGHQ'), isNull);
+    // Khách tự gõ số tiền giả trong nội dung chuyển khoản: tính số nhỏ nhất.
+    expect(bankAmount('ND: +9,000,000 DV28SGHQ. TK 123 +1,000 VND'), 1000);
+    expect(bankAmount('TK 123 +1,000 VND. ND: +9,000,000 DV28SGHQ'), 1000);
+    // Ví có trò chuyện: không tự nhận tiền theo thông báo.
+    expect(isChatWallet('com.mservice.momotransfer', 'MoMo'), isTrue);
+    expect(isChatWallet('com.VCB', 'Vietcombank'), isFalse);
   });
   test('only bank apps count', () {
     expect(isBankApp('mobile.acb.com.vn', 'ACB ONE'), isTrue);

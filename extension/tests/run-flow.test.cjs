@@ -10,13 +10,15 @@ global.fetch=async(url,opt={})=>{
   if(u.pathname==='/functions/v1/fb-webhook'){hook={raw:opt.body,sig:opt.headers['x-hub-signature-256']};return ok({});}
   if(u.hostname==='graph.facebook.com'){
     if(u.pathname.endsWith('/debug_token'))return ok({data:{is_valid:true,app_id:'1062977306762250',user_id:'42'}});
+    if(table==='accounts')return ok({data:[{id:'P1'}]});
     if(table==='messages'){if(fbErr)return ok({error:{message:fbErr,code:10}});sent.push(JSON.parse(opt.body));return ok({message_id:'m'});}
     return ok({});
   }
   if(table==='push_devices')return ok([{page_ids:['P1']}]);
   if(table==='page_tokens')return ok([{token:'pt'}]);
   if(table==='page_settings')return ok([settings]);
-  if(table==='flows')return ok(u.searchParams.get('id')==='eq.'+flowRow.id?[flowRow]:[]);
+  if(table==='pages')return ok([{id:'P1'}]);
+  if(table==='flows')return ok([null,'eq.'+flowRow.id].includes(u.searchParams.get('id'))?[flowRow]:[]);
   if(table==='conversations')return ok([{name:'Lan Anh'}]);
   return ok([]);
 };

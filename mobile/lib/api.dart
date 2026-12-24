@@ -706,6 +706,8 @@ class Baostar {
   /// [timeout] chỉ cho lệnh chỉ đọc (status/balance); 'add' không đặt giới hạn.
   Future<dynamic> call(String action, [Map<String, dynamic> params = const {}, Duration? timeout]) async {
     if (key.isEmpty) throw ApiError('Chưa nhập API key Baostar (Menu › Cài đặt).');
+    // http:// gửi API key không mã hoá: người cùng Wi-Fi đọc được và tiêu tiền trong tài khoản.
+    if (Uri.tryParse(url)?.scheme != 'https') throw ApiError('Địa chỉ API Baostar phải bắt đầu bằng https:// (Menu › Cài đặt).');
     final req = client.post(
       Uri.parse(url),
       headers: {'content-type': 'application/json', 'accept': 'application/json'},

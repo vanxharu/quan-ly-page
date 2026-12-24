@@ -24,7 +24,7 @@ jobs:
         with: { fetch-depth: 0 } # cần lịch sử + tag để ghi "có gì mới" từ bản trước
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17, cache: gradle, cache-dependency-path: "mobile/android/**/*.gradle*" } # Maven Central hay trả 429 cho máy CI: dùng lại thư viện Gradle đã tải
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2, ghim đúng bản đã xem: bước này chạy cùng khoá ký APK
         with: { flutter-version: 3.50.3, channel: stable, cache: true }
       - run: flutter pub get
       - run: flutter test
@@ -39,6 +39,7 @@ jobs:
           export KEYSTORE_PASSWORD="$(printf %s "$KEYSTORE_PASSWORD" | tr -d '[:space:]')"
           if [ -n "$KS" ]; then printf %s "$KS" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.jks"; export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
             keytool -list -keystore "$KEYSTORE_FILE" -storepass "$KEYSTORE_PASSWORD" >/dev/null || { echo "::error::ANDROID_KEYSTORE_PASSWORD không khớp ANDROID_KEYSTORE_BASE64: dán lại đúng nội dung keystore-password.txt (32 ký tự)."; exit 1; }
+          elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then echo "::error::Chưa có ANDROID_KEYSTORE_BASE64: không phát hành APK ký bằng khoá debug."; exit 1
           else echo "::warning::Chưa có ANDROID_KEYSTORE_BASE64: APK ký bằng khoá debug, đăng nhập Facebook sẽ báo sai key hash."; fi
           defs=()
           if [ -n "$GS" ]; then
