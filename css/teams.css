@@ -90,7 +90,7 @@ body.teams .page-btn:hover{background:var(--tm-hover)}
 body.teams.teams-on main{margin-left:68px!important;max-width:none!important;padding:0 24px 40px!important;background:var(--tm-chat)}
 body.teams.teams-on:has([data-panel=inbox]:not([hidden])) main{padding:0!important;height:calc(var(--workspace-viewport-height,100dvh) - 48px)!important}
 /* Tên nhóm + tab gạch chân */
-.tm-bar{display:flex;align-items:flex-end;gap:22px;height:48px;padding:0 4px;margin:0 0 18px;border-bottom:1px solid var(--tm-line);flex:none;position:sticky;top:48px;z-index:9;background:var(--tm-chat)}
+.tm-bar{display:flex;align-items:flex-end;gap:22px;height:48px;padding:0 4px;margin:0 0 18px;border-bottom:1px solid var(--tm-line);flex:none;position:sticky;top:calc(48px + var(--task-dock-h,0px));z-index:9;background:var(--tm-chat)}
 body.teams:has([data-panel=inbox]:not([hidden])) .tm-bar{margin:0;padding:0 20px;background:var(--tm-list);position:static}
 .tm-title{margin:0 0 12px;font-size:18px;font-weight:700;white-space:nowrap;color:var(--tm-text)}
 body.teams .tm-bar .subnav{display:flex;gap:18px;align-self:stretch;align-items:stretch;overflow-x:auto;scrollbar-width:none}

@@ -65,7 +65,9 @@
     async remove(posts) {
       if (!posts.length || !confirm(`Xoá ${posts.length} bài trên Facebook? Không khôi phục được.`)) return;
       const failed = [], gone = new Set();
-      await pool(posts, 3, p => api(`/${p.id}`, {}, 'DELETE', p.page.access_token).then(() => gone.add(p.id), e => failed.push(`${p.page.name}: ${e.message}`)));
+      const task = App.task?.('delete', `🗑 Xoá ${posts.length} bài`, posts.length);
+      await pool(posts, 3, p => api(`/${p.id}`, {}, 'DELETE', p.page.access_token).then(() => { gone.add(p.id); task?.step('ok'); }, e => { failed.push(`${p.page.name}: ${e.message}`); task?.step('fail', failed.at(-1)); }));
+      task?.end(failed[0]);
       S.posts = S.posts.filter(p => !gone.has(p.id)); gone.forEach(id => S.picked.delete(id)); this.draw();
       toast(`Đã xoá ${gone.size}/${posts.length} bài.${failed.length ? ' Lỗi: ' + failed.slice(0, 3).join('; ') : ''}`, 6000);
     },

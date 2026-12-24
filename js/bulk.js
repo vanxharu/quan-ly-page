@@ -93,22 +93,22 @@
     const every = Math.max(1, +$('bkEvery').value || 10), pause = Math.max(0, +$('bkPause').value || 0);
     S.running = true; S.stop = false; $('bkStart').disabled = true; $('bkStop').hidden = false;
     let ok = 0, fail = 0, skipped = 0, sent = 0;
-    const blockedPages = new Set();
+    const blockedPages = new Set(), task = App.task?.('bulk', `📣 Nhắn ${targets.length} khách`, targets.length, { stop: () => { S.stop = true; } });
     for (let i = 0; i < targets.length && !S.stop; i++) {
       const c = targets[i], tpl = mode === 'tpl' ? tpls[sent % tpls.length] : null;
       const body = App.resolveVars(tpl ? tpl.content : text, { name: c.other.name || '', pageName: c.page.name });
       $('bkBar').style.width = `${Math.round((i + 1) / targets.length * 100)}%`;
       // Khung 24 giờ có thể hết trong lúc đang gửi một danh sách dài: kiểm lại ngay trước khi gửi từng khách.
-      if (outside24(c)) { skipped++; log('pending', `↷ ${c.other.name}: đã quá 24 giờ từ tin cuối của khách, bỏ qua.`); continue; }
-      if (blockedPages.has(c.page.id)) { skipped++; continue; }
-      sent++;
+      if (outside24(c)) { skipped++; task?.step('skip'); log('pending', `↷ ${c.other.name}: đã quá 24 giờ từ tin cuối của khách, bỏ qua.`); continue; }
+      if (blockedPages.has(c.page.id)) { skipped++; task?.step('skip'); continue; }
+      sent++; task?.say(`Đang gửi: ${c.other.name || 'Khách'}`);
       try {
         await App.sendMessage(c.page, c.other.id, body, tpl?.imageData);
         if (tpl) await App.recordTemplateUse(tpl, c.key);
         await App.crm.update(c.key, { pageId: c.page.id, pageName: c.page.name, name: c.other.name, psid: c.other.id, lastBulkAt: Date.now() });
-        ok++; log('ok', `✓ ${c.other.name}${tpl ? ' · ' + tpl.title : ''}`);
+        ok++; task?.step('ok', `Đã gửi: ${c.other.name || 'Khách'}`); log('ok', `✓ ${c.other.name}${tpl ? ' · ' + tpl.title : ''}`);
       } catch (e) {
-        fail++; log('err', `✗ ${c.other.name}: ${e.message}`);
+        fail++; task?.step('fail', `${c.other.name || 'Khách'}: ${e.message}`); log('err', `✗ ${c.other.name}: ${e.message}`);
         // Meta đang giới hạn: gửi tiếp chỉ làm khoá lâu hơn. Giới hạn của một Page → bỏ các khách còn lại của Page đó; của ứng dụng → dừng hẳn.
         if (e.rateLimited) {
           if (e.pageId) { blockedPages.add(String(e.pageId)); log('pending', `Tạm dừng gửi cho ${c.page.name} tới khi Meta mở lại.`); }
@@ -122,6 +122,7 @@
       }
     }
     log(S.stop ? 'pending' : 'ok', `${S.stop ? 'Đã dừng' : 'Xong'}: ${ok} thành công, ${fail} lỗi${skipped ? `, ${skipped} bỏ qua` : ''}.`);
+    task?.end();
     S.running = false; $('bkStart').disabled = false; $('bkStop').hidden = true;
   }
 })();

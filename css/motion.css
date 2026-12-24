@@ -11,7 +11,7 @@
 .panel,.login{animation:mPanel .28s cubic-bezier(.2,.8,.2,1)}
 dialog[open]{animation:mDialog .26s cubic-bezier(.2,1.2,.4,1)}
 dialog[open]::backdrop{animation:mFade .2s ease-out}
-.page-menu,.popover,.ib-menu-pop,.bg-status-pop,.ib-emo-pop,.ib-msg-menu,.svc-more-menu,.tm-search-pop,.tm-menu{animation:mPop .16s ease-out}
+.page-menu,.popover,.ib-menu-pop,.bg-status-pop,.ib-emo-pop,.ib-msg-menu,.svc-more-menu,.tm-search-pop,.tm-menu,.task-row{animation:mPop .16s ease-out}
 .pic-view{animation:mFade .18s ease-out}
 .toast{animation:mToast .28s cubic-bezier(.2,1.2,.4,1)}
 
