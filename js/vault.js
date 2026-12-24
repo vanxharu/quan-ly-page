@@ -61,7 +61,7 @@
       .map(([k, key, name]) => [k, { name, keys: [key], get: async () => DB.get(key, {}), set: async v => DB.set(key, v || {}), empty: v => !Object.keys(v || {}).length }]))
   };
   const V = App.vault = { user: '', name: '', state: '', error: '', cloud: '', at: 0 };
-  let applying = false, pushTimer = 0, last = {};
+  let applying = false, pushTimer = 0, last = {}, pulledAt = 0, triedAt = 0;
   const sb = () => App.server?.sb;
   const redraw = () => { try { if (App.current?.() === 'settings') App.tabs.settings?.refresh?.(); } catch {} };
   // Máy chủ bị khoá (402): nhớ lần đồng bộ cuối, để biết báo giá nào điện thoại cũng có (có từ trước lúc khoá).
@@ -75,11 +75,22 @@
   // Đang khoá? Hỏi lại máy chủ trước khi trả lời, để vừa mở lại là dùng được ngay.
   V.locked = async () => { if ((await DB.get(LOCK, {})).locked) await pull().catch(() => {}); return !!(await DB.get(LOCK, {})).locked; };
   // Tạo đơn từ báo giá q trên máy tính: { block } = không được; { ask } = máy chủ mới mở lại, điện thoại có thể đã tạo mà chưa đồng bộ; null = được.
+  // Máy này để lâu (cửa sổ ẩn, máy ngủ) thì kho đang cũ: điện thoại / máy chủ có thể đã tạo đơn, hoặc máy chủ vừa bị khoá mà chưa biết
+  // → đồng bộ trước rồi mới xét. Báo giá vừa lập hoặc vừa đồng bộ trong 1 phút thì không hỏi lại máy chủ.
+  // true = kho trên máy này đã khớp máy chủ trong 1 phút gần đây (cũ hơn thì đồng bộ ngay, chờ tối đa 10 giây); false = không chắc.
+  V.fresh = async () => {
+    if (!App.userToken || Date.now() - pulledAt <= 60e3) return true;
+    if ((await DB.get(LOCK, {})).locked) return false;
+    toast('Đang xem máy khác vừa tạo đơn chưa…', 4000);
+    return await Promise.race([V.syncNow().then(() => true), new Promise(r => setTimeout(() => r(false), 10e3))]) && Date.now() - pulledAt <= 60e3;
+  };
   V.orderGate = async q => {
+    const fresh = Date.now() - q.at <= 60e3 || await V.fresh();
     const locked = await V.locked(), s = await DB.get(LOCK, {});
-    if (!s.since || Number(q.at) > s.since) return null;
+    const unsure = locked || fresh ? null : { ask: 'Chưa đồng bộ được với máy chủ nên không biết điện thoại đã tạo đơn cho báo giá này chưa.\n\nXem app điện thoại hoặc Lịch sử đơn trên Baostar trước, không thì có thể bị trừ tiền 2 lần. Vẫn tạo đơn ngay?' };
+    if (!s.since || Number(q.at) > s.since) return unsure;
     if (locked) return { block: 'Máy chủ đang bị khoá: báo giá có từ trước lúc khoá chỉ tạo đơn trên điện thoại, để không bị trừ tiền 2 lần. Điện thoại không có báo giá này thì lập báo giá mới.' };
-    return Date.now() - (s.until || 0) < 3 * 864e5 ? { ask: 'Máy chủ vừa mở lại. Điện thoại có thể đã tạo đơn cho báo giá này lúc máy chủ khoá.\n\nMở app điện thoại, đợi đồng bộ, rồi bấm Đồng bộ ngay ở Cài đặt trên máy tính. Vẫn tạo đơn ngay?' } : null;
+    return Date.now() - (s.until || 0) < 3 * 864e5 ? { ask: 'Máy chủ vừa mở lại. Điện thoại có thể đã tạo đơn cho báo giá này lúc máy chủ khoá.\n\nMở app điện thoại, đợi đồng bộ, rồi bấm Đồng bộ ngay ở Cài đặt trên máy tính. Vẫn tạo đơn ngay?' } : unsure;
   };
   async function cloud(action, extra = {}) {
     if (!sb()) throw new Error('Không kết nối được máy chủ.');
@@ -95,7 +106,8 @@
   async function pull() {
     if (copy.user !== V.user) copy = { user: V.user, data: {} };
     const mine = copy, r = await cloud('vault_get', { have: have() });
-    mine.data = { ...mine.data, ...(r.data || {}) };
+    if (r.user && V.user && String(r.user) !== V.user) throw Object.assign(new Error('Vừa đổi tài khoản Facebook, đang đồng bộ lại.'), { switched: true }); // không trộn kho của hai tài khoản
+    mine.data = { ...mine.data, ...(r.data || {}) }; pulledAt = Date.now();
     return JSON.parse(JSON.stringify(mine.data));
   }
   // So nội dung, bỏ qua thứ tự khoá (CSDL jsonb xếp lại khoá). Danh sách: mọi mục và mọi id đã xoá ở máy này đã có trên máy chủ.
@@ -124,7 +136,7 @@
     if (!V.user) return;
     const meta = await DB.get(META, {}), parts = {};
     // Danh sách: kéo bản trên máy chủ về gộp trước khi gửi (máy khác vừa thêm đơn thì không bị mất).
-    let remote = null; try { remote = await pull(); } catch {}
+    let remote = null; try { remote = await pull(); } catch (e) { if (e.switched) return; }
     const file0 = window.metaDesktop?.vaultGet ? (await window.metaDesktop.vaultGet(V.user).catch(() => null))?.data || {} : {};
     for (const [k, p] of Object.entries(PARTS)) {
       let value = await p.get();
@@ -152,7 +164,7 @@
 
   // Sửa trên app → đánh dấu phần đó vừa đổi (mốc giờ mới) rồi lưu.
   for (const [k, p] of Object.entries(PARTS)) for (const key of p.keys) App.on(key, async () => {
-    if (applying || !V.user) return;
+    if (applying) return;
     let cur = await p.get(), now = JSON.stringify(cur); if (now === last[k]) return; // vd đổi cài đặt khác trong "settings", biến mẫu tin không đổi
     if (p.list && last[k]) { // id có trước mà giờ mất = vừa xoá → ghi "gone" để máy khác xoá theo
       const prev = new Map((JSON.parse(last[k]).items || []).map(x => [x.id, x]));
@@ -162,20 +174,25 @@
       const ids = new Set(cur.items.map(x => x.id)), lost = [...prev.keys()].filter(id => id && !ids.has(id));
       if (lost.length) { const g = await DB.get(GONE, {}), key = p.keys[0]; g[key] = { ...(g[key] || {}), ...Object.fromEntries(lost.map(id => [id, Date.now()])) }; await DB.set(GONE, g); cur = await p.get(); now = JSON.stringify(cur); }
     }
-    last[k] = now;
-    const meta = await DB.get(META, {}); await DB.set(META, { user: V.user, at: { ...(meta.user === V.user ? meta.at : {}), [k]: Date.now() } });
-    schedule();
+    const was = last[k]; last[k] = now;
+    // Chưa đăng nhập xong (mới mở app, phiên Facebook hết hạn): vẫn ghi mốc cho tài khoản đang dùng, đăng nhập xong không bị bản cũ đè mất.
+    const meta = await DB.get(META, {}), user = V.user || meta.user;
+    if (!user || !V.user && !p.list && (!was || p.empty(JSON.parse(was)))) return; // phần đang trống tự nạp mẫu có sẵn lúc mở app: không phải bạn sửa
+    if (!p.list && !base[k] && was && meta.user === user) base[k] = { at: meta.at?.[k] || 0, value: JSON.parse(was) }; // bản trước khi sửa, để gộp với bản điện thoại
+    await DB.set(META, { user, at: { ...(meta.user === user ? meta.at : {}), [k]: Date.now() } });
+    if (V.user) schedule();
   });
 
   // Đăng nhập: lấy bản mới nhất của từng phần trong 3 nơi, khôi phục nếu bản trên app cũ hơn / trống, rồi lưu lại cả 2 nơi.
   async function restore() {
-    V.state = 'loading'; redraw();
+    triedAt = Date.now(); V.state = 'loading'; redraw();
     const me = await api('/me', { fields: 'id,name' }, 'GET', App.userToken);
     V.user = String(me.id); V.name = me.name || '';
-    const meta = await DB.get(META, {}), mine = meta.user === V.user ? meta.at || {} : {}; // đổi tài khoản Facebook: bản trên app coi như cũ nhất
+    const sameUser = (await DB.get(META, {})).user === V.user; // đổi tài khoản Facebook: bản trên app coi như cũ nhất
     const file = window.metaDesktop?.vaultGet ? (await window.metaDesktop.vaultGet(V.user).catch(() => null))?.data || {} : {};
     let remote = {};
-    try { remote = await pull(); V.cloud = 'ok'; V.error = ''; } catch (e) { V.cloud = oldServer(e) ? 'old' : 'err'; V.error = e.message; }
+    try { remote = await pull(); V.cloud = 'ok'; V.error = ''; } catch (e) { if (e.switched) throw e; V.cloud = oldServer(e) ? 'old' : 'err'; V.error = e.message; }
+    const mine = sameUser ? (await DB.get(META, {})).at || {} : {}; // đọc sau khi kéo: phần vừa sửa trong lúc chờ mạng không bị đè
     const at = { ...mine }, got = [];
     applying = true;
     try {
@@ -200,10 +217,19 @@
     if (got.length) { toast(`Đã khôi phục ${got.join(', ')} theo tài khoản Facebook ${V.name}.`, 7000); try { App.tabs[App.current?.()]?.refresh?.(); } catch {} }
     await push();
   }
-  V.syncNow = () => restore().catch(e => { V.state = 'err'; V.error = e.message; redraw(); });
+  // Bấm dồn thì dùng chung một lượt; vừa đăng nhập tài khoản khác thì đợi lượt cũ xong rồi chạy lượt mới cho tài khoản đó.
+  let syncing = null;
+  V.syncNow = () => {
+    if (syncing?.token === App.userToken) return syncing.run;
+    const job = { token: App.userToken };
+    job.run = Promise.resolve(syncing?.run).then(restore).catch(e => { V.state = 'err'; V.error = e.message; redraw(); }).finally(() => { if (syncing === job) syncing = null; });
+    return (syncing = job).run;
+  };
+  snapshot().then(s => { last = { ...s, ...last }; }).catch(() => {}); // để xoá / sửa trước khi đăng nhập xong vẫn nhận ra
   App.onLogin.push(() => setTimeout(V.syncNow, 1500));
   // Mở lại app / quay lại cửa sổ sau lâu: kéo bản mới (máy khác vừa sửa).
   setInterval(() => { if (V.user && !document.hidden) V.syncNow(); }, 10 * 60e3);
+  document.addEventListener?.('visibilitychange', () => { if (V.user && !document.hidden && Date.now() - triedAt > 10 * 60e3) V.syncNow(); });
 
   // Thẻ trạng thái (tab Cài đặt).
   V.card = () => h('div', { className: 'card', style: 'margin-top:12px' },

@@ -165,11 +165,14 @@ class Session extends ChangeNotifier {
     // Chỉ khi người dùng tự bấm Đăng xuất mới xoá hết dữ liệu của tài khoản trên máy.
     final wipe = !keepBaostar;
     for (final k in prefs.getKeys().where((k) => wipe ? isAccountPrefKey(k) : isCachePrefKey(k)).toList()) {
+      // Đơn đã ghi rõ của tài khoản nào thì giữ chờ người đó đăng nhập lại (đơn của mình đã lưu xong mới cho đăng xuất).
+      if (k.startsWith(orderUnsavedKey) && unsavedOwner(prefs.getString(k)).isNotEmpty) continue;
       await prefs.remove(k);
     }
     clearPicCache();
     if (wipe) {
       ChatDrafts.all.clear();
+      ChatUnsent.all.clear();
       await ActivityLog.clear(); // xếp sau các lần ghi nhật ký đang chờ, không bị ghi lại
       await clearAccountFiles();
       await prefs.remove(bankLogKey); // luồng nghe thông báo ngân hàng có thể vừa ghi ở isolate khác
@@ -848,11 +851,12 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 style: TextStyle(color: Bs.red, fontWeight: FontWeight.w600),
               ),
               onTap: () async {
-                final synced = await Cloud.flushWaiting();
+                await flushOrders().catchError((_) {});
+                final synced = await Cloud.flushWaiting() && !await ordersUnsaved();
                 if (!context.mounted) return;
                 if (!synced) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('🔒 Chưa đăng xuất được: máy đang giữ đơn / báo giá chưa đồng bộ, đăng xuất là mất. Máy chủ mở lại rồi thử lại.')),
+                    const SnackBar(content: Text('🔒 Chưa đăng xuất được: máy đang giữ đơn / báo giá chưa đồng bộ, đăng xuất là mất. Có mạng / máy chủ mở lại rồi thử lại.')),
                   );
                   return;
                 }
@@ -1003,7 +1007,7 @@ class _DiagScreenState extends State<DiagScreen> {
   @override
   void initState() {
     super.initState();
-    run();
+    Future.microtask(run); // Push.register đổi status ngay: không được chạy giữa lúc đang dựng màn
   }
 
   Future<void> run() async {

@@ -127,6 +127,15 @@ const _actions = [
   AndroidNotificationAction('read', 'Đã đọc', cancelNotification: true),
 ];
 
+/// Mở hội thoại trong app: gỡ thông báo của khách đó. Giữ lại thông báo "Chưa gửi được / Chưa chắc đã gửi" (còn chữ bạn gõ).
+Future<void> clearChatNotif(String key) async {
+  final id = key.hashCode & 0x7fffffff;
+  try {
+    final l = await _plugin.getActiveNotifications();
+    if (l.any((n) => n.id == id && !(n.title ?? '').startsWith('Chưa '))) await _plugin.cancel(id: id);
+  } catch (_) {}
+}
+
 String _esc(String s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 /// Thông báo tin khách giống Business Suite: 1 ảnh tròn của khách (+ huy hiệu app do Android tự gắn), "Đến <Page>", tên khách, nội dung.
@@ -172,7 +181,7 @@ Future<void> showMessage(Map<String, dynamic> d) async {
       ),
     ),
   );
-  await post(cached);
+  await post(cached, quiet: d['more'] == true);
   if (cached != null) return;
   final pic = await _avatar(d);
   // Khách vừa nhắn thêm (thông báo mới đã hiện) hoặc đã vuốt / đọc: không gắn ảnh vào nội dung cũ.
@@ -197,13 +206,19 @@ Future<void> notifyBackgroundResponse(NotificationResponse r) async {
   if (d != null && r.actionId != null) await _act(r, d);
 }
 
+/// Chữ hiện lại khi trả lời từ thông báo bị lỗi. Tin dài đứt giữa chừng: chỉ đưa phần khách chưa nhận, chép lại không gửi trùng.
+String unsentNote(List<String> parts, int sent) => sent == 0
+    ? 'Tin của bạn: ${parts.join('\n')}'
+    : 'Khách đã nhận $sent/${parts.length} phần đầu. Chỉ gửi lại phần sau: ${parts.skip(sent).join('\n')}';
+
 /// Trả lời / Đã đọc bằng token Page lưu trên máy (gửi thẳng Facebook, như khi trả lời trong app).
 Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
   WidgetsFlutterBinding.ensureInitialized();
   await initNotify();
   final id = notifId(d);
   _recent.remove(id);
-  final text = (r.input ?? '').trim();
+  final text = (r.input ?? '').trim(), parts = splitMessage(text);
+  var sent = 0; // số phần của tin dài đã tới khách
   try {
     final token = await _pageToken('${d['pageId']}');
     if (token.isEmpty) throw Exception('chưa đăng nhập Page này trong app');
@@ -212,7 +227,7 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
     final to = {'id': d['psid']};
     final bodies = reply
         ? [
-            for (final part in splitMessage(text))
+            for (final part in parts)
               {
                 'recipient': to,
                 'messaging_type': 'RESPONSE',
@@ -228,6 +243,7 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
           .timeout(const Duration(seconds: 20));
       final err = (jsonDecode(res.body) as Map)['error'];
       if (err is Map) throw Exception(err['message'] ?? 'Facebook từ chối');
+      sent++;
     }
     if (reply) {
       await _plugin.show(
@@ -273,7 +289,7 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
       await _plugin.show(
         id: id,
         title: 'Chưa chắc đã gửi cho ${d['name'] ?? 'khách'}',
-        body: 'Mạng chậm nên chưa biết tin đã tới chưa. Bấm để mở hội thoại kiểm tra trước khi gửi lại.\nTin của bạn: $text',
+        body: 'Mạng chậm nên chưa biết tin đã tới chưa. Bấm để mở hội thoại kiểm tra trước khi gửi lại.\n${unsentNote(parts, sent)}',
         payload: jsonEncode(d),
         notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails('messages', 'Tin nhắn khách', importance: Importance.max, priority: Priority.high, onlyAlertOnce: true),
@@ -285,7 +301,7 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
       id: id,
       title: 'Chưa gửi được cho ${d['name'] ?? 'khách'}',
       // Giữ tin đã gõ + nút Trả lời để gửi lại.
-      body: '${friendlyError(e).replaceFirst('Exception: ', '')}${text.isEmpty ? '' : '\nTin của bạn: $text'}',
+      body: '${friendlyError(e).replaceFirst('Exception: ', '')}${text.isEmpty ? '' : '\n${unsentNote(parts, sent)}'}',
       payload: jsonEncode(d),
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(

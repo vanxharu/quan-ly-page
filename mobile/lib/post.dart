@@ -57,6 +57,7 @@ String buttonNote = '';
 
 Future<String> publishPost(FbPage p, String text, {List<int>? image, String filename = 'bai-viet.jpg', bool button = true, DateTime? at}) async {
   buttonNote = '';
+  if (at != null) await checkSchedulable(session.token ?? '');
   // Bài ảnh / bài hẹn giờ + nút: Graph bỏ nút, nên tạo bài qua tài khoản quảng cáo (như bản PC). Không được thì đăng cách cũ + dòng m.me.
   if (button && (image != null || at != null)) {
     try {
@@ -119,6 +120,7 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
 /// (nếu có) không ai thấy và không bao giờ lên, nên báo lỗi để hẹn lại, không lo ra 2 bài.
 Future<String> guardDuplicate(FbPage p, String text, DateTime? at, Future<String> Function() send) async {
   if (at != null) {
+    await checkSchedulable(session.token ?? '');
     final id = await send();
     await serverSchedule(p, session.token ?? '', id, at);
     return id;

@@ -76,6 +76,8 @@
   }
   const tick = on => $('bkList').querySelectorAll('input').forEach(i => { i.checked = on; });
   const log = (cls, t) => $('bkLog').prepend(h('div', { className: 'status ' + cls, textContent: `${new Date().toLocaleTimeString('vi-VN')} · ${t}` }));
+  // Khách đã nhận tin: bỏ tích để bấm gửi lại chỉ gửi khách còn thiếu.
+  const untick = c => [...$('bkList').querySelectorAll('input')].filter(x => x.value === `${c.page.id}|${c.other.id}`).forEach(x => { x.checked = false; });
 
   async function run() {
     if (S.running) return;
@@ -104,11 +106,15 @@
       sent++; task?.say(`Đang gửi: ${c.other.name || 'Khách'}`);
       try {
         await App.sendMessage(c.page, c.other.id, body, tpl?.imageData);
+        untick(c);
         if (tpl) await App.recordTemplateUse(tpl, c.key);
         await App.crm.update(c.key, { pageId: c.page.id, pageName: c.page.name, name: c.other.name, psid: c.other.id, lastBulkAt: Date.now() });
         ok++; task?.step('ok', `Đã gửi: ${c.other.name || 'Khách'}`); log('ok', `✓ ${c.other.name}${tpl ? ' · ' + tpl.title : ''}`);
       } catch (e) {
-        fail++; task?.step('fail', `${c.other.name || 'Khách'}: ${e.message}`); log('err', `✗ ${c.other.name}: ${e.message}`);
+        // Khách đã nhận một phần: gửi lại cả tin là lặp chữ, nên bỏ tích và ghi rõ phần còn thiếu để gửi tay.
+        const miss = e.unsentText ? `đã nhận phần đầu, còn thiếu${tpl?.imageData ? ' ảnh và' : ''} đoạn: “${e.unsentText}”` : e.partialTextSent ? 'đã nhận chữ, còn thiếu ảnh' : '', why = miss ? `${miss} (${e.message})` : e.message;
+        if (miss) untick(c);
+        fail++; task?.step('fail', `${c.other.name || 'Khách'}: ${why}`); log('err', `✗ ${c.other.name}: ${why}`);
         // Meta đang giới hạn: gửi tiếp chỉ làm khoá lâu hơn. Giới hạn của một Page → bỏ các khách còn lại của Page đó; của ứng dụng → dừng hẳn.
         if (e.rateLimited) {
           if (e.pageId) { blockedPages.add(String(e.pageId)); log('pending', `Tạm dừng gửi cho ${c.page.name} tới khi Meta mở lại.`); }

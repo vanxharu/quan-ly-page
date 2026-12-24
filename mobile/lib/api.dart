@@ -748,9 +748,10 @@ class Baostar {
       'quantity': qty,
       if (s.needsComments || comments.trim().isNotEmpty) 'comments': comments,
     });
-    final id = j is Map ? (j['order'] ?? j['order_id'] ?? j['id']) : null;
-    if (id == null) throw ApiError('Baostar không trả mã đơn: ${jsonEncode(j)}');
-    return '$id';
+    // Cùng danh sách khoá với PC (addOrder trong js/services.js) và máy chủ bot; trống hoặc 0 = không có mã.
+    final id = j is Map ? '${j['order'] ?? j['order_id'] ?? j['orderId'] ?? j['id'] ?? ''}' : '';
+    if (const ['', '0'].contains(id)) throw ApiError('Baostar không trả mã đơn: ${jsonEncode(j)}');
+    return id;
   }
 
   /// Trạng thái một đơn như API SMM v2: {status, start_count, remains, charge, …}.

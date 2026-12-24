@@ -78,6 +78,7 @@ void main() {
   late Map<String, dynamic> store;
   Future<void> open(WidgetTester t, List<Map> orders, http.Response Function(Map) baostar) async {
     FlutterSecureStorage.setMockInitialValues({'baostarKey': 'k'});
+    Cloud.clearCache().ignore(); // hàng đợi lưu mới cho đồng hồ giả của test này
     calls = [];
     store = {
       'orders': {

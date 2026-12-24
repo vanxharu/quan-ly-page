@@ -15,7 +15,7 @@ const assert=require('assert');
   const res=out=>({ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out});
   global.fetch=async(url,o={})=>{url=String(url);
     if(url.includes('baostar')){const b=JSON.parse(o.body);assert.equal(b.key,'K');assert.equal(b.action,'add');adds.push(b);
-      return res(b.service===99?{error:'Máy chủ bảo trì'}:{success:true,data:{order:5000+adds.length}});}
+      return res(b.service===98?{message:'Server Error'}:b.service===97?{order:'0'}:b.service===99?{error:'Máy chủ bảo trì'}:{success:true,data:{order:5000+adds.length}});}
     if(url.includes('/me/messages')){sent.push(JSON.parse(o.body));return res({message_id:'m'});}
     if(url.includes('user_vault?select=fb_user_id')){assert.match(url,/like\.\*scheduleAt\*/);return res([{fb_user_id:'77',svc:{value:{apiKey:'K',apiUrl:'https://smm.baostar.net/api/v2'}},quotes,orders}]);}
     if(url.includes('user_vault?fb_user_id=eq.77'))return res([{data:{quotes,orders,tpl:{at:5}}}]);
@@ -52,5 +52,9 @@ const assert=require('assert');
   const at6=now+5*H,mk=(id,scheduleAt)=>({...base,id,payCode:id,scheduleAt,lines:[line('l1','11','https://fb.com/p/'+id,1000,100)]});
   quotes.value.items.push(mk('q6',at6-20*M),mk('q7',at6-10*M));r=await scheduledOrders(at6);
   assert.equal(adds.length,5);assert.ok(!q('q7'));assert.equal(q('q6').scheduleAt,0);assert.equal(q('q6').state,'paid');assert.match(q('q6').lastError,/Mở app điện thoại/);
+  // Baostar trả lời thiếu mã đơn, không báo lỗi rõ: ghi "chưa rõ", hẹn lại cũng không tự tạo lần hai.
+  quotes.value.items.push({...mk('q8',at6),lines:[line('l1','98','https://fb.com/p/8',1000,100)]});await scheduledOrders(at6);assert.equal(adds.length,6);assert.ok(q('q8').lines[0].uncertain);assert.match(q('q8').lastError,/Chưa rõ/);
+  q('q8').scheduleAt=at6+M;await scheduledOrders(at6+M);assert.equal(adds.length,6);
+  quotes.value.items.push({...mk('q9',at6),lines:[line('l1','97','https://fb.com/p/9',1000,100)]});await scheduledOrders(at6);assert.ok(q('q9').lines[0].uncertain,'mã đơn "0" = chưa rõ');
   console.log('schedule-orders ok');
 })().catch(e=>{console.error(e);process.exit(1);});
