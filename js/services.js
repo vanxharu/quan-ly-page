@@ -1850,6 +1850,8 @@
   // Kiểm tra & tạo đơn: mỗi dòng của báo giá = 1 đơn Baostar. Tạo lần lượt; dòng lỗi giữ lại để thử lại, dòng khác vẫn tạo.
   async function confirmCreate(q0, opts = {}) {
     let q = q0;
+    const gate = await App.vault?.orderGate?.(q);
+    if (gate && (gate.block || opts.auto || !confirm(gate.ask))) { const last = gate.block || gate.ask; if (gate.block || opts.auto) toast(last, 9000); return { ok: 0, fail: 1, total: 1, last }; }
     const s = await settings();
     let list = []; try { list = await services(); } catch (e) { return toast(e.message, 7000); }
     const dlg = h('dialog', { className: 'svc-dialog', onclose: () => dlg.remove() });
@@ -3450,6 +3452,7 @@
     const c = (await DB.get(AUTO_OWN, {}))[page.id]; if (!c?.on || !c.serviceId || !(c.qty > 0)) return '';
     try {
       if (!postId || when && !String(postId).includes('_')) throw Error(when ? 'video hoặc bài hẹn qua facebook.com chưa có mã bài' : 'chưa có mã bài');
+      if (when && await App.vault?.locked?.()) throw Error('máy chủ đang bị khoá nên chưa hẹn giờ lên đơn được, bài đăng xong thì lên đơn tay');
       const x = (await services()).find(y => y.id === String(c.serviceId)); if (!x) throw Error(`máy chủ #${c.serviceId} không còn trên Baostar, chọn lại ở Tài sản của tôi`);
       const q = await ownQuote(page, x, Math.min(x.max, Math.max(x.min, c.qty)), [postLink(postId)], { auto: true, ...(when ? { scheduleAt: when * 1000 + 180e3 } : {}) });
       if (when) return `🚀 ${page.name}: tự lên đơn ${q.displayName} lúc ${fmtTime(q.scheduleAt)}`;

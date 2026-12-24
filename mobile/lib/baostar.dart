@@ -268,9 +268,10 @@ class PlaceError implements Exception {
 /// Hỏi trước khi tạo đơn lúc máy chủ khoá cho báo giá đã có từ trước: máy này không biết PC đã tạo đơn chưa.
 const lockedAsk = 'Máy chủ đang bị khoá nên điện thoại không biết máy tính đã tạo đơn cho báo giá này chưa. Chỉ tạo khi chắc chắn máy tính CHƯA tạo, không thì bị trừ tiền 2 lần';
 
-/// Báo giá đã thu, hẹn giờ, máy chủ đã nhận: máy chủ mở lại là tự lên đơn ngay, trước khi biết điện thoại đã tạo hay huỷ.
-bool serverWillPlace(Map q) => q['state'] == 'paid' && scheduleOf(q) > 0 && !Cloud.isMine('quotes', q['id']);
-const serverWillPlaceMsg = 'Báo giá này đã hẹn giờ trên máy chủ. Máy chủ mở lại sẽ tự lên đơn, nên giờ không tạo hay huỷ trên điện thoại được (tránh trừ tiền 2 lần)';
+/// Báo giá đã thu, máy chủ đã nhận giờ hẹn mà CHƯA tới giờ: máy chủ mở lại kịp thì tự lên đơn, trước khi biết điện thoại đã tạo hay huỷ.
+/// Tới giờ thì điện thoại tạo được: đơn trễ quá 15 phút máy chủ không tự lên nữa (LATE_MS trong fb-admin.ts).
+bool serverWillPlace(Map q) => q['state'] == 'paid' && scheduledLater(q) && !Cloud.isMine('quotes', q['id']);
+const serverWillPlaceMsg = 'Báo giá này đã hẹn giờ trên máy chủ. Máy chủ đang khoá, tới giờ hẹn thì nút Tạo đơn sẽ mở để bấm tay (tránh trừ tiền 2 lần)';
 
 /// Khách đã trả tiền: đọc lại báo giá trên kho (PC có thể đã huỷ / đã tạo đơn / đang tạo), tạo đơn cho mọi dòng chưa có,
 /// (tối đa [placeParallel] đơn cùng lúc) rồi bỏ báo giá khỏi danh sách chờ. Trả mã đơn của mọi dòng. Dòng lỗi → báo giá ở "Đã thu, chưa tạo đơn" để thử lại.
@@ -1252,6 +1253,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Future<void> paid(Map q) async {
+    if (serverLocked.value && serverWillPlace(q)) return snack(serverWillPlaceMsg);
     // Báo giá có hẹn giờ: khách trả tiền thì chỉ ghi nhận, máy chủ tự lên đơn đúng giờ (kể cả khi tắt app).
     if (q['state'] != 'paid' && scheduledLater(q) && !serverLocked.value) {
       if (!await confirm(
@@ -1272,7 +1274,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       q['state'] == 'paid' ? 'Tạo đơn cho ${q['payCode']}?' : 'Đã nhận ${money(quoteDue(q))} từ ${q['customer']?['name'] ?? 'khách'}?',
       scheduledLater(q)
           ? 'Báo giá đang hẹn lên lúc ${whenText(scheduleOf(q))}. Tạo đơn ngay bây giờ, không chờ giờ hẹn?'
-          : 'App sẽ tạo đơn Baostar cho báo giá ${q['payCode']}.',
+          : 'App sẽ tạo đơn Baostar cho báo giá ${q['payCode']}.${serverLocked.value && q['auto'] == true ? '\n\n⚠️ Đơn này cho bài hẹn giờ: xem bài đã đăng chưa, bài chưa đăng thì mất tiền.' : ''}',
     );
     if (!ok || !mounted) return;
     setState(() => busy.add('${q['id']}'));
@@ -1644,9 +1646,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         : PopupMenuButton<String>(
                             onSelected: (v) => v == 'paid' ? paid(q) : (v == 'extend' ? extend(q) : cancel(q)),
                             itemBuilder: (_) => [
-                              const PopupMenuItem(value: 'paid', child: Text('Đã nhận tiền → tạo đơn')),
+                              PopupMenuItem(
+                                value: 'paid',
+                                enabled: !(serverLocked.value && serverWillPlace(q)),
+                                child: Text(serverLocked.value && serverWillPlace(q) ? '🔒 Tạo đơn: mở lúc ${whenText(scheduleOf(q))}' : 'Đã nhận tiền → tạo đơn'),
+                              ),
                               if (quoteExpired(q)) const PopupMenuItem(value: 'extend', child: Text('Gia hạn 24h')),
-                              const PopupMenuItem(value: 'cancel', child: Text('Huỷ báo giá')),
+                              PopupMenuItem(value: 'cancel', enabled: !(serverLocked.value && serverWillPlace(q)), child: const Text('Huỷ báo giá')),
                             ],
                           ),
                   ),
@@ -3746,11 +3752,16 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     avatar: const Icon(Icons.schedule, size: 16),
                     label: Text(schedAt == null ? 'Hẹn giờ…' : whenText(schedAt!.millisecondsSinceEpoch)),
                     selected: schedAt != null,
-                    onSelected: (_) => pickSchedule(),
+                    onSelected: serverLocked.value ? null : (_) => pickSchedule(),
                   ),
                 ],
               ),
-              if (schedAt != null)
+              if (serverLocked.value)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text('🔒 Máy chủ đang bị khoá nên chưa hẹn giờ được.', style: TextStyle(fontSize: 12, color: Bs.text2)),
+                )
+              else if (schedAt != null)
                 const Padding(
                   padding: EdgeInsets.only(top: 4),
                   child: Text('Máy chủ tự tạo đơn đúng giờ, kể cả khi tắt app.', style: TextStyle(fontSize: 12, color: Bs.text2)),

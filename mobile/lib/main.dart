@@ -18,7 +18,7 @@ import 'automation.dart' show AutomationScreen, automationKey;
 import 'comments.dart';
 import 'goldtime.dart' show resyncPostReminders;
 import 'more.dart';
-import 'notify.dart' show initNotify, launchData, onPostReminderTap;
+import 'notify.dart' show initNotify, launchData, onBankTap, onPostReminderTap;
 import 'post.dart' show PostScreen;
 import 'posts.dart' show PostsScreen, postsKey;
 import 'pricelist.dart';
@@ -247,12 +247,15 @@ void main() {
   };
   onPostReminderTap = () => navKey.currentState?.push(MaterialPageRoute(builder: (_) => const PostScreen()));
   Watch.init(() => session.token);
+  onBankTap = () => navKey.currentState?.push(MaterialPageRoute(builder: (_) => const BankLogScreen()));
   session.restore().then((_) async {
     if (session.token != null) Push.register(session.token!);
     // Mở app bằng thông báo nhắc lên bài (khi app đang tắt hẳn).
     try {
       await initNotify();
-      if ((await launchData())?['type'] == 'postReminder' && session.token != null) onPostReminderTap?.call();
+      final type = session.token == null ? null : (await launchData())?['type'];
+      if (type == 'postReminder') onPostReminderTap?.call();
+      if (type == 'bankLog') onBankTap?.call();
     } catch (_) {}
     // Hẹn lại nhắc giờ vàng theo múi giờ hiện tại của máy (đổi múi giờ / giờ mùa hè từ lần hẹn trước).
     await resyncPostReminders().catchError((e) => debugPrint('main: hẹn lại nhắc giờ vàng lỗi: $e'));
@@ -845,7 +848,15 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 style: TextStyle(color: Bs.red, fontWeight: FontWeight.w600),
               ),
               onTap: () async {
-                if (await confirm(context, 'Đăng xuất?', 'Phải đăng nhập Facebook lại; API key Baostar trên máy sẽ bị xoá.${Cloud.hasWaiting ? '\n\n⚠️ Máy đang giữ đơn / báo giá CHƯA đồng bộ vì máy chủ bị khoá: đăng xuất là mất.' : ''}')) session.signOut();
+                final synced = await Cloud.flushWaiting();
+                if (!context.mounted) return;
+                if (!synced) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('🔒 Chưa đăng xuất được: máy đang giữ đơn / báo giá chưa đồng bộ, đăng xuất là mất. Máy chủ mở lại rồi thử lại.')),
+                  );
+                  return;
+                }
+                if (await confirm(context, 'Đăng xuất?', 'Phải đăng nhập Facebook lại; API key Baostar trên máy sẽ bị xoá.')) session.signOut();
               },
             ),
           ],

@@ -117,6 +117,15 @@ class Cloud {
             },
         };
 
+  /// Thử gửi phần còn giữ trên máy. true = không còn gì chưa gửi.
+  static Future<bool> flushWaiting() async {
+    if (hasWaiting && token != null) {
+      await load(token!).catchError((_) {});
+      await _serial(() async {}); // chờ lượt gửi bù vừa xếp hàng
+    }
+    return !hasWaiting;
+  }
+
   static Future<void> _keep(String k, List<Map> upsert, List<String> remove, int gen) async {
     if (k == 'quotes' && upsert.any((q) => _num(q['scheduleAt']) > now())) {
       throw ApiError('Máy chủ đang bị khoá nên không tự lên đơn theo giờ hẹn được. Bỏ giờ hẹn, tới giờ bấm Tạo đơn');
