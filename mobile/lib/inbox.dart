@@ -13,6 +13,7 @@ import 'cloud.dart';
 import 'crm.dart';
 import 'flows.dart' show flowsCall, stepLabel;
 import 'main.dart';
+import 'notify.dart' show clearChatNotif, plainAlert;
 import 'orderdetail.dart' show OrderDetailScreen;
 import 'pageextra.dart' show blockOnPage;
 import 'taskbar.dart';
@@ -95,6 +96,9 @@ class ChatDrafts {
     final raw = jsonEncode(all);
     SharedPreferences.getInstance().then((p) => p.setString(prefsKey, raw)).catchError((_) => false);
   }
+
+  /// Tin gửi lỗi sau khi đã rời khung chat: cất vào nháp (nối sau nháp đang có) để không mất chữ.
+  static void keep(String key, String text) => put(key, [?all[key], text].join('\n'));
 }
 
 /// Mốc ngày giữa các tin: "Hôm nay", "Hôm qua", "T2 14/12" (khác năm thì thêm năm).
@@ -191,6 +195,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     session.addListener(_onSession);
     _pageIds = session.pages.map((p) => p.id).join(',');
     Push.incoming.addListener(_onIncoming);
+    ChatOpen.changed.addListener(_onChat);
     WidgetsBinding.instance.addObserver(this);
     // Bộ nhớ đệm hỏng / lỗi đọc vẫn phải tự tải hộp thư (trước đây lỗi làm then() không chạy).
     _loadCache().whenComplete(refresh);
@@ -260,10 +265,19 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     _saveCache();
   }
 
+  /// Mở / đóng khung chat ở bất kỳ đâu (cả từ thông báo): khách đang xem không còn "chưa đọc", tin nháp hiện ngay.
+  void _onChat() {
+    if (!mounted) return;
+    final c = convs.where((x) => x.key == ChatOpen.key).firstOrNull;
+    if ((c?.unread ?? 0) > 0) _saveCache();
+    setState(() => c?.unread = 0);
+  }
+
   @override
   void dispose() {
     session.removeListener(_onSession);
     Push.incoming.removeListener(_onIncoming);
+    ChatOpen.changed.removeListener(_onChat);
     WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     _searchBox.dispose();
@@ -714,6 +728,20 @@ String ago(DateTime t) {
 /// Khách đang mở trong khung chat (thông báo của khách đó không bật thanh báo, không tăng số chưa đọc).
 class ChatOpen {
   static String? key;
+  static final changed = ValueNotifier(0);
+
+  /// Báo hộp thư (sau khung hình đang dựng: gọi được trong initState / dispose).
+  static void tell() => scheduleMicrotask(() => changed.value++);
+}
+
+/// Hạn 24 giờ của Messenger tính từ tin cuối của khách: còn dưới 3 giờ hoặc đã quá thì nhắc trên ô nhắn, còn lại null.
+String? windowNote(DateTime? lastCustomer, [DateTime? now]) {
+  if (lastCustomer == null) return null;
+  final left = const Duration(hours: 24) - (now ?? DateTime.now()).difference(lastCustomer);
+  if (left <= Duration.zero) return 'Đã quá 24 giờ từ tin cuối của khách, Facebook không cho nhắn. Chờ khách nhắn lại.';
+  if (left > const Duration(hours: 3)) return null;
+  final h = left.inHours, m = left.inMinutes % 60;
+  return 'Còn ${h > 0 ? '$h giờ ' : ''}$m phút để nhắn khách này (hạn 24 giờ của Facebook).';
 }
 
 String hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
@@ -784,13 +812,18 @@ class _ChatScreenState extends State<ChatScreen> {
     Push.incoming.addListener(_onIncoming);
     _below = ChatOpen.key;
     ChatOpen.key = c.key;
+    ChatOpen.tell();
+    clearChatNotif(c.key);
     box.text = ChatDrafts.all[c.key] ?? '';
     _fromCache();
     load();
     // Quay lại app khi đang mở khung chat: tải tin ngay, không đợi lượt hỏi 10 giây (tin khách gửi lúc app ở nền hiện liền).
     _life = AppLifecycleListener(
-      onResume: () => mounted && pending.every(failed.containsKey) ? load() : null,
-      onPause: () => ChatDrafts.put(c.key, box.text), // sắp vào nền: máy có thể tắt app
+      onResume: () {
+        if (ChatOpen.key == c.key) clearChatNotif(c.key);
+        if (mounted && pending.every(failed.containsKey)) load();
+      },
+      onPause: () => ChatDrafts.put(c.key, _unsentText), // sắp vào nền: máy có thể tắt app
     );
     // Phòng khi thông báo không tới: 10 giây hỏi máy chủ bot một lần, có tin mới hơn thì tải lại.
     _poll = Timer.periodic(const Duration(seconds: 10), (_) async {
@@ -989,7 +1022,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _poll?.cancel();
     _orderPoll?.cancel();
     if (ChatOpen.key == c.key) ChatOpen.key = _below;
-    ChatDrafts.put(c.key, box.text);
+    ChatDrafts.put(c.key, _unsentText);
+    ChatOpen.tell();
     box.dispose();
     boxFocus.dispose();
     super.dispose();
@@ -1071,9 +1105,23 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  /// Bấm giữ tin gửi lỗi: bỏ tin đó, chữ trả về ô nhập để sửa rồi gửi lại.
+  /// Chữ chưa tới khách khi rời khung chat: tin gửi lỗi + chữ đang gõ.
+  String get _unsentText => [for (final m in failed.keys) m.text, box.text].where((t) => t.trim().isNotEmpty).join('\n');
+
+  /// Tin mẫu có ảnh: ảnh gửi sau khi chữ tới khách (kể cả chữ gửi lỗi rồi chạm gửi lại).
+  final _imageAfter = <Message, Template>{};
+  void _sendImageAfter(Message m) {
+    final bytes = _imageAfter.remove(m)?.imageBytes;
+    if (bytes != null) _send(Message('', c.page.id, DateTime.now(), const []), () => sendImage(c, bytes, 'mau.jpg'));
+  }
+
+  /// Bấm giữ tin gửi lỗi: bỏ tin đó, chữ (và ảnh mẫu đi kèm) trả về ô nhập để sửa rồi gửi lại.
   void _dropFailed(Message m) {
-    if (box.text.trim().isEmpty) box.text = m.text;
+    final img = _imageAfter.remove(m);
+    if (box.text.trim().isEmpty) {
+      box.text = m.text;
+      tplImage ??= img;
+    }
     setState(() {
       failed.remove(m);
       pending.remove(m);
@@ -1083,8 +1131,9 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _send(Message shown, Future<void> Function() action) async {
-    if (!mounted) return;
-    setState(() {
+    // Rời khung chat rồi vẫn gửi cho xong (ảnh của tin mẫu đi sau chữ).
+    void update(VoidCallback f) => mounted ? setState(f) : f();
+    update(() {
       failed.remove(shown);
       if (!pending.contains(shown)) pending.add(shown);
       error = '';
@@ -1103,20 +1152,29 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       // Lần tải bắt đầu trước khi gửi (chưa có tin này) về sau thì bỏ, chỉ nhận từ lần tải dưới đây trở đi.
       _srvApplied = _graphApplied = _loadGen + 1;
-      load();
+      if (mounted) load();
+      _sendImageAfter(shown);
     } catch (e) {
+      if (!mounted) {
+        if (session.token == null) return;
+        if (shown.text.isEmpty) {
+          plainAlert('Chưa gửi được ảnh cho ${c.customerName}', friendlyError(e)).catchError((_) {});
+        } else {
+          ChatDrafts.keep(c.key, shown.text);
+          ChatOpen.tell();
+        }
+        return;
+      }
       // Rớt mạng / hết giờ chờ: Facebook có thể đã nhận tin. Nhớ số tin cùng chữ đang có, tải lại xem tin đã tới chưa
       // (đã tới thì bỏ dấu lỗi, khách không bị nhận 2 lần khi chạm gửi lại).
       if (isNetworkError(e) && shown.text.isNotEmpty) {
         _unsure.putIfAbsent(shown, () => sameTextCount(msgs, shown, c.page.id));
         Future.delayed(const Duration(seconds: 3), () => mounted ? load() : null);
       }
-      if (mounted) {
-        setState(() {
-          failed[shown] = action;
-          error = 'Chưa gửi được: ${friendlyError(e)}';
-        });
-      }
+      setState(() {
+        failed[shown] = action;
+        error = 'Chưa gửi được: ${friendlyError(e)}';
+      });
     }
   }
 
@@ -1130,6 +1188,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _unsure.remove(e.key);
       failed.remove(e.key);
       pending.remove(e.key);
+      _sendImageAfter(e.key);
     }
   }
 
@@ -1213,7 +1272,10 @@ class _ChatScreenState extends State<ChatScreen> {
     });
     final quote = reply == null ? null : quoteOf(reply);
     final shown = Message(text, c.page.id, DateTime.now(), const [], replyText: quote);
-    if (text.isNotEmpty) {
+    if (img != null) _imageAfter[shown] = img;
+    if (text.isEmpty) {
+      _sendImageAfter(shown);
+    } else {
       await _send(shown, () async {
         final mid = await sendTextTo(c, text, replyTo: reply?.id);
         if (quote != null && mid.isNotEmpty) {
@@ -1222,15 +1284,13 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       });
     }
-    final bytes = img?.imageBytes;
-    // Chữ gửi lỗi: không gửi ảnh một mình (khách nhận ảnh không lời).
-    if (bytes != null && !failed.containsKey(shown)) _send(Message('', c.page.id, DateTime.now(), const []), () => sendImage(c, bytes, 'mau.jpg'));
   }
 
   Future<void> pickImage() async {
     final f = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85, maxWidth: 2048);
     if (f == null) return;
     final bytes = await f.readAsBytes();
+    if (!mounted) return;
     _send(Message('', c.page.id, DateTime.now(), const []), () => sendImage(c, bytes, f.name));
   }
 
@@ -1767,6 +1827,7 @@ class _ChatScreenState extends State<ChatScreen> {
         .where((x) => x.fromId == c.page.id && !pending.contains(x))
         .fold<Message?>(null, (b, x) => b == null || !x.at.isBefore(b.at) ? x : b);
     final labels = Crm.of(c).labels;
+    final window = loaded ? windowNote(_later(lastCustomer, latestAt(msgs.where((x) => x.fromId == c.customerId)))) : null;
     final seenAt = _seenMark == null ? null : latestAt(all.where((x) => x.fromId == c.page.id && !pending.contains(x) && !x.at.isAfter(_seenMark!)));
     return Scaffold(
       backgroundColor: Bs.surface,
@@ -1821,12 +1882,12 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       body: Column(
         children: [
-          loadingBar(!loaded),
+          loadingBar(!loaded && error.isEmpty),
           AnimatedSize(duration: Motion.fast, curve: Motion.curve, child: _quoteBar()),
           AnimatedSize(duration: Motion.fast, curve: Motion.curve, child: _orderBar()),
           AnimatedSize(duration: Motion.fast, curve: Motion.curve, child: _pickedBar()),
           Expanded(
-            child: !loaded && all.isEmpty
+            child: !loaded && error.isEmpty && all.isEmpty
                 ? const SkeletonChat()
                 : RefreshIndicator(
                     onRefresh: load,
@@ -2125,6 +2186,17 @@ class _ChatScreenState extends State<ChatScreen> {
               leading: tplThumb(tplImage!, size: 40),
               title: const Text('Ảnh kèm tin mẫu, gửi sau chữ'),
               trailing: IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => tplImage = null)),
+            ),
+          if (window != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+              child: Row(
+                children: [
+                  const Icon(Icons.schedule, size: 16, color: Bs.amberDark),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(window, style: const TextStyle(fontSize: 12, color: Bs.amberDark))),
+                ],
+              ),
             ),
           _quickActions(labels),
           DecoratedBox(

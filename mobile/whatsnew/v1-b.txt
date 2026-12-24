@@ -1,0 +1,25 @@
+CẢI TIẾN
+• Khung chat nhắc **hạn 24 giờ** của Facebook: còn dưới 3 giờ thì hiện còn bao nhiêu phút để nhắn khách, quá hạn thì báo luôn, khỏi gõ xong mới biết không gửi được.
+• Mở hội thoại trong app thì **thông báo của khách đó tự biến mất** khỏi thanh thông báo.
+SỬA LỖI
+• Gửi tin rồi thoát khung chat ngay
+Trước: mạng lỗi đúng lúc đó thì tin **mất luôn**, không báo gì, khách không nhận được.
+Sau: tin chưa gửi được nằm ở **Tin nháp** của khách, mở lại là gửi tiếp được.
+• Tin mẫu có ảnh
+Trước: chữ gửi lỗi, chạm gửi lại thì khách chỉ nhận chữ, thiếu ảnh. Gửi xong thoát ngay cũng mất ảnh.
+Sau: chữ tới khách rồi ảnh tự đi theo.
+• Bấm thông báo để mở khách
+Trước: đọc xong quay ra, Hộp thư vẫn tô đậm "chưa đọc" (nhất là khi máy chủ bot bị khoá).
+Sau: mở khách từ đâu cũng hết tô đậm.
+• Đăng nhập hoặc cài lại app lúc máy chủ bot bị khoá
+Trước: máy chủ mở lại nhưng điện thoại **không còn báo tin khách** cho tới khi mở app lần nữa.
+Sau: app tự đăng ký lại thông báo ngay khi máy chủ mở.
+• Hẹn giờ đăng bài lúc máy chủ bot bị khoá
+Trước: mỗi bài chờ tải ảnh cả phút rồi mới báo lỗi khó hiểu.
+Sau: báo ngay là chưa hẹn được và cách làm. Mục Bài đã lên lịch cũng nói rõ bài hẹn chưa tự lên.
+• Máy chủ khoá, khách nhắn liền mấy tin
+Trước: điện thoại kêu liên tục từng tin.
+Sau: kêu một lần, các tin sau nối vào cùng thông báo.
+• Mở khung chat lúc mất mạng
+Trước: thanh tải chạy mãi.
+Sau: dừng và hiện lỗi.

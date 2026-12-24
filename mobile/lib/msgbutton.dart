@@ -83,6 +83,17 @@ Future<String> publishWithButton(
   return story;
 }
 
+/// Máy chủ bot đang khoá thì không ai đăng bài hẹn: báo ngay, khỏi tải ảnh, tạo bài ẩn rồi xoá (cả phút mỗi bài).
+/// Hỏi lại máy chủ một lần vì có thể vừa mở.
+Future<void> checkSchedulable(String userToken) async {
+  if (!serverLocked.value) return;
+  try {
+    await server('post_schedule', {'userToken': userToken, 'op': 'list'});
+  } on ApiError catch (e) {
+    if (e.locked) throw ApiError('Máy chủ bot đang khoá nên chưa hẹn giờ được. Bỏ giờ hẹn để đăng ngay, hoặc hẹn lại khi máy chủ mở.', 402);
+  } catch (_) {}
+}
+
 /// Nhờ máy chủ bot đăng bài ẩn (chưa đăng) [story] lúc [at]: mọi bài hẹn giờ của app đi đường này, không dùng lịch Facebook.
 /// Máy chủ không nhận thì xoá bài ẩn rồi báo lỗi, để bấm hẹn lại không ra 2 bài.
 Future<void> serverSchedule(FbPage p, String userToken, String story, DateTime at) async {

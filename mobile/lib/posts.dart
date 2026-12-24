@@ -306,7 +306,11 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       ],
       // Bài hẹn giờ: lịch app giữ trên máy chủ bot (không đọc lịch hẹn của Facebook).
       loadServerScheduled(session.token ?? '', pages).then(sch.addAll).catchError((e) {
-        errs.add('Bài đã lên lịch: ${friendlyError(e)}');
+        errs.add(
+          e is ApiError && e.locked
+              ? 'Bài đã lên lịch: máy chủ bot đang khoá, bài hẹn tới giờ chưa tự lên cho tới khi máy chủ mở lại. Bài cần gấp thì đăng tay.'
+              : 'Bài đã lên lịch: ${friendlyError(e)}',
+        );
         sch.addAll(scheduled);
       }),
     ]);

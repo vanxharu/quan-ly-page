@@ -58,7 +58,7 @@ class Push {
       FirebaseMessaging.onBackgroundMessage(pushBackground);
       onNotificationTap = _openData;
       FirebaseMessaging.instance.onTokenRefresh.listen(
-        (t) => server('push_register', {'userToken': _fbToken, 'fcmToken': t, 'mode': 'data'}).catchError((_) => <String, dynamic>{}),
+        (t) => _fbToken.isEmpty ? null : pushRegister(_fbToken, t).catchError((_) {}),
       );
     }
     await initNotify();
@@ -96,8 +96,7 @@ class Push {
         status.value = 'Không lấy được mã thông báo.';
         return;
       }
-      // mode 'data': máy chủ chỉ gửi dữ liệu, app tự hiện thông báo có ô Trả lời.
-      await server('push_register', {'userToken': fbToken, 'fcmToken': token, 'mode': 'data'});
+      await pushRegister(fbToken, token);
       if (_fbToken != fbToken) {
         // Đăng xuất đúng lúc máy chủ đang ghi: bỏ mã này để máy chủ không gửi được tin của tài khoản cũ nữa.
         if (_fbToken.isEmpty) await FirebaseMessaging.instance.deleteToken().catchError((_) {});
@@ -111,10 +110,20 @@ class Push {
           ? 'Máy chủ bot đang khoá: app tự hỏi Facebook, tin báo chậm khoảng 1 phút.'
           : 'Lỗi bật thông báo: ${friendlyError(e)}';
       if (serverLocked.value) {
+        serverLocked
+          ..removeListener(_reopened)
+          ..addListener(_reopened);
         await Watch.sync();
         _offerBattery();
       }
     }
+  }
+
+  /// Máy chủ mở lại khi app đang chạy: đăng ký thông báo đẩy ngay, không đợi lần mở app sau.
+  static void _reopened() {
+    if (serverLocked.value) return;
+    serverLocked.removeListener(_reopened);
+    if (_fbToken.isNotEmpty) register(_fbToken);
   }
 
   /// Xin quyền POST_NOTIFICATIONS qua flutter_local_notifications (đã có quyền thì không hiện gì). Lỗi → false.
