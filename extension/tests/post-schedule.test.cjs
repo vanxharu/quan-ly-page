@@ -5,6 +5,7 @@ const assert=require('assert');
   const rows=new Map(),calls=[];
   const res=out=>({ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out});
   global.fetch=async(url,o={})=>{url=String(url);const m=o.method||'GET';calls.push([m,url]);
+    if(url.includes('/me/accounts'))return res({data:[{id:'1'},{id:'2'}]});
     if(url.includes('push_devices?fb_user_id=eq.77'))return res([{page_ids:['1','2']}]);
     if(url.includes('page_tokens?page_id=eq.1'))return res([{token:'pt1'}]);
     if(url.includes('page_tokens'))return res([]);

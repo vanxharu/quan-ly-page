@@ -56,7 +56,7 @@ Widget _linkRow(BuildContext context, String link) => _row(
     mainAxisSize: MainAxisSize.min,
     children: [
       IconButton(tooltip: 'Chép link', icon: const Icon(Icons.copy, size: 20), onPressed: () => _copy(context, link)),
-      if (Uri.tryParse(link)?.hasScheme == true)
+      if (const {'http', 'https'}.contains(Uri.tryParse(link)?.scheme)) // link do khách gửi: không mở intent:, tel:…
         IconButton(
           tooltip: 'Mở link',
           icon: const Icon(Icons.open_in_new, size: 20),

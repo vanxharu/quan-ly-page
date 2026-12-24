@@ -276,7 +276,7 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
     // "Đã đọc" lỗi (mất mạng, Page chưa đăng nhập…): thông báo đã tự đóng theo ý người dùng. Không bật lại một thông báo
     // reo to "Chưa gửi được" (không có tin nào để gửi); vẫn thử bỏ "chưa đọc" ở máy chủ để app không tô đậm hội thoại.
     if (r.actionId != 'reply') {
-      debugPrint('notify: Đã đọc lỗi: $e');
+      debugPrint('notify: Đã đọc lỗi: ${friendlyError(e)}');
       final user = await const FlutterSecureStorage().read(key: 'fbToken').catchError((_) => null) ?? '';
       if (user.isNotEmpty) {
         await server('inbox', {'userToken': user, 'pageId': '${d['pageId']}', 'psid': '${d['psid']}'}).catchError((_) => <String, dynamic>{});

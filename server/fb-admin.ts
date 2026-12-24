@@ -761,8 +761,34 @@ async function fixAutoConnected(ids) {
 async function userPages(userToken) {
   const id = await fbUser(userToken);
   const hit = cacheGet(pagesCache, userToken); if (hit) return hit;
-  const ids = [...new Set(((await db(`push_devices?fb_user_id=eq.${id}&select=page_ids`)) || []).flatMap(r => r.page_ids || []))];
-  return cacheSet(pagesCache, userToken, ids.length ? ids : await myPages(userToken));
+  const stored = (await db(`push_devices?fb_user_id=eq.${id}&select=page_ids`)) || [];
+  // Hỏi Facebook (10 phút một lần), không tin danh sách lưu lúc đăng ký thông báo: người đã bị gỡ khỏi Page phải mất quyền đọc tin.
+  // Chỉ khi không hỏi được Facebook (mạng, hạn mức) mới dùng tạm danh sách đã lưu.
+  let ids;
+  try { ids = await myPages(userToken); } catch (e) {
+    if (!stored.length) throw e;
+    return [...new Set(stored.flatMap(r => r.page_ids || []))];
+  }
+  // Bỏ Page đã mất quyền khỏi danh sách nhận thông báo đẩy.
+  if (stored.some(r => (r.page_ids || []).some(p => !ids.includes(p)))) await db(`push_devices?fb_user_id=eq.${id}`, { method: 'PATCH', body: { page_ids: ids } }).catch(() => {});
+  return cacheSet(pagesCache, userToken, ids);
+}
+// Kịch bản tài khoản này được xem / sửa. Bảng flows không có cột chủ mà app Meta mở cho mọi người đăng nhập:
+//  - kịch bản do tài khoản ngoài tạo có dấu app_config 'flowown:<id>' = mã Facebook → chỉ người đó thấy;
+//  - còn lại (PC, chủ máy chủ tạo) chỉ dành cho người quản lý Page nối đầu tiên, hoặc Page đang dùng một kịch bản trong số đó.
+async function myFlows(userToken) {
+  const uid = await fbUser(userToken), ids = await userPages(userToken);
+  if (!ids.length) return { boss: false, uid, list: [] };
+  const inPages = `page_id=in.(${ids.join(',')})`;
+  const [all, marks, first, rules, welcome] = await Promise.all([
+    db('flows?select=id,name,steps,created_at&order=created_at'), db('app_config?key=like.flowown:*&select=key,value'),
+    db('pages?select=id&order=connected_at.asc&limit=1'),
+    db(`rules?${inPages}&flow_id=not.is.null&select=flow_id`), db(`page_settings?${inPages}&welcome_flow_id=not.is.null&select=welcome_flow_id`),
+  ]);
+  const own = new Map((marks || []).map(m => [m.key.slice(8), m.value]));
+  const used = [...(rules || []).map(r => r.flow_id), ...(welcome || []).map(r => r.welcome_flow_id)];
+  const boss = ids.includes(String(first?.[0]?.id)) || (all || []).some(f => !own.has(f.id) && used.includes(f.id));
+  return { boss, uid, list: (all || []).filter(f => own.has(f.id) ? own.get(f.id) === uid : boss) };
 }
 // since: chỉ hội thoại có tin mới từ mốc đó. last: giờ tin cuối máy đã có → không có tin mới thì trả rỗng, khỏi gửi lại 50 tin mỗi 10 giây.
 async function inbox({ userToken, pageId, psid, since, last }) {
@@ -847,7 +873,7 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
     db(`rules?kind=eq.message&page_id=in.(${ids.join(',')})&select=id,page_id,${RULE_KEYS.join(',')},hits&order=priority.desc,created_at`),
     // Riêng khoá comment_rules: app cũ đọc 'rules' là từ khoá tin nhắn, không lẫn quy tắc bình luận.
     db(`rules?kind=eq.comment&page_id=in.(${ids.join(',')})&select=id,page_id,${COMMENT_KEYS.join(',')},hits&order=priority.desc,created_at`),
-    db('flows?select=id,name,steps&order=created_at').catch(() => []), // steps: xem trước bước đầu ở "Thử từ khoá"
+    myFlows(userToken).then(r => r.list.map(({ id, name, steps }) => ({ id, name, steps })), () => []), // steps: xem trước bước đầu ở "Thử từ khoá"
   ]);
   // Số giây "đang soạn tin" lưu ở app_config (không thêm cột CSDL).
   const typing = await db(`app_config?key=in.(${ids.flatMap(i => ['typing:' + i, 'hidewords:' + i]).join(',')})&select=key,value`).catch(() => []);
@@ -863,6 +889,8 @@ async function bot_settings({ userToken, pageId, set, rules, apply }) {
 async function flows({ userToken, save, remove }) {
   if (!(await userPages(userToken)).length) throw new Error('Tài khoản này chưa nối Page nào với máy chủ bot.');
   const uuid = v => /^[0-9a-f-]{36}$/i.test(String(v || ''));
+  const { boss, uid, list } = await myFlows(userToken), mine = id => list.some(f => f.id === String(id).toLowerCase());
+  if ([...(save || []).map(f => f.id), ...(remove || [])].some(id => uuid(id) && !mine(id))) throw new Error('Kịch bản này không thuộc tài khoản của bạn (hoặc đã bị xoá).');
   const saved = [];
   for (const f of save || []) {
     const row = { name: String(f.name || '').trim().slice(0, 120), steps: Array.isArray(f.steps) ? f.steps : [] };
@@ -870,15 +898,18 @@ async function flows({ userToken, save, remove }) {
     if (JSON.stringify(row.steps).length > 200e3) throw new Error('Kịch bản quá dài.');
     const r = uuid(f.id) ? await db(`flows?id=eq.${f.id}`, { method: 'PATCH', prefer: 'return=representation', body: row })
       : await db('flows', { method: 'POST', prefer: 'return=representation', body: row });
-    if (r?.[0]) saved.push(r[0].id);
+    if (!r?.[0]) continue;
+    saved.push(r[0].id);
+    if (!uuid(f.id) && !boss) await db('app_config', { method: 'POST', body: { key: `flowown:${r[0].id}`, value: uid } });
   }
   for (const id of remove || []) if (uuid(id)) {
     // Gỡ kịch bản khỏi quy tắc / lời chào đang trỏ tới (như PC) để bot không im lặng.
     await db(`rules?flow_id=eq.${id}`, { method: 'PATCH', body: { flow_id: null } }).catch(() => {});
     await db(`page_settings?welcome_flow_id=eq.${id}`, { method: 'PATCH', body: { welcome_flow_id: null } }).catch(() => {});
     await db(`flows?id=eq.${id}`, { method: 'DELETE' });
+    await db(`app_config?key=eq.flowown:${id}`, { method: 'DELETE' }).catch(() => {});
   }
-  return { flows: await db('flows?select=id,name,steps,created_at&order=created_at'), saved };
+  return { flows: save?.length || remove?.length ? (await myFlows(userToken)).list : list, saved };
 }
 
 // App: gửi kịch bản cho 1 khách từ màn hội thoại. Hàm fb-webhook chạy kịch bản (nó có runStep); gửi qua chữ ký FB_APP_SECRET như Facebook.
@@ -886,6 +917,7 @@ async function run_flow({ userToken, pageId, psid, flowId, stepId }) {
   if (!(await userPages(userToken)).includes(String(pageId))) throw new Error('Không có quyền với Page này.');
   if (!/^\d+$/.test(String(psid)) || !/^[0-9a-f-]{36}$/i.test(String(flowId || ''))) throw new Error('Thiếu khách hoặc kịch bản.');
   if (stepId != null && !/^[\w-]{1,64}$/.test(String(stepId))) throw new Error('Bước kịch bản không hợp lệ.');
+  if (!(await myFlows(userToken)).list.some(f => f.id === String(flowId).toLowerCase())) throw new Error('Kịch bản này không thuộc tài khoản của bạn (hoặc đã bị xoá).');
   const raw = JSON.stringify({ object: 'run_flow', pageId: String(pageId), psid: String(psid), flowId: String(flowId), ...(stepId ? { stepId: String(stepId) } : {}) });
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env('FB_APP_SECRET')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sig = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(raw)))].map(b => b.toString(16).padStart(2, '0')).join('');

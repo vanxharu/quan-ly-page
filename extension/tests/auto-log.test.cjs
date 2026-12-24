@@ -5,6 +5,7 @@ const assert=require('assert');
   const req=[];
   global.fetch=async(url,o={})=>{url=String(url);req.push(url);let out=[];
     if(url.includes('debug_token'))out={data:{is_valid:true,app_id:'1062977306762250',user_id:'77'}};
+    else if(url.includes('/me/accounts'))out={data:[{id:'1'},{id:'2'}]};
     else if(url.includes('/rest/v1/push_devices'))out=[{page_ids:['1','2']}];
     else if(url.includes('/rest/v1/logs'))out=[{page_id:'1',kind:'keyword',detail:{rule:'giá',text:'giá sao'},created_at:'2026-12-21T01:00:00Z'}];
     return {ok:true,status:200,text:async()=>JSON.stringify(out),json:async()=>out};};

@@ -80,7 +80,9 @@ class MainActivity : FlutterActivity() {
                     }
                     (call.argument<String>("cookies") ?: "").split(";").map { it.trim() }.filter { it.contains("=") }.forEach { c ->
                         val n = c.substringBefore("=")
-                        cm.setCookie(url, if (n.startsWith("__Host-")) "$c; Max-Age=2592000; Path=/; Secure" else "$c; Max-Age=2592000; Path=/; Secure; Domain=.chatgpt.com")
+                        // Cookie phiên đăng nhập vốn là HttpOnly: đặt lại phải giữ, không để JavaScript trong trang đọc được.
+                        val attrs = "; Max-Age=2592000; Path=/; Secure" + (if (n.startsWith("__Host-")) "" else "; Domain=.chatgpt.com") + (if (n.contains("session-token")) "; HttpOnly" else "")
+                        cm.setCookie(url, c + attrs)
                     }
                     cm.flush()
                     result.success(true)
