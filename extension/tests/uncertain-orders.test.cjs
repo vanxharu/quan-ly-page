@@ -31,5 +31,9 @@ const click=()=>els.filter(e=>e.tag==='button'&&/^(Tạo|Thử lại) \d+ đơn/
   reply=ok;r=await auto();assert.equal(r.ok,1);
   reset();reply=()=>({status:200,json:{error:'Số dư không đủ'}});await auto();assert.equal(line().uncertain,undefined);reply=ok;assert.equal((await auto()).ok,1);
   reset();failSet=1;r=await auto();assert.equal(r.fail,1);assert.match(r.last,/đã tạo trên Baostar/);r=await auto();assert.equal(r.ok,1);assert.equal(adds,1,'thử lại chỉ ghi đơn');assert.equal(db.shopOrdersV1[0].providerOrderId,'901');
+  // Máy chủ bị khoá, báo giá cũ: máy tính không tạo; máy chủ vừa mở lại: tự tạo thì dừng, bấm tay thì hỏi.
+  reset();ctx.App.vault={orderGate:async()=>({block:'chỉ tạo trên điện thoại'})};r=await auto();assert.deepEqual([adds,r.fail,r.last],[0,1,'chỉ tạo trên điện thoại']);
+  ctx.App.vault={orderGate:async()=>({ask:'điện thoại đã đồng bộ chưa'})};await auto();assert.equal(adds,0);assert.equal(asked.length,0);
+  ctx.App.vault={orderGate:async()=>null};assert.equal((await auto()).ok,1);
   console.log('PASS: uncertain orders');process.exit();
 })().catch(e=>{console.error(e);process.exit(1);});

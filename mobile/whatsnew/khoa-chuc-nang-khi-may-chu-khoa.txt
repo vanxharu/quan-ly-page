@@ -1,0 +1,6 @@
+CẢI TIẾN
+• **Đơn hẹn giờ khi máy chủ khoá**: chưa tới giờ thì nút Tạo đơn khoá và ghi giờ mở, tới giờ thì mở ra cho bạn bấm tay. Máy chủ mở lại **không tự lên đơn đã trễ** nữa nên không bị trùng.
+• Báo giá có từ trước khi máy chủ khoá: **chỉ tạo đơn trên điện thoại**, máy tính bị khoá nút này. Cần cập nhật cả app máy tính.
+• Hẹn giờ lên đơn: nút bị khoá và ghi rõ lý do khi máy chủ khoá.
+• Đăng xuất: không cho đăng xuất khi máy còn giữ đơn chưa đồng bộ, để không mất đơn.
+• Thông báo có tiền vào mà chưa khớp báo giá: bấm vào là mở thẳng Lịch sử nhận tiền để gán.
