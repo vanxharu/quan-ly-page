@@ -23,6 +23,7 @@ import 'msgbutton.dart';
 import 'notify.dart' show plainAlert;
 import 'pageapi.dart';
 import 'posts.dart';
+import 'taskbar.dart';
 import 'theme.dart';
 
 /// Link mở Messenger của Page (khách bấm là nhắn được ngay).
@@ -654,12 +655,15 @@ class _PostScreenState extends State<PostScreen> {
       }
     }
 
+    final task = AppTask('post', '${when == null ? 'Đăng' : 'Hẹn'} bài lên ${pages.length} Page', pages.length);
     for (final (i, p) in pages.indexed) {
+      task.update(note: 'Đang gửi: ${p.name}');
       if (pages.length > 1 && mounted) setState(() => step = ' ${i + 1}/${pages.length}');
       // Hộp thoại xác nhận / các Page trước có thể làm giờ hẹn không còn hợp lệ (dưới 10 phút): kiểm lại trước mỗi Page.
       final late = when == null ? null : scheduleTimeError(when);
       if (late != null) {
         results.add((id: p.id, line: '❌ ${p.name}: $late'));
+        task.update(fail: task.fail + 1);
         continue;
       }
       try {
@@ -674,12 +678,16 @@ class _PostScreenState extends State<PostScreen> {
           autoText.value = {...autoText.value, p.id: waiting};
           autos[p] = autoOrderNewPost(p, done[p.id]!, when).then((t) => autoText.value = {...autoText.value, p.id: t});
         }
+        task.update(ok: task.ok + 1);
         results.add((id: p.id, line: '✅ ${p.name}${note.isNotEmpty ? '\n   ⚠️ $note' : ''}'));
         unawaited(ActivityLog.add(when == null ? 'post' : 'schedule', p.name, activityPostText(body, images.length, when)));
       } catch (e) {
         results.add((id: p.id, line: '❌ ${p.name}: ${postError(e)}'));
+        task.update(fail: task.fail + 1);
       }
     }
+    task.end(results.where((r) => r.line.startsWith('❌')).map((r) => r.line.substring(2)).firstOrNull);
+    if (mounted && pages.length == 1) task.close(); // hộp kết quả hiện ngay trên màn này
     if (!mounted) {
       // Rời màn khi đang đăng: báo kết quả bằng thông báo, và bỏ nháp đã đăng xong (không thì mở lại tưởng chưa đăng, bấm ra 2 bài).
       if (done.length == pages.length) {

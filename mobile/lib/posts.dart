@@ -15,6 +15,7 @@ import 'main.dart';
 import 'post.dart' show PostScreen;
 import 'msgbutton.dart';
 import 'pageextra.dart' show loadPostDetail, reactionNames, clickNames;
+import 'taskbar.dart';
 import 'theme.dart';
 
 const _weekdays = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -500,15 +501,19 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       working.addAll(l.map((p) => p.id));
     });
     final fails = <String>[];
+    final task = AppTask('delete', sched ? 'Huỷ $n bài hẹn' : 'Xoá $n bài', n);
     for (final p in l) {
       try {
         await deleteOrCancelPost(session.token ?? '', p);
+        task.update(ok: task.ok + 1, note: p.page.name);
         unawaited(ActivityLog.add('post_delete', p.page.name, '${sched ? 'Đã huỷ bài hẹn' : 'Đã xoá bài'} ${activityPostText(p.message, 0, null)}'.trim()));
       } catch (e) {
         fails.add('${p.page.name}: ${postsError(e)}');
+        task.update(fail: fails.length, note: fails.last);
       }
       if (mounted) setState(() => deleting++);
     }
+    task.end(fails.firstOrNull);
     if (!mounted) return;
     setState(() {
       deleting = -1;

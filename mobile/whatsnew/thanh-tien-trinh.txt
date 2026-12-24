@@ -1,0 +1,5 @@
+TÍNH NĂNG MỚI
+• **Thanh tiến trình trên đầu mọi màn hình** khi hẹn nhiều bài, đăng nhiều Page, tạo đơn, chạy lại báo giá lỗi, gửi tin hàng loạt, xoá nhiều bài. Thanh ở đó tới khi bấm ✕ (đóng thanh thì việc vẫn chạy).
+• Bảng tạo đơn có nút **Thu nhỏ (vẫn tạo tiếp)** để làm việc khác. Bấm vào thanh để mở lại, xem đơn nào lỗi.
+CẢI TIẾN
+• Gửi hàng loạt: rời màn hình tin vẫn gửi tiếp (trước đây là dừng). Muốn dừng thì bấm Dừng trên thanh.
