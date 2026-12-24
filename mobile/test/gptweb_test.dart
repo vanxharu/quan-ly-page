@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -264,6 +265,42 @@ void main() {
     expect(answerFromBlock('chưa xong', 9030), '');
     expect(answerFromBlock('[[GH90301]] x [[/GH90301]]', 9030), '');
     expect(cleanWebAnswer('ChatGPT đã nói:\n〚GH12〛\nXin chào\n〚/GH12〛'), 'Xin chào');
+  });
+
+  // ChatGPT đứng (Văn báo 24/12): trước đây app chờ tới 6 phút, hoặc chờ mãi khi trang treo.
+  for (final (name, page, busy, msg) in <(String, String?, bool, String)>[
+    ('nhận lệnh nhưng không trả lời', 'GHn', false, 'đứng im'),
+    ('còn nút Dừng nhưng không ra chữ', 'GHn', true, 'đứng im'),
+    ('trang treo, JS không trả lời', null, false, 'bị treo'),
+  ]) {
+    test('ask: ChatGPT $name thì báo để gửi lại', () async {
+      var sent = false, reads = 0;
+      final steps = <String>[];
+      var code = '';
+      final web = GptWeb(
+        runner: (e) async {
+          if (e.contains('ed: !!')) return {'ed': true, 'out': false, 'auth': false};
+          if (e.contains('b.click()')) return sent = true;
+          if (e.contains("return 'sent'")) {
+            code = RegExp(r'GH\d{4}').firstMatch(e)!.group(0)!;
+            return sent ? 'sent' : 'typed';
+          }
+          if (e.contains('data-message-complete')) {
+            reads++;
+            return page == null ? null : {'t': '', 'busy': busy, 'err': '', 'page': code, 'ans': ''};
+          }
+          return null;
+        },
+      )..pace = 0;
+      await expectLater(web.ask('Viết bài', steps.add), throwsA(isA<GptSendFailed>().having((e) => e.message, 'message', contains(msg))));
+      expect(reads, page == null ? 3 : inInclusiveRange(busy ? gptBusyIdleReads : gptIdleReads, gptBusyIdleReads + 2));
+      if (page != null) expect(steps.last, contains('đã chờ'));
+    });
+  }
+
+  test('ready: trang treo ngay lúc mở thì báo treo, không đứng ở "Đang mở ChatGPT…"', () async {
+    final web = GptWeb(runner: (_) async => throw TimeoutException('js'))..pace = 0;
+    await expectLater(web.ask('Viết bài', (_) {}), throwsA(isA<GptSendFailed>()));
   });
 
   test('manual answer (copied by the user) ends the wait', () async {

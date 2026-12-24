@@ -1,0 +1,9 @@
+SỬA LỖI
+• ChatGPT tạo bài (Đăng bài, Tạo nhiều bài): **app đứng yên một chỗ**
+Trước: Trang ChatGPT bị treo hoặc không trả lời thì app đứng mãi ở "Đang mở ChatGPT…" hoặc "ChatGPT đang viết bài…", không báo gì.
+Sau: App tự nhận ra trong khoảng 1–2 phút, **tự mở lại và gửi lại một lần**. Vẫn không được thì báo rõ lý do và cách xử lý.
+• ChatGPT tạo nhiều bài: trang cũ chạy ngầm
+Trước: Mỗi bài mở một trang ChatGPT mới mà trang cũ vẫn chạy ngầm, có thể làm máy nặng dần.
+Sau: Xong bài nào tắt trang của bài đó.
+CẢI TIẾN
+• Lúc chờ ChatGPT viết, app hiện số chữ đã viết hoặc số giây đang chờ, và cuộn tới chỗ đang viết.

@@ -77,7 +77,11 @@ const _err = '''(document.querySelector('[class*="text-token-text-error"],[data-
 Future<String> savedGptAccount() async => (await SharedPreferences.getInstance()).getString('gptAccount') ?? '';
 Future<void> saveGptAccount(String a) async => (await SharedPreferences.getInstance()).setString('gptAccount', a);
 
-/// Không gửi được lời nhắc (chưa có gì được gửi đi): màn ChatGPT tự mở lại trang và gửi lại một lần.
+/// Số lần đọc trang liền nhau (mỗi lần ~1 giây) không thấy gì mới thì coi là ChatGPT đứng. Còn nút Dừng (ChatGPT báo đang viết) thì chờ lâu hơn.
+/// Đếm lần đọc chứ không đếm giờ: máy ngủ rồi mở lại không bị tính là đứng.
+const gptIdleReads = 45, gptBusyIdleReads = 130;
+
+/// Không gửi được lời nhắc, hoặc gửi rồi mà ChatGPT đứng im: màn ChatGPT tự mở lại trang và gửi lại một lần.
 class GptSendFailed implements Exception {
   final String message;
   GptSendFailed(this.message);
@@ -177,6 +181,13 @@ class GptWeb {
     return c.loadRequest(Uri.parse(image ? chatgptImageUrl : chatgptUrl));
   }
 
+  /// Đóng màn: WebView chỉ được huỷ khi Dart dọn bộ nhớ (có thể rất lâu sau), trang ChatGPT cũ vẫn chạy ngầm và làm nặng
+  /// tiến trình hiển thị dùng chung với trang mới. Chuyển sang trang trống để tắt nó ngay.
+  void close() {
+    cancelled = true;
+    if (runner == null) c.loadRequest(Uri.parse('about:blank')).catchError((_) {});
+  }
+
   /// Mở đoạn chat mới với lời nhắc điền sẵn qua địa chỉ (?q=): ChatGPT tự đặt lời nhắc vào ô soạn, thay cả bản nháp cũ
   /// (ô soạn trên điện thoại có thể giữ lời nhắc lần trước mà app không xoá được).
   Uri promptUrl(String prompt) =>
@@ -189,10 +200,11 @@ class GptWeb {
     final id = ++_id, done = Completer<dynamic>();
     _pending[id] = done;
     try {
+      // Trang bị treo thì chính runJavaScript cũng không bao giờ trả về: phải có hạn chờ, không thì app đứng mãi.
       await c.runJavaScript(
         '(async () => { try { const v = await ($expr); QLP.postMessage(JSON.stringify({ id: $id, ok: true, v: v === undefined ? null : v })); } '
         'catch (e) { QLP.postMessage(JSON.stringify({ id: $id, ok: false, v: String((e && e.message) || e) })); } })()',
-      );
+      ).timeout(timeout);
       return await done.future.timeout(timeout);
     } finally {
       _pending.remove(id);
@@ -255,13 +267,22 @@ class GptWeb {
     step('Đang mở ChatGPT…');
     await keepVisible();
     final end = DateTime.now().add(const Duration(seconds: 60));
+    var dead = 0, blank = 0;
     while (DateTime.now().isBefore(end)) {
-      final r = await _try('''(() => ({ ed: !!($_editor), out: !!document.querySelector('[data-testid="login-button"],[data-testid="mobile-login-button"]') ||
+      final r = await _try('''(() => ({ ed: !!($_editor), len: (document.body ? document.body.innerText : '').trim().length, st: document.readyState, out: !!document.querySelector('[data-testid="login-button"],[data-testid="mobile-login-button"]') ||
         [...document.querySelectorAll('header a,header button,nav a,nav button')].some(b => /^(log in|đăng nhập)\$/i.test((b.innerText || '').trim()) && b.getBoundingClientRect().width > 0),
         auth: /\\/(auth|log-in|login)|auth\\.openai\\.com/.test(location.href) }))()''');
       if (r is Map) {
         if (r['out'] == true || r['auth'] == true) throw LoginNeeded();
         if (r['ed'] == true) return keepVisible();
+        dead = 0;
+        // Trang trắng / đen trơn: tải lại một lần, không chờ hết giờ.
+        if (r['len'] == 0 && ++blank == 30 && runner == null) {
+          _log('trang trống (${r['st']}), tải lại');
+          await c.reload();
+        }
+      } else if (++dead >= 3) {
+        throw GptSendFailed(_hung);
       }
       await _sleep(500);
     }
@@ -404,6 +425,10 @@ class GptWeb {
     return int.tryParse(codes.first);
   }
 
+  static const _stuck = 'ChatGPT đứng im, không viết tiếp. Xem trang ChatGPT ở trên: có bài rồi thì bấm Sao chép dưới bài rồi Dùng bài vừa chép, không thì bấm Thử lại.';
+
+  static const _hung = 'Trang ChatGPT bị treo, không phản hồi. Đóng hẳn app (vuốt khỏi danh sách ứng dụng gần đây) rồi mở lại.';
+
   /// Hỏi chữ: trả về câu trả lời của ChatGPT.
   /// Chỉ xong khi thấy mã cuối (dòng cuối câu trả lời): chưa thấy thì chưa làm bước tiếp (tạo ảnh).
   Future<String> ask(String prompt, void Function(String) step, {Duration timeout = const Duration(minutes: 6)}) async {
@@ -436,6 +461,7 @@ class GptWeb {
       step('ChatGPT đang viết bài…');
       var pageAnswer = '';
       var missing = 0, resent = false;
+      var last = '', idle = 0, dead = 0;
       final end = DateTime.now().add(timeout);
       while (DateTime.now().isBefore(end)) {
         await _sleep(900);
@@ -445,6 +471,7 @@ class GptWeb {
           manual = null;
           return m;
         }
+        if (++idle > gptBusyIdleReads) throw GptSendFailed(_stuck);
         final r = await _try('''(() => { const a = $_assist; const el = a.length > ${before is num ? before : 0} ? a[a.length - 1] : null;
           const body = el && (el.querySelector('[data-assistant-markdown-root],.markdown,[data-message-content]') || el);
           const done = el && el.hasAttribute('data-message-role') ? el.hasAttribute('data-message-complete') : true;
@@ -464,8 +491,10 @@ class GptWeb {
               })() }; })()''');
         if (r is! Map) {
           _log('đọc trang: không có kết quả');
+          if (++dead >= 3) throw GptSendFailed(_hung);
           continue;
         }
+        dead = 0;
         // Chỉ đọc trong tin trả lời MỚI của ChatGPT: lời nhắc của mình cũng chứa hai mã đánh dấu, đọc cả trang sẽ lấy nhầm lời nhắc.
         final t = '${r['t'] ?? ''}';
         final seg = between(t, a, b);
@@ -474,6 +503,20 @@ class GptWeb {
         // Mã cuối là dòng cuối câu trả lời: thấy nó 2 lần đọc liền (chữ không đổi) là xong.
         final ans = answerFromBlock('${r['ans'] ?? ''}', n);
         final page = '${r['page'] ?? ''}';
+        if ('$t\n$page' != last) {
+          last = '$t\n$page';
+          idle = 0;
+          // Lời nhắc dài che hết màn hình: cuộn tới chỗ đang viết để thấy ChatGPT vẫn chạy.
+          if (t.isNotEmpty) await _try("$_assist.pop()?.scrollIntoView({ block: 'end' })");
+        }
+        final words = cleanWebAnswer(t).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+        step(
+          'ChatGPT đang viết bài…${idle >= 8
+              ? ' chưa thấy chữ mới, đã chờ $idle giây'
+              : words > 0
+              ? ' được $words chữ'
+              : ''}',
+        );
         final fromPage = ans.isNotEmpty ? ans : answerFromPage(page, n);
         diagPage = page.length > 3000 ? page.substring(page.length - 3000) : page;
         _log(
@@ -504,6 +547,8 @@ class GptWeb {
           if (why != null) throw GptLimit(why);
         }
         if ('${r['err'] ?? ''}'.isNotEmpty && t.isEmpty && fromPage.isEmpty) throw Exception('ChatGPT báo lỗi: ${r['err']}');
+        // Không trả lời, hoặc dừng giữa bài: mở lại gửi lại, không bắt chờ hết 6 phút.
+        if (idle >= gptIdleReads && r['busy'] != true) throw GptSendFailed(_stuck);
       }
       throw Exception('Chưa thấy ChatGPT viết xong bài (thiếu mã kết thúc). Xem trang ChatGPT ở trên rồi bấm Thử lại.');
     } finally {
@@ -532,7 +577,7 @@ class GptWeb {
       await _submit(prompt, step);
       step('ChatGPT đang vẽ ảnh (thường 1–2 phút)…');
       final end = DateTime.now().add(timeout);
-      var seen = '';
+      var seen = '', dead = 0;
       var since = DateTime.now();
       while (DateTime.now().isBefore(end)) {
         await _sleep(1500);
@@ -546,7 +591,11 @@ class GptWeb {
             && !/avatar|\\/icon/i.test(i.currentSrc || i.src) && !i.closest('[data-message-author-role="user"],li[data-message-role="user"]')).pop();
           const as = $_assist, la = as[as.length - 1], said = la && after(la) ? (la.innerText || '').slice(0, 900) : '';
           return { src: img ? (img.currentSrc || img.src) : '', busy: !!$_stop, err: $_err, said }; })()''');
-        if (r is! Map) continue;
+        if (r is! Map) {
+          if (++dead >= 3) throw GptSendFailed(_hung);
+          continue;
+        }
+        dead = 0;
         final src = '${r['src'] ?? ''}';
         // Hết lượt tạo ảnh: ChatGPT trả lời bằng chữ báo giới hạn thay vì vẽ → báo để app chuyển tài khoản khác.
         if (src.isEmpty && r['busy'] != true) {
@@ -759,14 +808,15 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     _watch?.cancel();
     _tick?.cancel();
-    web.cancelled = true;
+    web.close();
     super.dispose();
   }
 
   void say(String s) {
     if (!mounted) return;
-    if (running) GptWebScreenBg.update(s);
-    if (s != step) _stepAt = DateTime.now();
+    final head = s.split('…').first; // phần sau dấu … chỉ là chi tiết (số chữ, số giây chờ), vẫn là bước đó
+    if (running) GptWebScreenBg.update('$head…');
+    if (head != step.split('…').first) _stepAt = DateTime.now();
     setState(() => step = s);
   }
 
@@ -858,15 +908,6 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
         }
         done = 'Tài khoản ChatGPT hết hạn mức. Bấm để mở app.';
       }
-    } on GptSendFailed catch (e) {
-      // Chưa có gì được gửi đi: mở lại trang ChatGPT và gửi lại một lần, lần nữa vẫn lỗi mới báo. Bài đã viết xong thì giữ, chỉ làm lại ảnh.
-      if (mounted && !_resent) {
-        _resent = resend = web.plain = true;
-        say('Chưa gửi được lệnh, đang mở lại ChatGPT để gửi lại…');
-      } else {
-        if (mounted) setState(() => error = e.message);
-        done = 'Tạo bài bị lỗi. Bấm để mở app xem.';
-      }
     } on LoginNeeded {
       await saveGptAccount('');
       // Màn hình đã đóng (dispose đã huỷ _watch): không tạo Timer mới chạy mãi sau khi đóng.
@@ -876,15 +917,21 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
       }
       done = 'ChatGPT cần đăng nhập. Bấm để mở app.';
     } catch (e) {
-      final auto = _wentAway && _autoRetries < 1 && !web.cancelled;
-      if (mounted && !web.cancelled) {
+      // Chưa gửi được, hoặc ChatGPT đứng im / treo: mở lại trang ChatGPT và gửi lại một lần, lần nữa vẫn lỗi mới báo.
+      // Bài đã viết xong thì giữ, chỉ làm lại ảnh.
+      resend = e is GptSendFailed && mounted && !web.cancelled && !_resent;
+      final auto = !resend && _wentAway && _autoRetries < 1 && !web.cancelled;
+      if (resend) {
+        _resent = web.plain = true;
+        say('ChatGPT chưa nhận lệnh hoặc đứng im, đang mở lại để gửi lại…');
+      } else if (mounted && !web.cancelled) {
         setState(
           () => error = auto
               ? 'Màn hình tắt / app ra nền nên lần tạo bị gián đoạn. App sẽ tự thử lại khi bạn mở lại app…'
               : friendlyError(e).replaceFirst('Exception: ', ''),
         );
       }
-      if (!web.cancelled) done = auto ? 'Tạo bài bị gián đoạn khi tắt màn hình. Bấm để mở app, app sẽ tự thử lại.' : 'Tạo bài bị lỗi. Bấm để mở app xem.';
+      if (!web.cancelled && !resend) done = auto ? 'Tạo bài bị gián đoạn khi tắt màn hình. Bấm để mở app, app sẽ tự thử lại.' : 'Tạo bài bị lỗi. Bấm để mở app xem.';
       if (auto) {
         _autoRetries++;
         _retryOnBack = true;
