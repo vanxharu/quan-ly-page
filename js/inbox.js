@@ -82,8 +82,10 @@
     const other = c.participants?.data?.find(u => String(u.id) !== String(page.id)) || {};
     if(App.noteCustomerConversation?.(page,c,other))refreshPictureEvidence({page,other});
     const last = c.messages?.data?.[0];
-    return { ...c, page, other, fromCustomer: last ? last.from?.id !== page.id : true,
-      lastAt: new Date(last?.created_time || c.updated_time).getTime(), key: App.crmKey(page.id, other.name) };
+    const fromCustomer = last ? String(last.from?.id) !== String(page.id) : true, lastAt = new Date(last?.created_time || c.updated_time).getTime();
+    // Facebook giữ số chưa đọc cả khi bot / shop đã trả lời qua API, hoặc bạn đã mở khách trong app: chỉ tính khi tin cuối là của khách và chưa xem.
+    const unread_count = fromCustomer && (appRead.get(c.id) || 0) < lastAt ? c.unread_count || 0 : 0;
+    return { ...c, page, other, fromCustomer, unread_count, lastAt, key: App.crmKey(page.id, other.name) };
   };
 
   const CONV_FIELDS = 'id,updated_time,snippet,unread_count,participants,messages.limit(1){from,created_time}';
@@ -120,7 +122,10 @@
     // Giữ chỗ trước khi gọi để tab khác cùng lúc không gọi trùng.
     local.set(fetchedKey(page), String(now));
     try {
-      await fetchConvs(page, hasCache ? REFRESH_LIMIT : FIRST_LIMIT, '', { low: low && hasCache });
+      let got = await fetchConvs(page, hasCache ? REFRESH_LIMIT : FIRST_LIMIT, '', { low: low && hasCache });
+      // Lâu không mở app, có hơn 25 hội thoại mới: đọc tiếp tới khi gặp phần đã lưu, không thì danh sách hụt một đoạn ở giữa.
+      const known = hasCache ? Math.max(0, ...cache.data.map(c => Date.parse(c.updated_time) || 0)) : Infinity;
+      for (let i = 0; i < 3 && got.after && Date.parse(got.at(-1)?.updated_time) > known; i++) got = await fetchConvs(page, FIRST_LIMIT, got.after, { low });
       dirty.delete(page.id);
     } catch (e) {
       if (!e.rateLimited && e.code !== 'BACKGROUND_PAUSED') local.set(fetchedKey(page), String(last));
@@ -530,6 +535,8 @@
   function watchThreadScroll() {
     const t = $('ibThread'); if (!t || t.__ga) return; t.__ga = true;
     t.addEventListener('load', () => { if (Date.now() < (S.stickUntil || 0) || S.atBottom) t.scrollTop = t.scrollHeight; }, true); // ảnh tải xong
+    // Thanh gợi ý / cảnh báo 24 giờ hiện sau làm khung tin thấp đi: đang ở đáy thì giữ tin cuối trong tầm nhìn.
+    new ResizeObserver(() => { if (S.atBottom) t.scrollTop = t.scrollHeight; }).observe(t);
     t.addEventListener('scroll', () => { S.atBottom = nearBottom(t); if (S.atBottom && $('ibNewMsg')) $('ibNewMsg').hidden = true; }, { passive: true });
   }
   // Ngay dưới link trong tin của khách: nút tạo đơn với đúng link đó (mở khung tạo đơn bên trái, link điền sẵn).
@@ -1122,12 +1129,14 @@
   // ── Cảm xúc + trả lời trích dẫn (Business Suite và Zalo) ──
   const EMO = ['👍', '❤️', '😆', '😮', '😢', '😡'];
   const canAct = (c, m) => !!(c.bs && m.mid && window.metaDesktop?.reactThread);
+  const shareEls = (c, share, mine) => !share ? [] : [
+    h('a', { className: 'msg-share', href: share, target: '_blank', rel: 'noopener', title: share }, h('span', { textContent: '🔗 Bài chia sẻ' }), h('small', { textContent: share.replace(/^https?:\/\/(www\.|m\.)?/, '').slice(0, 46) })),
+    !mine && App.services?.createDialog ? linkActs(c, App.services.linksIn([{ isCustomer: true, text: share }])[0] || share) : null];
   function msgBubble(c, m) {
     // Khách chia sẻ bài (thẻ chia sẻ, không có chữ link): hiện thẻ link + nút Tạo đơn như link thường.
     const share = m.share && !String(m.text || '').includes(m.share) ? m.share : '';
     const bub = h('div', { className: 'msg' + (m.mine ? ' me' : '') }, richText(c, m.text, !m.mine),
-      share ? h('a', { className: 'msg-share', href: share, target: '_blank', rel: 'noopener', title: share }, h('span', { textContent: '🔗 Bài chia sẻ' }), h('small', { textContent: share.replace(/^https?:\/\/(www\.|m\.)?/, '').slice(0, 46) })) : null,
-      share && !m.mine && App.services?.createDialog ? linkActs(c, App.services.linksIn([{ isCustomer: true, text: share }])[0] || share) : null, m.pic ? picEl(m.pic) : null,
+      ...shareEls(c, share, m.mine), m.pic ? picEl(m.pic) : null,
       m.re?.length ? h('div', { className: 'msg-re', title: m.re.map(x => (x.mine ? 'Bạn' : c.other.name) + ' ' + x.e).join(' · ') }, ...m.re.map(x => h('span', { className: x.mine ? 'mine' : '', textContent: x.e }))) : null);
     if (!canAct(c, m)) return bub;
     const acts = h('div', { className: 'msg-acts' },
@@ -1747,9 +1756,74 @@
           h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Thử lại', title: 'Đã được Meta duyệt Human Agent? Bấm để thử gửi lại kèm thẻ', onclick: () => { App.humanAgent.reset(); drawWindow(c); } }), ' ', link)
       : h('span', {}, `Khách nhắn đã quá 24 giờ. Tin bạn gõ sẽ gửi kèm thẻ Nhân viên trả lời (còn ${left} ngày). Chỉ dùng để hỗ trợ khách, không gửi quảng cáo/khuyến mãi. `, link));
   }
+  // ── Tin của hội thoại đọc qua API: S.thr giữ mọi tin đã tải của khách đang mở (theo ID) + link trang cũ hơn ──
+  const MSG_FIELDS = 'message,from,created_time,attachments{image_data,video_data,mime_type,name,file_url},shares{link}';
+  function addThread(c, res, older = false) {
+    const data = res.data || [], t = S.thr?.id === c.id ? S.thr : null;
+    // Trang mới nhất không nối được với phần đã tải (quá 40 tin mới): bắt đầu lại, không để hụt một đoạn ở giữa.
+    if (!t || (!older && !data.some(m => t.all.has(m.id)))) { S.thr = { id: c.id, all: new Map(data.map(m => [m.id, m])), next: res.paging?.next || '', bot: t?.bot || new Map(), asked: t?.asked || new Set() }; return; }
+    for (const m of data) t.all.set(m.id, m);
+    if (older) t.next = data.length ? res.paging?.next || '' : '';
+  }
+  // Sắp theo giờ gửi thay vì tin vào thứ tự Graph trả về.
+  const threadMsgs = () => [...S.thr.all.values()].sort((a, b) => new Date(a.created_time) - new Date(b.created_time));
+  const isBlank = m => !m.message && !m.attachments?.data?.length && !m.shares?.data?.some(x => x.link);
+  const shareOf = m => { const l = m.shares?.data?.find(x => /^https?:/.test(x.link || ''))?.link || ''; return /https?:\/\//.test(m.message || '') ? '' : l; };
+  // Nhãn dán: Facebook trả link ảnh trong shares.
+  const isPicLink = u => /^https:\/\/[^/]*\bfbcdn\.net\/.*\.(png|jpe?g|gif|webp)(\?|$)/i.test(u);
+  function drawThread(c, { silent = false, keepTop = false } = {}) {
+    watchThreadScroll();
+    const msgs = threadMsgs(), thr = S.thr, thread = $('ibThread'), oldTop = thread.scrollTop, oldH = thread.scrollHeight;
+    const atBottom = oldH - thread.clientHeight - oldTop < 70;
+    const me = m => m.from?.id === c.page.id, att = a => {
+      const url = a.file_url || a.video_data?.url || '', name = `📎 ${a.name || (a.video_data ? 'Video' : 'Tệp đính kèm')}`;
+      return a.image_data?.url ? picEl(a.image_data.url) : url ? h('a', { href: url, target: '_blank', rel: 'noopener', textContent: name }) : h('span', { textContent: name }); };
+    thread.replaceChildren(thr.next ? h('div', { style: 'text-align:center;margin:4px 0' }, h('button', { type: 'button', className: 'btn btn-ghost btn-sm', id: 'ibOlder', textContent: 'Tải tin cũ hơn', onclick: () => loadOlder(c) })) : '',
+      ...tmRows(c, msgs, (m, first) => { const share = shareOf(m); return h('div', { className: 'msgrow' + (me(m) ? ' me' : ''), dataset: { at: String(new Date(m.created_time).getTime() || 0), me: me(m) ? '1' : '' } },
+        // Kiểu Teams: ảnh đại diện ở tin đầu của mỗi cụm tin liên tiếp cùng người gửi; tin của Page không cần ảnh.
+        me(m) ? h('span', { className: 'rc-slot' }) : first ? messageAvatar(c, 32) : h('span', { className: 'tm-ava-gap' }),
+        h('div', { className: 'msg' + (me(m) ? ' me' : ''), title: fmtTime(m.created_time) },
+          richText(c, m.message || thr.bot.get(m.id), !me(m)),
+          ...(m.attachments?.data || []).map(att),
+          ...(isPicLink(share) ? m.attachments?.data?.length ? [] : [picEl(share)] : shareEls(c, share, me(m))),
+          isBlank(m) && !thr.bot.get(m.id) ? '(nhãn dán / tin đặc biệt)' : null)); }, me, m => Date.parse(m.created_time) || 0));
+    drawSeen(c);
+    thread.scrollTop = keepTop ? thread.scrollHeight - oldH + oldTop : !silent || atBottom ? thread.scrollHeight : oldTop;
+    if (keepTop) { S.stickUntil = 0; S.atBottom = false; } else if (!silent || atBottom) { S.stickUntil = Date.now() + (silent ? 1200 : 2500); S.atBottom = true; }
+    thread.onscroll = () => { if (thread.scrollTop < 40 && S.conv?.id === c.id && S.thr?.next && !S.thr.failed && thread.scrollHeight > thread.clientHeight + 40) loadOlder(S.conv); };
+    S.messages = msgs.map(m => ({ isCustomer: !me(m), text: [m.message, isPicLink(shareOf(m)) ? '' : shareOf(m)].filter(Boolean).join(' '), ts: new Date(m.created_time).getTime() || 0 })); drawBulk();
+    S.lastMsgs = msgs.slice(-6).map(m => ({ mine: me(m), text: m.message || thr.bot.get(m.id) || '', pic: !!m.attachments, ts: Date.parse(m.created_time) || 0 })); pushMini();
+  }
+  async function loadOlder(c) {
+    const t = S.thr; if (!t?.next || t.busy || t.id !== c.id) return;
+    t.busy = true; const btn = $('ibOlder'); if (btn) { btn.disabled = true; btn.textContent = 'Đang tải…'; }
+    try {
+      const res = await api(t.next, {}, 'GET', c.page.access_token);
+      if (S.thr !== t || S.conv?.id !== c.id) return;
+      t.failed = false; addThread(c, res, true); drawThread(S.conv, { silent: true, keepTop: true });
+      fillBotText(S.conv).catch(() => {});
+    } catch (e) {
+      t.failed = true; // cuộn không tự thử lại liên tục; bấm nút thì thử lại
+      if (S.thr === t) { toast('Chưa tải được tin cũ: ' + e.message, 6000); const b = $('ibOlder'); if (b) { b.disabled = false; b.textContent = 'Tải tin cũ hơn'; } }
+    } finally { t.busy = false; }
+  }
+  // Facebook không trả nội dung thẻ / tin có nút do bot gửi: lấy chữ máy chủ bot đã lưu cho tin của Page gần cùng lúc (≤ 2 phút), như app Android.
+  async function fillBotText(c) {
+    const t = S.thr, blank = threadMsgs().filter(m => m.from?.id === c.page.id && isBlank(m) && !t.asked.has(m.id));
+    if (!blank.length || !c.other.id || !App.fbAdmin) return;
+    blank.forEach(m => t.asked.add(m.id));
+    const rows = (await App.fbAdmin('inbox', { pageId: String(c.page.id), psid: String(c.other.id) })).messages || [];
+    const shown = new Set([...[...t.all.values()].map(m => m.message), ...t.bot.values()]), pool = rows.filter(r => r.from_page && r.text && !shown.has(r.text));
+    for (const m of blank) {
+      const gap = r => Math.abs(Date.parse(r.created_at) - Date.parse(m.created_time)), hit = pool.filter(r => gap(r) < 120e3).sort((a, b) => gap(a) - gap(b))[0];
+      if (hit) { t.bot.set(m.id, hit.text); pool.splice(pool.indexOf(hit), 1); }
+    }
+    if (S.thr === t && S.conv?.id === c.id && blank.some(m => t.bot.has(m.id))) drawThread(S.conv, { silent: true });
+  }
   async function openConv(c, { silent = false } = {}) {
     const switching = draftKey(S.conv) !== draftKey(c) || !S.draftReady;
     if (switching) { saveDraft(); App.services?.closeDock?.(); setCView('chat'); S.lastRead = c.unread_count ? { id: c.id, n: c.unread_count } : null; }
+    c.unread_count = 0; markAppRead(c.id, c.lastAt);
     S.conv = c;
     drawHead(c);
     queuePics([c]);
@@ -1769,7 +1843,7 @@
     updateSendState();
     drawList();
     await guard($('ibThread'), async () => {
-      const res = await api(`/${c.id}`, { fields: 'messages.limit(40){message,from,created_time,attachments{image_data,mime_type,name,file_url}}' }, 'GET', c.page.access_token)
+      const res = await api(`/${c.id}/messages`, { fields: MSG_FIELDS, limit: 40 }, 'GET', c.page.access_token)
         .catch(e => {
           if (S.conv !== c) return null;
           if (silent) {
@@ -1781,39 +1855,18 @@
         });
       if (!res) return;
       if (S.conv !== c) return;
-      let data = res.messages?.data || [];
-      // Có lúc trường messages lồng trong hội thoại trả thiếu vài tin mới nhất (khác snippet ở danh sách): đọc lại qua /messages.
-      const newest = [...data].sort((a, b) => new Date(b.created_time) - new Date(a.created_time))[0];
-      if (c.snippet && newest && norm(newest.message || '') !== norm(c.snippet)) {
-        const edge = await api(`/${c.id}/messages`, { fields: 'message,from,created_time,attachments{image_data,mime_type,name,file_url}', limit: 40 }, 'GET', c.page.access_token).catch(() => null);
-        if (edge?.data?.length) data = edge.data;
-      }
-      if (S.conv !== c) return;
-      // Sắp theo giờ gửi thay vì tin vào thứ tự Graph trả về.
-      const msgs = data.slice().sort((a, b) => new Date(a.created_time) - new Date(b.created_time));
+      addThread(c, res);
+      const msgs = threadMsgs();
       // Giờ tin cuối của khách: quyết định khung nhắn (24 giờ / 7 ngày với thẻ Nhân viên trả lời / đã đóng).
       const lastCust = [...msgs].reverse().find(m => m.from?.id !== c.page.id);
       c.lastCustomerAt = lastCust ? new Date(lastCust.created_time).getTime() || 0 : 0;
       drawWindow(c);
       if(App.noteCustomerConversation?.(c.page,{...c,messages:{data:msgs}},c.other))refreshPictureEvidence(c);
       queuePics([c]);
-      const thread = $('ibThread'), oldTop = thread.scrollTop;
-      const atBottom = thread.scrollHeight - thread.clientHeight - oldTop < 70;
-      const me = m => m.from?.id === c.page.id;
-      $('ibThread').replaceChildren(...tmRows(c, msgs, (m, first) => h('div', { className: 'msgrow' + (me(m) ? ' me' : ''), dataset: { at: String(new Date(m.created_time).getTime() || 0), me: me(m) ? '1' : '' } },
-        // Kiểu Teams: ảnh đại diện ở tin đầu của mỗi cụm tin liên tiếp cùng người gửi; tin của Page không cần ảnh.
-        me(m) ? h('span', { className: 'rc-slot' }) : first ? messageAvatar(c, 32) : h('span', { className: 'tm-ava-gap' }),
-        h('div', { className: 'msg' + (me(m) ? ' me' : ''), title: fmtTime(m.created_time) },
-        richText(c, m.message, !me(m)),
-        ...(m.attachments?.data || []).map(a => a.image_data?.url ? picEl(a.image_data.url)
-          : h('a', { href: a.file_url || '#', target: '_blank', rel: 'noopener', textContent: `📎 ${a.name || 'Tệp đính kèm'}` })),
-        !m.message && !m.attachments?.data?.length ? '(nhãn dán / tin đặc biệt)' : null)), me, m => Date.parse(m.created_time) || 0));
-      drawSeen(c);
+      drawThread(c, { silent });
       loadSeen(c);
-      thread.scrollTop = !silent || atBottom ? thread.scrollHeight : oldTop;
-      c.unread_count = 0;
-      S.messages = msgs.map(m => ({ isCustomer: m.from?.id !== c.page.id, text: m.message || '', ts: new Date(m.created_time).getTime() || 0 })); drawBulk();
-      S.lastMsgs = msgs.slice(-6).map(m => ({ mine: m.from?.id === c.page.id, text: m.message || '', pic: !!m.attachments, ts: Date.parse(m.created_time) || 0 })); pushMini();
+      fillBotText(c).catch(() => {}); // máy chủ bot không trả lời: giữ dòng "(nhãn dán / tin đặc biệt)"
+      c.unread_count = 0; if (msgs.length) markAppRead(c.id, Date.parse(msgs.at(-1).created_time) || 0);
       // Tải tin mới không dựng lại biểu mẫu CRM đang nhập dở.
       await tagAndCrm(c, { render: !silent || switching });
     });
