@@ -1,0 +1,153 @@
+// Máy chủ bot bị Supabase khoá (402): báo giá / đơn giữ trên máy, còn sau khi tắt app, mở lại thì đồng bộ và không tạo trùng.
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:quanlypage/api.dart';
+import 'package:quanlypage/baostar.dart';
+import 'package:quanlypage/cloud.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'fake_vault.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  Map<String, dynamic> store = {};
+  var locked = false, offline = false, adds = 0;
+  Map<String, dynamic> list(List<Map> items) => {
+    'at': 5,
+    'value': {'items': items, 'gone': {}},
+  };
+  List<Map> vault(String k) => (store[k]['value']['items'] as List).cast<Map>();
+  Future<String?> waiting() async => (await SharedPreferences.getInstance()).getString(Cloud.waitKey);
+
+  Map quote(String code, {int n = 1, String state = 'quote', int scheduleAt = 0}) => {
+    'id': 'q$code',
+    'payCode': code,
+    'state': state,
+    'at': 10,
+    'updatedAt': 10,
+    'sell': 1000,
+    'paidAmount': 0,
+    'scheduleAt': scheduleAt,
+    'lines': [
+      for (var i = 0; i < n; i++) {'id': 'l$i', 'serviceId': '1', 'serviceName': 'Like', 'link': 'https://fb.com/p/$code$i', 'qty': 100, 'sell': 10},
+    ],
+  };
+
+  /// Tắt app rồi mở lại: bộ nhớ trống, kho chỉ còn bản sao máy chủ [had] + phần giữ trong máy.
+  Future<void> restart(Map had) async {
+    await Cloud.clearCache();
+    Cloud.data = jsonDecode(jsonEncode(had)) as Map;
+    Cloud.token = 'tok';
+    await Cloud.load('tok').catchError((_) {});
+  }
+
+  /// Chờ phần gửi bù chạy nền sau khi tải kho.
+  Future<void> settle() => Future.delayed(const Duration(milliseconds: 50));
+
+  setUp(() async {
+    FlutterSecureStorage.setMockInitialValues({'baostarKey': 'k'});
+    SharedPreferences.setMockInitialValues({});
+    locked = offline = false;
+    adds = 0;
+    store = {
+      'quotes': list([quote('CU'), quote('HEN', state: 'paid', scheduleAt: 50)]),
+      'orders': list([{'id': 'o1', 'at': 1, 'updatedAt': 1, 'payCode': 'X', 'status': 'new'}]),
+    };
+    client = MockClient((r) async {
+      if (r.url.host == 'smm.baostar.net') return http.Response(jsonEncode({'order': 7000 + ++adds}), 200);
+      if (offline) throw http.ClientException('mất mạng');
+      if (locked) return http.Response('{"message":"exceed_egress_quota"}', 402);
+      final b = jsonDecode(r.body) as Map;
+      if (b['action'] == 'vault_set') applyParts(store, b['parts']);
+      return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+    });
+    await Cloud.clearCache();
+    await Cloud.load('tok');
+  });
+
+  test('báo giá + đơn mới lúc khoá: giữ trên máy, còn sau khi tắt app, mở lại thì lên kho, không tạo lại', () async {
+    final had = jsonDecode(jsonEncode(store)) as Map;
+    locked = true;
+    await Cloud.saveList('quotes', upsert: [quote('MOI', n: 2)]);
+    expect(Cloud.items('quotes').map((q) => q['id']), contains('qMOI'));
+    await restart(had);
+    final q = Cloud.items('quotes').firstWhere((q) => q['id'] == 'qMOI');
+    expect(await placeQuote(q), hasLength(2), reason: 'báo giá lập trên máy này: không cần hỏi máy tính');
+    expect(adds, 2);
+    await restart(had);
+    expect(Cloud.items('orders').where((o) => o['payCode'] == 'MOI'), hasLength(2));
+    expect(Cloud.items('quotes').map((q) => q['id']), isNot(contains('qMOI')));
+    expect(vault('orders'), hasLength(1));
+
+    locked = false;
+    await Cloud.load('tok');
+    await settle();
+    expect(vault('orders').where((o) => o['payCode'] == 'MOI'), hasLength(2));
+    expect(vault('quotes').map((q) => q['id']), isNot(contains('qMOI')));
+    expect(store['orders']['value'].containsKey('mine'), isFalse);
+    expect(await waiting(), isNull);
+    expect(adds, 2);
+  });
+
+  test('báo giá có từ trước: phải xác nhận máy tính chưa tạo; máy chủ mở lại thì báo giá bị gỡ, PC không tạo lần nữa', () async {
+    locked = true;
+    final q = Cloud.items('quotes').firstWhere((q) => q['id'] == 'qCU');
+    await expectLater(placeQuote(q), throwsA(isA<ApiError>().having((e) => e.message, 'message', lockedAsk)));
+    expect(adds, 0);
+    expect(await placeQuote(q, lockedOk: true), hasLength(1));
+    // PC sửa báo giá này sau điện thoại rồi đẩy lên trước: vẫn phải bị gỡ.
+    applyParts(store, {'quotes': list([{...quote('CU'), 'updatedAt': now() + 60000}])});
+    locked = false;
+    await Cloud.load('tok');
+    expect(Cloud.items('quotes').map((q) => q['id']), isNot(contains('qCU')), reason: 'thấy ngay, không chờ gửi bù xong');
+    await settle();
+    expect(vault('quotes').map((q) => q['id']), isNot(contains('qCU')));
+    expect(vault('orders').where((o) => o['payCode'] == 'CU'), hasLength(1));
+  });
+
+  test('app bị tắt giữa lúc gửi Baostar: khoá còn trên máy, dòng thành "chưa rõ", không tự tạo lại', () async {
+    final had = jsonDecode(jsonEncode(store)) as Map;
+    locked = true;
+    placeQuote(quote('CHET'), isNew: true, place: (_, _) => Future.delayed(const Duration(days: 1), () => '1')).ignore();
+    await settle();
+    final w = jsonDecode((await waiting())!) as Map;
+    (w['quotes']['items'] as List).single['creatingAt'] = now() - 200000;
+    await (await SharedPreferences.getInstance()).setString(Cloud.waitKey, jsonEncode(w));
+    await restart(had);
+    final q = Cloud.items('quotes').firstWhere((q) => q['id'] == 'qCHET');
+    await expectLater(placeQuote(q), throwsA(isA<PlaceError>().having((e) => e.message, 'message', contains(uncertainMsg))));
+    expect(adds, 0);
+  });
+
+  test('báo giá đã thu + hẹn giờ trên máy chủ: không tạo trên điện thoại; không lưu giờ hẹn mới', () async {
+    locked = true;
+    final q = Cloud.items('quotes').firstWhere((q) => q['id'] == 'qHEN');
+    await expectLater(placeQuote(q, lockedOk: true), throwsA(isA<ApiError>().having((e) => e.message, 'message', serverWillPlaceMsg)));
+    await expectLater(Cloud.saveList('quotes', upsert: [quote('SAU', scheduleAt: now() + 3600000)]), throwsA(isA<ApiError>()));
+    expect(adds, 0);
+    expect(await waiting(), isNull);
+  });
+
+  test('rớt mạng (không phải khoá): vẫn dừng trước khi gửi Baostar như cũ', () async {
+    offline = true;
+    await expectLater(placeQuote(quote('MANG'), isNew: true), throwsA(isA<http.ClientException>()));
+    await expectLater(placeQuote(Cloud.items('quotes').first, lockedOk: true), throwsA(anything));
+    expect(adds, 0);
+    expect(await waiting(), isNull);
+  });
+
+  test('gửi bù giữ mốc sửa: máy khác sửa đơn sau thì bản kia thắng', () async {
+    locked = true;
+    await Cloud.saveList('orders', upsert: [{...Cloud.items('orders').single, 'status': 'shipping'}]);
+    applyParts(store, {'orders': list([{'id': 'o1', 'updatedAt': now() + 60000, 'status': 'done'}])});
+    locked = false;
+    await Cloud.load('tok');
+    await settle();
+    expect(vault('orders').single['status'], 'done');
+    expect(Cloud.items('orders').single['status'], 'done');
+  });
+}

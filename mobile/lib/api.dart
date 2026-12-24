@@ -17,6 +17,9 @@ class ApiError implements Exception {
   final int? subcode; // error_subcode của Graph (vd 2018344: Page chưa chấp nhận Điều khoản liên hệ)
   ApiError(this.message, [this.code, this.subcode]);
   bool get tokenExpired => code == 190;
+
+  /// Máy chủ bot bị Supabase khoá (HTTP 402): chắc chắn không máy nào ghi được kho, khác với rớt mạng.
+  bool get locked => code == 402;
   @override
   String toString() => message;
 }
@@ -550,6 +553,9 @@ bool serverRetryable(String action, Map<String, dynamic> body) =>
     (action == 'flows' && body['save'] == null && body['remove'] == null) || // flows cũng dùng để lưu / xoá kịch bản
     (action == 'bot_settings' && body.keys.every((k) => k == 'userToken'));
 
+/// Lần gọi máy chủ gần nhất có bị khoá (402) không.
+bool serverLocked = false;
+
 Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {Duration timeout = httpTimeout}) async {
   Future<http.Response> post(http.Client cl) => cl
       .post(
@@ -572,6 +578,11 @@ Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {D
       fresh.close();
     }
   }
+  // Supabase khoá cả project khi vượt hạn mức gói: mọi lời gọi trả 402 cho tới chu kỳ mới hoặc khi nâng gói.
+  serverLocked = r.statusCode == 402;
+  if (serverLocked) {
+    throw ApiError('Supabase đang tạm khoá máy chủ bot vì vượt hạn mức gói (lỗi 402). Xem supabase.com › Usage; tự mở lại khi sang chu kỳ mới hoặc khi nâng gói.', 402);
+  }
   final j = _json(r.body);
   if (j['error'] != null) {
     // Máy chủ báo token người dùng sai / hết hạn → coi như mã 190. Lỗi token Page lưu trên máy chủ thì không đăng xuất (đăng nhập lại không sửa được).
@@ -579,8 +590,6 @@ Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {D
     if (bad) onTokenExpired?.call();
     throw ApiError(msg, bad ? 190 : null);
   }
-  // Supabase khoá cả project khi vượt hạn mức gói: mọi lời gọi trả 402 cho tới chu kỳ mới hoặc khi nâng gói.
-  if (r.statusCode == 402) throw ApiError('Supabase đang tạm khoá máy chủ bot vì vượt hạn mức gói (lỗi 402). Xem supabase.com › Usage; tự mở lại khi sang chu kỳ mới hoặc khi nâng gói.');
   if (r.statusCode >= 400) throw ApiError('Máy chủ trả lỗi HTTP ${r.statusCode}');
   return j;
 }
