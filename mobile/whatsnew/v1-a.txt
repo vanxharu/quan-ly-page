@@ -19,3 +19,6 @@ Sau: app chờ lưu xong mới cho đăng xuất.
 • Đăng nhập tài khoản Facebook khác khi máy còn giữ đơn chưa đồng bộ
 Trước: đơn, báo giá của tài khoản cũ bị gửi vào dữ liệu của tài khoản mới.
 Sau: giữ yên trên máy, đăng nhập lại **đúng tài khoản cũ** thì mới gửi.
+• Bảo hành: đơn bù mất kết nối lúc tạo
+Trước: đóng màn Bảo hành hoặc tắt app là quên, mở lại dễ tạo thêm đơn bù và mất tiền lần nữa.
+Sau: **nhớ trên cả điện thoại và máy tính**, không tích sẵn đơn đó và hỏi lại trước khi tạo.

@@ -131,10 +131,10 @@ class Cloud {
   }
 
   static Future<void> _writeWait(Map w) async {
+    final key = _myWaitKey, s = jsonEncode(w); // lấy khoá trước khi chờ: đăng xuất giữa chừng vẫn ghi đúng chủ
     final p = await SharedPreferences.getInstance();
-    final s = jsonEncode(w);
-    if (!await (w.isEmpty ? p.remove(_myWaitKey) : p.setString(_myWaitKey, s))) throw ApiError('Không ghi được vào bộ nhớ máy');
-    _wait = jsonDecode(s) as Map; // bản riêng: nơi gọi còn sửa tiếp báo giá đang giữ
+    if (!await (w.isEmpty ? p.remove(key) : p.setString(key, s))) throw ApiError('Không ghi được vào bộ nhớ máy');
+    if (key == _myWaitKey) _wait = jsonDecode(s) as Map; // bản riêng: nơi gọi còn sửa tiếp báo giá đang giữ
   }
 
   /// Kho [d] kèm phần chưa gửi. Giữ nguyên mốc "at" của máy chủ để lần tải sau vẫn nhận đúng phần đổi.
@@ -256,6 +256,7 @@ class Cloud {
     _wait = {};
     uid = '';
     token = null;
+    _saving = Future.value(); // phiên sau không phải chờ lần lưu đang kẹt mạng (tới 2 phút) của phiên cũ
     await _writing; // lần ghi đang chờ không được tạo lại file sau khi đã xoá (dữ liệu khách còn trên máy sau đăng xuất)
     try {
       final dir = await getApplicationSupportDirectory();

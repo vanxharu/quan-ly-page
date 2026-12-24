@@ -10,7 +10,9 @@ import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
+import 'package:quanlypage/main.dart' show session;
 import 'package:quanlypage/orderdetail.dart';
+import 'package:quanlypage/warranty.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_vault.dart';
@@ -79,7 +81,7 @@ void main() {
       }
       return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
     });
-    await Cloud.clearCache();
+    Cloud.clearCache().ignore(); // không chờ: lần ghi file của testWidgets trước nằm ở đồng hồ giả đã dừng
     await Cloud.load('tok');
   });
 
@@ -208,5 +210,60 @@ void main() {
     expect(vault('orders').single['doneSentAt'], 99);
     expect((vault('orders').single['refills'] as List).single['id'], '9');
   });
-}
 
+  testWidgets('đơn bù bảo hành chưa rõ Baostar nhận: dấu nằm ở đơn gốc, mở lại màn không tích sẵn; xong hoặc bị từ chối thì về 0', (t) async {
+    session.token = 'tok';
+    addTearDown(() => session.token = null);
+    t.view.physicalSize = const Size(1200, 3000);
+    addTearDown(t.view.reset);
+    final page = FbPage('P', 'Shop', 'pt', '');
+    store['orders'] = list([
+      {'id': 'g', 'at': now() - 86400000, 'updatedAt': 1, 'source': 'service', 'providerOrderId': '5', 'serviceId': '1', 'serviceName': 'Like', 'link': 'https://fb.com/p/1', //
+        'status': 'done', 'svcStatus': 'Completed', 'psid': 'K', 'items': [{'qty': 100}]},
+    ])..['at'] = 9;
+    Map goc() => vault('orders').firstWhere((o) => o['id'] == 'g');
+    Future<void> wait() async {
+      for (var i = 0; i < 25; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+        await t.runAsync(() => Future.delayed(const Duration(milliseconds: 5)));
+      }
+    }
+
+    Future<void> open() async {
+      await t.pumpWidget(MaterialApp(home: WarrantySheet(key: UniqueKey(), Conversation(page, '', '', 'K', 'Lan', DateTime.now(), 0))));
+      await wait();
+    }
+
+    Future<void> go() async {
+      await t.tap(find.textContaining('Bảo hành 1 đơn'));
+      await wait();
+      await t.tap(find.text('Đồng ý'));
+      await wait();
+    }
+
+    addReply = {'message': 'Server Error'};
+    await open();
+    await go();
+    expect(adds, 1);
+    expect(goc()['buUnsure'], greaterThan(0));
+
+    await open();
+    expect(find.textContaining('chưa rõ Baostar đã nhận chưa'), findsOneWidget);
+    expect(find.text('Chọn đơn để bảo hành'), findsOneWidget, reason: 'không tích sẵn');
+    addReply = {'error': 'Not enough funds'};
+    await t.tap(find.byType(Checkbox));
+    await wait();
+    await t.tap(find.textContaining('Bảo hành 1 đơn'));
+    await wait();
+    expect(find.textContaining('Lần trước mất kết nối'), findsOneWidget);
+    await t.tap(find.text('Đồng ý'));
+    await wait();
+    expect([adds, goc()['buUnsure']], [2, 0]);
+
+    addReply = null;
+    await open();
+    await go();
+    expect([adds, goc()['buUnsure']], [3, 0]);
+    expect(vault('orders').where((o) => o['warrantyFor'] == 'g'), hasLength(1));
+  });
+}
