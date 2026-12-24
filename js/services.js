@@ -125,9 +125,9 @@
     const must = needsUid(x, await settings()), target = must ? uidSeen.get(link) || known || ownUid(link) : link;
     const fail = e => Object.assign(e, { uidSvc: x }); // nơi gọi hiện ô UID ngay ở dòng lỗi
     if (!target) throw fail(Error('Máy chủ này cần UID: bấm Lấy UID hoặc dán UID rồi thử lại.'));
-    try { const r = await call('add', { service: Number(x.id), link: target, quantity, ...extra }), order = r?.order ?? r?.order_id ?? r?.orderId ?? r?.id;
+    try { const r = await call('add', { service: Number(x.id), link: target, quantity, ...extra }), order = String(r?.order ?? r?.order_id ?? r?.orderId ?? r?.id ?? '');
       // Không báo lỗi mà thiếu mã đơn (vd 500 {"message":"Server Error"}): có thể đã trừ tiền, coi là chưa rõ như placeUnsure của app và máy chủ bot.
-      if (!order) throw Object.assign(Error(`Web dịch vụ không trả mã đơn${r?.message ? ` (${r.message})` : ''}.`), { unsure: true });
+      if (!order || order === '0') throw Object.assign(Error(`Web dịch vụ không trả mã đơn${r?.message ? ` (${r.message})` : ''}.`), { unsure: true });
       return { ...r, order }; }
     catch (e) {
       if (!/^Web dịch vụ: .*\buid\b/i.test(e.message)) throw e;
@@ -3039,7 +3039,8 @@
   }
   // Hộp bảo hành: mỗi link 1 dòng (các đơn cùng link, kể cả từng cảm xúc), kiểm tra hạn, chọn Refill / Đơn bù, chạy hàng loạt có tiến độ.
   // Đơn cũ có buUnsure (giờ, ms) = lần tạo đơn bù trước chưa rõ Baostar đã nhận. Ghi trước khi gửi, có trả lời rõ ràng mới xoá (= 0): đóng hộp, tắt app hay sang máy khác vẫn còn dấu.
-  const markBu = async (id, at, more = []) => DB.set(ORDERS, [...(await DB.get(ORDERS, [])).map(o => o.id === id ? { ...o, buUnsure: at } : o), ...more]);
+  // buSeenAt = giờ bạn xác nhận đơn bù đó đã có trên Baostar: hết cảnh báo nhưng vẫn không tích sẵn để bù lần nữa.
+  const markBu = async (id, at, more = [], extra = {}) => DB.set(ORDERS, [...(await DB.get(ORDERS, [])).map(o => o.id === id ? { ...o, buUnsure: at, ...extra } : o), ...more]);
   const warrRun = new Map(); // khách đang chạy bảo hành (hộp đã thu nhỏ): bấm Bảo hành lại thì mở hộp đó, không tạo đơn bù lần nữa
   async function warrantyDialog(ctx = {}) {
     if (warrRun.has(ctx.key)) return warrRun.get(ctx.key)();
@@ -3053,7 +3054,7 @@
     // Đơn bù nhớ sẵn máy chủ, link, số lượng đã đặt (sửa được). Khách đặt cùng link nhiều lần: chỉ tích lần mua mới nhất, không bù dồn mọi lần.
     const rows = groups.map(g => { const os = g.orders.filter(o => o.status !== 'cancelled'), last = os[0];
       return { g, on: anySaid ? said.has(linkKey(g.link)) && (g.ok || g.canBu) : g.ok, mode: g.allOk ? 'refill' : g.canBu ? 'bu' : 'refill', link: g.link,
-        parts: os.map(o => ({ o, sid: String(o.serviceId || ''), qty: qtyOf(o), on: !o.buUnsure && (o === last || !!o.payCode && o.payCode === last.payCode), unsure: o.buUnsure || 0, done: false })), res: '', cls: '' }; });
+        parts: os.map(o => ({ o, sid: String(o.serviceId || ''), qty: qtyOf(o), on: !o.buUnsure && !o.buSeenAt && (o === last || !!o.payCode && o.payCode === last.payCode), unsure: o.buUnsure || 0, seen: o.buSeenAt || 0, done: false })), res: '', cls: '' }; });
     const dlg = h('dialog', { className: 'svc-dialog svc-bulk', onclose: () => dlg.remove() });
     const body = h('tbody'), prog = h('div', { className: 'svc-prog', hidden: true }), sum = h('div', { className: 'svc-sum' }), err = h('div', { className: 'status err', hidden: true });
     const snapIn = h('input', { type: 'checkbox', checked: !!window.metaDesktop?.svcSnap, disabled: !window.metaDesktop?.svcSnap });
@@ -3071,7 +3072,10 @@
           h('div', { className: 'row', style: 'gap:6px' }, h('span', { className: 'hint', style: 'flex:1;min-width:0', textContent: x ? `MC ${x.id} · ${x.name}` : `Máy chủ cũ MC ${p.sid} không còn` }),
             h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Đổi máy chủ', disabled: busy || p.done || !p.on, onclick: async () => { const v = await pickServerDialog(list, p.sid); if (v) { p.sid = String(v); r.uidSvc = null; draw(); } } })),
           had ? h('div', { className: 'hint neg', textContent: `Đã có đơn bù #${had.providerOrderId} (${qtyOf(had).toLocaleString('vi-VN')}) ngày ${fmtTime(had.at)}` }) : null,
-          p.unsure && !p.done ? h('div', { className: 'hint neg', textContent: `⚠ Lần tạo đơn bù lúc ${fmtTime(p.unsure)}: ${UNSURE}` }) : null,
+          p.unsure && !p.done ? h('div', { className: 'hint neg', textContent: `⚠ Lần tạo đơn bù lúc ${fmtTime(p.unsure)}: ${UNSURE} ` },
+            h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Đã có đơn, bỏ cảnh báo', title: 'Đã thấy đơn bù này trong Lịch sử đơn trên Baostar', disabled: busy, onclick: async () => {
+              const seen = Date.now(); await markBu(p.o.id, 0, [], { buSeenAt: seen }); Object.assign(p, { unsure: 0, seen, on: false }); draw(); } })) : null,
+          p.seen && !p.unsure && !p.done ? h('div', { className: 'hint', textContent: `Bạn đã xác nhận có đơn bù trên Baostar (${fmtTime(p.seen)})` }) : null,
           p.done ? h('div', { className: 'hint pos', textContent: '✓ Đã tạo đơn bù' }) : bad ? h('div', { className: 'hint neg', textContent: bad }) : null); }),
       h('div', { className: 'hint', textContent: `Gốc ≈ ${money(buCost(r))} (tính chi phí bảo hành)` }));
     const draw = () => {
@@ -3103,10 +3107,12 @@
     const go = h('button', { type: 'button', className: 'btn btn-primary', onclick: async () => {
       const todo = rows.filter(r => r.on && (r.mode === 'bu' ? buParts(r).length : r.g.ok)); if (!todo.length) return;
       const wrong = todo.find(rowErr); if (wrong) { err.textContent = `${shortLink(wrong.link)}: ${rowErr(wrong)}.`; err.hidden = false; return; }
-      const now = await DB.get(ORDERS, []); for (const p of todo.flatMap(r => r.mode === 'bu' ? buParts(r) : [])) p.unsure = now.find(o => o.id === p.o.id)?.buUnsure || 0; // máy khác có thể vừa ghi
-      const risk = todo.flatMap(r => r.mode === 'bu' ? buParts(r).filter(p => p.unsure) : []);
-      if (busy || risk.length && !confirm(`Có thể đã tạo đơn bù rồi\n\nLần trước chưa rõ Baostar đã nhận đơn bù cho ${risk.map(p => '#' + p.o.providerOrderId).join(', ')} chưa, có thể đã trừ tiền.\nXem Lịch sử đơn trên Baostar trước.\n\nOK = chắc chắn chưa có đơn, tạo lại. Huỷ = dừng.`)) return draw();
-      if (!confirm(`Bảo hành ${todo.length} link?\n\n${todo.map((r, i) => `${i + 1}. ${shortLink(r.link)} · ${r.mode === 'bu' ? buParts(r).map(p => `đơn bù ${p.qty.toLocaleString('vi-VN')} (MC ${p.sid})`).join(' + ') + ` · gốc ≈ ${money(buCost(r))}` : 'refill Baostar'}`).join('\n')}`)) return;
+      const bus = todo.flatMap(r => r.mode === 'bu' ? buParts(r) : []), fresh = !bus.length || await (App.vault?.fresh?.() ?? true), now = await DB.get(ORDERS, []);
+      for (const p of bus) { p.unsure = now.find(o => o.id === p.o.id)?.buUnsure || 0; // điện thoại có thể vừa ghi dấu, hoặc vừa tạo xong đơn bù mà hộp này chưa biết
+        const had = now.filter(o => o.warrantyFor === p.o.id).sort((a, b) => b.at - a.at)[0]; p.other = had && had.id !== buOf.get(p.o.id)?.id; if (p.other) buOf.set(p.o.id, had); }
+      const risk = bus.filter(p => p.unsure || p.other);
+      if (busy || risk.length && !confirm(`Có thể đã tạo đơn bù rồi\n\n${risk.map(p => p.other ? `Đơn #${p.o.providerOrderId}: vừa có đơn bù #${buOf.get(p.o.id).providerOrderId}.` : `Đơn #${p.o.providerOrderId}: lần trước chưa rõ Baostar đã nhận đơn bù chưa, có thể đã trừ tiền.`).join('\n')}\nXem Lịch sử đơn trên Baostar trước.\n\nOK = chắc chắn chưa có đơn, tạo lại. Huỷ = dừng.`)) { if (!busy) for (const p of risk) p.on = false; return draw(); }
+      if (!confirm(`Bảo hành ${todo.length} link?\n\n${todo.map((r, i) => `${i + 1}. ${shortLink(r.link)} · ${r.mode === 'bu' ? buParts(r).map(p => `đơn bù ${p.qty.toLocaleString('vi-VN')} (MC ${p.sid})`).join(' + ') + ` · gốc ≈ ${money(buCost(r))}` : 'refill Baostar'}`).join('\n')}${fresh ? '' : '\n\n⚠ Chưa đồng bộ được với máy chủ: xem điện thoại đã tạo đơn bù chưa trước khi bấm OK.'}`)) return;
       busy = true; err.hidden = true; run = { total: todo.length, done: 0, ok: 0, fail: 0, cur: '', last: '' }; draw();
       const reopen = () => { if (dlg.open) return; document.body.append(dlg); dlg.showModal(); draw(); }; warrRun.set(ctx.key, reopen);
       const task = App.task?.('warranty:' + (ctx.key || ''), `🛡 Bảo hành ${todo.length} link${ctx.name ? ' · ' + ctx.name : ''}`, todo.length, { open: reopen });

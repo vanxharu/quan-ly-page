@@ -26,7 +26,7 @@ const click=()=>els.filter(e=>e.tag==='button'&&/^(Tạo|Thử lại) \d+ đơn/
   yes=t=>!/Có thể đã tạo/.test(t);await click();assert.equal(adds,1,'chủ shop bấm Huỷ');
   yes=()=>true;await click();assert.equal(adds,2,'xem rồi, đồng ý');assert.equal(db.shopOrdersV1.length,1);assert.equal(db.svcQuotesV1.length,0);
   // Trả lời không báo lỗi mà thiếu mã đơn (máy chủ web lỗi 500): cũng là chưa rõ, bấm lại phải hỏi trước.
-  for(const json of [{message:'Server Error'},{success:true,data:{}},null]){reset();reply=()=>({status:500,json});await auto();assert.ok(line().uncertain,'thiếu mã đơn: '+JSON.stringify(json));reply=ok;await auto();assert.equal(adds,1,'tự tạo không thử lại');}
+  for(const json of [{message:'Server Error'},{success:true,data:{}},{order:0},{order:'0'},{order:''},null]){reset();reply=()=>({status:500,json});await auto();assert.ok(line().uncertain,'thiếu mã đơn: '+JSON.stringify(json));reply=ok;await auto();assert.equal(adds,1,'tự tạo không thử lại');}
   yes=t=>!/Có thể đã tạo/.test(t);await click();assert.equal(adds,1);
   reset();reply=()=>({status:200,json:{success:true,data:{order_id:77}}});assert.equal((await auto()).ok,1);assert.equal(db.shopOrdersV1[0].providerOrderId,'77');reply=ok;
   reset({uncertain:5});r=await auto();assert.equal(adds,0,'cờ do điện thoại / máy chủ ghi');assert.equal(asked.length,0,'tự tạo không hiện hộp hỏi');
@@ -53,5 +53,12 @@ const click=()=>els.filter(e=>e.tag==='button'&&/^(Tạo|Thử lại) \d+ đơn/
   yes=t=>!/Có thể đã tạo/.test(t);await bu(true);assert.equal(adds,1,'chủ shop bấm Huỷ');assert.match(asked[0],/#55/);
   yes=()=>true;await bu(true);assert.equal(adds,2);assert.equal(old().buUnsure,0);assert.equal(db.shopOrdersV1.filter(o=>o.warrantyFor==='o55').length,1);
   cu();reply=()=>({status:200,json:{error:'Số dư không đủ'}});await bu();assert.equal(old().buUnsure,0);
+  // Bấm "Đã có đơn, bỏ cảnh báo": hết dấu, mở lại không tích sẵn.
+  cu();reply=()=>lost;await bu();adds=0;reply=ok;await bu();await els.filter(e=>e.textContent==='Đã có đơn, bỏ cảnh báo').pop().onclick();
+  assert.equal(old().buUnsure,0);assert.ok(old().buSeenAt);await bu();assert.equal(adds,0,'đã xác nhận có đơn: không bù sẵn lần nữa');
+  // Điện thoại vừa tạo đơn bù khi hộp đang mở: đồng bộ trước khi tạo, thấy thì hỏi.
+  cu();yes=t=>!/Có thể đã tạo/.test(t);ctx.App.vault={orderGate:async()=>null,fresh:async()=>{db.shopOrdersV1.push({id:'x',warrantyFor:'o55',at:Date.now(),providerOrderId:'88',items:[]});return true;}};
+  await bu();assert.equal(adds,0);assert.match(asked[0],/#88/);
+  cu();yes=()=>true;ctx.App.vault.fresh=async()=>false;await bu();assert.match(asked[0],/Chưa đồng bộ được/);assert.equal(adds,1);
   console.log('PASS: uncertain orders');process.exit();
 })().catch(e=>{console.error(e);process.exit(1);});
