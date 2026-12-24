@@ -48,5 +48,9 @@ const assert=require('assert');
   await scheduledOrders(at5+M);assert.equal(q('q5').scheduleAt,at5);
   q('q5').creatingAt=0;r=await scheduledOrders(at5+5*M);assert.equal(adds.length,4);assert.equal(r.scheduleErrors,1);
   assert.equal(q('q5').scheduleAt,0);assert.equal(q('q5').creatingAt,0);assert.ok(q('q5').lines[0].uncertain);assert.match(q('q5').lastError,/Chưa rõ/);
+  // Máy chủ bị khoá qua giờ hẹn (trễ quá 15 phút): không tự tạo, để chủ shop bấm tay; trễ ít thì vẫn tạo.
+  const at6=now+5*H,mk=(id,scheduleAt)=>({...base,id,payCode:id,scheduleAt,lines:[line('l1','11','https://fb.com/p/'+id,1000,100)]});
+  quotes.value.items.push(mk('q6',at6-20*M),mk('q7',at6-10*M));r=await scheduledOrders(at6);
+  assert.equal(adds.length,5);assert.ok(!q('q7'));assert.equal(q('q6').scheduleAt,0);assert.equal(q('q6').state,'paid');assert.match(q('q6').lastError,/Mở app điện thoại/);
   console.log('schedule-orders ok');
 })().catch(e=>{console.error(e);process.exit(1);});

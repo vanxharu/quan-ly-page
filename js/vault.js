@@ -64,9 +64,27 @@
   let applying = false, pushTimer = 0, last = {};
   const sb = () => App.server?.sb;
   const redraw = () => { try { if (App.current?.() === 'settings') App.tabs.settings?.refresh?.(); } catch {} };
+  // Máy chủ bị khoá (402): nhớ lần đồng bộ cuối, để biết báo giá nào điện thoại cũng có (có từ trước lúc khoá).
+  // Văn chọn 24/12/2026: lúc khoá chỉ điện thoại tạo đơn từ báo giá cũ, máy tính không tạo (hai máy không thấy đơn của nhau).
+  const LOCK = 'vaultLockV1', FIRST_LOCK = Date.parse('2026-12-24T00:00:00+07:00'); // bản đầu có tính năng này chạy khi máy chủ đã khoá từ hôm đó
+  async function noteLock(on) {
+    const s = await DB.get(LOCK, {});
+    if (on) { if (!s.locked) await DB.set(LOCK, { ...s, locked: true, since: s.ok || FIRST_LOCK }); }
+    else await DB.set(LOCK, { ...s, ok: Date.now(), locked: false, ...(s.locked ? { until: Date.now() } : {}) });
+  }
+  // Đang khoá? Hỏi lại máy chủ trước khi trả lời, để vừa mở lại là dùng được ngay.
+  V.locked = async () => { if ((await DB.get(LOCK, {})).locked) await pull().catch(() => {}); return !!(await DB.get(LOCK, {})).locked; };
+  // Tạo đơn từ báo giá q trên máy tính: { block } = không được; { ask } = máy chủ mới mở lại, điện thoại có thể đã tạo mà chưa đồng bộ; null = được.
+  V.orderGate = async q => {
+    const locked = await V.locked(), s = await DB.get(LOCK, {});
+    if (!s.since || Number(q.at) > s.since) return null;
+    if (locked) return { block: 'Máy chủ đang bị khoá: báo giá có từ trước lúc khoá chỉ tạo đơn trên điện thoại, để không bị trừ tiền 2 lần. Điện thoại không có báo giá này thì lập báo giá mới.' };
+    return Date.now() - (s.until || 0) < 3 * 864e5 ? { ask: 'Máy chủ vừa mở lại. Điện thoại có thể đã tạo đơn cho báo giá này lúc máy chủ khoá.\n\nMở app điện thoại, đợi đồng bộ, rồi bấm Đồng bộ ngay ở Cài đặt trên máy tính. Vẫn tạo đơn ngay?' } : null;
+  };
   async function cloud(action, extra = {}) {
     if (!sb()) throw new Error('Không kết nối được máy chủ.');
     const { data, error } = await sb().functions.invoke('fb-admin', { body: { action, userToken: App.userToken, ...extra } });
+    if (error?.context?.status === 402) await noteLock(true); else if (!error) await noteLock(false);
     if (error) { let msg = App.server.limitError?.(error) || error.message; try { msg = (await error.context.json()).error || msg; } catch {} throw new Error(msg); }
     if (data?.error) throw new Error(data.error);
     return data;

@@ -123,13 +123,19 @@ void main() {
     expect(adds, 0);
   });
 
-  test('báo giá đã thu + hẹn giờ trên máy chủ: không tạo trên điện thoại; không lưu giờ hẹn mới', () async {
+  test('báo giá đã thu + hẹn giờ trên máy chủ: chưa tới giờ thì khoá, tới giờ thì tạo được; không lưu giờ hẹn mới', () async {
     locked = true;
-    final q = Cloud.items('quotes').firstWhere((q) => q['id'] == 'qHEN');
+    final q = Cloud.items('quotes').firstWhere((q) => q['id'] == 'qHEN')..['scheduleAt'] = now() + 3600000;
     await expectLater(placeQuote(q, lockedOk: true), throwsA(isA<ApiError>().having((e) => e.message, 'message', serverWillPlaceMsg)));
     await expectLater(Cloud.saveList('quotes', upsert: [quote('SAU', scheduleAt: now() + 3600000)]), throwsA(isA<ApiError>()));
     expect(adds, 0);
     expect(await waiting(), isNull);
+    q['scheduleAt'] = now() - 1000;
+    expect(await placeQuote(q, lockedOk: true), hasLength(1));
+    expect(await Cloud.flushWaiting(), isFalse, reason: 'còn đơn chưa gửi: chưa cho đăng xuất');
+    locked = false;
+    expect(await Cloud.flushWaiting(), isTrue);
+    expect(vault('orders').where((o) => o['payCode'] == 'HEN'), hasLength(1));
   });
 
   test('rớt mạng (không phải khoá): vẫn dừng trước khi gửi Baostar như cũ', () async {

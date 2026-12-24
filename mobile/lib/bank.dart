@@ -180,8 +180,9 @@ Future<void> _failed(Map i, Object e) async {
   if (amount == null) return; // tiền ra / không rõ số tiền: không cần báo
   try {
     await bankAlert(
-      'Có tiền vào, chưa xử lý được – mở app',
-      'Nhận ${money(amount)} theo thông báo ${entry['app']}. Mở app › Lịch sử nhận tiền để gán cho báo giá. (${friendlyError(e)})',
+      'Có tiền vào, chưa khớp báo giá',
+      'Nhận ${money(amount)} theo thông báo ${entry['app']}. Bấm vào đây để gán cho báo giá. (${e is ApiError && e.locked ? 'Máy chủ đang bị khoá' : friendlyError(e)})',
+      openLog: true,
     );
   } catch (err) {
     debugPrint('bank: không hiện được thông báo: $err'); // không chặn các mục sau trong hàng chờ

@@ -537,6 +537,8 @@ async function lockQuote(uid, q0, now) {
   });
   return got;
 }
+// Trễ hơn mức này là máy chủ đã ngừng / bị khoá qua giờ hẹn: chủ shop có thể đã bấm tạo tay trên điện thoại (chưa kịp đồng bộ) → không tự tạo.
+const LATE_MS = 15 * 60e3;
 async function scheduledOrders(now = Date.now()) {
   const rows = await db(`user_vault?select=fb_user_id,svc:data->svc,quotes:data->quotes,orders:data->orders,svcweb:data->svcweb&data->quotes->>value=like.*scheduleAt*`);
   const out = { scheduled: 0, scheduleErrors: 0 };
@@ -574,7 +576,7 @@ async function scheduledOrders(now = Date.now()) {
       }
       const q = JSON.parse(JSON.stringify(locked)), multi = !!q.lines?.length, made = [], errs = [];
       q.lines = linesOfQ(q);
-      if (now - Number(q.scheduleAt) > 2 * 864e5) errs.push('Quá giờ hẹn hơn 2 ngày nên máy chủ không tự tạo.');
+      if (now - Number(q.scheduleAt) > LATE_MS) errs.push('Máy chủ ngừng qua giờ hẹn nên không tự tạo. Mở app điện thoại cho đồng bộ, còn thấy báo giá này thì bấm Tạo đơn.');
       else if (!svc.apiKey) errs.push('Chưa có API key dịch vụ trong kho chung (nhập ở PC, tab Dịch vụ).');
       else {
         const provider = (() => { try { return new URL(svc.apiUrl || 'https://smm.baostar.net/api/v2').host; } catch { return 'smm.baostar.net'; } })();

@@ -31,6 +31,9 @@ void Function(Map<String, dynamic> data)? onNotificationTap;
 /// Bấm thông báo nhắc lên bài: app mở màn Đăng bài. Gán trong main.dart.
 void Function()? onPostReminderTap;
 
+/// Bấm thông báo tiền vào chưa khớp: app mở Lịch sử nhận tiền để gán. Gán trong main.dart.
+void Function()? onBankTap;
+
 int notifId(Map d) => '${d['pageId']}_${d['psid']}'.hashCode & 0x7fffffff;
 
 Future<void> initNotify() async {
@@ -180,6 +183,7 @@ void _onResponse(NotificationResponse r) {
   final d = _decode(r.payload);
   if (d == null) return;
   if (d['type'] == 'postReminder') return onPostReminderTap?.call();
+  if (d['type'] == 'bankLog') return onBankTap?.call();
   if (r.actionId == null) {
     onNotificationTap?.call(d);
   } else {
@@ -335,15 +339,18 @@ Future<bool> sendAsPage(String pageId, String psid, String text) async {
 }
 
 /// Thông báo cho chủ shop về tiền vào (kênh riêng "Chuyển khoản").
-Future<void> bankAlert(String title, String body) => plainAlert(title, body, channel: 'bank', channelName: 'Chuyển khoản');
+/// [openLog]: bấm vào mở Lịch sử nhận tiền để gán tay.
+Future<void> bankAlert(String title, String body, {bool openLog = false}) =>
+    plainAlert(title, body, channel: 'bank', channelName: 'Chuyển khoản', payload: openLog ? '{"type":"bankLog"}' : null);
 
 /// Thông báo chữ thường (không mở hội thoại khi bấm), vd máy chủ báo bài hẹn đăng lỗi lúc app đang mở.
-Future<void> plainAlert(String title, String body, {String channel = 'messages', String channelName = 'Tin nhắn khách'}) async {
+Future<void> plainAlert(String title, String body, {String channel = 'messages', String channelName = 'Tin nhắn khách', String? payload}) async {
   await initNotify();
   await _plugin.show(
     id: '$title$body'.hashCode & 0x7fffffff,
     title: title,
     body: body,
+    payload: payload,
     notificationDetails: NotificationDetails(
       android: AndroidNotificationDetails(
         channel,

@@ -1302,6 +1302,10 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> payQuote(Map q) async {
     // Như tab Đơn hàng: chỉ báo giá CHƯA thu mới "ghi nhận, chờ giờ hẹn". Đã thu (nút "Tạo đơn") thì tạo đơn ngay;
     // trước đây bấm "Tạo đơn" ở báo giá đã thu có hẹn giờ chỉ ghi nhận lại, không bao giờ tạo đơn.
+    if (serverLocked && serverWillPlace(q)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text(serverWillPlaceMsg)));
+      return;
+    }
     final paid = q['state'] == 'paid', later = !paid && scheduledLater(q) && !serverLocked;
     if (!await confirm(
       context,
