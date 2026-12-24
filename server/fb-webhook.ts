@@ -229,9 +229,29 @@ async function saveQuote(uid, id, change) {
 // ── Tin mẫu: chữ + ảnh (ảnh là data URL trên app/PC → tải lên Facebook 1 lần, nhớ attachment_id theo Page) ──
 const short = s => String(s || '').trim().replace(/^\//, '').toLowerCase();
 const TPL_VARS = { 'tên_page': 'pageName', page_name: 'pageName', 'sản_phẩm': 'product', 'giá': 'price', sdt: 'phone', 'địa_chỉ': 'address', 'đơn_vị_ship': 'shipper', 'mã_vận_đơn': 'trackingCode', 'link_tra_cứu': 'trackingLink' };
+// Phần tin mẫu có ảnh, nặng vài MB: lần đầu đọc cả phần rồi nhớ chữ + mã ảnh vào app_config 'tplc:<uid>:<phím tắt>', lần sau chỉ hỏi mốc "at".
+const findTemplate = async (uid, key) => { const p = (await one(`user_vault?fb_user_id=eq.${uid}&select=tpl:data->tpl`))?.tpl; return { at: p?.at ?? null, t: (p?.value?.templates || []).find(x => short(x.shortcut) === key) }; };
+async function templateOf(uid, key) {
+  if (!/^\d+$/.test(uid)) return null;
+  const at = (await one(`user_vault?fb_user_id=eq.${uid}&select=at:data->tpl->at`))?.at, ck = `tplc:${uid}:${key}`;
+  const old = await one(`app_config?key=eq.${encodeURIComponent(ck)}&select=value`).catch(() => null);
+  if (old && at != null) try { const c = JSON.parse(old.value); if (c.at === at) return c; } catch {}
+  const { at: got, t } = await findTemplate(uid, key); if (!t) return null;
+  const c = { at: got, key, content: String(t.content || ''), img: t.imageData ? /^https?:\/\//.test(t.imageData) ? t.imageData : await imgHash(t.imageData) : '' };
+  if (got != null) await db('app_config', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key: ck, value: JSON.stringify(c) } }).catch(() => {});
+  return c;
+}
+async function sendTplImage(ctx, uid, t) {
+  if (/^https?:\/\//.test(t.img)) return sendImage(ctx, t.img);
+  if (OLD_PRICE_IMG[t.img]) return sendImage(ctx, `https://vanxharu.github.io/quan-ly-page/img/bot/${OLD_PRICE_IMG[t.img]}.jpg`);
+  const id = (await one(`app_config?key=eq.att:${ctx.pageId}:${t.img}&select=value`))?.value;
+  if (id) return send(ctx, { attachment: { type: 'image', payload: { attachment_id: id } } });
+  const data = (await findTemplate(uid, t.key)).t?.imageData; // Page này chưa có ảnh trên Facebook: đọc ảnh gốc để tải lên
+  return data ? sendDataImage(ctx, data) : null;
+}
 async function sendTemplate(ctx, shortcut, data) {
   const uid = await ownerOf(ctx.pageId);
-  const v = await vaultOf(uid, ['tpl', 'vars']), t = (v.tpl.templates || []).find(x => short(x.shortcut) === short(shortcut));
+  const v = await vaultOf(uid, ['vars']), t = await templateOf(uid, short(shortcut));
   if (!t) return false;
   // Biến của chủ shop như app/PC (PC lưu theo tên tiếng Anh: {giá} → price…); {tên_khách} = tên khách.
   const text = fill(String(t.content || '').replace(/\{([^{}\s]+)\}/g, (m, k) => {
@@ -239,15 +259,16 @@ async function sendTemplate(ctx, shortcut, data) {
     return ['tên', 'tên_khách', 'name'].includes(k) || x == null || x === '' ? m : String(x);
   }), data);
   if (text.trim()) await send(ctx, { text });
-  if (t.imageData) await sendDataImage(ctx, t.imageData).catch(e => log(ctx.pageId, 'error', { where: 'template_image', message: e.message }));
+  if (t.img) await sendTplImage(ctx, uid, t).catch(e => log(ctx.pageId, 'error', { where: 'template_image', message: e.message }));
   return true;
 }
 // Ảnh bảng giá có sẵn in chữ "Bảo hành" (12 byte đầu SHA-256 của data URL) → bản không có chữ đó. Cùng bảng ở js/templates.js.
 const OLD_PRICE_IMG = { '3ba3455f43cc4eb8b5071b3d': 'bang-gia-instagram', '31b40039c28fda8548a75e91': 'bang-gia-youtube' };
+const imgHash = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('');
 async function sendDataImage(ctx, dataUrl) {
   const m = /^data:(image\/[\w+.-]+);base64,(.+)$/s.exec(String(dataUrl));
   if (!m) return /^https?:\/\//.test(dataUrl) ? sendImage(ctx, dataUrl) : null;
-  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dataUrl)))].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('');
+  const hash = await imgHash(dataUrl);
   if (OLD_PRICE_IMG[hash]) return sendImage(ctx, `https://vanxharu.github.io/quan-ly-page/img/bot/${OLD_PRICE_IMG[hash]}.jpg`);
   const key = `att:${ctx.pageId}:${hash}`;
   let id = (await one(`app_config?key=eq.${key}&select=value`))?.value;

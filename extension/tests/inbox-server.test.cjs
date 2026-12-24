@@ -66,9 +66,17 @@ const D=new Date(Date.now()-864e5).toISOString().slice(0,10);
   for(const v of ['giá','bảng giá','ship cod hcm',''])assert.equal(looksLikeAnswer(v),false,v);
   for(const v of ['Có ship toàn quốc ạ','Giá100k/bộ nha bạn ơi'])assert.equal(looksLikeAnswer(v),true,v);
   // Kho: app gửi have={phần: at} → chỉ nhận phần đã đổi (khỏi tải lại ảnh tin mẫu).
-  const f2=global.fetch;global.fetch=async(u,o={})=>String(u).includes('/rest/v1/user_vault')?{ok:true,text:async()=>JSON.stringify([{data:{tpl:{at:5,value:{big:1}},crm:{at:9,value:{}}}}])}:f2(u,o);
+  // Hỏi định kỳ: chỉ hội thoại có tin mới; không có tin mới hơn tin cuối thì trả rỗng.
+  req.length=0;await call({since:'2026-12-14T05:00:00Z'});assert.ok(req.some(u=>u.includes('last_at=gte.2026-12-14T05:00:00.000Z')));
+  req.length=0;await call({since:'x&y'});assert.ok(!req.some(u=>u.includes('last_at=gte')),'bad since ignored');
+  {const f=global.fetch;global.fetch=async(u,o={})=>String(u).includes('/rest/v1/messages')?{ok:true,text:async()=>JSON.stringify([{text:'hi',created_at:'2026-12-14T05:00:00.123456+00:00'}])}:f(u,o);
+    assert.deepEqual(await call({pageId:'1',psid:'9',last:'2026-12-14T05:00:00.123456Z'}),{messages:[],same:true});
+    assert.equal((await call({pageId:'1',psid:'9',last:'2026-12-14T04:00:00Z'})).messages.length,1);global.fetch=f;}
+  const vq=[],f2=global.fetch;global.fetch=async(u,o={})=>String(u).includes('/rest/v1/user_vault')?{ok:true,text:async()=>{vq.push(String(u));return JSON.stringify([u.includes('->at')?{updated_at:'t',tpl:5,crm:9}:u.includes('crm:data->crm')?{crm:{at:9,value:{}}}:{data:{tpl:{at:5,value:{big:1}},crm:{at:9,value:{}}}}]);}}:f2(u,o);
   assert.deepEqual(Object.keys((await call({action:'vault_get'})).data),['tpl','crm'],'no have: everything');
   assert.deepEqual(Object.keys((await call({action:'vault_get',have:{tpl:5,crm:8}})).data),['crm'],'only changed parts');
+  assert.ok(!vq.slice(1).some(u=>/tpl:data->tpl(,|$)/.test(u)),'unchanged part is not even read from the database');
+  vq.length=0;assert.deepEqual((await call({action:'vault_get',have:{tpl:5,crm:9}})).data,{});assert.equal(vq.length,1,'nothing changed: marks only');
   global.fetch=f2;
   // Page app tự nối (bot tắt) không được tự ẩn/thích bình luận (cột mặc định bật).
   const ps=[];global.fetch=async(u,o={})=>{u=String(u);let out=[];

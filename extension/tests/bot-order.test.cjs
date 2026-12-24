@@ -49,6 +49,16 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   assert.equal(sent[0].text,'Chào Lan Anh! Bảng giá FB:','template text with customer name');
   assert.equal(sent[1].attachment.payload.attachment_id,'ATT1','template image uploaded once and sent by id');
   assert.equal(sent[2].attachment.payload.buttons[0].payload,'ORDER:');
+  // Lần gửi sau: nhớ chữ + mã ảnh, không đọc lại cả phần tin mẫu (vài MB); sửa mẫu (mốc đổi) thì đọc lại.
+  {const f=global.fetch,mem={},reads=[];global.fetch=async(url,o={})=>{const u=new URL(String(url)),t=u.pathname.split('/').pop(),r=x=>({ok:true,status:200,text:async()=>JSON.stringify(x),json:async()=>x});
+      if(t==='app_config'){if(o.method==='POST'){const b=JSON.parse(o.body);mem[b.key]=b.value;return r([b]);}const k=u.searchParams.get('key').slice(3);return r(mem[k]?[{value:mem[k]}]:[]);}
+      if(t==='user_vault'&&u.searchParams.get('select')==='at:data->tpl->at')return r([{at:vault.tpl.at}]);
+      if(t==='user_vault'&&/tpl:data->tpl/.test(u.searchParams.get('select')))reads.push(1);
+      return f(url,o);};
+    await post('STEP:f1:s2');const n=reads.length;assert.ok(n>=1);sent.length=0;await post('STEP:f1:s2');
+    assert.equal(reads.length,n,'template part not read again');assert.equal(sent[0].text,'Chào Lan Anh! Bảng giá FB:');assert.equal(sent[1].attachment.payload.attachment_id,'ATT1');
+    const was=vault.tpl.value.templates[0].content;vault.tpl.at++;vault.tpl.value.templates[0].content='Giá mới';sent.length=0;await post('STEP:f1:s2');assert.equal(sent[0].text,'Giá mới');
+    vault.tpl.value.templates[0].content=was;vault.tpl.at++;global.fetch=f;sent.length=0;}
   // Khách bấm "Gặp nhân viên": bot tạm im với khách này (mặc định 30 phút).
   await ev({postback:{payload:'STEP:f1:s2',title:'Gặp nhân viên'}});
   assert.ok(new Date(state.conv.bot_paused_until)-Date.now()>29*60e3);

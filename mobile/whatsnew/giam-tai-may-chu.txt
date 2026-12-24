@@ -1,0 +1,7 @@
+CẢI TIẾN
+• Máy chủ bot: app và máy chủ **tải ít dữ liệu hơn nhiều**, để khỏi vượt hạn mức gói Supabase. Tin mới vẫn được hỏi 15 giây một lần như cũ.
+• Tiến độ đơn đang chạy (số còn lại) do máy chủ lưu 2 giờ một lần; đơn đổi trạng thái hoặc chạy xong vẫn cập nhật sau vài phút. Mở khung chat hoặc bấm cập nhật thì có số mới ngay.
+SỬA LỖI
+• Máy chủ bot bị khoá: báo rõ lý do
+Trước: màn Tự động chỉ báo "Máy chủ trả lỗi HTTP 402", không biết phải làm gì.
+Sau: app nói rõ Supabase đang **tạm khoá vì vượt hạn mức gói**, xem ở đâu và khi nào tự mở lại.
