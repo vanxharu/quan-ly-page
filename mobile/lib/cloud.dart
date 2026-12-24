@@ -53,6 +53,7 @@ class Cloud {
   /// Thế hệ phiên: tăng mỗi lần đăng xuất (clearCache). Lần tải / ghi bắt đầu ở thế hệ cũ mà xong sau đăng xuất
   /// thì bỏ kết quả, không ghi lại kho (dữ liệu khách) của tài khoản cũ vào bộ nhớ hay file.
   static int _gen = 0;
+  static int get session => _gen;
 
   /// Tải kho: giữ bản sao trên máy, chỉ hỏi máy chủ phần nào đổi (kho có ảnh tin mẫu vài MB). Gọi trùng lúc thì dùng chung một lần tải.
   static Future<void> load(String userToken) {
@@ -75,6 +76,9 @@ class Cloud {
     final id = await _uidOf(userToken).catchError((_) => '');
     if (gen != _gen) return;
     uid = id;
+    final p = await SharedPreferences.getInstance();
+    if (gen != _gen) return;
+    ownerUnknown = id.isEmpty && p.getKeys().any((k) => k.startsWith('$waitKey:') || (k.startsWith('orderUnsaved:') && '${p.get(k)}'.contains('"_uid":')));
     // Đọc lại mỗi lần tải: luồng nhận chuyển khoản chạy ở isolate khác, phải thấy đơn màn chính vừa giữ trên máy.
     final wait = await _readWait().catchError((_) => _wait);
     if (gen != _gen) return;
@@ -98,6 +102,16 @@ class Cloud {
     final id = '${(await fbGet('/me', userToken, {'fields': 'id'}))['id'] ?? ''}';
     if (id.isNotEmpty) await p.setString(_uidKey, '$tag$id');
     return id;
+  }
+
+  /// Chưa hỏi được uid mà máy còn giữ đơn đã ghi chủ: không biết có phải của tài khoản này, danh sách đơn có thể đang thiếu.
+  static bool ownerUnknown = false;
+  static const ownerMsg = 'Máy này còn giữ đơn chưa đồng bộ nhưng chưa hỏi được Facebook đó là đơn của tài khoản nào, nên danh sách có thể đang thiếu đơn. Chưa tạo đơn được: có mạng rồi kéo xuống để tải lại';
+
+  /// Gọi trước khi tạo đơn: hỏi lại chủ một lần, vẫn chưa rõ thì chặn (không tạo trùng đơn đang giữ mà màn hình không thấy).
+  static Future<void> needOwner() async {
+    if (ownerUnknown) await load(token!).catchError((_) {});
+    if (ownerUnknown) throw ApiError(ownerMsg);
   }
 
   /// Chưa rõ chủ (bản app cũ, hoặc chưa hỏi được uid). Đã rõ chủ thì khoá là 'vaultWait:<uid>'.
@@ -154,7 +168,7 @@ class Cloud {
   static Future<bool> flushWaiting() async {
     if (hasWaiting && token != null) {
       await load(token!).catchError((_) {});
-      await _serial(() async {}); // chờ lượt gửi bù vừa xếp hàng
+      await _serial(() async {}).catchError((_) {}); // chờ lượt gửi bù vừa xếp hàng
     }
     return !hasWaiting;
   }
@@ -164,7 +178,7 @@ class Cloud {
       throw ApiError('Máy chủ đang bị khoá nên không tự lên đơn theo giờ hẹn được. Bỏ giờ hẹn, tới giờ bấm Tạo đơn');
     }
     final w = await _readWait(), known = {for (final x in items(k)) '${x['id']}'};
-    if (gen != _gen) return; // đã đăng xuất
+    if (gen != _gen) throw _left;
     _stampNew(k, upsert);
     final t = now();
     await _writeWait({
@@ -191,7 +205,7 @@ class Cloud {
       final sent = _wait[k];
       if (sent == null) continue;
       final mine = {'items': sent['items'], 'gone': sent['gone']};
-      await _set('$k', _isList(part('$k')) ? mine : mergeList(part('$k'), mine));
+      await _set('$k', _isList(part('$k')) ? mine : mergeList(part('$k'), mine), gen);
       if (gen != _gen) return;
       // Đọc lại: luồng nhận chuyển khoản (isolate khác) có thể vừa giữ thêm đơn trong lúc gửi, phần đó để lần sau gửi, không xoá.
       final left = await _readWait();
@@ -255,6 +269,7 @@ class Cloud {
     data = {};
     _wait = {};
     uid = '';
+    ownerUnknown = false;
     token = null;
     _saving = Future.value(); // phiên sau không phải chờ lần lưu đang kẹt mạng (tới 2 phút) của phiên cũ
     await _writing; // lần ghi đang chờ không được tạo lại file sau khi đã xoá (dữ liệu khách còn trên máy sau đăng xuất)
@@ -274,17 +289,21 @@ class Cloud {
   // và lần về sau xoá mất thay đổi của lần trước (đơn vừa tạo biến khỏi danh sách, PC / máy chủ không theo dõi được).
   static Future<void> _saving = Future.value();
   static Future<T> _serial<T>(Future<T> Function() f) {
-    final r = _saving.then((_) => f());
+    final gen = _gen; // chụp lúc xếp hàng: tới lượt mà đã đăng xuất thì không ghi vào kho người mới
+    final r = _saving.then((_) => gen == _gen ? f() : throw _left);
     _saving = r.then((_) {}, onError: (_) {});
     return r;
   }
+
+  /// Báo lỗi chứ không im lặng: đơn đã tạo vẫn nằm ở bản giữ trên máy (orderUnsaved, ghi kèm uid), đúng chủ đăng nhập lại thì gửi.
+  static ApiError get _left => ApiError('Đã đăng xuất, phần này chưa lưu lên máy chủ');
 
   /// Ghi danh sách: đọc bản mới nhất trên máy chủ, gộp với thay đổi của app rồi lưu (máy khác sửa cùng lúc không mất).
   static Future<void> saveList(String k, {List<Map> upsert = const [], List<String> remove = const []}) =>
       _serial(() async {
         final gen = _gen;
         try {
-          await _saveList(k, upsert: upsert, remove: remove);
+          await _saveList(k, upsert, remove, gen);
         } on ApiError catch (e) {
           if (!e.locked) rethrow;
           return _keep(k, upsert, remove, gen);
@@ -292,26 +311,27 @@ class Cloud {
         if (_wait.isNotEmpty) await _sendWait().catchError((_) {}); // lỗi thì còn trên máy, lần tải sau gửi lại
       });
 
-  static Future<void> _saveList(String k, {List<Map> upsert = const [], List<String> remove = const []}) async {
+  static Future<void> _saveList(String k, List<Map> upsert, List<String> remove, int gen) async {
     // Máy chủ tự gộp danh sách theo id (mergeLists trong fb-admin): chỉ gửi mục vừa đổi, khỏi tải kho trước mỗi lần lưu.
     if (!_isList(part(k))) await load(token!);
     final delta = _isList(part(k));
-    await _sendList(k, upsert, remove, delta);
+    await _sendList(k, upsert, remove, delta, gen);
     // Máy khác ghi bản có mốc lớn hơn (đồng hồ chạy nhanh): máy chủ giữ bản kia. Nay đã biết mốc đó, ghi lại một lần để bản vừa sửa thắng.
     final got = {for (final x in items(k)) '${x['id']}': _stamp(x)};
-    if (delta && upsert.any((x) => (got['${x['id']}'] ?? 0) > _stamp(x))) await _sendList(k, upsert, remove, delta);
+    if (delta && upsert.any((x) => (got['${x['id']}'] ?? 0) > _stamp(x))) await _sendList(k, upsert, remove, delta, gen);
   }
 
   static bool _isList(Map v) => v['items'] is List && v['gone'] is Map;
 
-  static Future<void> _sendList(String k, List<Map> upsert, List<String> remove, bool delta) async {
+  static Future<void> _sendList(String k, List<Map> upsert, List<String> remove, bool delta, int gen) async {
+    if (gen != _gen) throw _left;
     _stampNew(k, upsert);
     final mine = {
       'items': upsert,
       'gone': {for (final id in remove) id: now()},
     };
     // Máy chủ chưa có danh sách này (hoặc dạng cũ thiếu "gone") thì không gộp: gửi đủ cả danh sách.
-    await _set(k, delta ? mine : mergeList(part(k), mine));
+    await _set(k, delta ? mine : mergeList(part(k), mine), gen);
   }
 
   static void _stampNew(String k, List<Map> upsert) {
@@ -325,26 +345,28 @@ class Cloud {
 
   /// Ghi phần dạng bảng khoá → giá trị (nhãn khách): gộp từng khoá theo mốc "at".
   static Future<void> saveMap(String k, Map<String, Map> changes) => _serial(() async {
+    final gen = _gen;
     await load(token!);
     final cur = Map<String, dynamic>.from(part(k));
     changes.forEach((key, v) => cur[key] = {...v, 'at': now()});
-    await _set(k, cur);
+    await _set(k, cur, gen);
   });
 
   /// Ghi đè cả một phần (vd tin mẫu 'tpl', như PC: bản có mốc mới hơn thắng).
-  static Future<void> savePart(String k, Map value) => _serial(() => _set(k, value));
+  static Future<void> savePart(String k, Map value) => _serial(() => _set(k, value, _gen));
 
   /// Sửa một phần trên bản mới nhất: tải kho rồi [change] ngay trong hàng chờ ghi, nên hai lần sửa cùng phần
   /// (vd bảng giá và API key cùng nằm trong 'svc') không lần nào đè mất thay đổi của lần kia.
   /// [change] trả null = không cần ghi.
   static Future<void> updatePart(String k, Map? Function(Map cur) change) => _serial(() async {
+    final gen = _gen;
     await load(token!);
     final next = change(Map.of(part(k)));
-    if (next != null) await _set(k, next);
+    if (next != null) await _set(k, next, gen);
   });
 
-  static Future<void> _set(String k, Map value) async {
-    final gen = _gen;
+  static Future<void> _set(String k, Map value, int gen) async {
+    if (gen != _gen) throw _left; // đăng xuất giữa chừng: token giờ là của người khác
     final r = await server('vault_set', {
       'userToken': token,
       'parts': {

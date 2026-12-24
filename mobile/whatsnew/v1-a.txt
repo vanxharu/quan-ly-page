@@ -18,7 +18,13 @@ Trước: đơn vừa tạo chưa kịp lưu lên máy chủ bị xoá mất khi
 Sau: app chờ lưu xong mới cho đăng xuất.
 • Đăng nhập tài khoản Facebook khác khi máy còn giữ đơn chưa đồng bộ
 Trước: đơn, báo giá của tài khoản cũ bị gửi vào dữ liệu của tài khoản mới.
-Sau: giữ yên trên máy, đăng nhập lại **đúng tài khoản cũ** thì mới gửi.
+Sau: giữ yên trên máy, đăng nhập lại **đúng tài khoản cũ** thì mới gửi. Chưa hỏi được Facebook đang là tài khoản nào thì app báo rõ và **chưa cho tạo đơn**, tránh tạo trùng.
+• Đăng xuất rồi đăng nhập tài khoản khác lúc app còn đang lưu
+Trước: đơn, báo giá đang chờ lưu có thể vào nhầm dữ liệu của tài khoản mới.
+Sau: không ghi sang tài khoản mới; đơn đã tạo được giữ lại chờ đúng tài khoản.
+• Lịch sử nhận tiền: gán tay cho báo giá vừa được ghi đã thu ở máy khác
+Trước: app vẫn ghi "Đã gán tay", khoản tiền thứ hai bị quên.
+Sau: app báo báo giá đã thu và **để khoản đó chưa gán**.
 • Bảo hành: đơn bù mất kết nối lúc tạo
 Trước: đóng màn Bảo hành hoặc tắt app là quên, mở lại dễ tạo thêm đơn bù và mất tiền lần nữa.
-Sau: **nhớ trên cả điện thoại và máy tính**, không tích sẵn đơn đó và hỏi lại trước khi tạo.
+Sau: **nhớ trên cả điện thoại và máy tính**, không tích sẵn đơn đó và hỏi lại trước khi tạo. Đã thấy đơn trên Baostar thì bấm **"Đã có đơn, bỏ cảnh báo"**.

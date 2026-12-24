@@ -72,6 +72,9 @@ class _Item {
 
   /// Lúc (ms) tạo đơn bù lần trước mà chưa rõ Baostar đã nhận, 0 = không. Lưu ở đơn gốc, chung với PC: đóng màn, tắt app hay sang máy khác vẫn còn.
   int get buUnsure => (num.tryParse('${o['buUnsure'] ?? 0}') ?? 0).toInt();
+
+  /// Lúc (ms) Văn xác nhận đơn bù đó đã có trên Baostar, 0 = chưa. Chung với PC: hết cảnh báo nhưng không tích sẵn để bù lần nữa.
+  int get buSeenAt => (num.tryParse('${o['buSeenAt'] ?? 0}') ?? 0).toInt();
   bool get risky => free ? unsure : buUnsure > 0;
 }
 
@@ -109,7 +112,7 @@ class _WarrantySheetState extends State<WarrantySheet> {
     if (!mounted) return;
     setState(() {
       items = [for (final o in warrantyOrders(widget.c)) _Item(o)];
-      if (items.length == 1 && items.first.buUnsure == 0) items.first.on = true;
+      if (items.length == 1 && items.first.buUnsure == 0 && items.first.buSeenAt == 0) items.first.on = true;
     });
     try {
       final all = items.isEmpty ? <SmmService>[] : await (await BaostarStore.load()).services(usdRate: usdRate);
@@ -275,10 +278,25 @@ class _WarrantySheetState extends State<WarrantySheet> {
     await _mark(i, 0).catchError((_) {}); // không xoá được dấu thì lần sau chỉ bị hỏi thừa
   }
 
-  Future<void> _mark(_Item i, int at) async {
+  /// Văn đã xem Baostar thấy đơn bù có rồi: bỏ dấu, thôi hỏi.
+  Future<void> _clear(_Item i) async {
+    setState(() => busy = true);
+    try {
+      await _mark(i, 0, seen: now());
+      i.on = false;
+      i.error = '';
+    } catch (e) {
+      i.error = 'Chưa bỏ được cảnh báo: ${friendlyError(e)}';
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> _mark(_Item i, int at, {int? seen}) async {
+    if (!mounted) throw ApiError('Màn bảo hành đã đóng'); // đang gửi thì không tự đóng được: đã đăng xuất, không ghi vào kho người khác
     final o = Cloud.items('orders').where((o) => o['id'] == i.o['id']).firstOrNull ?? i.o;
-    await Cloud.saveList('orders', upsert: [{...o, 'buUnsure': at}]);
+    await Cloud.saveList('orders', upsert: [{...o, 'buUnsure': at, 'buSeenAt': ?seen}]);
     i.o['buUnsure'] = at;
+    if (seen != null) i.o['buSeenAt'] = seen;
   }
 
   /// Báo khách đã nhận bảo hành: chữ sửa được, chỉ gửi khi bấm Gửi.
@@ -372,6 +390,12 @@ class _WarrantySheetState extends State<WarrantySheet> {
                   '⚠️ Tạo đơn bù lúc ${shortDate(i.buUnsure)} chưa rõ Baostar đã nhận chưa. Xem Lịch sử đơn trên Baostar trước khi tạo lại.',
                   style: const TextStyle(fontSize: 13, color: Bs.red),
                 ),
+              ),
+            if (i.buUnsure > 0 && i.done.isEmpty) TextButton(onPressed: locked ? null : () => _clear(i), child: const Text('Đã có đơn, bỏ cảnh báo')),
+            if (i.buSeenAt > 0 && i.buUnsure == 0 && i.done.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(left: 12, bottom: 4),
+                child: Text('Bạn đã xác nhận có đơn bù trên Baostar (${shortDate(i.buSeenAt)})', style: small),
               ),
             if (i.on && i.done.isEmpty)
               Padding(

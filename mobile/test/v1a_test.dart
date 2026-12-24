@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
+import 'package:quanlypage/bank.dart';
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/main.dart' show session;
@@ -23,7 +24,8 @@ void main() {
   var locked = false, adds = 0, refills = 0;
   final ids = <String, String>{}; // token → uid Facebook; không có = Facebook lỗi
   Object? addReply; // null = trả mã đơn
-  Completer<void>? holdServices;
+  Completer<void>? holdServices, holdAdd;
+  final sets = <(Object?, String)>[]; // (token, nội dung) mỗi lần ghi kho
   Future<void> Function()? onSet;
   Map<String, dynamic> list(List<Map> items) => {
     'at': 5,
@@ -42,6 +44,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     locked = false;
     ids.clear();
+    sets.clear();
+    holdAdd = null;
     adds = refills = 0;
     addReply = holdServices = onSet = null;
     store = {
@@ -72,8 +76,10 @@ void main() {
             return http.Response('{"refill": 9}', 200);
         }
         adds++;
+        await holdAdd?.future;
         return http.Response(jsonEncode(addReply ?? {'order': 7000 + adds}), addReply == null ? 200 : 500);
       }
+      if (b['action'] == 'vault_set') sets.add((b['userToken'], jsonEncode(b['parts'])));
       if (locked) return http.Response('{}', 402);
       if (b['action'] == 'vault_set') {
         await onSet?.call();
@@ -176,6 +182,73 @@ void main() {
       expect((await SharedPreferences.getInstance()).getKeys(), {'vaultUid'});
     });
 
+    test('lần lưu đang xếp hàng lúc đăng xuất: không ghi vào kho người mới, đơn còn giữ cho đúng chủ', () async {
+      ids.addAll({'a1': 'A', 'a2': 'A', 'b': 'B'});
+      await login('a1', empty());
+      final hold = Completer<void>();
+      onSet = () => hold.future;
+      final first = Cloud.saveList('orders', upsert: [{'id': 'oA', 'at': 1}]);
+      await Future.delayed(const Duration(milliseconds: 20));
+      await keepOrder({'id': 'oA2', 'at': 1});
+      final second = flushOrders().then((_) => 'ghi', onError: (_) => 'lỗi');
+      final part = Cloud.savePart('tpl', {'a': 1}).then((_) => 'ghi', onError: (_) => 'lỗi');
+      await Future.delayed(const Duration(milliseconds: 20));
+      await Cloud.clearCache();
+      onSet = null;
+      store = empty();
+      await Cloud.load('b');
+      hold.complete();
+      await first;
+      expect([await second, await part], ['lỗi', 'lỗi']);
+      expect(sets.where((s) => s.$1 == 'b'), isEmpty);
+      await login('a2', empty());
+      expect(vault('orders').map((o) => o['id']), ['oA2']);
+    });
+
+    test('đăng xuất lúc Baostar chưa trả lời: đơn ghi đúng chủ, báo giá không sang kho người mới, dòng sau không tạo nữa', () async {
+      ids.addAll({'a1': 'A', 'a2': 'A', 'b': 'B'});
+      final q = quote(pkg: 'LEFT');
+      q['lines'] = [...q['lines'] as List, {...(q['lines'] as List).first as Map, 'id': 'l2'}];
+      await login('a1', {...empty(), 'quotes': list([q])});
+      holdAdd = Completer();
+      final r = expectLater(placeQuote(q), throwsA(isA<PlaceError>()));
+      await Future.delayed(const Duration(milliseconds: 50));
+      expect(adds, 1);
+      await Cloud.clearCache();
+      store = empty();
+      await Cloud.load('b');
+      holdAdd!.complete();
+      await r;
+      expect(adds, 1);
+      expect(sets.where((s) => s.$1 == 'b'), isEmpty);
+      await login('a2', empty());
+      expect(vault('orders').single['providerOrderId'], '7001');
+    });
+
+    test('chưa hỏi được Facebook mà máy còn đơn đã ghi chủ: báo rõ, không tạo đơn; hỏi được rồi thì tạo', () async {
+      final p = await SharedPreferences.getInstance();
+      final kho = {...empty(), 'quotes': list([quote(pkg: 'OWN')])};
+      for (final (k, v) in [
+        ('${Cloud.waitKey}:A', jsonEncode({'orders': {'items': [{'id': 'o1', 'updatedAt': 9}], 'gone': {}}})),
+        ('${orderUnsavedKey}o2', jsonEncode({'id': 'o2', '_uid': 'A'})),
+      ]) {
+        await p.setString(k, v);
+        await login('b', kho);
+        expect(waitingText(), Cloud.ownerMsg);
+        for (final isNew in [false, true]) {
+          await expectLater(placeQuote(quote(pkg: 'OWN'), isNew: isNew), throwsA(isA<ApiError>().having((e) => e.message, 'message', Cloud.ownerMsg)));
+        }
+        await expectLater(placeLine({}, {}), throwsA(isA<ApiError>()));
+        await p.remove(k);
+      }
+      expect(adds, 0);
+      await p.setString('${Cloud.waitKey}:A', '{"orders":{"items":[],"gone":{}}}');
+      await login('b', kho);
+      ids['b'] = 'B';
+      expect(await placeQuote(quote(pkg: 'OWN')), hasLength(1));
+      expect(waitingText(), '');
+    });
+
     test('dữ liệu bản cũ chưa ghi chủ, hoặc Facebook lỗi lúc hỏi: vẫn gửi được', () async {
       final p = await SharedPreferences.getInstance();
       Future<void> old() async {
@@ -209,6 +282,30 @@ void main() {
     expect(refills, 1);
     expect(vault('orders').single['doneSentAt'], 99);
     expect((vault('orders').single['refills'] as List).single['id'], '9');
+  });
+
+  testWidgets('gán tay khoản tiền cho báo giá máy khác vừa ghi đã thu: báo và không gán', (t) async {
+    store['quotes'] = list([{...quote(), 'state': 'quote', 'paidAmount': 0}])..['at'] = 9;
+    Future<void> wait() async {
+      for (var i = 0; i < 15; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+        await t.runAsync(() => Future.delayed(const Duration(milliseconds: 5)));
+      }
+    }
+
+    await saveBankLog([{'at': now(), 'pkg': 'x', 'kind': 'nocode', 'label': 'Không có mã', 'amount': 1000, 'text': 'CK 1000'}]);
+    await t.pumpWidget(const MaterialApp(home: BankLogScreen()));
+    await wait();
+    await t.tap(find.textContaining('Gán cho báo giá'));
+    await wait();
+    await t.tap(find.textContaining('khách · DV1'));
+    await wait();
+    store['quotes'] = list([{...quote(), 'updatedAt': 20}])..['at'] = 10;
+    await t.tap(find.text('Đồng ý'));
+    await wait();
+    expect((await readBankLog()).single['kind'], 'nocode');
+    expect(sets, isEmpty);
+    expect(find.textContaining('CHƯA gán'), findsOneWidget);
   });
 
   testWidgets('đơn bù bảo hành chưa rõ Baostar nhận: dấu nằm ở đơn gốc, mở lại màn không tích sẵn; xong hoặc bị từ chối thì về 0', (t) async {
@@ -260,10 +357,25 @@ void main() {
     await wait();
     expect([adds, goc()['buUnsure']], [2, 0]);
 
-    addReply = null;
+    addReply = {'message': 'Server Error'};
     await open();
     await go();
+    expect(goc()['buUnsure'], greaterThan(0));
+    await open();
+    await t.tap(find.text('Đã có đơn, bỏ cảnh báo'));
+    await wait();
     expect([adds, goc()['buUnsure']], [3, 0]);
+    expect(goc()['buSeenAt'], greaterThan(0));
+    expect(find.textContaining('chưa rõ Baostar'), findsNothing);
+    await open();
+    expect(find.text('Chọn đơn để bảo hành'), findsOneWidget, reason: 'đã xác nhận có đơn bù: không tích sẵn');
+
+    addReply = null;
+    await t.tap(find.byType(Checkbox));
+    await wait();
+    await go();
+    expect([adds, goc()['buUnsure']], [4, 0]);
     expect(vault('orders').where((o) => o['warrantyFor'] == 'g'), hasLength(1));
+
   });
 }

@@ -122,6 +122,7 @@ String? shortBalanceNote(num? balVnd, num cost) => balVnd == null || cost <= 0 |
 
 /// Tạo đơn Baostar cho một dòng và lưu đơn vào dữ liệu chung với PC. Trả mã đơn Baostar.
 Future<String> placeLine(Map quote, Map line) async {
+  await Cloud.needOwner();
   final id = await _addLine(quote, line);
   await flushOrders().catchError((_) {});
   return id;
@@ -129,6 +130,7 @@ Future<String> placeLine(Map quote, Map line) async {
 
 /// Như [placeLine] nhưng đơn mới chỉ giữ trên máy: [placeQuote] tự lưu chung ở nền.
 Future<String> _addLine(Map quote, Map line) async {
+  final owner = Cloud.uid; // trước mọi await: đăng xuất trong lúc chờ Baostar thì đơn vẫn ghi đúng chủ
   final b = await BaostarStore.load();
   final svc = SmmService('${line['serviceId']}', '${line['serviceName']}', '', 0, 0, 0);
   final link = '${line['link']}';
@@ -144,7 +146,7 @@ Future<String> _addLine(Map quote, Map line) async {
     if (!must && uidError(e)) await setNeedsUid([svc.id], true).catchError((_) {}); // lần sau hỏi UID trước
     rethrow;
   }
-  await keepOrder(orderRecord(providerOrderId: id, provider: Uri.parse(b.url).host, line: line, quote: quote));
+  await keepOrder(orderRecord(providerOrderId: id, provider: Uri.parse(b.url).host, line: line, quote: quote), owner: owner);
   return id;
 }
 
@@ -157,12 +159,13 @@ bool _myUnsaved(SharedPreferences p, String k) => k.startsWith(orderUnsavedKey) 
 
 /// Giữ đơn vừa tạo trên Baostar ở máy này; [flushOrders] đưa vào dữ liệu chung ngay sau đó (chạy nền, đơn kế tiếp không phải chờ)
 /// hoặc lần sau nếu rớt mạng / app bị tắt. Không ghi được vào máy thì lưu thẳng vào dữ liệu chung.
-Future<void> keepOrder(Map rec) async {
+Future<void> keepOrder(Map rec, {String? owner}) async {
+  owner ??= Cloud.uid;
   var kept = false;
   try {
-    kept = await (await SharedPreferences.getInstance()).setString('$orderUnsavedKey${rec['id']}', jsonEncode({...rec, if (Cloud.uid.isNotEmpty) _ownerKey: Cloud.uid}));
+    kept = await (await SharedPreferences.getInstance()).setString('$orderUnsavedKey${rec['id']}', jsonEncode({...rec, if (owner.isNotEmpty) _ownerKey: owner}));
   } catch (_) {}
-  if (!kept) await Cloud.saveList('orders', upsert: [rec]).catchError((_) {});
+  if (!kept && owner == Cloud.uid) await Cloud.saveList('orders', upsert: [rec]).catchError((_) {});
 }
 
 Future<void> _flushing = Future.value();
@@ -301,8 +304,11 @@ const serverWillPlaceMsg = 'Báo giá này đã hẹn giờ trên máy chủ. M�
 /// Báo giá đang ở bước khoá (chưa lưu xong creatingAt) trong app này.
 final _locking = <String>{};
 
+const _leftMsg = 'Đã đăng xuất giữa chừng, chưa tạo đơn này';
+
 /// Bước đầu của [placeQuote]: đối chiếu kho, chuẩn bị các dòng rồi lưu khoá creatingAt. Trả (báo giá, các dòng, có lines từ đầu).
 Future<(Map, List<Map>, bool)> _lockQuote(Map quote, {required Map<String, String> uids, required bool isNew, required bool lockedOk}) async {
+  final ses = Cloud.session;
   var locked = false;
   if (!isNew) {
     try {
@@ -313,6 +319,7 @@ Future<(Map, List<Map>, bool)> _lockQuote(Map quote, {required Map<String, Strin
     }
     await flushOrders(); // đơn lần trước chưa lưu được phải có trong kho trước khi xét dòng nào đã tạo (không tạo trùng)
   }
+  await Cloud.needOwner();
   final fresh = isNew ? quote : Cloud.items('quotes').where((x) => x['id'] == quote['id']).firstOrNull;
   final why = quoteBlock(fresh, now());
   if (why != null) throw ApiError(why);
@@ -359,6 +366,7 @@ Future<(Map, List<Map>, bool)> _lockQuote(Map quote, {required Map<String, Strin
   if (locked) q['scheduleAt'] = 0; // tạo ngay, máy chủ mở lại không lên theo giờ hẹn nữa
   q['creatingAt'] = now(); // khoá như PC: PC không tạo đơn cùng lúc
   try {
+    if (ses != Cloud.session) throw ApiError(_leftMsg);
     await Cloud.saveList('quotes', upsert: [q]);
   } catch (_) {
     // Chưa lưu được khoá, chưa tạo đơn nào: trả báo giá trong bộ nhớ về như cũ, không thì bấm lại bị báo "đang tạo đơn" suốt 3 phút.
@@ -388,6 +396,7 @@ Future<List<String>> placeQuote(
   // Từ lúc bấm tới lúc lưu xong khoá creatingAt có thể lâu (mạng chậm, tải danh sách máy chủ): bấm lần nữa không được tạo thêm loạt đơn thứ hai.
   final id = '${quote['id']}';
   if (!_locking.add(id)) throw ApiError('Báo giá này đang được tạo đơn. Chờ xong rồi xem lại tab Đơn hàng.');
+  final ses = Cloud.session;
   final Map q;
   final List<Map> lines;
   final bool multi;
@@ -396,12 +405,18 @@ Future<List<String>> placeQuote(
   } finally {
     _locking.remove(id);
   }
+  // Đăng xuất giữa chừng: báo giá này không được ghi vào kho của người đăng nhập sau.
+  Future<void> save({List<Map> upsert = const [], List<String> remove = const []}) async {
+    if (ses == Cloud.session) await Cloud.saveList('quotes', upsert: upsert, remove: remove).catchError((_) {});
+  }
+
   final errors = <String>[];
   String? orderIdOf(String pid) => Cloud.items('orders').where((o) => '${o['providerOrderId']}' == pid).firstOrNull?['id']?.toString();
   for (final l in lines) {
     if (lineOrderId(l).isEmpty) l['error'] = ''; // lỗi lần trước, không hiện cho dòng đang chờ tới lượt
   }
   Future<void> run(Map l) async {
+    if (ses != Cloud.session) return errors.add(l['error'] = _leftMsg);
     final key = '${q['payCode']}|${l['id']}';
     var id = placedId(q, l, Cloud.items('orders'), multi: multi) ?? _placed[key];
     if (id == null && l['uncertain'] != null && !retryUncertain) {
@@ -414,7 +429,7 @@ Future<List<String>> placeQuote(
       // Loạt dài: gia hạn khoá trước khi quá 3 phút, không thì PC / máy chủ tưởng lần tạo này đã đứt.
       if (now() - (q['creatingAt'] as num) > 60000) {
         q['creatingAt'] = now();
-        await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
+        await save(upsert: [q]);
       }
       try {
         id = _placed[key] = await place(q, l);
@@ -428,7 +443,7 @@ Future<List<String>> placeQuote(
         }
         l['error'] = sure ? friendlyError(e) : '${friendlyError(e)} · $uncertainMsg';
         errors.add(l['error']);
-        if (!sure) await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
+        if (!sure) await save(upsert: [q]);
         return;
       }
     }
@@ -469,11 +484,11 @@ Future<List<String>> placeQuote(
   q['creatingAt'] = 0;
   if (errors.isEmpty) {
     // Đơn đã chạy hết: lỗi bỏ báo giá không được báo là lỗi tạo đơn.
-    await Cloud.saveList('quotes', remove: ['${q['id']}']).catchError((_) {});
+    await save(remove: ['${q['id']}']);
     return ids;
   }
   q['lastError'] = 'Đã tạo ${ids.length}/${lines.length} đơn · ${errors.length} dòng lỗi chờ thử lại';
-  await Cloud.saveList('quotes', upsert: [q]).catchError((_) {});
+  await save(upsert: [q]);
   throw PlaceError(
     ids,
     '${ids.isEmpty ? '' : 'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}. '}Còn ${errors.length} dòng lỗi: ${errors.toSet().join('; ')}. '
@@ -1107,6 +1122,7 @@ Map<String, dynamic> paidQuote(Map q) => {...q, 'state': 'paid', 'paidAmount': q
 
 /// Đơn / báo giá đang giữ trên máy này, chưa lên máy chủ (máy tính chưa thấy). '' = đã đồng bộ hết.
 String waitingText() {
+  if (Cloud.ownerUnknown) return Cloud.ownerMsg;
   final what = [
     for (final (k, name) in const [('orders', 'đơn'), ('quotes', 'báo giá')])
       if (Cloud.waiting(k) case final n when n > 0) '$n $name',
