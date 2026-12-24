@@ -288,7 +288,7 @@ row.appendChild(c);row.appendChild(r);row.appendChild(x);box.appendChild(row);do
     if (!todo.length) return toast('Mọi người đang hiện đều đã có số bạn bè / follow.');
     if (todo.length > 40 && !confirm(`Xem bạn bè / follow của ${todo.length} người, mất khoảng ${fmtMin(todo.length * 14 + Math.floor(todo.length / 25) * 90)}.\n\nApp mở lần lượt trang cá nhân từng người bằng tài khoản Facebook trong app. Mở nhiều trang cá nhân liên tục có thể khiến Facebook bắt xác minh (checkpoint).\nApp giãn cách 8–12 giây mỗi người, nghỉ 1–2 phút sau mỗi 25 người, tự dừng nếu Facebook báo lỗi. Bạn bấm Dừng lúc nào cũng được.\n\nBắt đầu?`)) return;
     Object.assign(batch, { running: true, stop: false, done: 0, total: todo.length, hidden: 0, failed: 0, note: '' });
-    let errRun = 0, lastErr = '';
+    let errRun = 0, lastErr = ''; const task = batch.task = App.task?.('people', `👥 Xem bạn bè / follow ${todo.length} người`, todo.length, { stop: () => { if (batch.running && !batch.stop) lookupAll(); } });
     for (const p of todo) {
       if (batch.stop || !pp.post) break;
       if (batch.done && batch.done % 25 === 0) {
@@ -297,19 +297,19 @@ row.appendChild(c);row.appendChild(r);row.appendChild(x);box.appendChild(row);do
         batch.note = ''; if (batch.stop) break;
       }
       const r = await lookupCounts(p, true);
-      batch.done++;
+      batch.done++; task?.step(r === 'ok' ? 'ok' : r.startsWith('error:') ? 'fail' : 'skip');
       if (r === 'hidden') batch.hidden++;
       if (r.startsWith('error:')) { batch.failed++; errRun++; lastErr = r.slice(6); } else errRun = 0;
       if (errRun >= 3 || /đăng xuất|đăng nhập/i.test(lastErr)) { batch.stop = true; batch.note = `Đã tự dừng: ${lastErr}`; break; }
       drawBatch();
     }
     const msg = batch.note.startsWith('Đã tự dừng') ? batch.note : `Đã xem ${batch.done}/${batch.total} người` + (batch.hidden ? `, ${batch.hidden} người ẩn số` : '') + (batch.failed ? `, ${batch.failed} lỗi` : '') + '.';
-    Object.assign(batch, { running: false, stop: false, note: '' }); toast(msg, 8000); drawPeople();
+    task?.end(msg); Object.assign(batch, { running: false, stop: false, note: '' }); toast(msg, 8000); drawPeople();
   }
   // Chỉ vẽ lại dòng tiến độ (không vẽ lại cả bảng mỗi giây).
   const batchText = () => { const left = batch.total - batch.done;
     return batch.note || `Đang xem bạn bè / follow: ${batch.done}/${batch.total}` + (batch.hidden ? ` · ${batch.hidden} người ẩn số` : '') + (batch.failed ? ` · ${batch.failed} lỗi` : '') + (left ? ` · còn khoảng ${fmtMin(left * 14 + Math.floor(left / 25) * 90)}` : ''); };
-  const drawBatch = () => { const el = $('snBatch'); if (el) el.textContent = batchText(); };
+  const drawBatch = () => { const el = $('snBatch'); if (el) el.textContent = batchText(); batch.task?.say(batchText()); };
   const ppVisible = () => { const q = norm(pp.q);
     return pp.people.map(enrich).filter(p => (!q || norm(p.name + ' ' + p.comments.join(' ')).includes(q)) && (!pp.both || (p.reacted && p.comments.length)) && (!pp.phone || p.phones.length)
       && (!pp.unanswered || (p.comments.length && !p.answered)) && (!pp.shared || p.shared) && (!pp.react || p.reaction === pp.react) && (!pp.minFollow || (p.followers ?? -1) >= pp.minFollow)); };

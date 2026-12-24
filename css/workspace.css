@@ -867,3 +867,14 @@ body .svc-dialog.op-panel{top:56px!important}
 .ap-prev{width:min(640px,calc(100vw - 32px))}.ap-prev-i{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--border)}
 .ap-prev-t{white-space:pre-wrap;background:var(--bg-hover);border-radius:10px;padding:8px 10px;font-size:13px}.ap-prev-i .btn{justify-self:start}
 .svc-w-form{display:grid;gap:8px;margin-top:6px;min-width:300px}.svc-w-part{display:grid;gap:4px;padding-top:6px;border-top:1px dashed var(--border-subtle)}
+/* Thanh tiến trình ghim trên đầu nội dung (App.task) */
+.task-dock{position:sticky;top:48px;z-index:9;flex:none;max-height:35vh;overflow:auto;background:var(--bg-card);color:var(--text-primary)}
+body:has([data-panel=inbox]:not([hidden])) .task-dock{position:relative;top:0} /* Hộp thư: main tự cuộn, dính top 48px sẽ đè lên danh sách */
+.task-row{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;padding:4px 12px 6px;border-bottom:1px solid var(--border)}
+.task-main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:4px 0;border:0;background:none;color:inherit;font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.task-main b,.task-sum{flex:none;white-space:nowrap}.task-main b{max-width:45%;overflow:hidden;text-overflow:ellipsis}.task-sum{color:var(--text-secondary)}
+.task-note{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary)}
+.task-x{width:26px;height:26px;flex:none}
+.task-row .svc-prog-bar{flex:0 0 100%;height:4px}
+.task-row[data-state=ok] .task-ico{color:var(--ok-text)}.task-row[data-state=ok] .svc-prog-bar>span{background:var(--ok-text)}
+.task-row[data-state=warn] .task-ico{color:var(--err-text)}.task-row[data-state=warn] .svc-prog-bar>span{background:#e3a008}
