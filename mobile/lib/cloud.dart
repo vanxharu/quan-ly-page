@@ -72,6 +72,9 @@ class Cloud {
       if (gen != _gen) return;
       data = cached;
     }
+    final id = await _uidOf(userToken).catchError((_) => '');
+    if (gen != _gen) return;
+    uid = id;
     // Đọc lại mỗi lần tải: luồng nhận chuyển khoản chạy ở isolate khác, phải thấy đơn màn chính vừa giữ trên máy.
     final wait = await _readWait().catchError((_) => _wait);
     if (gen != _gen) return;
@@ -84,7 +87,22 @@ class Cloud {
 
   // ── Máy chủ bị khoá (402): thay đổi của danh sách (báo giá, đơn, nhãn khách) giữ trên máy, mở lại thì gửi ──
 
+  /// Mã người dùng Facebook của phiên này, '' = chưa hỏi được. Phần giữ trên máy ghi kèm mã này: đăng nhập tài khoản khác thì nằm yên chờ
+  /// đúng chủ, không gửi vào kho của người mới.
+  static String uid = '';
+  static const _uidKey = 'vaultUid'; // 'mã băm token|uid': mỗi token chỉ hỏi Facebook một lần
+
+  static Future<String> _uidOf(String userToken) async {
+    final p = await SharedPreferences.getInstance(), tag = '${userToken.hashCode.toRadixString(16)}|', had = p.getString(_uidKey) ?? '';
+    if (had.startsWith(tag)) return had.substring(tag.length);
+    final id = '${(await fbGet('/me', userToken, {'fields': 'id'}))['id'] ?? ''}';
+    if (id.isNotEmpty) await p.setString(_uidKey, '$tag$id');
+    return id;
+  }
+
+  /// Chưa rõ chủ (bản app cũ, hoặc chưa hỏi được uid). Đã rõ chủ thì khoá là 'vaultWait:<uid>'.
   static const waitKey = 'vaultWait';
+  static String get _myWaitKey => uid.isEmpty ? waitKey : '$waitKey:$uid';
 
   /// Phần chưa gửi: { tên danh sách: { items, gone, mine } }; mine = id lập lúc máy chủ khoá (máy khác chưa từng thấy).
   static Map _wait = {};
@@ -96,13 +114,26 @@ class Cloud {
   static Future<Map> _readWait() async {
     final p = await SharedPreferences.getInstance();
     await p.reload();
-    return jsonDecode(p.getString(waitKey) ?? '{}') as Map;
+    final key = _myWaitKey, mine = jsonDecode(p.getString(key) ?? '{}') as Map, raw = p.getString(waitKey);
+    if (key == waitKey || raw == null) return mine;
+    // Phần cũ chưa ghi chủ: nhận về tài khoản đang đăng nhập.
+    final old = jsonDecode(raw) as Map;
+    final all = {
+      ...mine,
+      for (final e in old.entries)
+        e.key: {
+          ...mergeList(mine[e.key] as Map?, e.value as Map),
+          'mine': {...?(mine[e.key] as Map?)?['mine'] as List?, ...?(e.value as Map)['mine'] as List?}.toList(),
+        },
+    };
+    if (await p.setString(key, jsonEncode(all))) await p.remove(waitKey);
+    return all;
   }
 
   static Future<void> _writeWait(Map w) async {
     final p = await SharedPreferences.getInstance();
     final s = jsonEncode(w);
-    if (!await (w.isEmpty ? p.remove(waitKey) : p.setString(waitKey, s))) throw ApiError('Không ghi được vào bộ nhớ máy');
+    if (!await (w.isEmpty ? p.remove(_myWaitKey) : p.setString(_myWaitKey, s))) throw ApiError('Không ghi được vào bộ nhớ máy');
     _wait = jsonDecode(s) as Map; // bản riêng: nơi gọi còn sửa tiếp báo giá đang giữ
   }
 
@@ -223,6 +254,7 @@ class Cloud {
     _loading = null;
     data = {};
     _wait = {};
+    uid = '';
     token = null;
     await _writing; // lần ghi đang chờ không được tạo lại file sau khi đã xoá (dữ liệu khách còn trên máy sau đăng xuất)
     try {

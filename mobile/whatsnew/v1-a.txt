@@ -16,3 +16,6 @@ Sau: giữ đủ thông tin mới và nhớ yêu cầu đã gửi.
 • Đăng xuất lúc mất mạng
 Trước: đơn vừa tạo chưa kịp lưu lên máy chủ bị xoá mất khi đăng xuất.
 Sau: app chờ lưu xong mới cho đăng xuất.
+• Đăng nhập tài khoản Facebook khác khi máy còn giữ đơn chưa đồng bộ
+Trước: đơn, báo giá của tài khoản cũ bị gửi vào dữ liệu của tài khoản mới.
+Sau: giữ yên trên máy, đăng nhập lại **đúng tài khoản cũ** thì mới gửi.

@@ -149,13 +149,18 @@ Future<String> _addLine(Map quote, Map line) async {
 }
 
 const orderUnsavedKey = 'orderUnsaved:';
+const _ownerKey = '_uid'; // chỉ ở bản giữ trên máy, bỏ đi trước khi lưu chung
+
+/// Tài khoản Facebook đã tạo đơn giữ trên máy [raw], '' = bản cũ chưa ghi.
+String unsavedOwner(String? raw) => '${(jsonDecode(raw ?? '{}') as Map)[_ownerKey] ?? ''}';
+bool _myUnsaved(SharedPreferences p, String k) => k.startsWith(orderUnsavedKey) && ['', Cloud.uid].contains(unsavedOwner(p.getString(k)));
 
 /// Giữ đơn vừa tạo trên Baostar ở máy này; [flushOrders] đưa vào dữ liệu chung ngay sau đó (chạy nền, đơn kế tiếp không phải chờ)
 /// hoặc lần sau nếu rớt mạng / app bị tắt. Không ghi được vào máy thì lưu thẳng vào dữ liệu chung.
 Future<void> keepOrder(Map rec) async {
   var kept = false;
   try {
-    kept = await (await SharedPreferences.getInstance()).setString('$orderUnsavedKey${rec['id']}', jsonEncode(rec));
+    kept = await (await SharedPreferences.getInstance()).setString('$orderUnsavedKey${rec['id']}', jsonEncode({...rec, if (Cloud.uid.isNotEmpty) _ownerKey: Cloud.uid}));
   } catch (_) {}
   if (!kept) await Cloud.saveList('orders', upsert: [rec]).catchError((_) {});
 }
@@ -167,15 +172,18 @@ Future<void> _flushing = Future.value();
 Future<void> flushOrders() => _flushing = _flushing.catchError((_) {}).then((_) => _flushOrders());
 
 /// Còn đơn giữ trên máy chưa vào dữ liệu chung (đăng xuất là mất).
-Future<bool> ordersUnsaved() async => (await SharedPreferences.getInstance()).getKeys().any((k) => k.startsWith(orderUnsavedKey));
+Future<bool> ordersUnsaved() async {
+  final p = await SharedPreferences.getInstance();
+  return p.getKeys().any((k) => _myUnsaved(p, k));
+}
 
 Future<void> _flushOrders() async {
   final p = await SharedPreferences.getInstance();
   await p.reload(); // luồng nhận chuyển khoản ghi ở isolate khác
-  final keys = p.getKeys().where((k) => k.startsWith(orderUnsavedKey)).toList();
+  final keys = p.getKeys().where((k) => _myUnsaved(p, k)).toList(); // đơn của tài khoản Facebook khác nằm yên chờ đúng chủ
   if (keys.isEmpty) return;
   final have = {for (final o in Cloud.items('orders')) '${o['id']}'};
-  final recs = [for (final k in keys) jsonDecode(p.getString(k) ?? '{}') as Map].where((o) => o['id'] != null && !have.contains('${o['id']}')).toList();
+  final recs = [for (final k in keys) (jsonDecode(p.getString(k) ?? '{}') as Map)..remove(_ownerKey)].where((o) => o['id'] != null && !have.contains('${o['id']}')).toList();
   if (recs.isNotEmpty) await Cloud.saveList('orders', upsert: recs);
   for (final k in keys) {
     await p.remove(k);

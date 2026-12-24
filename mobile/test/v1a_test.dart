@@ -19,6 +19,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   Map<String, dynamic> store = {};
   var locked = false, adds = 0, refills = 0;
+  final ids = <String, String>{}; // token → uid Facebook; không có = Facebook lỗi
   Object? addReply; // null = trả mã đơn
   Completer<void>? holdServices;
   Future<void> Function()? onSet;
@@ -38,6 +39,7 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({'baostarKey': 'k'});
     SharedPreferences.setMockInitialValues({});
     locked = false;
+    ids.clear();
     adds = refills = 0;
     addReply = holdServices = onSet = null;
     store = {
@@ -53,6 +55,10 @@ void main() {
       },
     };
     client = MockClient((r) async {
+      if (r.url.host == 'graph.facebook.com') {
+        final id = ids[r.url.queryParameters['access_token']];
+        return http.Response(id == null ? '{}' : '{"id":"$id"}', id == null ? 500 : 200);
+      }
       final b = jsonDecode(r.body) as Map;
       if (r.url.host == 'smm.baostar.net') {
         switch (b['action']) {
@@ -84,6 +90,18 @@ void main() {
     await expectLater(placeQuote(quote()), throwsA(isA<PlaceError>().having((e) => e.message, 'message', contains(uncertainMsg))));
     expect(adds, 1);
     expect(await placeQuote(quote(), retryUncertain: true), ['7002']);
+  });
+
+  test('mã đơn: nhận cùng các khoá như PC / máy chủ bot; trống, 0 = chưa rõ', () async {
+    final s = SmmService('1', 'Like', '', 0, 0, 0), b = Baostar('k');
+    for (final k in ['order', 'order_id', 'orderId', 'id']) {
+      addReply = {k: 55};
+      expect(await b.add(s, 'https://fb.com/p/1', 100), '55');
+    }
+    for (final v in [0, '', '0']) {
+      addReply = {'order': v};
+      await expectLater(b.add(s, 'https://fb.com/p/1', 100), throwsA(predicate(placeUnsure)));
+    }
   });
 
   test('bấm tạo đơn 2 lần lúc còn tải máy chủ (gói VIP), báo giá đổi ở máy chủ giữa chừng: chỉ một loạt đơn', () async {
@@ -124,6 +142,53 @@ void main() {
     await Cloud.flushWaiting();
     expect(vault('orders').map((o) => o['id']), unorderedEquals(['o1', 'o2']));
     expect(waitingText(), '');
+  });
+
+  group('đăng nhập tài khoản Facebook khác', () {
+    Map<String, dynamic> empty() => {'quotes': list([]), 'orders': list([])};
+    Future<void> login(String token, Map<String, dynamic> kho) async {
+      await Cloud.clearCache();
+      store = kho;
+      await Cloud.load(token).catchError((_) {});
+      await flushOrders().catchError((_) {});
+      await Cloud.flushWaiting();
+    }
+
+    test('phần giữ trên máy của người cũ không vào kho người mới, không mất; đúng chủ đăng nhập lại (token mới) thì gửi', () async {
+      ids.addAll({'a1': 'A', 'a2': 'A', 'b': 'B'});
+      locked = true;
+      await login('a1', empty());
+      await Cloud.saveList('orders', upsert: [{'id': 'oA', 'at': 1, 'status': 'new'}]);
+      await keepOrder({'id': 'oA2', 'at': 1, 'status': 'new'});
+      await login('b', empty());
+      expect(Cloud.items('orders'), isEmpty);
+      expect(waitingText(), '');
+      expect(await ordersUnsaved(), isFalse, reason: 'người mới đăng xuất được');
+      await Cloud.saveList('orders', upsert: [{'id': 'oB', 'at': 1, 'status': 'new'}]);
+      locked = false;
+      await login('b', empty());
+      expect(vault('orders').map((o) => o['id']), ['oB']);
+      await login('a2', empty());
+      expect(vault('orders').map((o) => o['id']), unorderedEquals(['oA', 'oA2']));
+      expect(vault('orders').any((o) => o.containsKey('_uid')), isFalse);
+      expect((await SharedPreferences.getInstance()).getKeys(), {'vaultUid'});
+    });
+
+    test('dữ liệu bản cũ chưa ghi chủ, hoặc Facebook lỗi lúc hỏi: vẫn gửi được', () async {
+      final p = await SharedPreferences.getInstance();
+      Future<void> old() async {
+        await p.setString(Cloud.waitKey, jsonEncode({'orders': {'items': [{'id': 'o1', 'updatedAt': 9}], 'gone': {}, 'mine': ['o1']}}));
+        await p.setString('${orderUnsavedKey}o2', jsonEncode({'id': 'o2', 'at': 1}));
+      }
+
+      for (final known in [false, true]) {
+        if (known) ids['a1'] = 'A';
+        await old();
+        await login('a1', empty());
+        expect(vault('orders').map((o) => o['id']), unorderedEquals(['o1', 'o2']), reason: 'biết uid: $known');
+        expect(p.getKeys().where((k) => k != 'vaultUid'), isEmpty);
+      }
+    });
   });
 
   testWidgets('chi tiết đơn mở lâu rồi gửi bảo hành: không xoá dấu "đã báo khách" máy chủ vừa ghi', (t) async {
