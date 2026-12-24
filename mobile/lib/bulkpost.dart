@@ -1,4 +1,4 @@
-// Tạo nhiều bài cho nhiều Page một lần (ChatGPT hoặc soạn tay), tự xếp vào giờ vàng rồi hẹn tất cả lên Facebook.
+// Tạo nhiều bài cho nhiều Page một lần (ChatGPT hoặc soạn tay), rồi đăng ngay tất cả hoặc tự xếp vào giờ vàng và hẹn.
 import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
@@ -32,10 +32,11 @@ class BulkItem {
   String error = '';
   // Bài tạo khi bật "Tạo ảnh": chưa có ảnh (tạo ảnh lỗi) thì không cho hẹn, tránh lên bài thiếu ảnh.
   bool wantImage = false;
+  bool unsure = false; // lần đăng trước rớt mạng, bài có thể đã lên: hỏi kỹ trước khi đăng lại
   BulkItem(this.page, String t, {this.image, this.at}) : text = TextEditingController(text: t);
 }
 
-/// Hẹn lần lượt [todo] lên Facebook qua [publish]. Giờ hẹn được kiểm lại ngay trước mỗi bài (hộp thoại xác nhận
+/// Hẹn ([instant]: đăng ngay, bỏ qua giờ hẹn) lần lượt [todo] lên Facebook qua [publish]. Giờ hẹn được kiểm lại ngay trước mỗi bài (hộp thoại xác nhận
 /// và các bài trước có thể làm giờ hẹn quá sát). Bài thành công gọi [onDone] ngay (bỏ khỏi danh sách + lưu nháp),
 /// nên thoát màn hình hay lỗi giữa chừng cũng không hẹn trùng khi bấm lại. Trả về số bài hẹn được.
 Future<int> scheduleEach(
@@ -45,13 +46,18 @@ Future<int> scheduleEach(
   required void Function(BulkItem i, String error) onError,
   void Function(int k)? onStart,
   DateTime Function()? now,
+  bool instant = false,
 }) async {
   var ok = 0;
   // Chụp chữ trước: màn hình đóng giữa chừng thì ô soạn bị dispose.
   final texts = [for (final i in todo) i.text.text.trim()];
   for (final (k, i) in todo.indexed) {
     onStart?.call(k);
-    final err = i.at == null ? 'Chưa chọn giờ đăng.' : scheduleTimeError(i.at!, now?.call());
+    final err = instant
+        ? null
+        : i.at == null
+        ? 'Chưa chọn giờ đăng.'
+        : scheduleTimeError(i.at!, now?.call());
     if (err != null) {
       onError(i, err);
       continue;
@@ -148,7 +154,7 @@ List<DateTime> randomGoldenTimesFor(List<String> pageIds, List<int> golden, {Dat
   return out.cast<DateTime>();
 }
 
-/// Một bài trong bảng tiến trình "Hẹn tất cả": wait chờ | run đang hẹn | ok đã hẹn | err lỗi.
+/// Một bài trong bảng tiến trình "Hẹn tất cả" / "Đăng ngay" ([at] null): wait chờ | run đang hẹn | ok đã hẹn | err lỗi.
 class SchedRow {
   final FbPage page;
   final DateTime? at;
@@ -161,7 +167,8 @@ class SchedRow {
 class SchedProgressDialog extends StatelessWidget {
   final List<SchedRow> rows;
   final ValueListenable<int> tick;
-  const SchedProgressDialog({super.key, required this.rows, required this.tick});
+  final bool instant;
+  const SchedProgressDialog({super.key, required this.rows, required this.tick, this.instant = false});
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<int>(
@@ -176,7 +183,7 @@ class SchedProgressDialog extends StatelessWidget {
         _ => const Icon(Icons.schedule, color: Bs.text2, size: 20),
       };
       return AlertDialog(
-        title: Text(done < n ? 'Đang hẹn $n bài' : 'Đã chạy xong $n bài'),
+        title: Text(done < n ? 'Đang ${instant ? 'đăng' : 'hẹn'} $n bài' : 'Đã chạy xong $n bài'),
         content: SizedBox(
           width: double.maxFinite,
           child: Column(
@@ -200,7 +207,7 @@ class SchedProgressDialog extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontWeight: FontWeight.w600),
                             ),
-                            Text('Đang đăng hẹn${cur.at == null ? '' : ' lúc ${slotLabel(cur.at!)}'}…', style: const TextStyle(color: Bs.text2, fontSize: 12)),
+                            Text(instant ? 'Đang đăng…' : 'Đang đăng hẹn${cur.at == null ? '' : ' lúc ${slotLabel(cur.at!)}'}…', style: const TextStyle(color: Bs.text2, fontSize: 12)),
                           ],
                         ),
                       ),
@@ -233,14 +240,15 @@ class SchedProgressDialog extends StatelessWidget {
             ],
           ),
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(done < n ? 'Ẩn (vẫn hẹn tiếp)' : 'Đóng'))],
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(done < n ? 'Ẩn (vẫn ${instant ? 'đăng' : 'hẹn'} tiếp)' : 'Đóng'))],
       );
     },
   );
 }
 
 class BulkPostScreen extends StatefulWidget {
-  const BulkPostScreen({super.key});
+  const BulkPostScreen({super.key, this.onInstant});
+  final VoidCallback? onInstant; // đã chọn Đăng ngay: màn mở nó không cần chuyển sang thẻ Đã lên lịch
   @override
   State<BulkPostScreen> createState() => _BulkPostScreenState();
 }
@@ -316,12 +324,12 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     return bulkDraftSaving = bulkDraftSaving.then((_) async => writeDraftDir(await _dir(), snap, keep: session.token != null));
   }
 
-  static Future<void>? _scheduling; // lượt "Hẹn tất cả" đang chạy (kể cả khi đã rời màn hình)
+  static Future<void>? _scheduling; // lượt "Hẹn tất cả" / "Đăng ngay" đang chạy (kể cả khi đã rời màn hình)
 
   Future<void> loadDraft() async {
     // Rời màn khi đang hẹn rồi mở lại: chờ hẹn xong mới đọc nháp, không hiện lại bài đang hẹn (bấm Hẹn tất cả ra 2 bài).
     if (_scheduling case final run?) {
-      setState(() => working = 'Đang hẹn nốt loạt bài trước…');
+      setState(() => working = 'Đang gửi nốt loạt bài trước…');
       await run;
       if (mounted) setState(() => working = '');
     }
@@ -461,7 +469,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
       await GptWebScreenBg.stop(made > 0 ? 'Đã tạo xong $made bài. Bấm để mở app.' : '');
     }
     if (mounted) setState(() => working = '');
-    if (mounted && made > 0) toast('Đã tạo $made bài, xếp sẵn vào giờ vàng. Xem lại rồi bấm Hẹn tất cả.');
+    if (mounted && made > 0) toast('Đã tạo $made bài, xếp sẵn vào giờ vàng. Xem lại rồi bấm Đăng ngay hoặc Hẹn tất cả.');
   }
 
   void addManual() {
@@ -471,22 +479,22 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     saveDraft();
   }
 
-  Future<void> scheduleAll() async {
+  Future<void> scheduleAll({bool instant = false}) async {
     if (working.isNotEmpty) return;
     final run = Completer<void>();
     _scheduling = run.future;
     try {
-      await _scheduleAll();
+      await _scheduleAll(instant);
     } finally {
       _scheduling = null;
       run.complete();
     }
   }
 
-  Future<void> _scheduleAll() async {
+  Future<void> _scheduleAll(bool instant) async {
     final todo = items.where((i) => i.text.text.trim().isNotEmpty || i.image != null).toList();
     if (todo.isEmpty || working.isNotEmpty) return;
-    for (final i in todo) {
+    for (final i in instant ? const <BulkItem>[] : todo) {
       final err = i.at == null ? 'Chưa chọn giờ đăng.' : scheduleTimeError(i.at!);
       if (err != null) {
         setState(() => i.error = err);
@@ -500,31 +508,37 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
           i.error = 'Chưa có ảnh: bấm Thêm ảnh, hoặc Bỏ ảnh nếu muốn đăng không ảnh.';
         }
       });
-      return toast('${noImg.length} bài chưa có ảnh (tạo ảnh lỗi). Thêm ảnh hoặc bấm Bỏ ảnh rồi hẹn lại.');
+      return toast('${noImg.length} bài chưa có ảnh (tạo ảnh lỗi). Thêm ảnh hoặc bấm Bỏ ảnh rồi ${instant ? 'đăng' : 'hẹn'} lại.');
     }
     final names = {for (final i in todo) i.page.name}.join(', ');
+    final unsure = todo.where((i) => i.unsure).length;
+    final warnTwice = unsure > 0 ? '\n\n⚠️ $unsure bài lần trước rớt mạng giữa chừng, có thể đã lên rồi. Xem Bài đã đăng trước, bài nào đã lên thì bỏ khỏi danh sách.' : '';
     final go = await bsDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Hẹn ${todo.length} bài lên Facebook?'),
-        content: Text('Page: $names\nMáy chủ của app tự đăng đúng giờ đã chọn, kể cả khi tắt điện thoại. Xem, đổi giờ hoặc huỷ ở Bài đã lên lịch.'),
+        title: Text('${instant ? 'Đăng ngay' : 'Hẹn'} ${todo.length} bài lên Facebook?'),
+        content: Text(instant
+            ? 'Page: $names\nCác bài lên công khai lần lượt ngay bây giờ, không theo giờ đã xếp. Nhiều bài lên sát nhau có thể bị Facebook giảm hiển thị.$warnTwice'
+            : 'Page: $names\nMáy chủ của app tự đăng đúng giờ đã chọn, kể cả khi tắt điện thoại. Xem, đổi giờ hoặc huỷ ở Bài đã lên lịch.$warnTwice'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Hẹn tất cả')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(instant ? 'Đăng ngay' : 'Hẹn tất cả')),
         ],
       ),
     );
     if (go != true || !mounted) return;
-    // Đã xác nhận: hẹn hết kể cả khi người dùng rời màn hình giữa chừng; setState chỉ khi còn mounted.
+    if (instant) widget.onInstant?.call();
+    // Đã xác nhận: đăng / hẹn hết kể cả khi người dùng rời màn hình giữa chừng; setState chỉ khi còn mounted.
     void update(VoidCallback f) => mounted ? setState(f) : f();
     final notes = <String>[]; // bài hẹn được nhưng chưa gắn được nút Gửi tin nhắn
     final autoNotes = <String>[];
     final imgNotes = <String>[]; // bài hẹn xong nhưng Facebook báo chưa có ảnh // tự lên đơn Baostar cho bài mới (Page bật ở Tài sản của tôi)
+    final autos = <Future<void>>[]; // đăng ngay: đơn chạy nền, bài đã lên phải bỏ khỏi nháp ngay chứ không chờ Baostar
     Future<List<SmmService>>? svcs;
     // Bảng tiến trình chi tiết (logo Page, giờ, trạng thái từng bài); Ẩn thì vẫn hẹn tiếp.
-    final rows = [for (final i in todo) SchedRow(i.page, i.at)];
+    final rows = [for (final i in todo) SchedRow(i.page, instant ? null : i.at)];
     final tick = ValueNotifier(0);
-    final task = AppTask('schedule', 'Hẹn ${todo.length} bài', todo.length);
+    final task = AppTask('schedule', '${instant ? 'Đăng' : 'Hẹn'} ${todo.length} bài', todo.length);
     void mark(BulkItem i, String state, [String error = '']) {
       final r = rows[todo.indexOf(i)];
       r
@@ -534,7 +548,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
       task.update(
         ok: rows.where((r) => r.state == 'ok').length,
         fail: rows.where((r) => r.state == 'err').length,
-        note: state == 'run' ? 'Đang hẹn: ${i.page.name}' : null,
+        note: state == 'run' ? 'Đang ${instant ? 'đăng' : 'hẹn'}: ${i.page.name}' : null,
       );
     }
 
@@ -544,7 +558,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
       bsDialog<void>(
         context: at,
         barrierDismissible: false,
-        builder: (_) => SchedProgressDialog(rows: rows, tick: tick),
+        builder: (_) => SchedProgressDialog(rows: rows, tick: tick, instant: instant),
       ).whenComplete(() => shown = false);
     }
 
@@ -554,52 +568,74 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
       if (!shown && at != null) show(at);
     };
     show(context);
+    // Đăng ngay cả loạt có thể mất nhiều phút: giữ app chạy khi tắt màn hình / ra ngoài.
+    if (instant) await GptWebScreenBg.start('Đang đăng ${todo.length} bài…');
     final ok = await scheduleEach(
       todo,
       (i, text) async {
-        final id = await publishPost(
-          i.page,
-          text,
-          image: i.image,
-          filename: i.image != null && isPng(i.image!) ? 'bai-viet.png' : 'bai-viet.jpg',
-          button: button,
-          at: i.at,
-        );
+        final String id;
+        try {
+          id = await publishPost(
+            i.page,
+            text,
+            image: i.image,
+            filename: i.image != null && isPng(i.image!) ? 'bai-viet.png' : 'bai-viet.jpg',
+            button: button,
+            at: instant ? null : i.at,
+          );
+          i.unsure = false;
+        } on PostUncertain {
+          i.unsure = true;
+          rethrow;
+        }
         if (buttonNote.isNotEmpty) notes.add('${i.page.name}: $buttonNote');
         // Kiểm lại trên Facebook: bài có ảnh mà Facebook không giữ ảnh thì báo, không để lên bài thiếu ảnh mà không biết.
         if (i.image != null && id.isNotEmpty && !await postHasPicture(i.page, id)) {
-          imgNotes.add('${i.page.name} lúc ${hm(i.at!)}');
+          imgNotes.add(instant ? i.page.name : '${i.page.name} lúc ${hm(i.at!)}');
         }
         // Page bật tự lên đơn: máy chủ tạo đơn Baostar sau giờ đăng của bài (danh sách dịch vụ chỉ tải 1 lần cho cả loạt).
-        final auto = await autoOrderNewPost(i.page, id, i.at, services: () => svcs ??= BaostarStore.load().then((b) => b.services(usdRate: usdRate)));
-        if (auto.isNotEmpty) autoNotes.add('${i.page.name}: $auto');
+        final order = autoOrderNewPost(
+          i.page,
+          id,
+          instant ? null : i.at,
+          services: () => svcs ??= BaostarStore.load().then((b) => b.services(usdRate: usdRate)),
+        ).then((t) => t.isEmpty ? null : autoNotes.add('${i.page.name}: $t'));
+        instant ? autos.add(order) : await order;
       },
       onStart: (k) {
         mark(todo[k], 'run');
         update(() {
-          working = 'Đang hẹn bài ${k + 1}/${todo.length}…';
+          working = 'Đang ${instant ? 'đăng' : 'hẹn'} bài ${k + 1}/${todo.length}…';
           prog = k / todo.length;
         });
+        if (instant) unawaited(GptWebScreenBg.update('Đang đăng bài ${k + 1}/${todo.length}…'));
       },
       onDone: (i) {
         mark(i, 'ok');
-        update(() => dropItem(i)); // đã hẹn: bỏ khỏi danh sách và lưu ngay, bấm lại không hẹn trùng
+        update(() => dropItem(i)); // xong: bỏ khỏi danh sách và lưu ngay, bấm lại không ra 2 bài
         saveDraft();
       },
       onError: (i, err) {
         mark(i, 'err', err);
         update(() => i.error = err);
       },
+      instant: instant,
     );
+    final where = instant ? 'Bài đã đăng' : 'Bài đã lên lịch';
     final warn = notes.length + imgNotes.length;
     task.end(
       ok < todo.length
           ? 'Bài lỗi còn trong Tạo nhiều bài kèm lý do'
           : warn > 0
-          ? 'Đã hẹn xong, $warn bài cần xem lại nút nhắn tin / ảnh ở Bài đã lên lịch'
+          ? 'Đã ${instant ? 'đăng' : 'hẹn'} xong, $warn bài cần xem lại nút nhắn tin / ảnh ở $where'
           : null,
     );
     await saveDraft();
+    if (autos.isNotEmpty) {
+      update(() => (working = 'Đang tự lên đơn cho bài mới…', prog = 1));
+      await Future.wait(autos);
+    }
+    if (instant) await GptWebScreenBg.stop('Đã đăng $ok/${todo.length} bài. Bấm để mở app.');
     unawaited(loadBooked());
     // Xong: đóng bảng tiến trình (nếu chưa Ẩn) rồi hiện kết quả.
     if (shown && mounted) {
@@ -611,12 +647,16 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     await bsDialog(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(ok == todo.length ? 'Đã hẹn $ok bài' : 'Hẹn được $ok/${todo.length} bài'),
+        title: Text(ok == todo.length ? 'Đã ${instant ? 'đăng' : 'hẹn'} $ok bài' : '${instant ? 'Đăng' : 'Hẹn'} được $ok/${todo.length} bài'),
         content: Text(
           [
-            ok == todo.length ? 'Máy chủ của app sẽ tự đăng đúng giờ.' : 'Bài lỗi vẫn ở danh sách kèm lý do: sửa rồi bấm Hẹn tất cả lần nữa.',
+            ok < todo.length
+                ? 'Bài lỗi vẫn ở danh sách kèm lý do: sửa rồi bấm ${instant ? 'Đăng ngay' : 'Hẹn tất cả'} lần nữa.'
+                : instant
+                ? 'Các bài đã lên Facebook.'
+                : 'Máy chủ của app sẽ tự đăng đúng giờ.',
             if (notes.isNotEmpty) '\n⚠️ ${notes.length} bài chưa gắn được nút Gửi tin nhắn (đã thêm dòng link nhắn tin):\n${notes.toSet().take(3).join('\n')}',
-            if (imgNotes.isNotEmpty) '\n⚠️ ${imgNotes.length} bài Facebook chưa thấy ảnh, mở Bài đã lên lịch kiểm tra:\n${imgNotes.take(5).join('\n')}',
+            if (imgNotes.isNotEmpty) '\n⚠️ ${imgNotes.length} bài Facebook chưa thấy ảnh, mở $where kiểm tra:\n${imgNotes.take(5).join('\n')}',
             if (autoNotes.isNotEmpty) '\n${autoNotes.take(5).join('\n')}${autoNotes.length > 5 ? '\n… và ${autoNotes.length - 5} bài nữa' : ''}',
           ].join('\n'),
         ),
@@ -625,9 +665,9 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             TextButton(
               onPressed: () {
                 Navigator.pop(c);
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const PostsScreen(scheduled: true)));
+                Navigator.push(context, MaterialPageRoute(builder: (_) => PostsScreen(scheduled: !instant)));
               },
-              child: const Text('Xem bài đã lên lịch'),
+              child: Text(instant ? 'Xem bài đã đăng' : 'Xem bài đã lên lịch'),
             ),
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Đóng')),
         ],
@@ -913,6 +953,12 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
               ),
             ),
             FilledButton.icon(
+              onPressed: lock || ready == 0 ? null : () => scheduleAll(instant: true),
+              icon: const Icon(Icons.send_outlined),
+              label: Text('Đăng ngay ($ready bài)'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
               onPressed: lock || ready == 0 ? null : scheduleAll,
               icon: const Icon(Icons.schedule_send_outlined),
               label: Text('Hẹn tất cả ($ready bài)'),

@@ -1,0 +1,3 @@
+TÍNH NĂNG MỚI
+• Đăng bài › Tạo nhiều bài: thêm nút **Đăng ngay**. Tạo xong cả loạt, bấm một lần là các bài lên lần lượt, không cần hẹn giờ và **chạy được cả khi máy chủ bot đang khoá**. Nút Hẹn tất cả (giờ vàng) vẫn còn ngay bên dưới.
+• Đang đăng dở có thể ra ngoài app hoặc tắt màn hình, bài vẫn đăng tiếp. Bài lỗi ở lại danh sách kèm lý do, bấm Đăng ngay lần nữa chỉ đăng các bài đó.
