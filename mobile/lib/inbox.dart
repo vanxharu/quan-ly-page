@@ -96,9 +96,71 @@ class ChatDrafts {
     final raw = jsonEncode(all);
     SharedPreferences.getInstance().then((p) => p.setString(prefsKey, raw)).catchError((_) => false);
   }
+}
 
-  /// Tin gửi lỗi sau khi đã rời khung chat: cất vào nháp (nối sau nháp đang có) để không mất chữ.
-  static void keep(String key, String text) => put(key, [?all[key], text].join('\n'));
+/// Một tin chữ đã bấm gửi mà chưa chắc tới khách. [m] giữ nguyên một đối tượng dù đổi màn (khung chat so theo đối tượng).
+class Unsent {
+  final Message m;
+  final String? replyId, tplTitle;
+  Template? _tpl;
+  int? had; // số tin cùng chữ của Page trước lúc gửi (null: lúc đó chưa tải tin từ Facebook)
+  bool sending = false;
+  bool unsure; // rớt mạng, hoặc app bị tắt khi đang gửi: Facebook có thể đã nhận
+  Unsent(this.m, {this.replyId, this._tpl, String? tplTitle, this.had, this.unsure = false}) : tplTitle = tplTitle ?? _tpl?.title;
+
+  /// Tin mẫu kèm ảnh. App tắt rồi mở lại thì tìm lại trong kho mẫu (ảnh lớn, không lưu vào bộ nhớ cài đặt).
+  Template? get tpl =>
+      _tpl ??= tplTitle == null ? null : session.vault?.templates.where((t) => t.title == tplTitle && t.imageBytes != null).firstOrNull;
+
+  /// Tin này đã nằm trong khung chat tải từ Facebook.
+  bool arrived(List<Message> list, String pageId) => had == null
+      ? list.any((x) => x.fromId == pageId && x.text.trim() == m.text.trim() && !x.at.isBefore(m.at.subtract(const Duration(seconds: 2))))
+      : sameTextCount(list, m, pageId) > had!;
+
+  Map toJson() => {'m': m.toJson(), 'r': ?replyId, 'i': ?tplTitle, 'h': ?had, 'u': unsure || sending};
+  static Unsent fromJson(Map j) =>
+      Unsent(Message.fromJson(j['m'] as Map), replyId: j['r'] as String?, tplTitle: j['i'] as String?, had: j['h'] as int?, unsure: j['u'] == true);
+}
+
+/// Tin đang gửi / gửi lỗi của từng khách (khoá Conversation.key): còn nguyên khi thoát khung chat, mở lại, tắt app.
+/// Không bao giờ tự gửi lại: chỉ hiện lại trong khung chat để người dùng chạm.
+class ChatUnsent {
+  static final all = <String, List<Unsent>>{};
+  static const prefsKey = 'chatx_unsent';
+
+  static Future<void> load() async {
+    try {
+      final j = jsonDecode((await SharedPreferences.getInstance()).getString(prefsKey) ?? '{}') as Map;
+      j.forEach((k, v) {
+        final list = all['$k'] ?? [];
+        for (final u in [for (final x in v as List) Unsent.fromJson(x as Map)]) {
+          if (!list.any((o) => o.m.text == u.m.text && o.m.at.millisecondsSinceEpoch == u.m.at.millisecondsSinceEpoch)) list.add(u);
+        }
+        if (list.isNotEmpty) all['$k'] = list;
+      });
+    } catch (_) {}
+  }
+
+  static void add(String key, Unsent u) {
+    (all[key] ??= []).add(u);
+    save();
+  }
+
+  static void remove(String key, Unsent u) {
+    all[key]?.remove(u);
+    if (all[key]?.isEmpty ?? false) all.remove(key);
+    save();
+  }
+
+  /// Lưu và báo cho hộp thư, khung chat đang mở của khách đó.
+  static void save() {
+    final raw = jsonEncode({for (final e in all.entries) e.key: [for (final u in e.value) u.toJson()]});
+    SharedPreferences.getInstance().then((p) => p.setString(prefsKey, raw)).catchError((_) => false);
+    ChatOpen.tell();
+  }
+
+  /// Tin lỗi gần nhất của khách (hiện ở hộp thư), không tính tin đang gửi.
+  static Unsent? failedOf(String key) => all[key]?.where((u) => !u.sending).lastOrNull;
 }
 
 /// Mốc ngày giữa các tin: "Hôm nay", "Hôm qua", "T2 14/12" (khác năm thì thêm năm).
@@ -199,7 +261,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     // Bộ nhớ đệm hỏng / lỗi đọc vẫn phải tự tải hộp thư (trước đây lỗi làm then() không chạy).
     _loadCache().whenComplete(refresh);
-    ChatDrafts.load().then((_) => mounted ? setState(() {}) : null);
+    Future.wait([ChatDrafts.load(), ChatUnsent.load()]).then((_) => mounted ? setState(() {}) : null);
     // Đang mở app: hỏi máy chủ bot mỗi 15 giây (một lời gọi CSDL, không tốn hạn mức Facebook).
     _poll = Timer.periodic(const Duration(seconds: 15), (_) {
       if (appVisible && session.token != null && !loading) _tick();
@@ -634,6 +696,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
 
   Widget _tile(Conversation c) {
     final bold = c.unread > 0;
+    final bad = ChatUnsent.failedOf(c.key);
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       tileColor: bold ? const Color(0xFFF5F9FF) : null,
@@ -660,8 +723,12 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
             child: Text.rich(
               TextSpan(
                 children: [
-                  if (!bold && ChatDrafts.all[c.key] != null) const TextSpan(text: 'Tin nháp: ', style: TextStyle(color: Bs.red)),
-                  TextSpan(text: bold ? c.snippet : ChatDrafts.all[c.key] ?? c.snippet),
+                  if (!bold && (bad != null || ChatDrafts.all[c.key] != null))
+                    TextSpan(
+                      text: bad == null ? 'Tin nháp: ' : (bad.unsure ? 'Chưa chắc đã gửi: ' : 'Chưa gửi được: '),
+                      style: const TextStyle(color: Bs.red),
+                    ),
+                  TextSpan(text: bold ? c.snippet : bad?.m.text ?? ChatDrafts.all[c.key] ?? c.snippet),
                 ],
               ),
               maxLines: 1,
@@ -815,6 +882,9 @@ class _ChatScreenState extends State<ChatScreen> {
     ChatOpen.tell();
     clearChatNotif(c.key);
     box.text = ChatDrafts.all[c.key] ?? '';
+    ChatOpen.changed.addListener(_onUnsent);
+    _syncUnsent();
+    ChatUnsent.load().then((_) => _onUnsent()); // mở từ thông báo: hộp thư chưa kịp đọc tin lỗi lưu trên máy
     _fromCache();
     load();
     // Quay lại app khi đang mở khung chat: tải tin ngay, không đợi lượt hỏi 10 giây (tin khách gửi lúc app ở nền hiện liền).
@@ -823,7 +893,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (ChatOpen.key == c.key) clearChatNotif(c.key);
         if (mounted && pending.every(failed.containsKey)) load();
       },
-      onPause: () => ChatDrafts.put(c.key, _unsentText), // sắp vào nền: máy có thể tắt app
+      onPause: () => ChatDrafts.put(c.key, box.text), // sắp vào nền: máy có thể tắt app
     );
     // Phòng khi thông báo không tới: 10 giây hỏi máy chủ bot một lần, có tin mới hơn thì tải lại.
     _poll = Timer.periodic(const Duration(seconds: 10), (_) async {
@@ -1022,7 +1092,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _poll?.cancel();
     _orderPoll?.cancel();
     if (ChatOpen.key == c.key) ChatOpen.key = _below;
-    ChatDrafts.put(c.key, _unsentText);
+    ChatOpen.changed.removeListener(_onUnsent);
+    ChatDrafts.put(c.key, box.text);
     ChatOpen.tell();
     box.dispose();
     boxFocus.dispose();
@@ -1105,29 +1176,90 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  /// Chữ chưa tới khách khi rời khung chat: tin gửi lỗi + chữ đang gõ.
-  String get _unsentText => [for (final m in failed.keys) m.text, box.text].where((t) => t.trim().isNotEmpty).join('\n');
+  Unsent? _unsentOf(Message m) => ChatUnsent.all[c.key]?.where((u) => identical(u.m, m)).firstOrNull;
+
+  Future<void> Function() _textAction(Unsent u) => () async {
+    final mid = await sendTextTo(c, u.m.text, replyTo: u.replyId);
+    if (u.m.replyText != null && mid.isNotEmpty) {
+      quotes[mid] = u.m.replyText!;
+      _saveExtras();
+    }
+  };
+
+  /// Lấy tin đang gửi / gửi lỗi của khách này vào khung chat (kể cả tin gửi từ lần mở trước, nay mới báo lỗi hay báo xong).
+  /// Trả true: cần tải lại tin.
+  bool _syncUnsent() {
+    final list = ChatUnsent.all[c.key] ?? const <Unsent>[];
+    var reload = false;
+    for (final u in list) {
+      if (!pending.contains(u.m)) pending.add(u.m);
+      if (u.sending) {
+        failed.remove(u.m);
+      } else if (!failed.containsKey(u.m)) {
+        failed[u.m] = _textAction(u);
+        reload |= u.unsure;
+      }
+    }
+    // Tin chữ không còn trong kho: lần mở trước đã gửi xong.
+    pending.removeWhere((m) {
+      if (m.text.isEmpty || list.any((u) => identical(u.m, m))) return false;
+      failed.remove(m);
+      return reload = true;
+    });
+    return reload;
+  }
+
+  void _onUnsent() {
+    if (!mounted) return;
+    var reload = false;
+    setState(() => reload = _syncUnsent());
+    if (reload) load();
+  }
 
   /// Tin mẫu có ảnh: ảnh gửi sau khi chữ tới khách (kể cả chữ gửi lỗi rồi chạm gửi lại).
-  final _imageAfter = <Message, Template>{};
-  void _sendImageAfter(Message m) {
-    final bytes = _imageAfter.remove(m)?.imageBytes;
-    if (bytes != null) _send(Message('', c.page.id, DateTime.now(), const []), () => sendImage(c, bytes, 'mau.jpg'));
+  void _sendImageAfter(Unsent u) {
+    if (u.tplTitle == null) return;
+    final bytes = u.tpl?.imageBytes;
+    if (bytes == null) {
+      plainAlert('Chưa gửi ảnh kèm cho ${c.customerName}', 'Không còn ảnh của tin mẫu "${u.tplTitle}". Gửi ảnh bằng tay giúp.').catchError((_) {});
+    } else {
+      _send(Message('', c.page.id, DateTime.now(), const []), () => sendImage(c, bytes, 'mau.jpg'));
+    }
+  }
+
+  /// Chạm tin gửi lỗi. Chưa chắc khách đã nhận chưa thì hỏi trước, khỏi gửi hai lần.
+  Future<void> _resend(Message m) async {
+    if (_unsentOf(m)?.unsure ?? false) {
+      final ok = await bsDialog<bool>(
+        context: context,
+        builder: (x) => AlertDialog(
+          title: const Text('Có thể khách đã nhận tin này'),
+          content: const Text('Mạng rớt đúng lúc gửi và chưa thấy tin trong hội thoại. Gửi lại thì khách có thể nhận hai lần. Nên xem lại hội thoại trước.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(x, false), child: const Text('Để sau')),
+            FilledButton(onPressed: () => Navigator.pop(x, true), child: const Text('Vẫn gửi lại')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    // Trong lúc hỏi, lần tải tin có thể đã thấy tin tới khách.
+    if (failed[m] case final action?) _send(m, action);
   }
 
   /// Bấm giữ tin gửi lỗi: bỏ tin đó, chữ (và ảnh mẫu đi kèm) trả về ô nhập để sửa rồi gửi lại.
   void _dropFailed(Message m) {
-    final img = _imageAfter.remove(m);
+    final u = _unsentOf(m);
     if (box.text.trim().isEmpty) {
       box.text = m.text;
-      tplImage ??= img;
+      tplImage ??= u?.tpl;
     }
     setState(() {
       failed.remove(m);
       pending.remove(m);
-      _unsure.remove(m);
       error = '';
     });
+    if (u != null) ChatUnsent.remove(c.key, u);
   }
 
   Future<void> _send(Message shown, Future<void> Function() action) async {
@@ -1138,6 +1270,12 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!pending.contains(shown)) pending.add(shown);
       error = '';
     });
+    final u = _unsentOf(shown);
+    if (u != null) {
+      if (!u.unsure) u.had = fromGraph ? sameTextCount(msgs, shown, c.page.id) : null;
+      u.sending = true;
+      ChatUnsent.save();
+    }
     try {
       await action();
       c.snippet = shown.text.isEmpty ? '[ảnh]' : shown.text;
@@ -1150,27 +1288,26 @@ class _ChatScreenState extends State<ChatScreen> {
           pending.remove(shown);
         });
       }
+      if (u != null) ChatUnsent.remove(c.key, u);
       // Lần tải bắt đầu trước khi gửi (chưa có tin này) về sau thì bỏ, chỉ nhận từ lần tải dưới đây trở đi.
       _srvApplied = _graphApplied = _loadGen + 1;
       if (mounted) load();
-      _sendImageAfter(shown);
+      if (u != null) _sendImageAfter(u);
     } catch (e) {
+      if (u != null) {
+        u.sending = false;
+        // Rớt mạng / hết giờ chờ: Facebook có thể đã nhận tin, tải lại xem tin đã tới chưa.
+        // Tin dài chia nhiều phần: phần đầu có thể đã tới (chỉ nhớ 15 phút trong bộ nhớ, tắt app là quên).
+        if (isNetworkError(e) || splitMessage(shown.text).length > 1) u.unsure = true;
+        ChatUnsent.save();
+      }
       if (!mounted) {
-        if (session.token == null) return;
-        if (shown.text.isEmpty) {
+        if (u == null && session.token != null) {
           plainAlert('Chưa gửi được ảnh cho ${c.customerName}', friendlyError(e)).catchError((_) {});
-        } else {
-          ChatDrafts.keep(c.key, shown.text);
-          ChatOpen.tell();
         }
         return;
       }
-      // Rớt mạng / hết giờ chờ: Facebook có thể đã nhận tin. Nhớ số tin cùng chữ đang có, tải lại xem tin đã tới chưa
-      // (đã tới thì bỏ dấu lỗi, khách không bị nhận 2 lần khi chạm gửi lại).
-      if (isNetworkError(e) && shown.text.isNotEmpty) {
-        _unsure.putIfAbsent(shown, () => sameTextCount(msgs, shown, c.page.id));
-        Future.delayed(const Duration(seconds: 3), () => mounted ? load() : null);
-      }
+      if (u?.unsure ?? false) Future.delayed(const Duration(seconds: 3), () => mounted ? load() : null);
       setState(() {
         failed[shown] = action;
         error = 'Chưa gửi được: ${friendlyError(e)}';
@@ -1178,17 +1315,19 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  /// Tin gửi lỗi vì rớt mạng → số tin cùng chữ của Page lúc đó (xem [sameTextCount]).
-  final _unsure = <Message, int>{};
-
-  /// Lần tải từ Facebook có thêm tin cùng chữ với tin "gửi lỗi vì rớt mạng": tin đã tới khách, bỏ dấu lỗi.
+  /// Lần tải từ Facebook thấy tin "gửi lỗi vì rớt mạng": tin đã tới khách, bỏ dấu lỗi.
   void _settleUnsure(List<Message> loaded) {
-    for (final e in _unsure.entries.toList()) {
-      if (sameTextCount(loaded, e.key, c.page.id) <= e.value) continue;
-      _unsure.remove(e.key);
-      failed.remove(e.key);
-      pending.remove(e.key);
-      _sendImageAfter(e.key);
+    for (final u in [...?ChatUnsent.all[c.key]]) {
+      if (!u.unsure || u.sending || !u.arrived(loaded, c.page.id)) continue;
+      failed.remove(u.m);
+      pending.remove(u.m);
+      ChatUnsent.remove(c.key, u);
+      // Ảnh mẫu đi kèm: vừa gửi thì gửi nốt; để lâu rồi thì đưa vào ô nhập cho người dùng quyết.
+      if (DateTime.now().difference(u.m.at) < const Duration(minutes: 2)) {
+        _sendImageAfter(u);
+      } else {
+        tplImage ??= u.tpl;
+      }
     }
   }
 
@@ -1272,18 +1411,10 @@ class _ChatScreenState extends State<ChatScreen> {
     });
     final quote = reply == null ? null : quoteOf(reply);
     final shown = Message(text, c.page.id, DateTime.now(), const [], replyText: quote);
-    if (img != null) _imageAfter[shown] = img;
-    if (text.isEmpty) {
-      _sendImageAfter(shown);
-    } else {
-      await _send(shown, () async {
-        final mid = await sendTextTo(c, text, replyTo: reply?.id);
-        if (quote != null && mid.isNotEmpty) {
-          quotes[mid] = quote;
-          _saveExtras();
-        }
-      });
-    }
+    final u = Unsent(shown, replyId: reply?.id, tpl: img);
+    if (text.isEmpty) return _sendImageAfter(u);
+    ChatUnsent.add(c.key, u);
+    await _send(shown, _textAction(u));
   }
 
   Future<void> pickImage() async {
@@ -2064,7 +2195,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                     children: [
                                       Flexible(
                                         child: Text(
-                                          bad ? 'Chưa gửi được · chạm để gửi lại, giữ để bỏ' : (sending ? 'Đang gửi…' : hm(m.at)),
+                                          bad ? '${_unsentOf(m)?.unsure ?? false ? 'Chưa chắc đã gửi' : 'Chưa gửi được'} · chạm để gửi lại, giữ để bỏ' : (sending ? 'Đang gửi…' : hm(m.at)),
                                           style: TextStyle(fontSize: 11, color: mine && !bare ? Colors.white70 : Bs.text2),
                                         ),
                                       ),
@@ -2087,7 +2218,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 ),
                               ),
                             bad
-                                ? Pressable(child: GestureDetector(onTap: () => _send(m, failed[m]!), onLongPress: () => _dropFailed(m), child: bubble))
+                                ? Pressable(child: GestureDetector(onTap: () => _resend(m), onLongPress: () => _dropFailed(m), child: bubble))
                                 : sending
                                 ? bubble
                                 : Pressable(child: GestureDetector(onLongPress: () => messageActions(m), child: bubble)),

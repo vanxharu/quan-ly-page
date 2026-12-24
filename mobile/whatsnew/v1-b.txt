@@ -4,7 +4,10 @@ CẢI TIẾN
 SỬA LỖI
 • Gửi tin rồi thoát khung chat ngay
 Trước: mạng lỗi đúng lúc đó thì tin **mất luôn**, không báo gì, khách không nhận được.
-Sau: tin chưa gửi được nằm ở **Tin nháp** của khách, mở lại là gửi tiếp được.
+Sau: tin lỗi còn nguyên trong khung chat kể cả khi tắt app, Hộp thư ghi **Chưa gửi được**, chạm vào tin là gửi lại (đủ cả ảnh của tin mẫu).
+• Mạng rớt đúng lúc gửi tin
+Trước: khách có thể đã nhận mà app vẫn báo lỗi, chạm gửi lại là khách **nhận hai lần**.
+Sau: app tự xem lại hội thoại, tin đã tới thì bỏ báo lỗi. Chưa thấy thì ghi **Chưa chắc đã gửi** và hỏi trước khi gửi lại.
 • Tin mẫu có ảnh
 Trước: chữ gửi lỗi, chạm gửi lại thì khách chỉ nhận chữ, thiếu ảnh. Gửi xong thoát ngay cũng mất ảnh.
 Sau: chữ tới khách rồi ảnh tự đi theo.
@@ -23,3 +26,9 @@ Sau: kêu một lần, các tin sau nối vào cùng thông báo.
 • Mở khung chat lúc mất mạng
 Trước: thanh tải chạy mãi.
 Sau: dừng và hiện lỗi.
+• Máy chủ bot vừa mở lại
+Trước: có thể sót thông báo của tin khách nhắn đúng phút đó.
+Sau: app xem Facebook thêm một lượt rồi mới chuyển sang thông báo đẩy.
+• Trả lời tin rất dài ngay từ thông báo, gửi dở thì lỗi
+Trước: gửi lại cả tin, khách nhận trùng phần đầu.
+Sau: thông báo ghi rõ khách đã nhận mấy phần và chỉ đưa lại phần còn thiếu.

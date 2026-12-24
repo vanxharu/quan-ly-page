@@ -170,6 +170,7 @@ class Session extends ChangeNotifier {
     clearPicCache();
     if (wipe) {
       ChatDrafts.all.clear();
+      ChatUnsent.all.clear();
       await ActivityLog.clear(); // xếp sau các lần ghi nhật ký đang chờ, không bị ghi lại
       await clearAccountFiles();
       await prefs.remove(bankLogKey); // luồng nghe thông báo ngân hàng có thể vừa ghi ở isolate khác
@@ -1003,7 +1004,7 @@ class _DiagScreenState extends State<DiagScreen> {
   @override
   void initState() {
     super.initState();
-    run();
+    Future.microtask(run); // Push.register đổi status ngay: không được chạy giữa lúc đang dựng màn
   }
 
   Future<void> run() async {

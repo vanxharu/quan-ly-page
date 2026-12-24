@@ -137,6 +137,7 @@ Future<bool> watchTick(int n, {Future<void> Function(Map<String, dynamic>)? show
   const storage = FlutterSecureStorage();
   final token = await storage.read(key: 'fbToken');
   if (token == null) return false;
+  var reopened = false;
   // Mỗi 30 phút xem máy chủ bot đã mở lại chưa; mở rồi thì thông báo đẩy chạy lại như cũ.
   if (n > 0 && n % 30 == 0) {
     try {
@@ -144,13 +145,12 @@ Future<bool> watchTick(int n, {Future<void> Function(Map<String, dynamic>)? show
       final prefs = await SharedPreferences.getInstance();
       await prefs.reload();
       if (prefs.getString(pushWaitKey) case final fcm?) await pushRegister(token, fcm);
-      await prefs.remove(watchMarksKey);
-      return false;
+      reopened = true; // quét Facebook lượt cuối bên dưới rồi mới dừng: tin tới từ lượt trước chưa có thông báo đẩy
     } catch (_) {}
   }
-  if (fbPaused) return true;
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
+  if (fbPaused && !reopened) return true;
   final hidden = prefs.getStringList('hiddenPages') ?? const [];
   for (final p in (jsonDecode(await storage.read(key: 'pages') ?? '[]') as List).whereType<Map>()) {
     if (hidden.contains('${p['id']}')) continue;
@@ -163,7 +163,8 @@ Future<bool> watchTick(int n, {Future<void> Function(Map<String, dynamic>)? show
       debugPrint('watch: ${page.name}: ${friendlyError(e)}'); // Page này lỗi: lượt sau hỏi lại, mốc chưa dời
     }
   }
-  return true;
+  if (reopened) await prefs.remove(watchMarksKey);
+  return !reopened;
 }
 
 /// Điểm vào của WatchService (WatchService.kt gọi theo tên).

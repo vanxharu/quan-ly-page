@@ -9,7 +9,9 @@ import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/inbox.dart';
 import 'package:quanlypage/main.dart';
+import 'package:quanlypage/notify.dart';
 import 'package:quanlypage/post.dart';
+import 'package:quanlypage/push.dart';
 import 'package:quanlypage/watch.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -22,6 +24,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     ChatDrafts.all.clear();
+    ChatUnsent.all.clear();
     session.token = 'x';
     session.pages = [page];
     session.vault = Vault([Template('Giá', 'gia', 'Bảng giá đây', 'data:image/png;base64,$png')], {}, '', '');
@@ -76,7 +79,7 @@ void main() {
     await close(t);
   });
 
-  testWidgets('Gửi xong thoát ngay mà gửi lỗi: chữ về Tin nháp, không mất', (t) async {
+  testWidgets('Gửi xong thoát ngay mà gửi lỗi: mở lại khách vẫn thấy tin lỗi, không mất', (t) async {
     final gate = Completer<http.Response>();
     client = MockClient((r) async => r.method == 'POST' && r.url.path.endsWith('/P/messages') ? gate.future : ok({'data': []}));
     await t.pumpWidget(MaterialApp(home: ChatScreen(conv())));
@@ -91,11 +94,14 @@ void main() {
       'error': {'message': 'lỗi', 'code': 1},
     }));
     await t.pump();
-    expect(ChatDrafts.all['P_u'], 'dạ giá 50k');
+    expect(ChatUnsent.failedOf('P_u')!.m.text, 'dạ giá 50k');
+    await t.pumpWidget(MaterialApp(home: ChatScreen(conv())));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('Chưa gửi được · chạm để gửi lại, giữ để bỏ'), findsOneWidget);
     await close(t);
   });
 
-  testWidgets('Tin mẫu có ảnh: chữ lỗi thì chưa gửi ảnh, chạm gửi lại thì ảnh đi theo; tin lỗi còn đó mà thoát thì vào nháp', (t) async {
+  testWidgets('Tin mẫu có ảnh: chữ lỗi thì chưa gửi ảnh, chạm gửi lại thì ảnh đi theo; tin lỗi còn đó mà thoát, mở lại vẫn gửi đủ chữ và ảnh', (t) async {
     var fail = true;
     final sent = <String>[];
     client = MockClient((r) async {
@@ -129,8 +135,135 @@ void main() {
     fail = true;
     await sendTpl();
     await t.pumpWidget(const SizedBox());
-    expect(ChatDrafts.all['P_u'], 'Bảng giá đây');
+    // App bị tắt: chỉ còn dữ liệu lưu trên máy.
+    await t.pump(const Duration(seconds: 1));
+    ChatUnsent.all.clear();
+    sent.clear();
+    fail = false;
+    await t.pumpWidget(MaterialApp(home: ChatScreen(conv())));
+    await t.pump(const Duration(seconds: 1));
+    expect(sent, isEmpty); // không tự gửi lại
+    await t.tap(find.text('Chưa gửi được · chạm để gửi lại, giữ để bỏ'));
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 1));
+    expect(sent, ['chữ', 'ảnh']);
+    expect(ChatUnsent.all, isEmpty);
     await close(t);
+  });
+
+  const unsure = 'Chưa chắc đã gửi · chạm để gửi lại, giữ để bỏ';
+
+  /// Gửi 'dạ giá 50k' rồi thoát ngay; [gate] quyết định kết quả lần gửi. [inChat]: tin Facebook đang có.
+  Future<int Function()> sendAndLeave(WidgetTester t, Completer<http.Response> gate, List<Map> inChat) async {
+    var posts = 0;
+    client = MockClient((r) async {
+      if (r.method == 'POST' && r.url.path.endsWith('/P/messages')) {
+        posts++;
+        return gate.future;
+      }
+      if (r.url.host.contains('supabase')) return ok({}, 402);
+      return ok({'data': r.url.path.endsWith('/messages') ? inChat : []});
+    });
+    await t.pumpWidget(MaterialApp(home: ChatScreen(conv())));
+    await t.pump(const Duration(seconds: 1));
+    await t.enterText(find.byType(TextField), 'dạ giá 50k');
+    await t.pump();
+    await t.tap(find.byTooltip('Gửi'));
+    await t.pump();
+    await t.pumpWidget(const SizedBox());
+    return () => posts;
+  }
+
+  Map arrived() => {
+    'id': 'm9',
+    'message': 'dạ giá 50k',
+    'from': {'id': 'P'},
+    'created_time': DateTime.now().toUtc().toIso8601String(),
+  };
+
+  testWidgets('Gửi, thoát, rớt mạng nhưng Facebook đã nhận: mở lại không còn tin lỗi, ô nhập trống', (t) async {
+    final gate = Completer<http.Response>(), inChat = <Map>[];
+    await sendAndLeave(t, gate, inChat);
+    gate.completeError(http.ClientException('rớt mạng'));
+    await t.pump();
+    inChat.add(arrived());
+    await t.pumpWidget(MaterialApp(home: ChatScreen(conv())));
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 1));
+    expect(t.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
+    expect(find.textContaining('chạm để gửi lại'), findsNothing);
+    expect(find.text('dạ giá 50k'), findsOneWidget);
+    expect(ChatUnsent.all, isEmpty);
+    await close(t);
+  });
+
+  testWidgets('Gửi, thoát, rớt mạng, chưa thấy tin trong hội thoại: chạm gửi lại thì hỏi trước', (t) async {
+    final gate = Completer<http.Response>();
+    final posts = await sendAndLeave(t, gate, []);
+    gate.completeError(http.ClientException('rớt mạng'));
+    await t.pump();
+    await t.pumpWidget(MaterialApp(home: ChatScreen(conv())));
+    await t.pump(const Duration(seconds: 1));
+    await t.tap(find.text(unsure));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('Có thể khách đã nhận tin này'), findsOneWidget);
+    await t.tap(find.text('Để sau'));
+    await t.pump(const Duration(seconds: 1));
+    expect(posts(), 1);
+    expect(find.text(unsure), findsOneWidget);
+    await close(t);
+  });
+
+  testWidgets('Gửi, thoát, mở lại trước khi lần gửi cũ báo lỗi: tin hiện ở màn mới, thoát lần nữa vẫn còn', (t) async {
+    final gate = Completer<http.Response>();
+    await sendAndLeave(t, gate, []);
+    await t.pumpWidget(MaterialApp(home: ChatScreen(conv())));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('Đang gửi…'), findsOneWidget);
+    gate.complete(ok({
+      'error': {'message': 'lỗi', 'code': 1},
+    }));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('Chưa gửi được · chạm để gửi lại, giữ để bỏ'), findsOneWidget);
+    await close(t);
+    expect(ChatUnsent.failedOf('P_u')!.m.text, 'dạ giá 50k');
+  });
+
+  testWidgets('Gửi, thoát, mở lại rồi lần gửi cũ mới xong: màn mới hết "Đang gửi…"', (t) async {
+    final gate = Completer<http.Response>(), inChat = <Map>[];
+    await sendAndLeave(t, gate, inChat);
+    await t.pumpWidget(MaterialApp(home: ChatScreen(conv())));
+    await t.pump(const Duration(seconds: 1));
+    inChat.add(arrived());
+    gate.complete(ok({'message_id': 'm9'}));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('Đang gửi…'), findsNothing);
+    expect(find.text('dạ giá 50k'), findsOneWidget);
+    await close(t);
+  });
+
+  testWidgets('Kiểm tra nhận tin: đăng ký thông báo không đổi trạng thái giữa lúc dựng màn', (t) async {
+    client = MockClient((r) async => ok({}, 402));
+    Push.status.value = 'Chưa bật';
+    await t.pumpWidget(
+      MaterialApp(
+        home: Column(
+          children: [
+            ValueListenableBuilder(valueListenable: Push.status, builder: (_, v, _) => Text(v)),
+            const Expanded(child: DiagScreen()),
+          ],
+        ),
+      ),
+    );
+    expect(t.takeException(), isNull);
+    await close(t);
+  });
+
+  test('Trả lời từ thông báo, tin dài đứt giữa chừng: chỉ đưa lại phần khách chưa nhận', () {
+    expect(unsentNote(['a'], 0), 'Tin của bạn: a');
+    expect(unsentNote(['đầu', 'giữa', 'cuối'], 1), 'Khách đã nhận 1/3 phần đầu. Chỉ gửi lại phần sau: giữa\ncuối');
   });
 
   testWidgets('Không tải được tin: hiện lỗi, thanh tải không chạy mãi; hết hạn 24 giờ thì nhắc', (t) async {
