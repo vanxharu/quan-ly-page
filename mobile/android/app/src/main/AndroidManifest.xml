@@ -7,6 +7,7 @@
     <!-- Tạo bài bằng ChatGPT chạy tiếp khi thoát app (dịch vụ nền KeepAliveService) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <application
         android:label="Quản lý Page"
@@ -77,6 +78,10 @@
         </receiver>
         <!-- Tạo bài bằng ChatGPT: giữ app chạy khi người dùng thoát ra ngoài (thông báo "Đang tạo bài…"). -->
         <service android:name=".KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <!-- Máy chủ bot bị khoá: tự hỏi Facebook mỗi phút để báo tin khách. -->
+        <service android:name=".WatchService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Báo tin nhắn khách khi máy chủ đẩy thông báo ngừng hoạt động" />
+        </service>
         <!-- Tự nhận chuyển khoản: đọc thông báo biến động số dư (người dùng bật trong Cài đặt > Quyền đọc thông báo). -->
         <service
             android:name=".BankListener"

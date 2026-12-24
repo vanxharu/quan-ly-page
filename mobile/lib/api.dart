@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:http/http.dart' as http;
 
 const graph = 'https://graph.facebook.com/v25.0';
@@ -50,8 +51,8 @@ class PostUncertain implements Exception {
       : 'Mất kết nối mạng giữa chừng, bài có thể vẫn đã lên. Mở Bài đã đăng kiểm tra trước khi đăng lại.';
 }
 
-/// Graph mã 4/17/32/613: Facebook giới hạn tần suất gọi.
-const rateLimitCodes = {4, 17, 32, 613};
+/// Graph mã 4/17/32/613, 80001 (Page) / 80006 (Messenger): Facebook giới hạn tần suất gọi.
+const rateLimitCodes = {4, 17, 32, 613, 80001, 80006};
 const rateLimitMessage = 'Facebook đang giới hạn tần suất, thử lại sau ít phút';
 
 /// Token Facebook hết hạn / không hợp lệ giữa chừng (Graph mã 190): main.dart gán để đăng xuất, mời đăng nhập lại.
@@ -64,7 +65,25 @@ const httpTimeout = Duration(seconds: 20);
 
 Future<Map<String, dynamic>> fbGet(String path, String token, [Map<String, String> q = const {}]) async {
   final url = path.startsWith('http') ? Uri.parse(path) : Uri.parse('$graph$path').replace(queryParameters: {...q, 'access_token': token});
-  return _graphResult(await client.get(url).timeout(httpTimeout));
+  final r = await client.get(url).timeout(httpTimeout);
+  if (fbUsage(r.headers) >= 75) _fbPausedUntil = DateTime.now().add(const Duration(minutes: 10));
+  return _graphResult(r);
+}
+
+DateTime _fbPausedUntil = DateTime(2000);
+
+/// Sắp chạm / đã chạm giới hạn tần suất của Facebook: việc tự hỏi định kỳ nghỉ 10 phút, chừa hạn mức cho gửi tin.
+bool get fbPaused => DateTime.now().isBefore(_fbPausedUntil);
+
+/// Phần trăm hạn mức Graph đã dùng, số cao nhất trong các tiêu đề X-App-Usage / X-Business-Use-Case-Usage.
+int fbUsage(Map<String, String> headers) {
+  var top = 0;
+  for (final h in ['x-app-usage', 'x-page-usage', 'x-business-use-case-usage']) {
+    for (final m in RegExp(r'"(?:call_count|total_time|total_cputime)"\s*:\s*(\d+)').allMatches(headers[h] ?? '')) {
+      top = max(top, int.parse(m[1]!));
+    }
+  }
+  return top;
 }
 
 Future<Map<String, dynamic>> fbPost(String path, String token, Map<String, dynamic> body) async => _graphResult(
@@ -90,6 +109,7 @@ Map<String, dynamic> _graphResult(http.Response r) {
     final code = (e['code'] as num?)?.toInt();
     final err = ApiError(rateLimitCodes.contains(code) ? rateLimitMessage : '${e['message'] ?? 'Lỗi Facebook'}', code, (e['error_subcode'] as num?)?.toInt());
     if (err.tokenExpired) onTokenExpired?.call();
+    if (rateLimitCodes.contains(code)) _fbPausedUntil = DateTime.now().add(const Duration(minutes: 10));
     throw err;
   }
   if (r.statusCode >= 400) throw ApiError('Facebook trả lỗi HTTP ${r.statusCode}');
@@ -132,6 +152,7 @@ class Conversation {
   final String customerId;
   DateTime updated;
   int unread;
+  List<Message> lastFew = const []; // vài tin cuối, cũ trước (chỉ khi hỏi Facebook kèm tin)
   DateTime? lastCustomer, botPaused; // từ máy chủ bot: tin cuối của khách (giới hạn 24 giờ), bot tạm dừng tới
   Conversation(this.page, this.id, this.snippet, this.customerId, this.customerName, this.updated, this.unread, [this.pic = '']);
   String get key => '${page.id}_$customerId';
@@ -139,6 +160,12 @@ class Conversation {
   factory Conversation.fromJson(FbPage page, Map<String, dynamic> c) {
     final people = (c['participants']?['data'] as List? ?? []).cast<Map>();
     final other = people.firstWhere((p) => '${p['id']}' != page.id, orElse: () => {});
+    final few = [
+      for (final m in (c['messages']?['data'] as List? ?? []).whereType<Map>().toList().reversed)
+        Message('${m['message'] ?? ''}', '${m['from']?['id'] ?? ''}', DateTime.tryParse('${m['created_time']}')?.toLocal() ?? DateTime(2000), const []),
+    ];
+    // Facebook vẫn đếm chưa đọc sau khi trả lời qua app: tin cuối là của Page thì coi như đã đọc (như bản PC).
+    final answered = few.isNotEmpty && few.last.fromId == page.id;
     return Conversation(
       page,
       '${c['id']}',
@@ -146,8 +173,10 @@ class Conversation {
       '${other['id'] ?? ''}',
       '${other['name'] ?? 'Khách'}',
       DateTime.tryParse('${c['updated_time']}')?.toLocal() ?? DateTime(2000),
-      (c['unread_count'] as num?)?.toInt() ?? 0,
-    );
+      answered ? 0 : (c['unread_count'] as num?)?.toInt() ?? 0,
+    )
+      ..lastFew = few
+      ..lastCustomer = latestAt(few.where((m) => m.fromId == '${other['id']}'));
   }
 
   /// Hàng của bảng conversations trên máy chủ bot (hoặc bộ nhớ đệm trên máy, cùng dạng).
@@ -191,7 +220,8 @@ List<Conversation> mergeConversations(Iterable<Conversation> base, Iterable<Conv
     if (f.pic.isNotEmpty) o.pic = f.pic;
     o.lastCustomer ??= f.lastCustomer;
     if (f.lastCustomer != null) o.lastCustomer = f.lastCustomer;
-    if (f.botPaused != null || f.lastCustomer != null) o.botPaused = f.botPaused;
+    // Chỉ máy chủ bot (hàng không có mã hội thoại) biết bot đang tạm dừng hay không.
+    if (f.botPaused != null || (f.lastCustomer != null && f.id.isEmpty)) o.botPaused = f.botPaused;
     if (f.customerName != 'Khách') o.customerName = f.customerName;
     if (!f.updated.isBefore(o.updated)) {
       // Cùng mốc giờ = không có tin mới: giữ số chưa đọc đã xoá khi mở hội thoại.
@@ -243,8 +273,13 @@ Future<({List<Message> messages, DateTime? readAt, DateTime? lastCustomer, DateT
 
 const _convFields = 'id,updated_time,snippet,unread_count,participants';
 
-Future<List<Conversation>> loadConversations(FbPage page, {int limit = 25}) async {
-  final r = await fbGet('/${page.id}/conversations', page.token, {'platform': 'messenger', 'fields': _convFields, 'limit': '$limit'});
+/// [messages]: kèm vài tin cuối của mỗi khách (biết ai nhắn cuối, để báo tin khi máy chủ bot bị khoá).
+Future<List<Conversation>> loadConversations(FbPage page, {int limit = 25, bool messages = false}) async {
+  final r = await fbGet('/${page.id}/conversations', page.token, {
+    'platform': 'messenger',
+    'fields': messages ? '$_convFields,messages.limit(5){message,from,created_time}' : _convFields,
+    'limit': '$limit',
+  });
   return (r['data'] as List? ?? []).map((c) => Conversation.fromJson(page, c as Map<String, dynamic>)).toList();
 }
 
@@ -553,8 +588,8 @@ bool serverRetryable(String action, Map<String, dynamic> body) =>
     (action == 'flows' && body['save'] == null && body['remove'] == null) || // flows cũng dùng để lưu / xoá kịch bản
     (action == 'bot_settings' && body.keys.every((k) => k == 'userToken'));
 
-/// Lần gọi máy chủ gần nhất có bị khoá (402) không.
-bool serverLocked = false;
+/// Supabase đang khoá máy chủ bot (402): không có thông báo đẩy, app phải tự hỏi thẳng Facebook (watch.dart, inbox.dart).
+final serverLocked = ValueNotifier(false);
 
 Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {Duration timeout = httpTimeout}) async {
   Future<http.Response> post(http.Client cl) => cl
@@ -579,10 +614,11 @@ Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {D
     }
   }
   // Supabase khoá cả project khi vượt hạn mức gói: mọi lời gọi trả 402 cho tới chu kỳ mới hoặc khi nâng gói.
-  serverLocked = r.statusCode == 402;
-  if (serverLocked) {
+  if (r.statusCode == 402) {
+    serverLocked.value = true;
     throw ApiError('Supabase đang tạm khoá máy chủ bot vì vượt hạn mức gói (lỗi 402). Xem supabase.com › Usage; tự mở lại khi sang chu kỳ mới hoặc khi nâng gói.', 402);
   }
+  if (r.statusCode < 400) serverLocked.value = false;
   final j = _json(r.body);
   if (j['error'] != null) {
     // Máy chủ báo token người dùng sai / hết hạn → coi như mã 190. Lỗi token Page lưu trên máy chủ thì không đăng xuất (đăng nhập lại không sửa được).

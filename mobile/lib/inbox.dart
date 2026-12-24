@@ -20,6 +20,7 @@ import 'theme.dart';
 import 'push.dart';
 import 'ticket.dart';
 import 'warranty.dart';
+import 'watch.dart';
 
 /// Ảnh khách đã hỏi Graph trong phiên chạy app (khoá Conversation.key → link, '' = Facebook không có ảnh).
 /// Đăng xuất xoá (clearPicCache).
@@ -196,8 +197,42 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     ChatDrafts.load().then((_) => mounted ? setState(() {}) : null);
     // Đang mở app: hỏi máy chủ bot mỗi 15 giây (một lời gọi CSDL, không tốn hạn mức Facebook).
     _poll = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (appVisible && session.token != null && !loading) _pull(full: ++_polls % 20 == 0).catchError((_) {});
+      if (appVisible && session.token != null && !loading) _tick();
     });
+  }
+
+  /// Một lượt hỏi định kỳ: máy chủ bot trước; máy chủ khoá / lỗi thì hỏi thẳng Facebook 30 giây một lần (tốn hạn mức nên thưa hơn).
+  Future<void> _tick() async {
+    final n = ++_polls;
+    // Đang khoá: 5 phút mới thử lại máy chủ một lần.
+    if (!serverLocked.value || n % 20 == 0) {
+      try {
+        return await _pull(full: n % 20 == 0);
+      } catch (_) {}
+    }
+    if (n.isEven) await _direct();
+  }
+
+  bool _asking = false;
+  Future<void> _direct() async {
+    if (_asking || fbPaused || !mounted) return;
+    _asking = true;
+    try {
+      await Future.wait(session.pages.map((p) => _fromGraph(p).catchError((_) {})));
+      _saveCache();
+    } finally {
+      _asking = false;
+    }
+  }
+
+  /// Hội thoại mới nhất của một Page, thẳng từ Facebook. Máy chủ khoá: báo luôn tin khách mới (không còn thông báo đẩy).
+  Future<void> _fromGraph(FbPage p) async {
+    final list = await loadConversations(p, messages: true);
+    _merge(list);
+    if (!serverLocked.value) return;
+    for (final d in await takeFresh(p, list)) {
+      await Push.deliver(d);
+    }
   }
 
   int _polls = 0;
@@ -241,7 +276,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.paused && _saveTimer != null) _writeCache(); // sắp vào nền: lưu ngay, máy có thể tắt app
     if (s == AppLifecycleState.resumed) Push.batteryOk(); // quay về từ bảng cho phép chạy nền
-    if (s == AppLifecycleState.resumed && session.token != null && !loading) _pull().catchError((_) {});
+    if (s == AppLifecycleState.resumed && session.token != null && !loading) _pull().catchError((_) => _direct());
   }
 
   String _pageIds = '';
@@ -323,7 +358,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
       final fromServer = _pull().catchError((_) {});
       final fromGraph = Future.wait(
         session.pages.map(
-          (p) => loadConversations(p).then(_merge).catchError((e) {
+          (p) => _fromGraph(p).catchError((e) {
             errors.add('${p.name}: ${friendlyError(e)}');
           }),
         ),
@@ -761,6 +796,11 @@ class _ChatScreenState extends State<ChatScreen> {
     _poll = Timer.periodic(const Duration(seconds: 10), (_) async {
       // Chỉ chờ khi đang gửi; tin gửi lỗi (vẫn nằm trong pending để chạm gửi lại) không được chặn việc tải tin mới.
       if (!appVisible || session.token == null || pending.any((m) => !failed.containsKey(m))) return;
+      // Máy chủ bot khoá: 20 giây tải thẳng từ Facebook một lần.
+      if (serverLocked.value) {
+        if ((++_directPolls).isEven && !fbPaused) load();
+        return;
+      }
       try {
         final r = await serverMessages(session.token!, c, last: _serverLast);
         // So với lần hỏi máy chủ trước (giờ máy chủ lưu luôn trễ hơn giờ Facebook nên không so giờ được).
@@ -777,6 +817,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Timer? _poll, _orderPoll;
+  int _directPolls = 0;
   bool _syncingOrders = false;
 
   /// Hỏi Baostar tiến độ các đơn đang chạy của khách (mở chat, mỗi phút khi đang mở, hoặc bấm nút làm mới).
@@ -1302,11 +1343,11 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> payQuote(Map q) async {
     // Như tab Đơn hàng: chỉ báo giá CHƯA thu mới "ghi nhận, chờ giờ hẹn". Đã thu (nút "Tạo đơn") thì tạo đơn ngay;
     // trước đây bấm "Tạo đơn" ở báo giá đã thu có hẹn giờ chỉ ghi nhận lại, không bao giờ tạo đơn.
-    if (serverLocked && serverWillPlace(q)) {
+    if (serverLocked.value && serverWillPlace(q)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text(serverWillPlaceMsg)));
       return;
     }
-    final paid = q['state'] == 'paid', later = !paid && scheduledLater(q) && !serverLocked;
+    final paid = q['state'] == 'paid', later = !paid && scheduledLater(q) && !serverLocked.value;
     if (!await confirm(
       context,
       paid ? 'Tạo đơn cho ${q['payCode']}?' : 'Đã nhận ${money(quoteDue(q))} từ ${c.customerName}?',

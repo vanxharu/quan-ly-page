@@ -169,6 +169,15 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                 }
+                // Máy chủ bot bị khoá: dịch vụ nền tự hỏi Facebook để báo tin khách.
+                "watchStart" -> try {
+                    val i = Intent(this, WatchService::class.java)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
+                "watchStop" -> result.success(stopService(Intent(this, WatchService::class.java)))
                 // Tạo bài bằng ChatGPT: giữ app chạy khi thoát ra ngoài (dịch vụ nền + thông báo "Đang tạo bài…").
                 "bgStart" -> try {
                     val i = Intent(this, KeepAliveService::class.java).putExtra("text", call.argument<String>("text") ?: "Đang tạo bài…")
