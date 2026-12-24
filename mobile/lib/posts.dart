@@ -230,10 +230,10 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   }
 
   /// Mở một màn đăng bài, quay về thì tải lại danh sách (bài vừa đăng / hẹn hiện ngay).
-  Future<void> openThen(Widget screen, {bool toScheduled = false}) async {
+  Future<void> openThen(Widget screen, {bool Function()? toScheduled}) async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
     if (!mounted) return;
-    if (toScheduled) tabs.animateTo(1);
+    if (toScheduled?.call() ?? false) tabs.animateTo(1);
     refresh();
   }
 
@@ -255,7 +255,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
             ListTile(
               leading: const BsIcon(Icons.library_add_outlined, color: Bs.blue),
               title: const Text('Tạo nhiều bài'),
-              subtitle: const Text('Nhiều bài cho nhiều Page bằng ChatGPT, tự xếp vào giờ vàng'),
+              subtitle: const Text('Nhiều bài cho nhiều Page bằng ChatGPT, đăng ngay hoặc hẹn giờ vàng'),
               onTap: () => Navigator.pop(c, 1),
             ),
             ListTile(
@@ -273,7 +273,8 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
       case 0:
         await openThen(PostScreen(page: session.pages.where((p) => p.id == pageFilter).firstOrNull));
       case 1:
-        await openThen(const BulkPostScreen(), toScheduled: true);
+        var instant = false;
+        await openThen(BulkPostScreen(onInstant: () => instant = true), toScheduled: () => !instant);
       default:
         await Navigator.push(context, MaterialPageRoute(builder: (_) => const GoldenHoursScreen()));
     }

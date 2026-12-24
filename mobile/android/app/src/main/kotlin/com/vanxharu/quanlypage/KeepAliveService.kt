@@ -73,7 +73,7 @@ class KeepAliveService : Service() {
         channel(this)
         val n = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Đang tạo bài bằng ChatGPT")
+            .setContentTitle("Đang tạo / đăng bài")
             .setContentText(intent?.getStringExtra("text") ?: "Đang tạo bài…")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
