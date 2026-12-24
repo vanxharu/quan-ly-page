@@ -144,7 +144,7 @@ class _PriceListState extends State<PriceListScreen> {
   Future<void> _paste() async {
     final box = TextEditingController();
     var replace = true;
-    final ok = await showDialog<bool>(
+    final ok = await bsDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
@@ -392,7 +392,7 @@ class _PriceListState extends State<PriceListScreen> {
         ),
       ],
     ),
-    floatingActionButton: FloatingActionButton.extended(onPressed: busy ? null : _edit, icon: const Icon(Icons.add), label: const Text('Thêm dịch vụ')),
+    floatingActionButton: Pressable(scale: .93, child: FloatingActionButton.extended(onPressed: busy ? null : _edit, icon: const Icon(Icons.add), label: const Text('Thêm dịch vụ'))),
     body: Column(
       children: [
         if (busy) const LinearProgressIndicator(),

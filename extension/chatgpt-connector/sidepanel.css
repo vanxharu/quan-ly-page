@@ -13,3 +13,4 @@ main.chat-active{overflow:hidden}
 .version-row{display:flex;align-items:center;gap:9px}.version-row .text-btn{font-size:10px;padding:0}.updater-install{display:block;margin-top:6px;color:var(--accent)}
 
 .tabs{grid-template-columns:repeat(4,minmax(0,1fr))}.tabs button{padding:8px 3px;font-size:11px;gap:4px}.settings-view textarea{width:100%;resize:vertical;line-height:1.7}.settings-view input[type=url]{width:100%}.setting-check{margin:14px 0}.settings-actions{display:flex;gap:8px;margin:16px 0}
+button{transition:background .16s,scale .22s cubic-bezier(.3,2.2,.5,1)}button:not(:disabled):active{scale:.92;transition-duration:.16s,.08s}@media(prefers-reduced-motion:reduce){button{transition:none!important;scale:none!important}}

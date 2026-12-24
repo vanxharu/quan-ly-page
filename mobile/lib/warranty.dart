@@ -256,7 +256,7 @@ class _WarrantySheetState extends State<WarrantySheet> {
         'Hệ thống đang bù, xong em báo mình ngay ạ 🙏',
       ].join('\n'),
     );
-    final ok = await showDialog<bool>(
+    final ok = await bsDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
         title: const Text('Nhắn khách'),

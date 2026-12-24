@@ -168,7 +168,7 @@ Future<Map<String, String>?> askUids(BuildContext context, List<Map> lines) asyn
 Future<String?> _uidDialog(BuildContext context, String link) {
   final c = TextEditingController();
   var note = '', busy = false;
-  return showDialog<String>(
+  return bsDialog<String>(
     context: context,
     builder: (d) => StatefulBuilder(
       builder: (d, set) {

@@ -7,6 +7,7 @@ body{display:flex;align-items:center;gap:4px;padding:0 6px 0 0;border-bottom:1px
 #grip:hover{background:var(--hover)}#title{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 button{border:0;background:transparent;color:inherit;font:inherit;height:24px;min-width:26px;border-radius:6px;cursor:pointer;padding:0 6px}
 button:hover{background:var(--hover)}button:focus-visible{outline:2px solid #6D28D9}
+button{transition:background .16s,scale .22s cubic-bezier(.3,2.2,.5,1)}button:not(:disabled):active{scale:.92;transition-duration:.16s,.08s}@media(prefers-reduced-motion:reduce){button{transition:none!important;scale:none!important}}
 </style></head><body>
 <div id="grip" title="Kéo để đổi độ rộng" aria-label="Kéo để đổi độ rộng">⋮</div>
 <span id="title"></span>

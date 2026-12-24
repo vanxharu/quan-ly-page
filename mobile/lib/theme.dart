@@ -147,10 +147,9 @@ abstract final class Bs {
           disabledForegroundColor: text3,
           minimumSize: const Size(64, 44),
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          shape: btnShape,
           textStyle: label,
           elevation: 0,
-        ),
+        ).copyWith(shape: PressBorder.button(btnShape), backgroundBuilder: pressContent),
       ),
       // Nút phụ kiểu Business Suite: nền xám, chữ đậm, không viền.
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -161,9 +160,8 @@ abstract final class Bs {
           side: BorderSide.none,
           minimumSize: const Size(64, 44),
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          shape: btnShape,
           textStyle: label,
-        ),
+        ).copyWith(shape: PressBorder.button(btnShape), backgroundBuilder: pressContent),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
@@ -171,14 +169,13 @@ abstract final class Bs {
           foregroundColor: text,
           elevation: 0,
           minimumSize: const Size(64, 44),
-          shape: btnShape,
           textStyle: label,
-        ),
+        ).copyWith(shape: PressBorder.button(btnShape), backgroundBuilder: pressContent),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(foregroundColor: blue, shape: btnShape, textStyle: label.copyWith(fontSize: 14)),
+        style: TextButton.styleFrom(foregroundColor: blue, textStyle: label.copyWith(fontSize: 14)).copyWith(shape: PressBorder.button(btnShape), backgroundBuilder: pressContent),
       ),
-      iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(foregroundColor: text2)),
+      iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(foregroundColor: text2).copyWith(backgroundBuilder: pressContent)),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: blue,
         foregroundColor: Colors.white,
@@ -229,7 +226,7 @@ abstract final class Bs {
         selectedColor: blueSoft,
         disabledColor: field,
         side: BorderSide.none,
-        shape: const StadiumBorder(),
+        shape: WidgetStateOutlinedBorder.resolveWith((s) => PressBorder(const StadiumBorder(), s.contains(WidgetState.pressed) ? 2 : 0)),
         labelStyle: const TextStyle(fontFamily: _font, fontSize: 13, fontWeight: FontWeight.w600, color: text),
         secondaryLabelStyle: const TextStyle(fontFamily: _font, fontSize: 13, fontWeight: FontWeight.w600, color: blue),
         checkmarkColor: blue,
@@ -408,7 +405,9 @@ Widget errorBanner(String text, {Color color = Bs.amber, EdgeInsetsGeometry marg
 );
 
 /// Nút lọc có màu riêng: chưa chọn = chấm màu trên nền trắng, đang chọn = nền đặc màu đó, chữ trắng.
-Widget colorChip(String label, Color color, bool selected, VoidCallback onTap) => AnimatedContainer(
+Widget colorChip(String label, Color color, bool selected, VoidCallback onTap) => Pressable(
+  scale: .94,
+  child: AnimatedContainer(
   duration: Motion.fast,
   curve: Motion.curve,
   decoration: ShapeDecoration(
@@ -441,6 +440,7 @@ Widget colorChip(String label, Color color, bool selected, VoidCallback onTap) =
         ),
       ),
     ),
+  ),
   ),
 );
 

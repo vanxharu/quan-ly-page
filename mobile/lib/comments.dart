@@ -194,7 +194,7 @@ class CommentsScreenState extends State<CommentsScreen> {
 
   /// Xoá hẳn bình luận trên Facebook (hỏi lại trước).
   Future<void> remove(FbComment c) async {
-    final ok = await showDialog<String>(
+    final ok = await bsDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Xoá bình luận?'),

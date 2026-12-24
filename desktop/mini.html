@@ -28,6 +28,7 @@ textarea:focus{border-color:var(--pri)}
 .send{width:34px;height:34px;border:0;border-radius:10px;background:var(--pri);color:#fff;font-size:15px;cursor:pointer;flex:none}
 .send:disabled{opacity:.4;cursor:default}
 .err{color:#ff8a8a;font-size:11px;padding:0 10px 6px}
+button{transition:background .16s,scale .22s cubic-bezier(.3,2.2,.5,1)}button:not(:disabled):active{scale:.92;transition-duration:.16s,.08s}@media(prefers-reduced-motion:reduce){button{transition:none!important;scale:none!important}}
 </style></head><body>
 <div class="app">
   <div class="head"><span class="av" id="av"></span><span class="nm" id="nm">Chưa mở khách</span><span class="pl" id="pl"></span>

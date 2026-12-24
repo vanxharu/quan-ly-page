@@ -754,7 +754,6 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                     foregroundColor: Bs.text,
                     side: const BorderSide(color: Bs.border),
                     padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: Bs.shape,
                   ),
                   child: const Text('Áp dụng nhãn', style: TextStyle(fontSize: 16)),
                 ),

@@ -94,7 +94,7 @@ void showChangelog(BuildContext context, List<ChangelogEntry> log, {String title
     child: Text(t, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c)),
   );
   String day(DateTime d) => '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
-  showDialog(
+  bsDialog(
     context: context,
     builder: (c) => AlertDialog(
       title: Text(title),
@@ -234,7 +234,7 @@ class Updater {
   static void _prompt(Release r) {
     final ctx = navKey.currentContext;
     if (ctx == null) return;
-    showDialog(
+    bsDialog(
       context: ctx,
       builder: (c) => AlertDialog(
         title: const Text('Có bản cập nhật'),
@@ -277,7 +277,7 @@ class Updater {
     } catch (_) {} // không hỏi được GitHub: tải bản đã biết
     final ctx = navKey.currentContext;
     if (ctx != null && ctx.mounted) {
-      showDialog(
+      bsDialog(
         context: ctx,
         builder: (c) => AlertDialog(
           title: Text('Cập nhật ${r.name}'),

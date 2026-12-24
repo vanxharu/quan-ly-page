@@ -351,7 +351,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
   }
 
   Future<bool> confirm(String title, String body, String ok, {bool danger = false}) async =>
-      await showDialog<bool>(
+      await bsDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
           title: Text(title),
@@ -792,7 +792,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
               ),
             ),
           if (p.picture.isNotEmpty)
-            GestureDetector(
+            Pressable(child: GestureDetector(
               onTap: p.scheduled ? null : () => open(p),
               child: Image.network(
                 p.picture,
@@ -803,7 +803,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
                 frameBuilder: Motion.fadeInFrame,
                 errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
-            ),
+            )),
           if (!p.scheduled)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
@@ -1016,7 +1016,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
         ),
       ),
       floatingActionButton: widget.asTab && sel == null
-          ? FloatingActionButton.extended(heroTag: null, onPressed: createMenu, icon: const Icon(Icons.edit_outlined), label: const Text('Tạo bài'))
+          ? Pressable(scale: .93, child: FloatingActionButton.extended(heroTag: null, onPressed: createMenu, icon: const Icon(Icons.edit_outlined), label: const Text('Tạo bài')))
           : null,
       body: session.pages.isEmpty
           ? const EmptyState(icon: Icons.flag_outlined, text: 'Chưa có Page nào. Đăng nhập Facebook để xem bài.')
