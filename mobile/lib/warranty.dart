@@ -69,6 +69,13 @@ class _Item {
   }
 
   int get q => parseMoney(qty.text);
+
+  /// Lúc (ms) tạo đơn bù lần trước mà chưa rõ Baostar đã nhận, 0 = không. Lưu ở đơn gốc, chung với PC: đóng màn, tắt app hay sang máy khác vẫn còn.
+  int get buUnsure => (num.tryParse('${o['buUnsure'] ?? 0}') ?? 0).toInt();
+
+  /// Lúc (ms) Văn xác nhận đơn bù đó đã có trên Baostar, 0 = chưa. Chung với PC: hết cảnh báo nhưng không tích sẵn để bù lần nữa.
+  int get buSeenAt => (num.tryParse('${o['buSeenAt'] ?? 0}') ?? 0).toInt();
+  bool get risky => free ? unsure : buUnsure > 0;
 }
 
 /// Bảo hành đơn cho khách ngay trong hội thoại: chọn đơn cũ → gửi yêu cầu bù miễn phí (refill) hoặc tạo đơn bù (khách không trả tiền).
@@ -105,7 +112,7 @@ class _WarrantySheetState extends State<WarrantySheet> {
     if (!mounted) return;
     setState(() {
       items = [for (final o in warrantyOrders(widget.c)) _Item(o)];
-      if (items.length == 1) items.first.on = true;
+      if (items.length == 1 && items.first.buUnsure == 0 && items.first.buSeenAt == 0) items.first.on = true;
     });
     try {
       final all = items.isEmpty ? <SmmService>[] : await (await BaostarStore.load()).services(usdRate: usdRate);
@@ -164,13 +171,24 @@ class _WarrantySheetState extends State<WarrantySheet> {
     }
     setState(() {});
     if (todo.any((i) => i.error.isNotEmpty)) return;
+    if (todo.any((i) => !i.free)) {
+      setState(() => busy = true);
+      final fresh = await freshOrders([for (final i in todo) i.o]); // máy tính có thể vừa tạo đơn bù dở cho chính đơn này
+      if (!mounted) return;
+      setState(() {
+        busy = false;
+        for (final (k, i) in todo.indexed) {
+          i.o['buUnsure'] = fresh[k]['buUnsure'] ?? 0;
+        }
+      });
+    }
     final ok = await confirm(
       context,
       'Bảo hành ${todo.length} đơn?',
       [
         for (final i in todo)
           '• ${custLabel(i.o)}: ${i.free ? 'yêu cầu Baostar bù miễn phí đơn #${i.o['providerOrderId']}' : 'tạo đơn bù ${count(i.q)}, máy chủ #${i.serviceId}, gốc ~${money(_cost(i))}\n${i.target}'}'
-              '${i.unsure ? '\nLần trước mất kết nối, có thể đã gửi rồi: xem Lịch sử trên Baostar trước khi gửi lại.' : ''}',
+              '${i.risky ? '\n⚠️ Lần trước mất kết nối, có thể đã gửi rồi: xem Lịch sử trên Baostar trước khi gửi lại.' : ''}',
       ].join('\n\n'),
     );
     if (!ok || !mounted || busy) return;
@@ -235,16 +253,50 @@ class _WarrantySheetState extends State<WarrantySheet> {
     final uids = await askUids(context, [line]);
     if (uids == null) throw ApiError('Máy chủ này cần UID, chưa tạo đơn.');
     if (uids['${line['id']}'] case final u?) line['uid'] = u;
-    final id = await placeLine({
-      'customerKey': crmKey(c.page.id, c.customerName),
-      'psid': c.customerId,
-      'pageKey': c.page.id,
-      'pageName': c.page.name,
-      'pageAvatar': c.page.picture,
-      'customer': {'name': c.customerName},
-      'paidAmount': 0,
-    }, line);
+    // Ghi dấu trước khi gửi: app bị tắt giữa chừng thì lần sau vẫn biết mà hỏi. Không ghi được thì chưa gửi gì.
+    try {
+      await _mark(i, now());
+    } catch (e) {
+      throw ApiError('Chưa tạo đơn bù, chưa lưu được lên máy chủ: ${friendlyError(e)}');
+    }
+    final String id;
+    try {
+      id = await placeLine({
+        'customerKey': crmKey(c.page.id, c.customerName),
+        'psid': c.customerId,
+        'pageKey': c.page.id,
+        'pageName': c.page.name,
+        'pageAvatar': c.page.picture,
+        'customer': {'name': c.customerName},
+        'paidAmount': 0,
+      }, line);
+    } catch (e) {
+      if (!placeUnsure(e)) await _mark(i, 0).catchError((_) {}); // Baostar từ chối rõ ràng
+      rethrow;
+    }
     i.done = 'Đã tạo đơn bù #$id';
+    await _mark(i, 0).catchError((_) {}); // không xoá được dấu thì lần sau chỉ bị hỏi thừa
+  }
+
+  /// Văn đã xem Baostar thấy đơn bù có rồi: bỏ dấu, thôi hỏi.
+  Future<void> _clear(_Item i) async {
+    setState(() => busy = true);
+    try {
+      await _mark(i, 0, seen: now());
+      i.on = false;
+      i.error = '';
+    } catch (e) {
+      i.error = 'Chưa bỏ được cảnh báo: ${friendlyError(e)}';
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> _mark(_Item i, int at, {int? seen}) async {
+    if (!mounted) throw ApiError('Màn bảo hành đã đóng'); // đang gửi thì không tự đóng được: đã đăng xuất, không ghi vào kho người khác
+    final o = Cloud.items('orders').where((o) => o['id'] == i.o['id']).firstOrNull ?? i.o;
+    await Cloud.saveList('orders', upsert: [{...o, 'buUnsure': at, 'buSeenAt': ?seen}]);
+    i.o['buUnsure'] = at;
+    if (seen != null) i.o['buSeenAt'] = seen;
   }
 
   /// Báo khách đã nhận bảo hành: chữ sửa được, chỉ gửi khi bấm Gửi.
@@ -330,6 +382,20 @@ class _WarrantySheetState extends State<WarrantySheet> {
                   'Đã có đơn bù #${made['providerOrderId']} (${count(orderQty(made))}) ngày ${shortDate(made['at'])} · ${statusVi('${made['svcStatus'] ?? ''}')}',
                   style: const TextStyle(fontSize: 13, color: Bs.amber, fontWeight: FontWeight.w600),
                 ),
+              ),
+            if (i.buUnsure > 0 && i.done.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(left: 12, bottom: 4),
+                child: Text(
+                  '⚠️ Tạo đơn bù lúc ${shortDate(i.buUnsure)} chưa rõ Baostar đã nhận chưa. Xem Lịch sử đơn trên Baostar trước khi tạo lại.',
+                  style: const TextStyle(fontSize: 13, color: Bs.red),
+                ),
+              ),
+            if (i.buUnsure > 0 && i.done.isEmpty) TextButton(onPressed: locked ? null : () => _clear(i), child: const Text('Đã có đơn, bỏ cảnh báo')),
+            if (i.buSeenAt > 0 && i.buUnsure == 0 && i.done.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(left: 12, bottom: 4),
+                child: Text('Bạn đã xác nhận có đơn bù trên Baostar (${shortDate(i.buSeenAt)})', style: small),
               ),
             if (i.on && i.done.isEmpty)
               Padding(

@@ -1555,7 +1555,7 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() => payStep = 'Đang ghi nhận…');
     try {
       if (later) {
-        await Cloud.saveList('quotes', upsert: [paidQuote(q)]);
+        await Cloud.saveList('quotes', upsert: [paidQuote(await freshQuote(q))]);
         say('Đã ghi nhận, đơn lên lúc ${whenText(scheduleOf(q))}');
       } else {
         final ids = await placeWithProgress(context, q, onProgress: (d, n) => mounted ? setState(() => payStep = 'Đang tạo đơn $d/$n…') : null);

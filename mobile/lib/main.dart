@@ -165,6 +165,8 @@ class Session extends ChangeNotifier {
     // Chỉ khi người dùng tự bấm Đăng xuất mới xoá hết dữ liệu của tài khoản trên máy.
     final wipe = !keepBaostar;
     for (final k in prefs.getKeys().where((k) => wipe ? isAccountPrefKey(k) : isCachePrefKey(k)).toList()) {
+      // Đơn đã ghi rõ của tài khoản nào thì giữ chờ người đó đăng nhập lại (đơn của mình đã lưu xong mới cho đăng xuất).
+      if (k.startsWith(orderUnsavedKey) && unsavedOwner(prefs.getString(k)).isNotEmpty) continue;
       await prefs.remove(k);
     }
     clearPicCache();
@@ -849,11 +851,12 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 style: TextStyle(color: Bs.red, fontWeight: FontWeight.w600),
               ),
               onTap: () async {
-                final synced = await Cloud.flushWaiting();
+                await flushOrders().catchError((_) {});
+                final synced = await Cloud.flushWaiting() && !await ordersUnsaved();
                 if (!context.mounted) return;
                 if (!synced) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('🔒 Chưa đăng xuất được: máy đang giữ đơn / báo giá chưa đồng bộ, đăng xuất là mất. Máy chủ mở lại rồi thử lại.')),
+                    const SnackBar(content: Text('🔒 Chưa đăng xuất được: máy đang giữ đơn / báo giá chưa đồng bộ, đăng xuất là mất. Có mạng / máy chủ mở lại rồi thử lại.')),
                   );
                   return;
                 }
