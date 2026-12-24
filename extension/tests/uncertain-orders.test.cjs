@@ -5,7 +5,7 @@ global.window={};global.MetaAIProtocol={};require('../../js/lib/pure.js');const 
 const db={},els=[],asked=[];let reply,yes=()=>true,failSet=0,adds=0;
 const el=(tag,p={},...kids)=>{const e={tag,dataset:{},children:kids,style:{},classList:{add(){},remove(){},toggle(){}},append(...k){this.children.push(...k);},replaceChildren(...k){this.children=k;},querySelector:()=>null,querySelectorAll:()=>[],
   addEventListener(){},remove(){},showModal(){this.open=true;},close(){this.open=false;},...p};els.push(e);return e;};
-const ctx=vm.createContext({h:el,$:()=>null,toast(){},local:{get:()=>null,set(){}},uid:p=>p+Math.random().toString(36).slice(2),money:n=>n+'đ',confirm:t=>{asked.push(t);return yes(t);},
+const ctx=vm.createContext({h:el,$:()=>null,toast(){},local:{get:()=>null,set(){}},uid:p=>p+Math.random().toString(36).slice(2),money:n=>n+'đ',fmtTime:String,confirm:t=>{asked.push(t);return yes(t);},
   DB:{get:async(k,f)=>structuredClone(db[k]??f),set:async(k,v)=>{if(k==='shopOrdersV1'&&failSet){failSet--;throw Error('ổ đĩa đầy');}db[k]=structuredClone(v);}},
   App:{tab(){},tabs:{},current:()=>'',pages:[],listeners:{}},Pure,crypto,console,setInterval(){},setTimeout:f=>{setImmediate(f);return 0;},clearTimeout(){},
   document:{getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[],createElement:el,body:el('body'),addEventListener(){}},addEventListener(){},
@@ -41,5 +41,17 @@ const click=()=>els.filter(e=>e.tag==='button'&&/^(Tạo|Thử lại) \d+ đơn/
   // Bấm tạo đơn thì kho đồng bộ và thấy điện thoại đã tạo rồi: không tạo nữa.
   reset();ctx.App.vault={orderGate:async()=>{db.svcQuotesV1=[];return null;}};r=await auto();assert.equal(adds,0);assert.match(r.last,/đã được tạo đơn/);
   reset();ctx.App.vault={orderGate:async()=>null};assert.equal((await auto()).ok,1);
+  // Đơn bù bảo hành chưa rõ: đóng hộp mở lại vẫn nhớ, không tích sẵn, tạo lại phải hỏi; Baostar từ chối rõ ràng thì không ghi dấu.
+  const bu=async(tick)=>{els.length=0;await ctx.App.services.warrantyDialog({key:'1|lan',name:'Lan'});
+    els.find(e=>e.tag==='input'&&e.type==='checkbox'&&e.onchange&&!e['aria-label']).onchange({target:{checked:true}});
+    if(tick)els.filter(e=>e['aria-label']==='Bù cho đơn #55').pop().onchange({target:{checked:true}});
+    asked.length=0;await els.filter(e=>e.tag==='button'&&/^Bảo hành \d+ link/.test(e.textContent)).pop().onclick();};
+  const old=()=>db.shopOrdersV1.find(o=>o.id==='o55');
+  const cu=()=>{reset();db.shopOrdersV1=[{id:'o55',source:'service',at:Date.now()-9e8,status:'done',completedAt:Date.now()-8e8,svcStatus:'Completed',providerOrderId:'55',serviceId:'7',serviceName:'Follow',displayName:'Follow',link:'https://facebook.com/a',customerKey:'1|lan',items:[{name:'Follow',qty:100,price:1,cost:1}]}];};
+  cu();reply=()=>lost;await bu();assert.equal(adds,1);assert.ok(old().buUnsure,'ghi dấu vào đơn cũ');
+  reply=ok;await bu();assert.equal(adds,1,'mở lại hộp: không tích sẵn');
+  yes=t=>!/Có thể đã tạo/.test(t);await bu(true);assert.equal(adds,1,'chủ shop bấm Huỷ');assert.match(asked[0],/#55/);
+  yes=()=>true;await bu(true);assert.equal(adds,2);assert.equal(old().buUnsure,0);assert.equal(db.shopOrdersV1.filter(o=>o.warrantyFor==='o55').length,1);
+  cu();reply=()=>({status:200,json:{error:'Số dư không đủ'}});await bu();assert.equal(old().buUnsure,0);
   console.log('PASS: uncertain orders');process.exit();
 })().catch(e=>{console.error(e);process.exit(1);});
