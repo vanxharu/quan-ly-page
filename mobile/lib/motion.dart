@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 
 import 'theme.dart';
@@ -296,7 +297,8 @@ class _EmptyStateState extends State<EmptyState> with SingleTickerProviderStateM
   );
 }
 
-/// Nhấn thì thu nhỏ nhẹ (cảm giác bấm thật); không chặn thao tác bấm của con bên trong.
+/// Nhấn thì thu nhỏ nhẹ rồi nảy lại (cảm giác bấm thật); không chặn thao tác bấm của con bên trong.
+/// Chạm rất nhanh vẫn thu hết cỡ rồi mới nhả, để lần bấm nào cũng thấy hiệu ứng.
 class Pressable extends StatefulWidget {
   const Pressable({super.key, required this.child, this.scale = .97});
   final Widget child;
@@ -305,17 +307,93 @@ class Pressable extends StatefulWidget {
   State<Pressable> createState() => _PressableState();
 }
 
-class _PressableState extends State<Pressable> {
-  bool down = false;
-  void _set(bool v) => !mounted || down == v ? null : setState(() => down = v); // nhả tay sau khi mục đã biến mất khỏi danh sách
+class _PressableState extends State<Pressable> with SingleTickerProviderStateMixin {
+  late final AnimationController c = AnimationController(vsync: this, duration: const Duration(milliseconds: 90), reverseDuration: const Duration(milliseconds: 220))
+    ..addStatusListener((s) => s.isCompleted && !held ? c.reverse() : null);
+  late final curved = CurvedAnimation(parent: c, curve: Curves.easeOut, reverseCurve: Curves.easeInBack);
+  bool held = false;
+  Offset start = Offset.zero;
+
+  void _down(PointerDownEvent e) {
+    if (Motion.off(context)) return;
+    held = true;
+    start = e.position;
+    c.forward();
+  }
+
+  void _up() {
+    if (!held) return;
+    held = false;
+    if (c.isCompleted) c.reverse();
+  }
+
+  @override
+  void dispose() {
+    curved.dispose();
+    c.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => Listener(
-    onPointerDown: (_) => _set(true),
-    onPointerUp: (_) => _set(false),
-    onPointerCancel: (_) => _set(false),
-    child: AnimatedScale(scale: down ? widget.scale : 1, duration: const Duration(milliseconds: 110), curve: Curves.easeOut, child: widget.child),
+    onPointerDown: _down,
+    onPointerMove: (e) => (e.position - start).distance > kTouchSlop ? _up() : null, // đang cuộn, không phải bấm
+    onPointerUp: (_) => _up(),
+    onPointerCancel: (_) => _up(),
+    child: ScaleTransition(scale: Tween(begin: 1.0, end: widget.scale).animate(curved), child: widget.child),
   );
 }
+
+/// Viền nút co vào [inset] px: theme dùng khi nút đang bị nhấn, Material tự chuyển mượt giữa hai cỡ.
+class PressBorder extends OutlinedBorder {
+  PressBorder(this.base, [this.inset = 0]) : super(side: base.side);
+  final OutlinedBorder base;
+  final double inset;
+
+  static WidgetStateProperty<OutlinedBorder> button(OutlinedBorder base) =>
+      WidgetStateProperty.resolveWith((s) => PressBorder(base, s.contains(WidgetState.pressed) ? 2 : 0));
+
+  Rect _in(Rect r) => r.deflate(inset);
+
+  @override
+  PressBorder copyWith({BorderSide? side}) => PressBorder(base.copyWith(side: side), inset);
+  @override
+  PressBorder scale(double t) => PressBorder(base.scale(t) as OutlinedBorder, inset * t);
+  @override
+  ShapeBorder? lerpFrom(ShapeBorder? a, double t) => a is PressBorder
+      ? PressBorder(ShapeBorder.lerp(a.base, base, t)! as OutlinedBorder, a.inset + (inset - a.inset) * t)
+      : super.lerpFrom(a, t);
+  @override
+  Path getOuterPath(Rect rect, {TextDirection? textDirection}) => base.getOuterPath(_in(rect), textDirection: textDirection);
+  @override
+  Path getInnerPath(Rect rect, {TextDirection? textDirection}) => base.getInnerPath(_in(rect), textDirection: textDirection);
+  @override
+  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) => base.paint(canvas, _in(rect), textDirection: textDirection);
+  @override
+  bool operator ==(Object other) => other is PressBorder && other.base == base && other.inset == inset;
+  @override
+  int get hashCode => Object.hash(base, inset);
+}
+
+/// backgroundBuilder của mọi nút trong theme: cả vùng nút nhận chạm, chữ và biểu tượng thu nhỏ rồi nảy lại.
+Widget pressContent(BuildContext _, Set<WidgetState> states, Widget? child) =>
+    states.contains(WidgetState.disabled) ? child! : Pressable(scale: .93, child: child!);
+
+/// Hộp thoại phóng nhẹ từ giữa ra khi mở (showDialog mặc định chỉ hiện mờ dần).
+Future<T?> bsDialog<T>({required BuildContext context, required WidgetBuilder builder, bool barrierDismissible = true, Color? barrierColor}) => showDialog<T>(
+  context: context,
+  barrierDismissible: barrierDismissible,
+  barrierColor: barrierColor,
+  animationStyle: const AnimationStyle(duration: Motion.normal, reverseDuration: Motion.fast),
+  builder: (_) => Builder(
+    builder: (c) => Motion.off(c)
+        ? builder(c)
+        : ScaleTransition(
+            scale: ModalRoute.of(c)!.animation!.drive(Tween(begin: .88, end: 1.0).chain(CurveTween(curve: Curves.easeOutBack))),
+            child: builder(c),
+          ),
+  ),
+);
 
 /// Số đếm chạy lên khi đổi giá trị (doanh thu, số dư…). [format] đổi số thành chữ hiển thị.
 class CountUp extends StatelessWidget {

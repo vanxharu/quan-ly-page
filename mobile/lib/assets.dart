@@ -206,7 +206,7 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
     if (s == null || !mounted) return;
     final cur = auto[p.id] ?? const AutoOwn();
     final c = TextEditingController(text: '${cur.qty > 0 ? cur.qty.clamp(s.min, s.max) : (s.min > 100 ? s.min : 100)}');
-    final v = await showDialog<int>(
+    final v = await bsDialog<int>(
       context: context,
       builder: (d) => AlertDialog(
         title: Text('Số lượng mỗi bài mới · ${friendlyName(s)}'),

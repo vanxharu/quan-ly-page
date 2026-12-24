@@ -25,6 +25,7 @@ body.decoy{--brand:#4cc2ff;display:block;padding:0;background:linear-gradient(#1
 .decoy .left{font-size:12px;margin:6px 0 30px}.decoy .chips{display:flex;flex-wrap:wrap;gap:12px}
 .decoy .chip{height:36px;border-radius:12px;border:1px solid transparent;background:#2f2f2f;padding:0 14px}.decoy .chip:hover{border-color:#4cc2ff}
 .decoy .result{margin-top:24px;color:#ccc;font-size:13px;min-height:20px}.decoy .err{color:#ff99a4}
+button{transition:background .16s,scale .22s cubic-bezier(.3,2.2,.5,1)}button:not(:disabled):active{scale:.92;transition-duration:.16s,.08s}@media(prefers-reduced-motion:reduce){button{transition:none!important;scale:none!important}}
 </style></head><body><main class="card" id="card"></main><script>
 const q = new URLSearchParams(location.search), mode = q.get('mode'), card = document.getElementById('card');
 const el = (t, a = {}, ...c) => { const e = Object.assign(document.createElement(t), a); e.append(...c); return e; };

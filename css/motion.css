@@ -1,0 +1,24 @@
+/* Hiệu ứng chung cho mọi màn hình. Dùng scale/translate riêng (không dùng transform) để không đè transform sẵn có.
+   Hiệu ứng nhấn + gợn sóng nằm ở js/motion.js. Máy bật "Giảm chuyển động" thì tắt hết (workspace.css). */
+@keyframes mFade{from{opacity:0}}
+@keyframes mPanel{from{opacity:0;translate:0 14px}}
+@keyframes mPop{from{opacity:0;scale:.96;translate:0 -6px}}
+@keyframes mDialog{from{opacity:0;scale:.92;translate:0 12px}}
+@keyframes mToast{from{opacity:0;translate:0 24px}}
+@keyframes mRipple{from{scale:0;opacity:.28}to{scale:1;opacity:0}}
+
+/* Đổi tab, mở hộp thoại, menu, thông báo */
+.panel,.login{animation:mPanel .28s cubic-bezier(.2,.8,.2,1)}
+dialog[open]{animation:mDialog .26s cubic-bezier(.2,1.2,.4,1)}
+dialog[open]::backdrop{animation:mFade .2s ease-out}
+.page-menu,.popover,.ib-menu-pop,.bg-status-pop,.ib-emo-pop,.ib-msg-menu,.svc-more-menu,.tm-search-pop,.tm-menu{animation:mPop .16s ease-out}
+.pic-view{animation:mFade .18s ease-out}
+.toast{animation:mToast .28s cubic-bezier(.2,1.2,.4,1)}
+
+/* Rê chuột: nút nổi nhẹ */
+.btn,.icon-btn,.page-btn,.send-btn,.chip{transition:background .16s,border-color .16s,color .16s,box-shadow .16s,filter .16s}
+.btn:not(:disabled):hover,.icon-btn:not(:disabled):hover,.page-btn:hover,.send-btn:not(:disabled):hover,.chip:hover{box-shadow:0 3px 10px -3px #0000004d}
+
+/* Gợn sóng: lớp phủ đúng khung nút, không chèn gì vào trong nút */
+.m-ripple{position:fixed;overflow:hidden;pointer-events:none;z-index:9999;margin:0;padding:0;border:0}
+.m-ripple>i{position:absolute;border-radius:50%;background:currentColor;animation:mRipple .5s ease-out forwards}

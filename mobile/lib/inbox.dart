@@ -105,7 +105,7 @@ String dayLabel(DateTime t, [DateTime? today]) {
 }
 
 /// Xem ảnh to (bill chuyển khoản, ảnh chụp bài…): kéo hai ngón để phóng, chạm để đóng.
-void showImageFull(BuildContext context, String url) => showDialog<void>(
+void showImageFull(BuildContext context, String url) => bsDialog<void>(
   context: context,
   barrierColor: Colors.black87,
   builder: (c) => GestureDetector(
@@ -1657,7 +1657,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> block() async {
-    final ok = await showDialog<bool>(
+    final ok = await bsDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Chặn ${c.customerName}?'),
@@ -1817,7 +1817,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                       padding: const EdgeInsets.only(bottom: 4),
                                       child: ClipRRect(
                                         borderRadius: BorderRadius.circular(12),
-                                        child: GestureDetector(
+                                        child: Pressable(child: GestureDetector(
                                           onTap: () => showImageFull(context, u),
                                           child: Image.network(
                                             u,
@@ -1829,7 +1829,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                                 ? w
                                                 : const SizedBox(width: 150, height: 200, child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
                                           ),
-                                        ),
+                                        )),
                                       ),
                                     ),
                                   // Chữ thường (SelectableText nuốt cú chạm / bấm giữ): bấm giữ tin có mục Sao chép.
@@ -1960,15 +1960,15 @@ class _ChatScreenState extends State<ChatScreen> {
                                 ),
                               ),
                             bad
-                                ? GestureDetector(onTap: () => _send(m, failed[m]!), onLongPress: () => _dropFailed(m), child: bubble)
+                                ? Pressable(child: GestureDetector(onTap: () => _send(m, failed[m]!), onLongPress: () => _dropFailed(m), child: bubble))
                                 : sending
                                 ? bubble
-                                : GestureDetector(onLongPress: () => messageActions(m), child: bubble),
+                                : Pressable(child: GestureDetector(onLongPress: () => messageActions(m), child: bubble)),
                             // Cảm xúc Page đã thả: nằm đè mép dưới bong bóng như Messenger; chạm để đổi / gỡ.
                             if (reactions[m.id] case final r? when m.id.isNotEmpty)
                               Transform.translate(
                                 offset: const Offset(0, -8),
-                                child: GestureDetector(
+                                child: Pressable(child: GestureDetector(
                                   onTap: () => messageActions(m),
                                   child: Container(
                                     margin: const EdgeInsets.symmetric(horizontal: 10),
@@ -1980,7 +1980,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                     ),
                                     child: Text(r, style: const TextStyle(fontSize: 14)),
                                   ),
-                                ),
+                                )),
                               ),
                             if (lastMine) Padding(padding: const EdgeInsets.only(top: 1, bottom: 4, right: 2), child: _delivery(m)),
                             if (seenHere)

@@ -293,7 +293,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
     final others = session.pages.where((p) => p.id != pid).toList();
     final picked = <String>{for (final p in others) p.id};
     var general = true, keywords = true, menuToo = true, commentsToo = commentRules.isNotEmpty;
-    final ok = await showDialog<bool>(
+    final ok = await bsDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
@@ -594,14 +594,14 @@ class _PageBotScreenState extends State<PageBotScreen> {
                   value: exact,
                   onChanged: (v) => set(() => exact = v),
                 ),
-                SegmentedButton<bool>(
+                Pressable(child: SegmentedButton<bool>(
                   segments: const [
                     ButtonSegment(value: false, label: Text('Trả lời chữ'), icon: Icon(Icons.chat_bubble_outline)),
                     ButtonSegment(value: true, label: Text('Chạy kịch bản'), icon: Icon(Icons.account_tree_outlined)),
                   ],
                   selected: {useFlow},
                   onSelectionChanged: (v) => set(() => (useFlow = v.first, replyErr = null)),
-                ),
+                )),
                 const SizedBox(height: 8),
                 if (useFlow)
                   DropdownButtonFormField<String>(
@@ -857,7 +857,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
       Positioned(
         right: 16,
         bottom: 16,
-        child: FloatingActionButton.extended(onPressed: () => editRule(), icon: const Icon(Icons.add), label: const Text('Thêm')),
+        child: Pressable(scale: .93, child: FloatingActionButton.extended(onPressed: () => editRule(), icon: const Icon(Icons.add), label: const Text('Thêm'))),
       ),
     ],
   );
@@ -970,7 +970,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                 const SizedBox(height: 12),
                 Text('Nhắn tin riêng cho khách (Messenger)', style: Theme.of(ctx).textTheme.titleSmall),
                 const SizedBox(height: 6),
-                SegmentedButton<int>(
+                Pressable(child: SegmentedButton<int>(
                   segments: const [
                     ButtonSegment(value: 0, label: Text('Không')),
                     ButtonSegment(value: 1, label: Text('Nhắn chữ')),
@@ -978,7 +978,7 @@ class _PageBotScreenState extends State<PageBotScreen> {
                   ],
                   selected: {dm},
                   onSelectionChanged: (v) => set(() => (dm = v.first, err = null)),
-                ),
+                )),
                 const SizedBox(height: 8),
                 if (dm == 2)
                   DropdownButtonFormField<String>(
@@ -1205,12 +1205,12 @@ class _PageBotScreenState extends State<PageBotScreen> {
         Positioned(
           right: 16,
           bottom: 16,
-          child: FloatingActionButton.extended(
+          child: Pressable(scale: .93, child: FloatingActionButton.extended(
             heroTag: 'addComment',
             onPressed: () => editCommentRule(),
             icon: const Icon(Icons.add),
             label: const Text('Thêm'),
-          ),
+          )),
         ),
       ],
     );
@@ -1636,7 +1636,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
     final l = list;
     return Scaffold(
       appBar: AppBar(title: const Text('Tin nhắn nhanh'), bottom: loadingBar(saving || loading)),
-      floatingActionButton: FloatingActionButton.extended(onPressed: saving ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('Thêm mẫu')),
+      floatingActionButton: Pressable(scale: .93, child: FloatingActionButton.extended(onPressed: saving ? null : () => edit(), icon: const Icon(Icons.add), label: const Text('Thêm mẫu'))),
       body: RefreshIndicator(
         onRefresh: refresh,
         child: ListView(

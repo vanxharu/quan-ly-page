@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'baostar.dart' show BaostarStore;
+import 'theme.dart';
 
 /// Trang chủ Baostar từ địa chỉ API đã lưu (vd https://smm.baostar.net/api/v2 → https://smm.baostar.net/).
 Uri baostarHome(String apiUrl) {
@@ -32,7 +33,7 @@ Future<bool> openBaostarSupport(BuildContext context, String text) async {
   if (!context.mounted) return false;
   await Navigator.push(context, MaterialPageRoute(builder: (_) => BaostarTopupScreen(home, support: text)));
   if (!context.mounted) return false;
-  return await showDialog<bool>(
+  return await bsDialog<bool>(
         context: context,
         builder: (d) => AlertDialog(
           title: const Text('Đã gửi hỗ trợ cho Baostar chưa?'),

@@ -427,7 +427,7 @@ Future<List<String>> placeWithProgress(BuildContext context, Map quote, {void Fu
   if (unsure.isNotEmpty) {
     final names = unsure.map((l) => '${l['displayName'] ?? l['serviceName'] ?? ''}').where((n) => n.isNotEmpty).join(', ');
     retryUncertain =
-        await showDialog<bool>(
+        await bsDialog<bool>(
           context: context,
           builder: (d) => AlertDialog(
             title: const Text('Có thể đã tạo đơn rồi'),
@@ -1419,7 +1419,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         ],
         bottom: loadingBar(loading || syncing),
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: Pressable(scale: .93, child: FloatingActionButton.extended(
         heroTag: null, // màn chính giữ nhiều tab cùng lúc, trùng thẻ hiệu ứng
         onPressed: () async {
           final r = await Navigator.push<OrderResult>(context, MaterialPageRoute(builder: (_) => const NewOrderScreen()));
@@ -1434,7 +1434,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         },
         icon: const Icon(Icons.add),
         label: const Text('Tạo đơn'),
-      ),
+      )),
       body: RefreshIndicator(
         onRefresh: reload,
         // Phần đầu (số liệu, ô tìm, bộ lọc) dựng luôn; thẻ báo giá / đơn dựng dần theo chỗ cuộn tới,
@@ -1997,7 +1997,7 @@ bool customerSaysPaid(Map quote, Iterable<Message> fromCustomer) {
 }
 
 Future<bool> confirm(BuildContext context, String title, String body) async =>
-    await showDialog<bool>(
+    await bsDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(title),
@@ -2697,7 +2697,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   Future<void> editTotal(num current) async {
     _hideKeyboard();
     final c = TextEditingController(text: current > 0 ? '${current.round()}' : '');
-    final v = await showDialog<String>(
+    final v = await bsDialog<String>(
       context: context,
       builder: (d) => AlertDialog(
         title: const Text('Giá bán cuối cho khách'),
@@ -2728,7 +2728,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   Future<void> editQty([Map? only]) async {
     _hideKeyboard();
     final c = TextEditingController(text: only != null ? '${only['qty']}' : '');
-    final v = await showDialog<String>(
+    final v = await bsDialog<String>(
       context: context,
       builder: (d) => AlertDialog(
         title: Text(only != null ? 'Số lượng · ${_shortLink('${only['link']}')}' : 'Số lượng cho cả ${cart.length} link'),

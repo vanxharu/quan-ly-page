@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'main.dart';
+import 'theme.dart';
 
 Future<void> sendMessageTo(Conversation c, Map message) => fbPost('/${c.page.id}/messages', c.page.token, {
   'recipient': {'id': c.customerId},
@@ -120,7 +121,7 @@ class TestSend {
 
     void show(String text, {bool retry = false}) {
       if (inSheet && context.mounted) {
-        showDialog(
+        bsDialog(
           context: context,
           builder: (c) => AlertDialog(
             content: Text(text),

@@ -331,7 +331,7 @@ class _PostScreenState extends State<PostScreen> {
     }
     if (what == 'image' && text.text.trim().isEmpty) return toast('Viết hoặc tạo bài trước, ảnh sẽ vẽ theo nội dung bài.');
     if (what != 'image' && text.text.trim().isNotEmpty) {
-      final ok = await showDialog<bool>(
+      final ok = await bsDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
           title: const Text('Thay nội dung đang soạn?'),
@@ -419,7 +419,7 @@ class _PostScreenState extends State<PostScreen> {
         pp = TextEditingController(text: gpt.postPrompt),
         ip = TextEditingController(text: gpt.imagePrompt);
     var show = false, useApi = gpt.useApi;
-    final saved = await showDialog<bool>(
+    final saved = await bsDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
@@ -429,7 +429,7 @@ class _PostScreenState extends State<PostScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SegmentedButton<bool>(
+                Pressable(child: SegmentedButton<bool>(
                   segments: const [
                     ButtonSegment(value: false, label: Text('Tài khoản ChatGPT')),
                     ButtonSegment(value: true, label: Text('Khoá API')),
@@ -437,7 +437,7 @@ class _PostScreenState extends State<PostScreen> {
                   selected: {useApi},
                   showSelectedIcon: false,
                   onSelectionChanged: (v) => set(() => useApi = v.first),
-                ),
+                )),
                 const SizedBox(height: 8),
                 if (!useApi) ...[
                   const Text(
@@ -522,7 +522,7 @@ class _PostScreenState extends State<PostScreen> {
 
   /// Máy chưa cài Meta Business Suite: mời mở CH Play.
   Future<void> bsMissing() async {
-    final go = await showDialog<bool>(
+    final go = await bsDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Chưa cài Meta Business Suite'),
@@ -620,7 +620,7 @@ class _PostScreenState extends State<PostScreen> {
     }
     // Đăng lên nhiều Page là việc công khai, không tự gỡ được: hỏi lại một lần.
     if (pages.length > 1) {
-      final go = await showDialog<bool>(
+      final go = await bsDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
           title: Text('${when == null ? 'Đăng' : 'Hẹn đăng'} lên ${pages.length} Page?'),
@@ -709,7 +709,7 @@ class _PostScreenState extends State<PostScreen> {
     if (ok == pages.length) await clearDraft();
     if (!mounted) return alertLate();
     final firstId = done.values.firstWhere((id) => id.isNotEmpty, orElse: () => '');
-    await showDialog(
+    await bsDialog(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(
@@ -962,7 +962,7 @@ class _PostScreenState extends State<PostScreen> {
           const SizedBox(height: 4),
           const Text('Cách đăng', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
-          SegmentedButton<bool>(
+          Pressable(child: SegmentedButton<bool>(
             segments: const [
               ButtonSegment(value: false, icon: Icon(Icons.send_rounded), label: Text('Đăng từ app')),
               ButtonSegment(value: true, icon: Icon(Icons.business_center_outlined), label: Text('Business Suite')),
@@ -974,7 +974,7 @@ class _PostScreenState extends State<PostScreen> {
                     if (s.first && chosen.length > 1) setState(() => chosen.retainAll({chosen.first}));
                     setViaBs(s.first);
                   },
-          ),
+          )),
           if (viaBs) ...[
             const Padding(
               padding: EdgeInsets.only(top: 6),

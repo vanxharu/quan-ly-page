@@ -1,0 +1,5 @@
+CẢI TIẾN
+• **Mọi nút đều có hiệu ứng bấm**: nút, nút biểu tượng, nhãn lọc, nút tròn góc màn hình thu nhỏ khi nhấn rồi nảy lại. Chạm thật nhanh vẫn thấy.
+• Hộp thoại phóng nhẹ từ giữa ra khi mở.
+• Trong chat: nhấn vào tin nhắn, ảnh hoặc cảm xúc cũng có hiệu ứng.
+• Thấy rối mắt thì bật "Xoá ảnh động" hoặc "Giảm chuyển động" trong phần Trợ năng của điện thoại: app tắt hết hiệu ứng nhấn và phóng.

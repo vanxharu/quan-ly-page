@@ -146,7 +146,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
   }
 
   Future<void> clear() async {
-    final ok = await showDialog<bool>(
+    final ok = await bsDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Xoá nhật ký?'),

@@ -9,6 +9,7 @@ import 'api.dart';
 import 'inbox.dart';
 import 'main.dart';
 import 'notify.dart';
+import 'theme.dart';
 
 // Cấu hình Firebase do CI truyền vào (--dart-define, lấy từ secret GOOGLE_SERVICES_JSON). Thiếu → app chạy, chỉ không có thông báo.
 const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
@@ -150,7 +151,7 @@ class Push {
     await prefs.setBool('askedBattery', true);
     final ctx = navKey.currentContext;
     if (ctx == null || !ctx.mounted) return;
-    final go = await showDialog<bool>(
+    final go = await bsDialog<bool>(
       context: ctx,
       builder: (c) => AlertDialog(
         title: const Text('Cho app chạy nền'),

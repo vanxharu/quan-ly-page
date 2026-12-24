@@ -74,4 +74,73 @@ void main() {
     expect((Motion.fadeInFrame(ctx, img, null, false) as AnimatedOpacity).opacity, 0);
     expect((Motion.fadeInFrame(ctx, img, 0, false) as AnimatedOpacity).opacity, 1);
   });
+
+  double scaleOf(WidgetTester t, Finder f) => t.widget<ScaleTransition>(find.descendant(of: f, matching: find.byType(ScaleTransition)).first).scale.value;
+
+  testWidgets('Pressable: chạm nhanh vẫn thu nhỏ hết cỡ rồi nảy về, cuộn thì nhả ra', (t) async {
+    await t.pumpWidget(_app(Center(child: Pressable(scale: .9, child: Container(width: 100, height: 50, color: Bs.blue)))));
+    final f = find.byType(Pressable);
+    await t.tap(f);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 90));
+    expect(scaleOf(t, f), closeTo(.9, .001));
+    await t.pumpAndSettle();
+    expect(scaleOf(t, f), 1);
+    final g = await t.startGesture(t.getCenter(f));
+    await t.pumpAndSettle();
+    expect(scaleOf(t, f), closeTo(.9, .001));
+    await g.moveBy(const Offset(0, 40));
+    await t.pumpAndSettle();
+    expect(scaleOf(t, f), 1);
+    await g.up();
+  });
+
+  testWidgets('Mọi loại nút trong theme đều co lại khi giữ, nút tắt và máy giảm chuyển động thì không', (t) async {
+    Widget all(VoidCallback? on) => Column(
+      children: [
+        FilledButton(onPressed: on, child: const Text('a')),
+        FilledButton.tonal(onPressed: on, style: FilledButton.styleFrom(backgroundColor: Bs.red), child: const Text('b')),
+        OutlinedButton.icon(onPressed: on, icon: const Icon(Icons.add), label: const Text('c')),
+        ElevatedButton(onPressed: on, child: const Text('d')),
+        TextButton(onPressed: on, child: const Text('e')),
+        IconButton(onPressed: on, icon: const Icon(Icons.close)),
+      ],
+    );
+    final targets = [for (final x in 'abcde'.split('')) find.text(x), find.byIcon(Icons.close)];
+    Finder pressable(Finder x) => find.ancestor(of: x, matching: find.byType(Pressable)).first;
+    var n = 0;
+    await t.pumpWidget(_app(all(() => n++)));
+    for (final x in targets) {
+      final g = await t.startGesture(t.getCenter(x));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      expect(scaleOf(t, pressable(x)), closeTo(.93, .001), reason: '$x');
+      await g.up();
+      await t.pumpAndSettle();
+      expect(scaleOf(t, pressable(x)), 1);
+    }
+    expect(n, 6); // nút vẫn bấm được
+    await t.pumpWidget(_app(all(null)));
+    expect(find.byType(Pressable), findsNothing);
+    await t.pumpWidget(MediaQuery(data: const MediaQueryData(disableAnimations: true), child: _app(all(() {}))));
+    final g = await t.startGesture(t.getCenter(find.text('a')));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(scaleOf(t, pressable(find.text('a'))), 1);
+    await g.up();
+    await t.pumpAndSettle();
+  });
+
+  testWidgets('bsDialog phóng ra khi mở và trả đúng kết quả', (t) async {
+    late BuildContext ctx;
+    await t.pumpWidget(_app(Builder(builder: (c) => (ctx = c, const SizedBox()).$2)));
+    final r = bsDialog<int>(context: ctx, builder: (c) => AlertDialog(actions: [TextButton(onPressed: () => Navigator.pop(c, 7), child: const Text('ok'))]));
+    await t.pump();
+    final pop = find.ancestor(of: find.byType(AlertDialog), matching: find.byType(ScaleTransition)).first;
+    expect(t.widget<ScaleTransition>(pop).scale.value, closeTo(.88, .001));
+    await t.pumpAndSettle();
+    expect(t.widget<ScaleTransition>(pop).scale.value, 1);
+    await t.tap(find.text('ok'));
+    await t.pumpAndSettle();
+    expect(await r, 7);
+  });
 }

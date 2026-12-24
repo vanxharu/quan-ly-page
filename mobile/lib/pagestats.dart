@@ -516,7 +516,7 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
 
   Future<void> reply(Review r) async {
     final box = TextEditingController();
-    final text = await showDialog<String>(
+    final text = await bsDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Trả lời ${r.who.isEmpty ? 'đánh giá' : r.who}'),
@@ -566,7 +566,7 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
     final f = await ImagePicker().pickVideo(source: ImageSource.gallery, maxDuration: long ? null : const Duration(seconds: 90));
     if (f == null || !mounted) return;
     final box = TextEditingController();
-    final ok = await showDialog<bool>(
+    final ok = await bsDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Đăng $kind lên ${p.name}?'),
@@ -732,7 +732,7 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
     if (f == null || !mounted) return;
     final bytes = await f.readAsBytes();
     if (!mounted) return;
-    final ok = await showDialog<bool>(
+    final ok = await bsDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Đổi $what của ${p.name}?'),
@@ -765,7 +765,7 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
     }
     if (!mounted) return;
     final boxes = {for (final e in old.entries) e.key: TextEditingController(text: e.value)};
-    final ok = await showDialog<bool>(
+    final ok = await bsDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Sửa thông tin Page'),

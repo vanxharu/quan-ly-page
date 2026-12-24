@@ -428,7 +428,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             if (r?.text == null) {
               // Quay lại giữa chừng: hỏi dừng hay tạo tiếp.
               if (!mounted) break;
-              final go = await showDialog<bool>(
+              final go = await bsDialog<bool>(
                 context: context,
                 builder: (c) => AlertDialog(
                   title: const Text('Dừng tạo bài?'),
@@ -502,7 +502,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
       return toast('${noImg.length} bài chưa có ảnh (tạo ảnh lỗi). Thêm ảnh hoặc bấm Bỏ ảnh rồi hẹn lại.');
     }
     final names = {for (final i in todo) i.page.name}.join(', ');
-    final go = await showDialog<bool>(
+    final go = await bsDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Hẹn ${todo.length} bài lên Facebook?'),
@@ -532,7 +532,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     }
 
     var shown = true;
-    showDialog<void>(
+    bsDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => SchedProgressDialog(rows: rows, tick: tick),
@@ -583,7 +583,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     }
     if (!mounted) return;
     setState(() => working = '');
-    await showDialog(
+    await bsDialog(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(ok == todo.length ? 'Đã hẹn $ok bài' : 'Hẹn được $ok/${todo.length} bài'),

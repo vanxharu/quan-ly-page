@@ -151,7 +151,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     await loadUids([o]);
     if (!mounted) return;
     final text = TextEditingController(text: orderStatusMsg(o));
-    final ok = await showDialog<bool>(
+    final ok = await bsDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
         title: const Text('Nhắn khách'),

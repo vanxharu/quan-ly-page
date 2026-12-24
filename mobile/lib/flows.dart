@@ -258,7 +258,7 @@ class _FlowsScreenState extends State<FlowsScreen> {
     final hasSamples = flows.any((f) => f['name'] == 'Bảng giá theo nền tảng');
     return Scaffold(
       appBar: AppBar(title: const Text('Kịch bản bot'), bottom: loadingBar(loading)),
-      floatingActionButton: FloatingActionButton.extended(onPressed: () => open(), icon: const Icon(Icons.add), label: const Text('Kịch bản')),
+      floatingActionButton: Pressable(scale: .93, child: FloatingActionButton.extended(onPressed: () => open(), icon: const Icon(Icons.add), label: const Text('Kịch bản'))),
       body: RefreshIndicator(
         onRefresh: run,
         child: ListView(
@@ -428,7 +428,7 @@ class _FlowEditScreenState extends State<FlowEditScreen> {
   }
 
   Future<void> remove() async {
-    final ok = await showDialog<bool>(
+    final ok = await bsDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Xoá kịch bản "${f['name']}"?'),

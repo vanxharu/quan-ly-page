@@ -354,7 +354,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                           child: PageSelectField(selected: [p], onTap: loading ? null : pickPage),
                         ),
                         const SizedBox(width: 8),
-                        SegmentedButton<int>(
+                        Pressable(child: SegmentedButton<int>(
                           segments: const [
                             ButtonSegment(value: 7, label: Text('7 ngày')),
                             ButtonSegment(value: 28, label: Text('28 ngày')),
@@ -367,7 +367,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                                   setState(() => days = s.first);
                                   load();
                                 },
-                        ),
+                        )),
                       ],
                     ),
                   ),
@@ -920,7 +920,7 @@ Future<bool> pickAndPostStory(BuildContext context, FbPage p) async {
       ? await ImagePicker().pickVideo(source: ImageSource.gallery, maxDuration: const Duration(seconds: 60))
       : await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 90, maxWidth: 1440);
   if (f == null || !context.mounted) return false;
-  final ok = await showDialog<bool>(
+  final ok = await bsDialog<bool>(
     context: context,
     builder: (c) => AlertDialog(
       title: Text('Đăng tin lên ${p.name}?'),
