@@ -1,0 +1,4 @@
+TÍNH NĂNG MỚI
+• Ảnh vé gửi khách đổi theo **nền tảng và dịch vụ**: nền và logo Facebook xanh, TikTok đen, Instagram tím hồng, YouTube đỏ; đầu vé có hình follow, like, tim, view, bình luận, mắt live hoặc share đúng dịch vụ khách đặt. Dùng cho báo giá, đã nhận tiền, tiến độ, hoàn thành và bảo hành.
+• Đơn có nhiều nền tảng dùng nền xanh đậm, hiện **đủ logo**, mỗi dòng có logo riêng.
+• Nền tảng khác (Shopee, Telegram…) vẫn dùng vé xanh dương như cũ.

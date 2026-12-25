@@ -42,12 +42,7 @@ void main() {
     Cloud.data = {
       'svc': {
         'value': {
-          'invoice': {
-            'bin': '970422',
-            'acc': '19012345678901234567',
-            'holder': 'NGUYEN VAN A',
-            'note': 'Không đổi tên, không khoá bài trong lúc chạy đơn nha.',
-          },
+          'invoice': {'bin': '970422', 'acc': '19012345678901234567', 'holder': 'NGUYEN VAN A', 'note': 'Không đổi tên, không khoá bài trong lúc chạy đơn nha.'},
         },
       },
     };
@@ -104,6 +99,45 @@ void main() {
           ],
           <String>[],
         ),
+        'mix': (
+          TicketKind.quote,
+          [
+            quote({
+              'lines': [
+                l('Theo dõi cá nhân', 1000, 25000),
+                l('Tim video tên rất dài để thử xuống dòng nhiều lần', 500, 12500, 'https://vt.tiktok.com/abc'),
+                l('View', 1000, 100000, 'https://youtu.be/a'),
+                l('Bình luận', 10, 5000, 'https://www.instagram.com/p/Cx12ab'),
+              ],
+            }),
+          ],
+          <String>[],
+        ),
+        'tiktok': (
+          TicketKind.progress,
+          [
+            {...order('11', 'shipping', 340, 360), 'displayName': 'Tim video', 'link': 'https://www.tiktok.com/@lan/video/73'},
+          ],
+          <String>[],
+        ),
+        'instagram': (
+          TicketKind.paid,
+          [
+            quote({
+              'lines': [l('Mắt live', 200, 60000, 'https://www.instagram.com/lan')],
+            }),
+          ],
+          ['11'],
+        ),
+        'plain': (
+          TicketKind.quote,
+          [
+            quote({
+              'lines': [l('Follow shop', 200, 60000, 'https://shopee.vn/abc')],
+            }),
+          ],
+          <String>[],
+        ),
         'done1': (TicketKind.done, [order('11', 'done', 1250, 0)], <String>[]),
         'done2': (TicketKind.done, [order('11', 'done', 1, 0), order('12', 'done', 1, 0)], <String>[]),
       };
@@ -115,6 +149,23 @@ void main() {
         if (out != null) File('$out/${e.key}.png').writeAsBytesSync(png);
       }
     });
+  });
+
+  test('nền, logo theo nền tảng; hình theo dịch vụ', () {
+    String look(List<Map> o) {
+      final (th, logos, icon) = ticketLook(o);
+      return '${th.bg.first.toARGB32().toRadixString(16).substring(2)} ${logos.join(',')} $icon';
+    }
+
+    Map x(String n, [String u = '']) => {'displayName': n, 'link': u};
+    expect(look([x('Tim video', 'https://vt.tiktok.com/x')]), '010101 TikTok tim');
+    expect(look([x('Facebook · Follow cá nhân · VIP', '100012345')]), '1877f2 Facebook follow', reason: 'link chỉ là UID: xem tên dịch vụ');
+    expect(look([x('View', 'https://youtu.be/a'), x('Mắt live 60 phút', 'https://youtube.com/live/b')]), 'e00000 YouTube null');
+    expect(look([x('Like', 'https://fb.com/a'), x('Like', 'https://instagram.com/p/b')]), '1b2a5c Facebook,Instagram like');
+    expect(look([x('Follow shop', 'https://shopee.vn/a')]), 'dce7ff  follow', reason: 'nền tảng chưa có mẫu: vé xanh dương như trước');
+    for (final (n, k) in [('Bình luận Like', 'cmt'), ('Mắt live', 'live'), ('Tim live', 'tim'), ('View story', 'view'), ('Thành viên nhóm', 'follow'), ('Share', 'share')]) {
+      expect(ticketLook([x(n)]).$3, k, reason: n);
+    }
   });
 
   testWidgets('báo giá: gửi ảnh vé; không tải được QR thì gửi riêng ảnh QR', (t) async {
