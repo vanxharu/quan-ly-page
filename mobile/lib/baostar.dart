@@ -27,7 +27,7 @@ Future<File> _svcFile() async => File('${(await getApplicationSupportDirectory()
 
 Future<List<SmmService>> cachedServices(String key, {Duration maxAge = const Duration(days: 7)}) async {
   try {
-    final c = _svcRaw ??= jsonDecode(await (await _svcFile()).readAsString()) as Map;
+    final c = _svcRaw ??= await decodeJson(await (await _svcFile()).readAsString()) as Map;
     return c['key'] == key.hashCode && now() - (c['at'] as num) < maxAge.inMilliseconds ? parseServices(c['raw'], usdRate: usdRate) : [];
   } catch (_) {
     return [];
@@ -38,7 +38,7 @@ Future<List<SmmService>> freshServices(Baostar b) async {
   final raw = await b.rawServices(), list = parseServices(raw, usdRate: usdRate);
   if (list.isEmpty) throw ApiError('Baostar không trả về dịch vụ nào. Kiểm tra lại API key.');
   final c = _svcRaw = {'key': b.key.hashCode, 'at': now(), 'raw': raw};
-  unawaited(_svcFile().then((f) => f.writeAsString(jsonEncode(c))).then((_) {}, onError: (_) {}));
+  unawaited(_svcFile().then((f) async => f.writeAsString(await encodeJsonOff(c))).then((_) {}, onError: (_) {}));
   return list;
 }
 
@@ -868,18 +868,19 @@ bool inFilter(Map o, String f, {required bool quote}) => switch (f) {
 const _vi = {'a': 'àáạảãâầấậẩẫăằắặẳẵ', 'e': 'èéẹẻẽêềếệểễ', 'i': 'ìíịỉĩ', 'o': 'òóọỏõôồốộổỗơờớợởỡ', 'u': 'ùúụủũưừứựửữ', 'y': 'ỳýỵỷỹ', 'd': 'đ'};
 
 /// Chữ thường, bỏ dấu tiếng Việt ("Lân" → "lan") để tìm không cần gõ dấu.
-String foldVi(String s) {
-  var t = s.toLowerCase().replaceAll(_marks, '');
-  _viRe.forEach((k, re) => t = t.replaceAll(re, k));
-  return t;
-}
+String foldVi(String s) => _fold(s);
 
-// Dựng biểu thức một lần: foldVi chạy cho từng khách / đơn mỗi lần gõ tìm.
-final _marks = RegExp('[\u0300-\u036f]');
-final _viRe = {for (final e in _vi.entries) e.key: RegExp('[${e.value}]')};
+// Chạy cho từng khách / đơn mỗi lần gõ tìm: đổi mọi chữ có dấu trong một lượt và nhớ kết quả.
+final _fold = memoized((s) => s.toLowerCase().replaceAllMapped(_viRe, (m) => _viBase[m[0]] ?? ''));
+final _viBase = {
+  for (final e in _vi.entries)
+    for (final c in e.value.split('')) c: e.key,
+};
+final _viRe = RegExp('[\u0300-\u036f${_vi.values.join()}]');
 
 /// Tìm theo tên khách / mã chuyển khoản / mã đơn / link (bỏ dấu #, không cần gõ dấu), mọi từ phải khớp.
 bool orderMatches(Map o, String q) {
+  if (q.trim().isEmpty) return true; // không tìm gì: khỏi dựng chữ để so cho cả nghìn đơn
   final links = {'${o['link'] ?? ''}', for (final l in (o['lines'] as List? ?? const []).whereType<Map>()) '${l['link'] ?? ''}'};
   final hay = foldVi(
     '${o['customer']?['name'] ?? ''} ${o['payCode'] ?? ''} ${o['providerOrderId'] ?? ''} ${links.join(' ')} ${links.map(normLink).join(' ')}',
@@ -897,7 +898,8 @@ final _rawName = RegExp(r'\||\bS\d+\b|\bKBH\b|\bBH\b|tài nguyên|server|\bsv\s?
 
 /// Đoán tên dịch vụ cho khách từ tên máy chủ: loại (like, follow, view…) + nền tảng. Không lộ tên máy chủ.
 /// Loại dịch vụ trong một đoạn chữ (tên máy chủ hoặc tin khách), null = không nhận ra.
-String? kindOf(String text) {
+String? kindOf(String text) => _kind(text);
+final _kind = memoized<String?>((text) {
   final l = text.toLowerCase();
   bool has(String re) => RegExp(re).hasMatch(l);
   return has(r'comment|bình luận|\bcmt\b')
@@ -917,7 +919,7 @@ String? kindOf(String text) {
       : has(r'like|cảm xúc|\btim\b|love|reaction')
       ? 'Like bài viết'
       : null;
-}
+});
 
 /// Đoán tên dịch vụ cho khách từ tên máy chủ: loại (like, follow, view…) + nền tảng. Không lộ tên máy chủ.
 String guessService(String text) {
@@ -1830,7 +1832,8 @@ const _keyParams = {'v', 'id', 'story_fbid', 'fbid', 'list'};
 /// Khoá so trùng một link: bỏ http(s)://, www./m./web./mbasic., mã theo dõi, #…, dấu / cuối; giữ tham số định danh
 /// (youtube.com/watch?v=…, facebook.com/profile.php?id=…). Trước đây dupOf bỏ hết phần ?… (mọi video YouTube
 /// thành "cùng link") còn không bỏ www./m. (link m.facebook.com không thấy trùng với www.facebook.com).
-String normLink(String l) {
+String normLink(String l) => _norm(l);
+final _norm = memoized((l) {
   var t = l.trim().replaceFirst(RegExp(r'#.*$'), '').replaceFirst(RegExp(r'^https?://', caseSensitive: false), '');
   t = t.replaceFirst(RegExp(r'^(www|m|web|mbasic)\.', caseSensitive: false), '');
   final q = t.indexOf('?');
@@ -1845,7 +1848,7 @@ String normLink(String l) {
   }
   path = path.replaceFirst(RegExp(r'/+$'), '');
   return (keep.isEmpty ? path : '$path?${keep.join('&')}').toLowerCase();
-}
+});
 
 /// Như dupOf của PC: cùng link + máy chủ đã có trong báo giá đang làm, hoặc có đơn / báo giá trong 24 giờ. '' = không trùng.
 String dupOf(Map l, {List<Map> cart = const [], required List<Map> orders, required List<Map> quotes}) {
@@ -2232,12 +2235,13 @@ const platforms = [
   ('X', 'x.com', r'twitter|\bx\.com'),
   ('Google', 'google.com', r'google|map'),
 ];
-(String, String)? platformOf(String text) {
+(String, String)? platformOf(String text) => _platform(text);
+final _platform = memoized<(String, String)?>((text) {
   for (final (name, domain, re) in platforms) {
     if (RegExp(re, caseSensitive: false).hasMatch(text)) return (name, domain);
   }
   return null;
-}
+});
 
 Widget platformLogo(String text, {double size = 28}) {
   final p = platformOf(text);
@@ -2374,6 +2378,12 @@ final _childName = RegExp(
   caseSensitive: false,
 );
 
+/// Tách đuôi cảm xúc khỏi tên máy chủ: "FB Tây - Love" → ("FB Tây", "Love"); không có đuôi → null.
+final _childOf = memoized<(String, String)?>((name) {
+  final m = _childName.firstMatch(name.trim());
+  return m == null ? null : (m[1]!.replaceAll(RegExp(r'[\s|:\-(]+$'), ''), m[2]!);
+});
+
 /// Nhóm cảm xúc: kho chung trước; máy chủ chưa có trong kho thì ghép theo tên: "X (Love)" / "X - Love" là con của "X".
 SvcTree svcTreeOf(List<SmmService> all, Map part) {
   final t = treeOf(part);
@@ -2383,10 +2393,10 @@ SvcTree svcTreeOf(List<SmmService> all, Map part) {
   };
   for (final s in all) {
     if (t.containsKey(s.id)) continue;
-    final m = _childName.firstMatch(s.name.trim());
-    final root = m == null ? null : byName[m[1]!.replaceAll(RegExp(r'[\s|:\-(]+$'), '').toLowerCase()];
+    final m = _childOf(s.name);
+    final root = m == null ? null : byName[m.$1.toLowerCase()];
     if (root != null && root.id != s.id) {
-      t[s.id] = (root.id, m![2]!);
+      t[s.id] = (root.id, m!.$2);
       t.putIfAbsent(root.id, () => ('', ''));
     }
   }
@@ -2394,8 +2404,8 @@ SvcTree svcTreeOf(List<SmmService> all, Map part) {
   final orphans = <String, List<(SmmService, String)>>{};
   for (final s in all) {
     if (t.containsKey(s.id)) continue;
-    final m = _childName.firstMatch(s.name.trim());
-    if (m != null) (orphans[m[1]!.replaceAll(RegExp(r'[\s|:\-(]+$'), '').toLowerCase()] ??= []).add((s, m[2]!));
+    final m = _childOf(s.name);
+    if (m != null) (orphans[m.$1.toLowerCase()] ??= []).add((s, m.$2));
   }
   for (final g in orphans.values.where((g) => g.length > 1)) {
     final h = g.firstWhere((x) => x.$2.toLowerCase() == 'like', orElse: () => g.first);
@@ -2453,10 +2463,19 @@ List<SmmService> reactionFamily(List<SmmService> all, SmmService s, SvcTree t) {
 
 /// Tên hiển thị của máy chủ ở bước chọn: máy chủ gốc có cảm xúc thì bỏ đuôi "(like)" / "- love".
 String svcTitle(SmmService s, SvcTree t) {
-  if (!t.values.any((v) => v.$1 == s.id)) return s.name.trim();
-  final m = _childName.firstMatch(s.name.trim());
-  return m == null ? s.name.trim() : m[1]!.replaceAll(RegExp(r'[\s|:\-(]+$'), '');
+  if (childCount(t, s.id) == 0) return s.name.trim();
+  return _childOf(s.name)?.$1 ?? s.name.trim();
 }
+
+/// Số máy chủ con (cảm xúc) của máy chủ [id]. Đếm một lần cho mỗi bảng nhóm (mỗi dòng ở bước chọn dịch vụ đều hỏi).
+int childCount(SvcTree t, String id) => (_kids[t] ??= () {
+  final n = <String, int>{};
+  for (final v in t.values) {
+    n[v.$1] = (n[v.$1] ?? 0) + 1;
+  }
+  return n;
+}())[id] ?? 0;
+final _kids = Expando<Map<String, int>>();
 
 /// Máy chủ hay dùng: đếm theo đơn + báo giá (chung với PC), nhiều nhất trước.
 List<String> usedServiceIds(List<Map> orders, List<Map> quotes, SvcTree t) {
@@ -3341,9 +3360,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   // ── Bước 1: chọn dịch vụ: máy chủ Baostar xếp theo nhóm ──
   Widget _picker() {
     final cs = Theme.of(context).colorScheme;
-    final words = foldVi(search.text).split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+    final words = foldVi(search.text).split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
     bool platOk(String text) => platform == null || platformOf(text)?.$1 == platform;
-    bool match(SmmService s) => platOk('${s.category} ${s.name}') && words.every(foldVi('${s.id} ${s.name} ${s.category}').contains);
+    bool match(SmmService s) => platOk('${s.category} ${s.name}') && (words.isEmpty || words.every(foldVi('${s.id} ${s.name} ${s.category}').contains));
     final groups = <String, List<SmmService>>{};
     final ids = {for (final s in all) s.id};
     // Máy chủ con (cảm xúc) gộp vào máy chủ gốc như PC; chọn cảm xúc ở bước sau.
@@ -3441,7 +3460,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 '${e.value.length} máy chủ · từ ${unitCost(e.value.map((s) => s.rate).reduce(min))}/đv',
                 style: const TextStyle(fontSize: 12),
               ),
-              children: [for (final s in e.value..sort((a, b) => a.rate.compareTo(b.rate))) _svcTile(s)],
+              // Builder: nhóm đang đóng thì chưa dựng dòng nào (cả nghìn máy chủ), mở ra mới dựng.
+              children: [
+                Builder(builder: (_) => Column(children: [for (final s in e.value..sort((a, b) => a.rate.compareTo(b.rate))) _svcTile(s)])),
+              ],
             ),
           ),
         if (all.isNotEmpty && groups.isEmpty)
@@ -3455,7 +3477,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
   /// Một máy chủ: tên gọn (bỏ đuôi cảm xúc, bỏ tên nhóm lặp lại), số cảm xúc chọn được, giá gốc.
   Widget _svcTile(SmmService s, {bool logo = false}) {
-    final nRx = tree.values.where((v) => v.$1 == s.id).length;
+    final nRx = childCount(tree, s.id);
     var name = svcTitle(s, tree);
     if (!logo && s.category.isNotEmpty && name.toLowerCase().startsWith(s.category.toLowerCase()) && name.length > s.category.length + 2) {
       name = name.substring(s.category.length).replaceFirst(RegExp(r'^[\s|:\-]+'), '');
@@ -3602,7 +3624,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                       label: const Text('Sửa số lượng hàng loạt'),
                     ),
                   ),
-                for (final (l, sl) in [for (var i = 0; i < cart.length; i++) (cart[i], _cartSells[i])])
+                for (final (l, sl) in [for (final (i, v) in _cartSells.indexed) (cart[i], v)])
                   Card(
                     margin: const EdgeInsets.only(bottom: 4),
                     child: ListTile(

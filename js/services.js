@@ -385,7 +385,8 @@
     else if (/^-?\d+,\d{1,2}$/.test(t)) t = t.replace(',', '.');
     else t = t.replace(/,/g, '');
     return Number(t); };
-  const m2 = v => `${(Number(v) || 0).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}đ`;
+  const fmt2 = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
+  const m2 = v => `${fmt2.format(Number(v) || 0)}đ`;
   const pct = (sell, cost) => cost > 0 ? ` (${Math.round((sell - cost) / cost * 100)}%)` : '';
   const orderOf = o => ({ sell: (o.items?.[0]?.price || 0) * (o.items?.[0]?.qty || 0), cost: (o.items?.[0]?.cost || 0) * (o.items?.[0]?.qty || 0) });
 
@@ -2567,7 +2568,7 @@
 
   // ── Tab Dịch vụ ──
   const PERIODS = [['7d', '7 ngày'], ['30d', '30 ngày'], ['month', 'Tháng này'], ['all', 'Tất cả']];
-  let period = '30d', q = '', refillOk = new Set(), stF = 'all';
+  let period = '30d', q = '', refillOk = new Set(), stF = 'all', limit = 100, qLimit = 100;
   let view = (() => { try { return localStorage.getItem('svView') || 'orders'; } catch { return 'orders'; } })(); // Tổng quan / Báo giá / Đơn / Giá & cài đặt
   const since = () => { const d = new Date(); if (period === '7d') return Date.now() - 7 * 864e5; if (period === '30d') return Date.now() - 30 * 864e5; if (period === 'month') return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); return 0; };
   const quoteState = q => q.state === 'paid' ? q.scheduleAt > Date.now() ? ['⏰ Tự lên đơn ' + fmtTime(q.scheduleAt), 'pending'] : ['Đã thu, chưa tạo đơn', 'err'] : expired(q) ? ['Hết hạn', 'pending'] : q.paidAmount ? ['Thiếu ' + money(amountDue(q)), 'pending'] : ['Chờ thanh toán', 'pending'];
@@ -2644,7 +2645,7 @@
         h('span', { className: 'hint', textContent: 'Khách trả tiền trước → bấm "Đã nhận tiền" → kiểm tra → tạo đơn Baostar.' })),
       list.length ? h('div', { className: 'scroll' }, h('table', {},
         h('thead', {}, h('tr', {}, ...['Mã TT', 'Báo giá / hạn', 'Khách / Page', 'Dịch vụ', 'Link', 'SL', 'Khách trả', 'So với giá gói', 'Lãi dự kiến', 'Trạng thái', ''].map(t => h('th', { textContent: t })))),
-        h('tbody', {}, ...list.map(q => { const [st, cls] = quoteState(q); return h('tr', { className: rank(q) === 2 ? 'svc-row off' : '' },
+        h('tbody', {}, ...list.slice(0, qLimit).map(q => { const [st, cls] = quoteState(q); return h('tr', { className: rank(q) === 2 ? 'svc-row off' : '' },
           h('td', {}, h('strong', { textContent: q.payCode })),
           h('td', {}, fmtTime(q.at), h('div', { className: 'hint', textContent: 'hạn ' + fmtTime(q.expiresAt) })),
           h('td', {}, q.customer?.name || '—', h('div', { className: 'hint', textContent: App.pageById(q.pageKey)?.name || q.pageName || '' })),
@@ -2654,7 +2655,7 @@
           h('td', {}, money(q.sell), q.paidAmount ? h('div', { className: 'hint', textContent: 'đã nhận ' + money(q.paidAmount) }) : null),
           vsCell(q), h('td', { className: q.sell - q.cost < 0 ? 'neg' : '', textContent: money(q.sell - q.cost) }),
           h('td', {}, h('span', { className: 'status svc-pill ' + cls, textContent: st }), q.lastError ? h('div', { className: 'neg hint', textContent: q.lastError }) : null, q.payNote ? h('div', { className: 'hint', textContent: q.payNote }) : null),
-          h('td', {}, quoteActions(q))); })))) : h('p', { className: 'hint', textContent: 'Chưa có báo giá nào đang chờ.' }));
+          h('td', {}, quoteActions(q))); }))), moreBtn(list.length, qLimit, () => { qLimit += 200; drawQuotes(qs); })) : h('p', { className: 'hint', textContent: 'Chưa có báo giá nào đang chờ.' }));
   }
   // Thẻ "📉 Đơn bị tụt" (app tự phát hiện): mỗi khách 1 dòng, bấm 1 nút bảo hành (refill miễn phí) + nhắn khách.
   async function drawDrops() {
@@ -2676,6 +2677,7 @@
   }
   App.tab('services', {
     mount(el) {
+      const search = later(() => this.refresh());
       el.append(
         // Đầu tab: hàng 1 = số dư + nạp tiền | 2 nút tạo chính; hàng 2 = tab con + kỳ; việc phụ gom vào "⋯ Khác".
         h('div', { className: 'svc-head' },
@@ -2700,7 +2702,7 @@
         h('div', { className: 'card', id: 'svQuotes', 'data-v': 'quotes' }),
         h('div', { className: 'card', 'data-v': 'orders' },
           h('div', { className: 'toolbar' }, h('div', { className: 'chips grow', id: 'svStatus' }),
-            h('input', { type: 'search', placeholder: '🔍 Khách, link, dịch vụ, mã đơn…', style: 'width:240px', oninput: e => { q = norm(e.target.value); this.refresh(); } })),
+            h('input', { type: 'search', placeholder: '🔍 Khách, link, dịch vụ, mã đơn…', style: 'width:240px', oninput: e => { q = norm(e.target.value); limit = 100; search(); } })),
           h('div', { className: 'scroll', id: 'svOrders' })),
         h('div', { id: 'svSettings', className: 'svc-settings' }));
     },
@@ -2710,7 +2712,8 @@
       { const pa = priceAlertCard(await DB.get(ALERTS, []), s); $('svPriceAlerts').replaceChildren(...(pa ? [pa] : [])); }
       drawDrops().catch(() => {});
       $('svPeriod').replaceChildren(...PERIODS.map(([k, t]) => h('button', { type: 'button', className: 'chip', 'aria-pressed': String(period === k), textContent: t, onclick: () => { period = k; this.refresh(); } })));
-      const all = (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && o.at >= from);
+      const orders = await DB.get(ORDERS, []);
+      const all = orders.filter(o => o.source === 'service' && o.at >= from);
       refillOk = new Set(); if (s.apiKey) try { for (const x of await services()) if (x.refill || warrantyName(x.name)) refillOk.add(x.id); } catch {}
       const found = all.filter(o => !q || norm([o.customer?.name, o.link, o.serviceName, o.displayName, '#' + o.providerOrderId, o.payCode, App.pageById(o.pageKey)?.name].join(' ')).includes(q.replace(/^#/, '')) || norm('#' + o.providerOrderId).includes(q)).sort((a, b) => b.at - a.at);
       const bad = o => o.status !== 'done' && (/error|fail|partial/i.test(o.svcStatus || '') || (o.status === 'cancelled' && (o.paidAmount || o.payCode)));
@@ -2728,7 +2731,7 @@
       const stale = qs.filter(x => x.state === 'quote' && !x.paidAmount && Date.now() - (x.expiresAt || 0) > 7 * 864e5);
       if (stale.length) { qs = qs.filter(x => !stale.includes(x)); await DB.set(QUOTES, qs); }
       const waiting = qs.filter(x => x.state === 'quote' && !expired(x));
-      drawQuotes(qs); drawVip(await DB.get(ORDERS, []), qs);
+      drawQuotes(qs); drawVip(orders, qs);
       const nBad = all.filter(o => o.status !== 'done' && (/error|fail|partial/i.test(o.svcStatus || '') || (o.status === 'cancelled' && (o.paidAmount || o.payCode)))).length;
       const VIEWS = [['overview', '📊 Tổng quan', 0], ['quotes', '🧾 Báo giá', waiting.length + qs.filter(x => x.state === 'paid').length], ['orders', '📦 Đơn', nBad], ['prices', '💲 Bảng giá', 0], ['settings', '⚙ Cài đặt', 0]];
       $('svViews').replaceChildren(...VIEWS.map(([k, t, n]) => h('button', { type: 'button', role: 'tab', className: 'svc-view-btn', 'aria-selected': String(view === k),
@@ -2737,7 +2740,7 @@
       applyView();
       // Thẻ số liệu có biểu tượng + màu; doanh thu / lời / số đơn so với kỳ trước cùng độ dài (▲ tăng xanh, ▼ giảm đỏ).
       const prevFrom = from ? from - (Date.now() - from) : 0;
-      const prev = from ? (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && o.at >= prevFrom && o.at < from && o.status !== 'cancelled' && o.status !== 'returned') : null;
+      const prev = from ? orders.filter(o => o.source === 'service' && o.at >= prevFrom && o.at < from && o.status !== 'cancelled' && o.status !== 'returned') : null;
       const pRev = prev ? prev.reduce((t, o) => t + orderSell(o), 0) : 0, pCost = prev ? prev.reduce((t, o) => t + orderOf(o).cost, 0) : 0;
       const delta = (cur, old) => { if (!prev) return null; if (!old) return cur ? { up: true, txt: 'mới' } : null; const p = Math.round((cur - old) / Math.abs(old) * 100); return { up: p >= 0, txt: (p >= 0 ? '+' : '') + p + '%' }; };
       const vs = all.reduce((t, o) => t + (vsList(o) || 0), 0), margin = sum.revenue ? Math.round(sum.profit / sum.revenue * 100) : 0;
@@ -2759,7 +2762,7 @@
           k.d && per ? h('span', { className: 'hint', textContent: ' kỳ trước' }) : null, k.sub ? h('span', { className: 'hint', textContent: (k.d ? ' · ' : '') + k.sub }) : null))));
       $('svOrders').replaceChildren(list.length ? h('table', {},
         h('thead', {}, h('tr', {}, ...['Mã đơn', 'Khách', 'Dịch vụ', 'SL', 'Tiền (bán · gốc · lời)', 'Trạng thái', 'Gửi khách'].map(t => h('th', { textContent: t })))),
-        h('tbody', {}, ...list.map(o => { const { sell, cost } = orderOf(o); return h('tr', {},
+        h('tbody', {}, ...list.slice(0, limit).map(o => { const { sell, cost } = orderOf(o); return h('tr', {},
           h('td', {}, h('button', { type: 'button', className: 'svc-code', title: 'Mã đơn Baostar · bấm để chép', textContent: o.providerOrderId ? '#' + o.providerOrderId : '—',
             onclick: () => o.providerOrderId && navigator.clipboard.writeText(String(o.providerOrderId)).then(() => toast('Đã chép mã đơn ' + o.providerOrderId)) }),
             o.payCode ? h('div', { className: 'hint', textContent: 'báo giá ' + o.payCode }) : null),
@@ -2779,8 +2782,11 @@
           h('td', {}, h('div', { className: 'row', style: 'gap:4px;flex-wrap:nowrap' },
             h('button', { type: 'button', className: 'btn btn-ghost btn-sm', title: o.invoiceSentAt ? 'Đã gửi đơn lúc ' + fmtTime(o.invoiceSentAt) : 'Xuất đơn gửi khách', textContent: o.invoiceSentAt ? '📤 ✓' : '📤 Đơn', onclick: () => invoiceDialog(o, o.payCode ? 'paid' : 'new') }),
             (o.refillable || refillOk.has(String(o.serviceId))) && o.status !== 'cancelled' ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', title: 'Yêu cầu Baostar bảo hành (bù số lượng tụt)', textContent: '🛡', onclick: () => requestRefill(o) }) : null,
-            h('button', { type: 'button', className: 'btn btn-ghost btn-sm', title: o.progressSentAt ? 'Đã báo tiến độ lúc ' + fmtTime(o.progressSentAt) : 'Báo tiến độ cho khách', textContent: '📊', onclick: async () => { await refreshStatus([o]).catch(() => {}); const f = (o.payCode && o.groupSize > 1 && await groupOf(o.payCode)) || (await DB.get(ORDERS, [])).find(y => y.id === o.id) || o; invoiceDialog(f, 'progress'); } })))); }))) : h('div', { className: 'empty', textContent: 'Chưa có đơn dịch vụ trong khoảng này. Tạo đơn từ Hộp thư (nút "＋ Tạo đơn dịch vụ") hoặc nút ＋ Tạo đơn.' }));
-      drawSettings(s, this); applyView();
+            h('button', { type: 'button', className: 'btn btn-ghost btn-sm', title: o.progressSentAt ? 'Đã báo tiến độ lúc ' + fmtTime(o.progressSentAt) : 'Báo tiến độ cho khách', textContent: '📊', onclick: async () => { await refreshStatus([o]).catch(() => {}); const f = (o.payCode && o.groupSize > 1 && await groupOf(o.payCode)) || (await DB.get(ORDERS, [])).find(y => y.id === o.id) || o; invoiceDialog(f, 'progress'); } })))); }))) : h('div', { className: 'empty', textContent: 'Chưa có đơn dịch vụ trong khoảng này. Tạo đơn từ Hộp thư (nút "＋ Tạo đơn dịch vụ") hoặc nút ＋ Tạo đơn.' }),
+        moreBtn(list.length, limit, () => { limit += 200; this.refresh(); }));
+      // Bảng giá / cài đặt rất dài: chỉ dựng lại khi đang mở phần đó (lần đầu luôn dựng: tự tạo gói bán, có sẵn ô API key).
+      if (!$('svSettings').firstChild || !['overview', 'quotes', 'orders'].includes(view)) drawSettings(s, this);
+      applyView();
       if (s.apiKey) vndBalance().then(r => { const b = $('svBalance'); b.textContent = Number.isFinite(r.v) ? `💰 Số dư Baostar: ${r.approx ? '≈ ' : ''}${r.v.toLocaleString('vi-VN')}đ` : '⚠ ' + r.why; b.dataset.note = r.note || r.why || ''; })
         .catch(e => { const b = $('svBalance'); b.textContent = apiBad ? '⚠ API key lỗi' : '⚠ Số dư: ' + e.message; b.dataset.note = e.message; });
       else $('svBalance').textContent = '💰 Chưa nhập API key';
@@ -2863,7 +2869,7 @@
       const ok = x => (!f || norm(x.name + ' ' + x.category + ' ' + x.id + ' ' + noteLines(x.notes).join(' ')).includes(f)) && (!filt.plat || x.platform === filt.plat) && (!filt.type || x.category === filt.type)
         && (!filt.state || (filt.state === 'nofill' ? prices[x.id] == null : filt.state === 'fast' || filt.state === 'slow' ? speedOf(x).kind === filt.state : stateOf(x)[1] === filt.state));
       const kidsOf = new Map(); for (const x of list) if (x.parent) (kidsOf.get(x.parent) || kidsOf.set(x.parent, []).get(x.parent)).push(x);
-      const heads = list.filter(x => !x.parent || !list.some(y => y.id === x.parent));
+      const ids = new Set(list.map(x => x.id)), heads = list.filter(x => !x.parent || !ids.has(x.parent));
       const top = heads.filter(x => ok(x) || (kidsOf.get(x.id) || []).some(ok));
       shown = top.flatMap(x => [x, ...(kidsOf.get(x.id) || [])]);
       const body = []; let lastPlat = null, lastGroup = null, n = 0;
@@ -2878,6 +2884,7 @@
       priceBox.replaceChildren(top.length ? h('table', { className: 'svc-table' }, head, h('tbody', {}, ...body)) : h('p', { className: 'hint', textContent: 'Không có dịch vụ nào khớp bộ lọc.' }),
         top.length > filt.limit ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'margin:8px', textContent: `Xem thêm (${top.length - filt.limit} máy chủ)`, onclick: () => { filt.limit += 200; drawPrices(); } }) : null);
     };
+    const searchPrices = later(() => drawPrices());
     const applyMarkup = async onlyEmpty => {
       const k = Number(markup.value); if (!(k >= 0)) return toast('Nhập % lãi hợp lệ.', 4000);
       const p = { ...(await settings()).prices }; let n = 0;
@@ -2918,9 +2925,6 @@
           svc ? platBadge(svc.platform, 22) : h('span', { className: 'plat-badge any', textContent: '?' }),
           h('span', { className: 'cp-main' }, h('span', { className: 'cp-title', textContent: svc ? svc.name : 'Chọn máy chủ gốc' }), svc ? h('span', { className: 'cp-sub', textContent: `MC ${svc.id} · ${m2(svc.unitCost)}/đv` }) : null),
           h('span', { className: 'cp-caret', textContent: '▾' }));
-        const _unusedSel = h('select', { onchange: e => upd(p.id, { serviceId: e.target.value }) },
-          h('option', { value: '', textContent: '— Chọn máy chủ gốc —' }),
-          ...list.map(x => { const [st, cls] = stateOf(x); return h('option', { value: x.id, selected: x.id === String(p.serviceId), textContent: `MC ${x.id} · ${x.name} · ${m2(x.unitCost)}/đv${cls === 'err' ? ' · ' + st : ''}` }); }));
         return h('tr', {},
           h('td', {}, h('input', { type: 'text', value: p.name || '', placeholder: 'Tên gói (khách thấy)', style: 'min-width:170px', onchange: e => upd(p.id, { name: e.target.value.trim() }) })),
           h('td', {}, h('select', { onchange: e => upd(p.id, { kind: e.target.value }) }, h('option', { value: 'fixed', textContent: 'Cố định', selected: p.kind === 'fixed' }), h('option', { value: 'unit', textContent: 'Theo đơn vị', selected: p.kind === 'unit' }))),
@@ -2987,7 +2991,7 @@
       h('h3', { className: 'card-title', style: 'margin:0 0 6px', textContent: 'Bảng giá máy chủ & giá bán (đ / 1 đơn vị: 1 like, 1 follow…)' }),
       h('p', { className: 'hint', textContent: `Giá gốc lấy từ API Baostar theo API key (đúng giá bị trừ khi đặt đơn); dịch vụ chỉ có trên web thì ghi (web). Bấm tên dịch vụ để xem ghi chú gốc.` }),
       h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;margin-bottom:8px' },
-        h('input', { type: 'search', placeholder: 'Tìm tên, mã, ghi chú…', style: 'flex:1;min-width:200px', oninput: e => { filt.q = e.target.value; filt.limit = 100; drawPrices(); } }),
+        h('input', { type: 'search', placeholder: 'Tìm tên, mã, ghi chú…', style: 'flex:1;min-width:200px', oninput: e => { filt.q = e.target.value; filt.limit = 100; searchPrices(); } }),
         platSel, typeSel, stateSel),
       h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center' },
         h('span', { className: 'hint', textContent: 'Giá của tôi = gốc +' }), markup, h('span', { className: 'hint', textContent: '% (giá 1.000 đv làm tròn lên chục nghìn)' }),

@@ -762,7 +762,14 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                 if (i.image != null)
                   ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: Image.memory(i.image!, width: 72, height: 58, fit: BoxFit.cover),
+                    child: Image.memory(
+                      i.image!,
+                      width: 72,
+                      height: 58,
+                      fit: BoxFit.cover,
+                      cacheWidth: (144 * MediaQuery.devicePixelRatioOf(context)).round(), // ô 72px: không giải mã ảnh gốc 2048px
+                      gaplessPlayback: true,
+                    ),
                   ),
                 TextButton.icon(
                   onPressed: lock

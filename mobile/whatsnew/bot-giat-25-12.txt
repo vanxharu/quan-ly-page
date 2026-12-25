@@ -1,0 +1,19 @@
+SỬA LỖI
+• Đơn hàng: đỡ giật khi có nhiều đơn
+Trước: có cả nghìn đơn thì mở tab Đơn hàng, lọc hoặc gõ tìm bị khựng, chữ hiện chậm hơn tay gõ.
+Sau: danh sách đơn và ô tìm **mượt hơn rõ**, có nhiều đơn cũng gần như lúc có ít đơn.
+• Lên đơn: chọn dịch vụ mượt hơn
+Trước: danh sách vài nghìn máy chủ làm màn chọn dịch vụ mở chậm, gõ tìm bị khựng.
+Sau: app chỉ dựng nhóm bạn mở ra, nên **mở và gõ tìm nhanh hơn**.
+• Khung chat: đỡ khựng khi vẽ lại và khi cuộn
+Trước: khách có link hoặc shop có nhiều đơn thì khung chat khựng mỗi khi có tin mới.
+Sau: khung chat vẽ lại nhanh hơn, cuộn đỡ khựng hơn.
+• Tải dữ liệu lớn: không còn đứng màn hình
+Trước: lúc app tải danh sách dịch vụ hoặc dữ liệu lớn từ máy chủ, màn hình có thể đứng một nhịp.
+Sau: app xử lý dữ liệu lớn ở nền, **vẫn bấm và cuộn được** trong lúc tải.
+• Tạo nhiều bài: ảnh nhỏ nhẹ hơn
+Trước: chọn nhiều ảnh lớn thì cuộn danh sách bài bị giật, tốn bộ nhớ.
+Sau: ảnh nhỏ chỉ mở đúng cỡ đang hiện, cuộn mượt và nhẹ máy hơn.
+
+CẢI TIẾN
+• Chuyển tab ở thanh dưới nhẹ hơn; tab đang ẩn không còn chạy hiệu ứng ngầm, đỡ tốn pin.
