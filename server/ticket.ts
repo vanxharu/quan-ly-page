@@ -117,18 +117,21 @@ async function ticket({ shop, items, tag, code, label, big, hello, main, stub })
 }
 
 // Báo giá khách tự đặt. q: báo giá trong kho; note đã lọc chữ bảo hành ở nơi gọi. Có tài khoản mà không tải được mã QR thì ném lỗi (nơi gọi gửi ảnh QR trơn).
-export async function quoteTicket(q, inv, note = '') {
+// paid = { code, at }: đã nhận tiền và lên đơn (inv để trống, không hiện tài khoản nữa).
+export async function quoteTicket(q, inv, note = '', paid = null) {
   const who = q.customer?.name || 'bạn', lines = q.lines, items = lines.map(l => ({ name: l.displayName, link: l.link, service: l.serviceName })), pay = inv.bin && inv.acc;
   let qr = '';
   if (pay) { const b = await get(`https://img.vietqr.io/image/${inv.bin}-${encodeURIComponent(inv.acc)}-qr_only.png?amount=${Math.round(q.sell)}&addInfo=${encodeURIComponent(q.payCode)}&accountName=${encodeURIComponent(inv.holder || '')}`);
     if (b[0] !== 0x89 || b[1] !== 0x50) throw new Error('VietQR không trả ảnh PNG');
     let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); qr = btoa(s); }
-  return ticket({ shop: q.pageName || inv.shop, items, tag: 'Báo giá', code: '#' + q.payCode, label: 'Tổng cần thanh toán', big: money(q.sell), hello: `Chào ${who}, shop gửi bạn báo giá nè!`,
+  return ticket({ shop: q.pageName || inv.shop, items, tag: paid ? 'Đã nhận tiền' : 'Báo giá', code: paid ? paid.code : '#' + q.payCode, label: paid ? 'Đã thanh toán' : 'Tổng cần thanh toán', big: money(q.sell),
+    hello: paid ? `Shop nhận được tiền rồi nha ${who}, đơn đang chạy!` : `Chào ${who}, shop gửi bạn báo giá nè!`,
     main: ({ th, L, R, text, wrap, fit, box, badge }, y) => {
-      lines.forEach((l, i) => { const tx = badge(items[i], y + 16); y += 46; const pw = text(money(l.sell), R, y, TK.ink, 800, 28, 'right');
+      lines.slice(0, 12).forEach((l, i) => { const tx = badge(items[i], y + 16); y += 46; const pw = text(money(l.sell), R, y, TK.ink, 800, 28, 'right');
         wrap(l.displayName || 'Dịch vụ', R - tx - pw - 20, 800, 28).forEach((t, j) => { if (j) y += 34; text(t, tx, y, TK.ink, 800, 28); });
         y += 34; const qw = text('SL ' + vn(l.qty), R, y, TK.gray, 600, 22, 'right'); if (l.link) text(fit(shortLink(l.link), R - tx - qw - 20, 600, 22), tx, y, th.c, 600, 22);
         y += 18; box(L, y, R - L, 2, 0, TK.line); });
+      if (lines.length > 12) text(`… và ${lines.length - 12} dịch vụ khác (xem trong tin nhắn nha)`, L, y += 38, TK.gray, 600, 22);
       return y; },
     stub: ({ th, L, R, out, text, whole, wrap, width, box, row }, y) => {
       if (pay) { const rx = L + 282, rows = [['Ngân hàng', (BANKS.find(b => b[0] === String(inv.bin)) || [, String(inv.bin)])[1]], ['Số tài khoản', String(inv.acc)], inv.holder ? ['Chủ tài khoản', inv.holder] : null, ['Nội dung chuyển khoản', q.payCode]].filter(Boolean);
@@ -138,9 +141,10 @@ export async function quoteTicket(q, inv, note = '') {
           if (last) box(rx, ry + 26, Math.min(R - rx, width(v, 800, 26) + 24), 36, 8, TK.yellow);
           whole(v, last ? rx + 12 : rx, ry + 52, TK.ink, 800, 26, R - rx - (last ? 24 : 0)); });
         y += bh + 10; }
-      y = row('Hạn thanh toán', time(q.expiresAt), y + 28) + 12;
+      y = row(paid ? 'Lên đơn lúc' : 'Hạn thanh toán', time(paid ? paid.at : q.expiresAt), y + 28) + 12;
       if (note) { const nl = wrap('Lưu ý: ' + note, R - L - 36, 600, 20); y += 10; box(L, y, R - L, nl.length * 28 + 24, 14, '#FFF3C4'); nl.forEach((l, i) => text(l, L + 18, y + 33 + i * 28, TK.ink, 600, 20)); y += nl.length * 28 + 28; }
-      text('Chuyển khoản xong nhắn shop một tiếng nha', L, y += 32, th.c, 700, 22); return y; } });
+      for (const l of wrap(paid ? `Cảm ơn ${who} đã ủng hộ shop` : 'Chuyển khoản xong nhắn shop một tiếng nha', R - L, 700, 22)) text(l, L, y += 32, th.c, 700, 22);
+      return y; } });
 }
 
 // Báo hoàn thành. orders: [{ name, link, service, qty, got (đã lên), start, id, at (lúc xong) }]; đơn chạy một phần (got < qty) hiện đúng số đã lên, không ghi 100%.
