@@ -265,6 +265,15 @@ async function sendTemplate(ctx, shortcut, data) {
 // Ảnh bảng giá có sẵn in chữ "Bảo hành" (12 byte đầu SHA-256 của data URL) → bản không có chữ đó. Cùng bảng ở js/templates.js.
 const OLD_PRICE_IMG = { '3ba3455f43cc4eb8b5071b3d': 'bang-gia-instagram', '31b40039c28fda8548a75e91': 'bang-gia-youtube' };
 const imgHash = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].slice(0, 12).map(b => b.toString(16).padStart(2, '0')).join('');
+async function uploadImage(ctx, bytes, type) {
+  const form = new FormData();
+  form.append('access_token', ctx.token);
+  form.append('message', JSON.stringify({ attachment: { type: 'image', payload: { is_reusable: true } } }));
+  form.append('filedata', new Blob([bytes], { type }), 'image.' + (type.split('/')[1] || 'png').replace('jpeg', 'jpg'));
+  const j = await (await fetch(`${GRAPH}/${ctx.pageId}/message_attachments`, { method: 'POST', body: form })).json();
+  if (!j.attachment_id) throw new Error(j.error?.message || 'Facebook không nhận ảnh.');
+  return String(j.attachment_id);
+}
 async function sendDataImage(ctx, dataUrl) {
   const m = /^data:(image\/[\w+.-]+);base64,(.+)$/s.exec(String(dataUrl));
   if (!m) return /^https?:\/\//.test(dataUrl) ? sendImage(ctx, dataUrl) : null;
@@ -273,12 +282,7 @@ async function sendDataImage(ctx, dataUrl) {
   const key = `att:${ctx.pageId}:${hash}`;
   let id = (await one(`app_config?key=eq.${key}&select=value`))?.value;
   if (!id) {
-    const bytes = Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)), form = new FormData();
-    form.append('message', JSON.stringify({ attachment: { type: 'image', payload: { is_reusable: true } } }));
-    form.append('filedata', new Blob([bytes], { type: m[1] }), 'image.' + (m[1].split('/')[1] || 'png').replace('jpeg', 'jpg'));
-    const j = await (await fetch(`${GRAPH}/${ctx.pageId}/message_attachments?access_token=${ctx.token}`, { method: 'POST', body: form })).json();
-    if (!j.attachment_id) throw new Error(j.error?.message || 'Facebook không nhận ảnh tin mẫu.');
-    id = String(j.attachment_id);
+    id = await uploadImage(ctx, Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)), m[1]);
     await db('app_config', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key, value: id } }).catch(() => {});
   }
   return send(ctx, { attachment: { type: 'image', payload: { attachment_id: id } } });
@@ -480,7 +484,12 @@ async function makeBotQuote(ctx, order, uid, invoice) {
   await saveQuote(uid, q.id, q);
   await setFlow(ctx, null);
   await send(ctx, { text: quoteTextOf(q, invoice) });
-  const img = qrOf(invoice, q); if (img) await sendImage(ctx, img);
+  // Ảnh vé (cùng mẫu PC/app); vẽ hoặc tải lên lỗi thì gửi ảnh QR trơn để khách vẫn chuyển khoản được.
+  const pic = await (async () => { const { quoteTicket } = await import('./ticket.ts');
+    return uploadImage(ctx, await quoteTicket({ ...q, lines: lines.map(l => ({ ...l, displayName: noWarranty(l.displayName) || 'Dịch vụ' })) }, invoice, noWarranty(invoice.note || '')), 'image/png');
+  })().catch(e => { log(ctx.pageId, 'error', { where: 'quote_image', message: e.message }); return ''; });
+  if (pic) await send(ctx, { attachment: { type: 'image', payload: { attachment_id: pic } } });
+  else { const img = qrOf(invoice, q); if (img) await sendImage(ctx, img); }
   await pushNewMessage(ctx.pageId, ctx.psid, ctx.name, `🧾 Bot đã báo giá ${q.payCode} · ${vnd(q.sell)} (${q.displayName})`).catch(() => {});
   return send(ctx, { attachment: { type: 'template', payload: { template_type: 'button', text: 'Chuyển khoản xong mình bấm nút dưới giúp shop nhé 👇',
     buttons: [{ type: 'postback', title: '✅ Đã chuyển khoản', payload: `ORDER:paid:${q.id}` }, { type: 'postback', title: '❌ Huỷ báo giá', payload: `ORDER:cancel:${q.id}` }] } } });

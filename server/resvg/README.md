@@ -1,0 +1,1 @@
+`resvg.mjs` + `resvg.wasm`: chép nguyên từ gói npm `@resvg/resvg-wasm` 2.6.2 (giấy phép MPL-2.0, https://github.com/yisibl/resvg-js). `server/ticket.ts` dùng để đổi SVG thành PNG; máy chủ bot tải `resvg.wasm` và phông chữ từ GitHub Pages.

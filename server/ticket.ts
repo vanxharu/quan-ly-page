@@ -1,0 +1,171 @@
+// @ts-nocheck
+// Ảnh "vé tàu" cho tin bot tự gửi (báo giá khách tự đặt, đơn hoàn thành), cùng mẫu với js/services.js và mobile/lib/ticket.dart.
+// Máy chủ không có canvas: ghép SVG rồi đổi sang PNG bằng resvg. Bộ đổi ảnh và phông tải từ GitHub Pages, giữ trong bộ nhớ cho lần sau.
+// Lỗi gì cũng ném ra: nơi gọi gửi tin như cũ (ảnh QR trơn / chỉ có chữ).
+import { initWasm, Resvg } from './resvg/resvg.mjs';
+
+const SITE = 'https://vanxharu.github.io/quan-ly-page/';
+const get = async url => { const r = await fetch(url, { signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error(`Không tải được ${url.split('?')[0]} (${r.status})`); return new Uint8Array(await r.arrayBuffer()); };
+let kit = null, wasmOn = false;
+const loadKit = () => kit ||= (async () => {
+  const [wasm, ...ttf] = await Promise.all(['server/resvg/resvg.wasm', ...['SemiBold', 'Bold', 'ExtraBold'].map(w => `mobile/fonts/BeVietnamPro-${w}.ttf`)].map(p => get(SITE + p)));
+  if (!wasmOn) { await initWasm(wasm); wasmOn = true; }
+  return { ttf, glyphs: { 600: glyphs(ttf[0]), 700: glyphs(ttf[1]), 800: glyphs(ttf[2]) } };
+})().catch(e => { kit = null; throw e; });
+// Bề rộng từng chữ (tính theo cỡ 1px) đọc thẳng từ tệp phông; phông không có chữ đó → undefined.
+function glyphs(buf) {
+  const d = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), tab = {};
+  for (let i = 0; i < d.getUint16(4); i++) { const p = 12 + i * 16; tab[String.fromCharCode(...buf.subarray(p, p + 4))] = d.getUint32(p + 8); }
+  const em = d.getUint16(tab.head + 18), nh = d.getUint16(tab.hhea + 34), out = new Map();
+  let s = 0; for (let i = 0; i < d.getUint16(tab.cmap + 2); i++) { const p = tab.cmap + d.getUint32(tab.cmap + 8 + i * 8); if (d.getUint16(p) === 4) s = p; }
+  if (!s) throw new Error('Phông không có bảng chữ dùng được');
+  const n = d.getUint16(s + 6);
+  for (let i = 0; i < n; i += 2) {
+    const end = d.getUint16(s + 14 + i), start = d.getUint16(s + 16 + n + i), delta = d.getUint16(s + 16 + n * 2 + i), ro = s + 16 + n * 3 + i, off = d.getUint16(ro);
+    for (let c = start; c <= end && c !== 0xFFFF; c++) {
+      let g = off ? d.getUint16(ro + off + (c - start) * 2) : c; if (off && !g) continue;
+      g = (g + delta) & 0xFFFF; if (g) out.set(c, d.getUint16(tab.hmtx + Math.min(g, nh - 1) * 4) / em);
+    }
+  }
+  return out;
+}
+
+// ── chép y nguyên từ js/services.js (test bot-ticket.test.cjs so hai bản) ──
+const TK = { blue: '#1240AB', yellow: '#FFD23F', ink: '#0E1B3D', gray: '#4C5A7D', bg: '#DCE7FF', dim: '#C9D6F5', line: '#E3EAFB', red: '#C81E1E' };
+const TKP = {
+  '': { bg: TK.bg, head: TK.blue, c: TK.blue, b: TK.dim, a: TK.yellow, bar: TK.blue },
+  mix: { bg: '#1B2A5C', head: '#101A3D', c: '#1B2A5C', b: '#E3E8F7', a: TK.yellow, bar: '#1B2A5C' },
+  facebook: { bg: '#1877F2', head: '#0A3F9C', c: '#0F56C4', b: '#DCE9FF', a: TK.yellow, bar: '#1877F2', logo: ['#1877F2'] },
+  tiktok: { bg: '#010101', head: '#22232B', c: '#C2123D', b: '#E9EBF0', a: '#25F4EE', bar: '#FE2C55', logo: ['#010101'] },
+  instagram: { bg: '#E5601C', stops: ['#5A32C8', '#A3219B', '#D3225F', '#E5601C'], head: '#6A1B8E', c: '#A3219B', b: '#F9DFF1', a: TK.yellow, bar: '#C9267E', logo: ['#8134AF', '#DD2A7B', '#F58529'] },
+  youtube: { bg: '#E00000', head: '#8E0000', c: '#B80000', b: '#FFDEDC', a: TK.yellow, bar: '#E00000', logo: ['#FF0000'] },
+};
+const TKI = {
+  facebook: 'M15.12 5.32L17 5.32L17 2.14C16.09 2.05 15.18 2 14.26 2C11.54 2 9.68 3.66 9.68 6.7L9.68 9.32L6.61 9.32L6.61 12.88L9.68 12.88L9.68 22L13.36 22L13.36 12.88L16.42 12.88L16.88 9.32L13.36 9.32L13.36 7.05C13.36 6 13.64 5.32 15.12 5.32Z',
+  tiktok: 'M12.53 0.02C13.84 0 15.13 0.01 16.44 0C16.52 1.53 17.07 3.09 18.19 4.17C19.31 5.28 20.89 5.79 22.43 5.96L22.43 9.99C20.99 9.94 19.54 9.64 18.23 9.02C17.66 8.76 17.13 8.43 16.61 8.09C16.6 11.01 16.62 13.93 16.59 16.84C16.51 18.24 16.05 19.63 15.24 20.78C13.93 22.7 11.66 23.95 9.33 23.99C7.9 24.07 6.47 23.68 5.25 22.96C3.23 21.77 1.81 19.59 1.6 17.25C1.58 16.75 1.57 16.25 1.59 15.76C1.77 13.86 2.71 12.04 4.17 10.8C5.83 9.36 8.15 8.67 10.32 9.08C10.34 10.56 10.28 12.04 10.28 13.52C9.29 13.2 8.13 13.29 7.26 13.89C6.63 14.3 6.15 14.93 5.9 15.64C5.69 16.15 5.75 16.71 5.76 17.25C6 18.89 7.58 20.27 9.26 20.12C10.38 20.11 11.45 19.46 12.03 18.51C12.22 18.18 12.43 17.84 12.44 17.45C12.54 15.66 12.5 13.88 12.51 12.09C12.52 8.06 12.5 4.04 12.53 0.02Z',
+  youtube: 'M23.5 6.19C23.22 5.15 22.41 4.33 21.38 4.05C19.5 3.54 12 3.54 12 3.54C12 3.54 4.5 3.54 2.62 4.05C1.59 4.33 0.78 5.15 0.5 6.19C0 8.07 0 12 0 12C0 12 0 15.93 0.5 17.81C0.78 18.85 1.59 19.67 2.62 19.95C4.49 20.45 12 20.45 12 20.45C12 20.45 19.5 20.45 21.38 19.95C22.41 19.67 23.22 18.85 23.5 17.81C24 15.93 24 12 24 12C24 12 24 8.07 23.5 6.19ZM9.54 15.57L9.54 8.43L15.82 12L9.54 15.57Z',
+  instagram: 'M7.5 1L16.5 1C20.09 1 23 3.91 23 7.5L23 16.5C23 20.09 20.09 23 16.5 23L7.5 23C3.91 23 1 20.09 1 16.5L1 7.5C1 3.91 3.91 1 7.5 1ZM7.6 3.2L16.4 3.2C18.83 3.2 20.8 5.17 20.8 7.6L20.8 16.4C20.8 18.83 18.83 20.8 16.4 20.8L7.6 20.8C5.17 20.8 3.2 18.83 3.2 16.4L3.2 7.6C3.2 5.17 5.17 3.2 7.6 3.2ZM6.4 12C6.4 8.91 8.91 6.4 12 6.4C15.09 6.4 17.6 8.91 17.6 12C17.6 15.09 15.09 17.6 12 17.6C8.91 17.6 6.4 15.09 6.4 12ZM8.5 12C8.5 10.07 10.07 8.5 12 8.5C13.93 8.5 15.5 10.07 15.5 12C15.5 13.93 13.93 15.5 12 15.5C10.07 15.5 8.5 13.93 8.5 12ZM16.45 6.2C16.45 5.45 17.05 4.85 17.8 4.85C18.55 4.85 19.15 5.45 19.15 6.2C19.15 6.95 18.55 7.55 17.8 7.55C17.05 7.55 16.45 6.95 16.45 6.2Z',
+  follow: 'M6.4 7.1C6.4 4.01 8.91 1.5 12 1.5C15.09 1.5 17.6 4.01 17.6 7.1C17.6 10.19 15.09 12.7 12 12.7C8.91 12.7 6.4 10.19 6.4 7.1ZM1.8 22.5C1.8 17.5 6.2 14.5 12 14.5C17.8 14.5 22.2 17.5 22.2 22.5L1.8 22.5Z',
+  like: 'M2 10L6.6 10L6.6 21.5L2 21.5L2 10ZM8 10.4L12 1.8C14 1.8 15.3 3.1 15.3 5.1L15.3 8.8L20 8.8C21.4 8.8 22.4 10 22.2 11.4L20.9 19.3C20.7 20.6 19.7 21.5 18.4 21.5L8 21.5L8 10.4Z',
+  tim: 'M12 21.6C5 16 1.6 12.4 1.6 8.2C1.6 5 4 2.6 7 2.6C9.1 2.6 10.9 3.7 12 5.5C13.1 3.7 14.9 2.6 17 2.6C20 2.6 22.4 5 22.4 8.2C22.4 12.4 19 16 12 21.6Z',
+  view: 'M5 3.5L19 3.5C21.21 3.5 23 5.29 23 7.5L23 16.5C23 18.71 21.21 20.5 19 20.5L5 20.5C2.79 20.5 1 18.71 1 16.5L1 7.5C1 5.29 2.79 3.5 5 3.5ZM9.5 8L9.5 16L16.5 12L9.5 8Z',
+  cmt: 'M4.5 2.5L19.5 2.5C21.43 2.5 23 4.07 23 6L23 15C23 16.93 21.43 18.5 19.5 18.5L12 18.5L6 23L6 18.5L4.5 18.5C2.57 18.5 1 16.93 1 15L1 6C1 4.07 2.57 2.5 4.5 2.5Z',
+  live: 'M12 4C6.2 4 2.5 8.4 0.8 12C2.5 15.6 6.2 20 12 20C17.8 20 21.5 15.6 23.2 12C21.5 8.4 17.8 4 12 4ZM8 12C8 9.79 9.79 8 12 8C14.21 8 16 9.79 16 12C16 14.21 14.21 16 12 16C9.79 16 8 14.21 8 12Z',
+  share: 'M13.5 3L23 11.5L13.5 20L13.5 14.8C7.5 14.8 3.8 16.8 1 21C1.6 13.5 6 8.6 13.5 8.2L13.5 3Z',
+};
+const tkIcon = it => { const n = String(it?.name || '').normalize('NFC');
+  return [['follow', /follow|theo dõi|thành viên|member|\bsub/i], ['cmt', /bình luận|comment|cmt/i], ['share', /share|chia sẻ/i], ['tim', /\btim\b|cảm xúc/i], ['like', /like|thích/i], ['live', /mắt|live/i], ['view', /view|lượt xem/i]].find(([, re]) => re.test(n))?.[0] || ''; };
+const tkTheme = items => { const ps = [...new Set(items.map(tkPlat))], ic = [...new Set(items.map(tkIcon))]; return { ...TKP[ps.length > 1 ? 'mix' : ps[0] || ''], logos: ps.filter(Boolean), icon: ic.length === 1 ? ic[0] : '' }; };
+const shortLink = l => { try { const u = new URL(l); const keep = [...u.searchParams].filter(([k]) => /^(id|story_fbid|fbid|v)$/i.test(k)).map(([k, v]) => k + '=' + v).join('&');
+  return u.hostname.replace(/^(www|m|web)\./i, '') + u.pathname.replace(/\/+$/, '') + (keep ? '?' + keep : ''); } catch { return String(l || ''); } };
+const metricOf = name => /follow|theo dõi/i.test(name) ? 'followers' : /view|lượt xem|mắt/i.test(name) ? 'views' : /bình luận|comment|cmt/i.test(name) ? 'comments' : /share|chia sẻ/i.test(name) ? 'shares' : /like|tim|thích|cảm xúc/i.test(name) ? 'likes' : '';
+const LABEL = { followers: 'follower', following: 'following', likes: 'lượt thích', views: 'lượt xem', comments: 'bình luận', shares: 'chia sẻ' };
+const BANKS = [['970436', 'Vietcombank'], ['970415', 'VietinBank'], ['970418', 'BIDV'], ['970405', 'Agribank'], ['970422', 'MBBank'], ['970407', 'Techcombank'],
+  ['970416', 'ACB'], ['970432', 'VPBank'], ['970423', 'TPBank'], ['970403', 'Sacombank'], ['970437', 'HDBank'], ['970441', 'VIB'], ['970443', 'SHB'],
+  ['970431', 'Eximbank'], ['970426', 'MSB'], ['970448', 'OCB'], ['970440', 'SeABank'], ['970449', 'LPBank'], ['970428', 'NamABank'], ['970409', 'BacABank'],
+  ['970454', 'VietCapitalBank'], ['970429', 'SCB'], ['970452', 'KienLongBank'], ['970425', 'ABBANK'], ['970412', 'PVcomBank'], ['970419', 'NCB'],
+  ['970433', 'VietBank'], ['970427', 'VietABank'], ['970430', 'PGBank'], ['970438', 'BaoVietBank'], ['970400', 'SaigonBank'], ['970424', 'ShinhanBank'],
+  ['546034', 'CAKE'], ['546035', 'Ubank'], ['963388', 'Timo'], ['970406', 'Vikki'], ['970414', 'MBV'], ['971005', 'ViettelMoney'], ['971011', 'VNPTMoney']];
+// ── hết đoạn chép ──
+const platformOf = s => /tiktok/i.test(s) ? 'tiktok' : /instagram/i.test(s) ? 'instagram' : /youtu/i.test(s) ? 'youtube' : /facebook|fb\.(com|watch|me)/i.test(s) ? 'facebook' : '';
+const tkPlat = it => [it.link, it.name, it.service].map(s => platformOf(String(s || ''))).find(Boolean) || '';
+const vn = n => Math.round(Number(n) || 0).toLocaleString('vi-VN').replace(/,/g, '.'), money = v => vn(v) + 'đ';
+const time = t => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }).formatToParts(new Date(Number(t))).map(x => [x.type, x.value])); return `${p.hour}:${p.minute} ${p.day}/${p.month}/${p.year}`; };
+
+async function ticket({ shop, items, tag, code, label, big, hello, main, stub }) {
+  const { ttf, glyphs: G } = await loadKit(), th = tkTheme(items), out = [];
+  const W = 720, M = 32, L = M + 40, R = W - L;
+  const esc = t => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  // Chữ kiểu lạ (𝓛𝓪𝓷) đổi về chữ thường; biểu tượng phông không có thì bỏ, không để ô vuông.
+  const clean = (t, w) => { const has = c => G[w].has(c.codePointAt(0)); return [...String(t ?? '').normalize('NFC')].map(c => has(c) ? c : [...c.normalize('NFKC')].filter(has).join('')).join('').replace(/\s+/g, ' ').replace(/ (?=[,!])/g, '').trim(); };
+  const width = (t, w, sz) => [...clean(t, w)].reduce((s, c) => s + G[w].get(c.codePointAt(0)), 0) * sz;
+  const fit = (t, maxW, w, sz) => { let a = [...clean(t, w)]; if (width(a.join(''), w, sz) <= maxW) return a.join(''); while (a.length > 1 && width(a.join('') + '…', w, sz) > maxW) a.pop(); return a.join('') + '…'; };
+  const text = (t, x, y, col, w, sz, al = 'left') => { t = clean(t, w); out.push(`<text x="${x}" y="${y}" fill="${col}" font-weight="${w}" font-size="${sz}"${al === 'left' ? '' : ` text-anchor="${al === 'right' ? 'end' : 'middle'}"`}>${esc(t)}</text>`); return width(t, w, sz); };
+  const whole = (t, x, y, col, w, sz, maxW) => { while (sz > 12 && width(t, w, sz) > maxW) sz--; return text(t, x, y, col, w, sz); };
+  const wrap = (t, maxW, w, sz) => { const r = ['']; for (const x of clean(t, w).split(' ')) { const n = r.at(-1) ? r.at(-1) + ' ' + x : x; if (r.at(-1) && width(n, w, sz) > maxW) r.push(x); else r[r.length - 1] = n; } return r; };
+  const box = (x, y, w, h, r, fill, stroke, lw = 4) => out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill || 'none'}"${stroke ? ` stroke="${stroke}" stroke-width="${lw}"` : ''}/>`);
+  const icon = (k, x, y, s, col, more = '') => { if (k) out.push(`<path d="${TKI[k]}" transform="${more}translate(${x} ${y}) scale(${s / 24})" fill="${col}" fill-rule="evenodd"/>`); };
+  const mark = (pl, x, y, s) => { const g = s * .58, d = (s - g) / 2;
+    box(x, y, s, s, s * .26, TKP[pl].logo[1] ? 'url(#logo)' : TKP[pl].logo[0], '#fff', 3);
+    if (pl === 'tiktok') { icon(pl, x + d - g / 24, y + d - g / 30, g, '#25F4EE'); icon(pl, x + d + g / 24, y + d + g / 30, g, '#FE2C55'); }
+    icon(pl, x + d, y + d, g, '#fff'); };
+  const badge = (it, y) => { if (!th.logos.length) return L; const pl = tkPlat(it), k = tkIcon(it), c = TKP[pl].c;
+    if (!pl) { box(L, y, 64, 64, 17, TKP[pl].b); icon(k, L + 13, y + 13, 38, c); return L + 94; }
+    mark(pl, L, y, 64); if (k) { box(L + 40, y + 34, 36, 36, 18, '#fff'); icon(k, L + 45, y + 39, 26, c); } return L + 94; };
+  const pill = (t, rx, y, col, bg, sz = 22) => { const w = width(t, 800, sz) + 32; box(rx - w, y - sz - 5, w, sz + 18, 20, bg); text(t, rx - w / 2, y, col, 800, sz, 'center'); return w; };
+  const row = (k, v, y) => { const w = text(k, L, y, TK.gray, 600, 24); text(fit(v, R - L - w - 20, 800, 24), R, y, TK.ink, 800, 24, 'right'); return y; };
+  const p = { th, L, R, out, width, fit, text, whole, wrap, box, icon, badge, pill, row };
+  // Đầu vé (shortcut: vé không rõ nền tảng không có ảnh đại diện Page như bản PC, thêm khi Văn cần)
+  out.push(`<path d="M${M} ${M + 254}V${M + 28}a28 28 0 0 1 28 -28H${W - M - 28}a28 28 0 0 1 28 28V${M + 254}Z" fill="${th.head}"/>`);
+  if (th.logos.length && th.icon) { out.push('<g clip-path="url(#head)" opacity=".24">'); icon(th.icon, -125, -125, 250, '#fff', `translate(${W - M - 107} ${M + 163}) rotate(-10) `); out.push('</g>'); }
+  const ls = th.logos.length > 2 ? 46 : 60; th.logos.forEach((pl, i) => mark(pl, L + i * (ls + 8), M + 50 - ls / 2, ls));
+  const sx = L + th.logos.length * (ls + 8) + (th.logos.length ? 8 : 0), tw = pill(tag, R, M + 59, th.c, '#fff', 24);
+  text(fit(shop || 'Cửa hàng', R - sx - tw - 20, 800, 28), sx, M + 60, '#fff', 800, 28);
+  const lw = text(label, L, M + 122, '#fff', 600, 24); if (code) { text('·', L + lw + 8, M + 122, '#fff', 600, 24); text(fit(code, R - L - lw - 24, 600, 24), L + lw + 24, M + 122, '#fff', 600, 24); }
+  whole(big, L, M + 212, th.a, 800, 84, R - L);
+  let y = M + 254 + 20;
+  for (const l of wrap(hello, R - L, 700, 26)) { y += 36; text(l, L, y, TK.ink, 700, 26); }
+  y = main(p, y + 14) + 14;
+  const bg = th.stops ? 'url(#bg)' : th.bg;
+  out.push(`<path d="M${M + 44} ${y + 24}H${W - M - 44}" stroke="${th.c}" stroke-width="4" stroke-dasharray="12 8" opacity=".35"/>`, ...[M, W - M].map(x => `<circle cx="${x}" cy="${y + 24}" r="24" fill="${bg}"/>`));
+  const H = Math.ceil(stub(p, y + 60) + 34), stops = a => a.map((k, i) => `<stop offset="${i / (a.length - 1)}" stop-color="${k}"/>`).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H + M}" font-family="Be Vietnam Pro"><defs><clipPath id="head"><rect x="${M}" y="${M}" width="${W - M * 2}" height="254"/></clipPath>`
+    + `<linearGradient id="logo" x1="1" y1="0" x2="0" y2="1">${stops(TKP.instagram.logo)}</linearGradient>${th.stops ? `<linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${H + M}">${stops(th.stops)}</linearGradient>` : ''}</defs>`
+    + `<rect width="${W}" height="${H + M}" fill="${bg}"/><rect x="${M}" y="${M}" width="${W - M * 2}" height="${H - M}" rx="28" fill="#fff"/>${out.join('')}</svg>`;
+  const r = new Resvg(svg, { fitTo: { mode: 'zoom', value: 1.5 }, font: { fontBuffers: ttf, defaultFontFamily: 'Be Vietnam Pro' } });
+  try { const im = r.render(); try { return im.asPng(); } finally { im.free(); } } finally { r.free(); }
+}
+
+// Báo giá khách tự đặt. q: báo giá trong kho; note đã lọc chữ bảo hành ở nơi gọi. Có tài khoản mà không tải được mã QR thì ném lỗi (nơi gọi gửi ảnh QR trơn).
+export async function quoteTicket(q, inv, note = '') {
+  const who = q.customer?.name || 'bạn', lines = q.lines, items = lines.map(l => ({ name: l.displayName, link: l.link, service: l.serviceName })), pay = inv.bin && inv.acc;
+  let qr = '';
+  if (pay) { const b = await get(`https://img.vietqr.io/image/${inv.bin}-${encodeURIComponent(inv.acc)}-qr_only.png?amount=${Math.round(q.sell)}&addInfo=${encodeURIComponent(q.payCode)}&accountName=${encodeURIComponent(inv.holder || '')}`);
+    if (b[0] !== 0x89 || b[1] !== 0x50) throw new Error('VietQR không trả ảnh PNG');
+    let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); qr = btoa(s); }
+  return ticket({ shop: q.pageName || inv.shop, items, tag: 'Báo giá', code: '#' + q.payCode, label: 'Tổng cần thanh toán', big: money(q.sell), hello: `Chào ${who}, shop gửi bạn báo giá nè!`,
+    main: ({ th, L, R, text, wrap, fit, box, badge }, y) => {
+      lines.forEach((l, i) => { const tx = badge(items[i], y + 16); y += 46; const pw = text(money(l.sell), R, y, TK.ink, 800, 28, 'right');
+        wrap(l.displayName || 'Dịch vụ', R - tx - pw - 20, 800, 28).forEach((t, j) => { if (j) y += 34; text(t, tx, y, TK.ink, 800, 28); });
+        y += 34; const qw = text('SL ' + vn(l.qty), R, y, TK.gray, 600, 22, 'right'); if (l.link) text(fit(shortLink(l.link), R - tx - qw - 20, 600, 22), tx, y, th.c, 600, 22);
+        y += 18; box(L, y, R - L, 2, 0, TK.line); });
+      return y; },
+    stub: ({ th, L, R, out, text, whole, wrap, width, box, row }, y) => {
+      if (pay) { const rx = L + 282, rows = [['Ngân hàng', (BANKS.find(b => b[0] === String(inv.bin)) || [, String(inv.bin)])[1]], ['Số tài khoản', String(inv.acc)], inv.holder ? ['Chủ tài khoản', inv.holder] : null, ['Nội dung chuyển khoản', q.payCode]].filter(Boolean);
+        const bh = Math.max(252, rows.length * 64), qy = y + (bh - 252) / 2;
+        box(L + 2, qy + 2, 248, 248, 20, '#fff', th.c); out.push(`<image x="${L + 16}" y="${qy + 16}" width="220" height="220" xlink:href="data:image/png;base64,${qr}"/>`);
+        rows.forEach(([k, v], i) => { const ry = y + i * 64 + (bh - rows.length * 64) / 2, last = i === rows.length - 1; text(k, rx, ry + 20, TK.gray, 600, 20);
+          if (last) box(rx, ry + 26, Math.min(R - rx, width(v, 800, 26) + 24), 36, 8, TK.yellow);
+          whole(v, last ? rx + 12 : rx, ry + 52, TK.ink, 800, 26, R - rx - (last ? 24 : 0)); });
+        y += bh + 10; }
+      y = row('Hạn thanh toán', time(q.expiresAt), y + 28) + 12;
+      if (note) { const nl = wrap('Lưu ý: ' + note, R - L - 36, 600, 20); y += 10; box(L, y, R - L, nl.length * 28 + 24, 14, '#FFF3C4'); nl.forEach((l, i) => text(l, L + 18, y + 33 + i * 28, TK.ink, 600, 20)); y += nl.length * 28 + 28; }
+      text('Chuyển khoản xong nhắn shop một tiếng nha', L, y += 32, th.c, 700, 22); return y; } });
+}
+
+// Báo hoàn thành. orders: [{ name, link, service, qty, got (đã lên), start, id, at (lúc xong) }]; đơn chạy một phần (got < qty) hiện đúng số đã lên, không ghi 100%.
+export async function doneTicket({ shop, who = 'bạn', orders }) {
+  const all = orders.map(o => ({ ...o, pct: o.qty ? Math.floor(o.got / o.qty * 100) : 100, full: o.got >= o.qty })), one = all.length === 1, full = all.every(m => m.full);
+  const ids = [...new Set(all.map(o => o.id).filter(Boolean))], shown = all.slice(0, 12);
+  return ticket({ shop, items: all, tag: 'Hoàn thành', code: ids.slice(0, 4).map(i => '#' + i).join(', ') + (ids.length > 4 ? ` +${ids.length - 4}` : ''), label: full ? 'Đã chạy đủ' : 'Đã chạy được',
+    big: Math.floor(all.reduce((t, m) => t + m.pct, 0) / all.length) + '%', hello: `Đơn của ${who} chạy xong rồi nha!`,
+    main: ({ th, L, R, out, text, wrap, fit, box, icon, badge, pill }, y) => {
+      for (const m of shown) { const mt = tkPlat(m) ? TKP[tkPlat(m)] : th, sz = one ? 32 : 26, tx = one ? L : badge(m, y + 12);
+        const sw = one ? 0 : pill(m.full ? 'Hoàn thành' : 'Một phần', R, y + 34, m.full ? '#fff' : TK.ink, m.full ? th.c : TK.yellow, 20) + 16;
+        for (const t of wrap(m.name, R - tx - sw, 800, sz)) text(t, tx, y += 36, TK.ink, 800, sz);
+        if (m.link) text(fit(shortLink(m.link), R - tx, 600, 22), tx, y += 32, th.c, 600, 22);
+        y += 22; const w = R - L - 28, cx = L + 14 + w * m.pct / 100, k = tkIcon(m);
+        box(L + 14, y + 27, w, 10, 5, mt.b); if (m.pct) box(L + 14, y + 27, w * m.pct / 100, 10, 5, mt.bar); box(cx - 32, y, 64, 64, 32, mt.a);
+        if (k) icon(k, cx - 18, y + 14, 36, TK.ink); else out.push(`<path d="M${cx - 13} ${y + 33}l9 9l17 -19" fill="none" stroke="${TK.ink}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>`);
+        y += 60;
+        if (!one) { y += 30; text(`${vn(m.got)} / ${vn(m.qty)}`, L, y, TK.ink, 800, 24); text(m.pct + '%', R, y, th.c, 800, 24, 'right'); y += 22; continue; }
+        if (m.start != null) { for (const [k2, v, x, al] of [['Ban đầu', m.start, L, 'left'], ['Hiện tại', m.start + m.got, 360, 'center'], ['Mục tiêu', m.start + m.qty, R, 'right']]) { text(k2, x, y + 36, TK.gray, 600, 22, al); text(vn(v), x, y + 74, TK.ink, 800, 32, al); } y += 84; }
+      }
+      if (all.length > shown.length) text(`… và ${all.length - shown.length} dịch vụ khác (xem trong tin nhắn nha)`, L, y += 38, TK.gray, 600, 22);
+      return y; },
+    stub: ({ th, L, R, text, wrap, row }, y) => { const m = all[0];
+      if (one) y = row('Đã lên', `${vn(m.got)} / ${vn(m.qty)} ${LABEL[metricOf(m.name)] || ''}`, y + 26) + 18;
+      y = row('Xong lúc', time(Math.max(...all.map(o => o.at))), y + 28) + 18;
+      for (const l of wrap(`Cảm ơn ${who}, cần thêm cứ nhắn shop nha`, R - L, 700, 22)) text(l, L, y += 30, th.c, 700, 22);
+      return y; } });
+}

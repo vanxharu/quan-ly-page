@@ -5,7 +5,7 @@ name: Supabase functions
 on:
   push:
     branches: [main]
-    paths: ['server/fb-admin.ts', 'server/fb-webhook.ts', '.github/workflows/supabase.yml']
+    paths: ['server/fb-admin.ts', 'server/fb-webhook.ts', 'server/ticket.ts', 'server/resvg/**', '.github/workflows/supabase.yml']
   workflow_dispatch:
 concurrency:
   group: supabase-deploy
@@ -30,5 +30,6 @@ jobs:
           for f in fb-admin fb-webhook; do
             mkdir -p supabase/functions/$f
             cp server/$f.ts supabase/functions/$f/index.ts
+            cp -r server/ticket.ts server/resvg supabase/functions/$f/
             supabase functions deploy $f --project-ref kpzkokyndacmzuvyaxsc --no-verify-jwt --use-api --yes
           done
