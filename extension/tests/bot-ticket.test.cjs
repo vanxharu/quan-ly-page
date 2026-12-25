@@ -37,13 +37,16 @@ const quote=async()=>{sent=[];uploads=[];logs=[];conv.flow={order:{cart:[{pkg:'a
   assert.match(qrUrl,/amount=70000&addInfo=DV\w{6}&/,'QR đúng số tiền và mã');
   isPng(uploads[0].png);out('bao-gia',uploads[0].png);
   // Đơn xong: tin chữ trước, ảnh sau; mỗi khách một ảnh.
-  sent=[];uploads=[];logs=[];const r=await ad.orderWatch(now);assert.equal(r.notified,1);assert.match(sent[0].text,/HOÀN THÀNH/);
+  sent=[];uploads=[];logs=[];const r=await ad.orderWatch(now);assert.equal(r.notified,1);assert.match(sent[0].text,/HOÀN THÀNH/);assert.equal(uploads.length,0,'ảnh vẽ sau cùng');await ad.sendPics();
   assert.equal(uploads.length,1);assert.equal(uploads[0].to,'{"id":"9"}');assert.equal(uploads[0].message.metadata,'mabot','bot nhận ra tin của mình, không tự tạm dừng');isPng(uploads[0].png);out('hoan-thanh',uploads[0].png);
   // Ảnh lỗi: khách vẫn có tin chữ, không nhắn lại. Quá 3 khách: còn lại báo ở lượt sau.
   const f=global.fetch;global.fetch=async(u,o)=>o?.body instanceof FormData?{json:async()=>({error:{message:'x'}})}:f(u,o);
   vault.orders.value.items=[1,2,3,4].map(i=>({...base,id:'p'+i,providerOrderId:'60'+i,svcStatus:'Completed',displayName:'Like',qty:10}));
-  sent=[];logs=[];assert.equal((await ad.orderWatch(now)).notified,3);assert.equal(logs.filter(l=>l.detail.where==='order_done_image').length,3);
+  sent=[];logs=[];assert.equal((await ad.orderWatch(now)).notified,3);await ad.sendPics();assert.equal(logs.filter(l=>l.detail.where==='ticket_image').length,3);
   assert.equal((await ad.orderWatch(now)).notified,1);assert.equal(sent.length,4);global.fetch=f;
+  // Đơn hẹn giờ vừa lên: ảnh "Đã nhận tiền", không hiện tài khoản, không tải QR.
+  qrUrl='';const placed=await ad.drawPlaced({pageName:'Shop',customer:{name:'Lan'},sell:70000,paidAmount:70000},[{displayName:'Follow',link:'https://tiktok.com/@a',providerOrderId:'77',items:[{qty:1000,price:70}]}],now)(await import('../../server/ticket.ts'));
+  isPng(Buffer.from(placed));assert.equal(qrUrl,'');out('da-nhan',placed);
   // Các bảng chép phải giống hệt js/services.js.
   const T=fs.readFileSync(root+'/server/ticket.ts','utf8'),S=fs.readFileSync(root+'/js/services.js','utf8').replace(/^  /gm,'');
   for(const l of T.split('// ── chép y nguyên')[1].split('// ── hết đoạn chép')[0].split('\n').slice(1))assert.ok(S.includes(l),'khác js/services.js: '+l.slice(0,80));
