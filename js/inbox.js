@@ -155,7 +155,7 @@
               h('button', { type: 'button', className: 'icon-btn', title: label, 'aria-label': label, onclick: () => App.show(t) }, icon(ic))),
             h('button', { type: 'button', className: 'icon-btn', title: 'Tải lại hội thoại', 'aria-label': 'Tải lại hội thoại', onclick: () => load(false, { force: true }) }, icon('i-sync'))),
           h('div', { className: 'card-head inbox-search-row' },
-            h('input', { type: 'search', id: 'ibSearch', 'aria-label': 'Tìm hội thoại', placeholder: 'Tìm khách hoặc nội dung tin…', oninput: () => drawList() }),
+            h('input', { type: 'search', id: 'ibSearch', 'aria-label': 'Tìm hội thoại', placeholder: 'Tìm khách hoặc nội dung tin…', oninput: later(() => drawList()) }),
             h('button', { className: 'icon-btn', title: 'Tải lại hội thoại', 'aria-label': 'Tải lại hội thoại', onclick: () => load(false, { force: true }) }, icon('i-sync'))),
           h('div', { className: 'ib-stages', id: 'ibStage', role: 'group', 'aria-label': 'Lọc khách theo giai đoạn chốt đơn' }),
           h('div', { className: 'ib-toolbar' },
@@ -1694,7 +1694,7 @@
           h('div', { className: 'body' },
             h('div', { className: 'top' }, h('span', { className: 'name', textContent: c.other.name || 'Khách' }),
               c.unread_count ? h('span', { className: 'badge', title: `Khách đã nhắn ${c.unread_count} tin chưa đọc`, textContent: c.unread_count > 99 ? '99+' : c.unread_count }) : null,
-              h('span', { className: 'time', textContent: c.timeText || (new Date(c.updated_time).toDateString() === today ? new Date(c.updated_time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : fmtShort(c.updated_time)) })),
+              h('span', { className: 'time', textContent: c.timeText || (new Date(c.updated_time).toDateString() === today ? fmtHour(c.updated_time) : fmtShort(c.updated_time)) })),
             // Tin cuối + nhãn cùng một hàng (dòng nào cũng cao bằng nhau): tối đa 2 nhãn, còn lại gộp "+n".
             (() => {
               const chips = [S.orderMap?.has(c.key) ? h('span', { className: 'ord-chip ' + S.orderMap.get(c.key).kind, title: 'Đơn dịch vụ của khách', textContent: S.orderMap.get(c.key).chip }) : null,

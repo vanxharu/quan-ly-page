@@ -3,9 +3,10 @@
 (() => {
   const STORE = 'shopOrdersV1';
   const PERIODS = [['today', 'Hôm nay'], ['7d', '7 ngày'], ['30d', '30 ngày'], ['month', 'Tháng này'], ['lastmonth', 'Tháng trước'], ['all', 'Tất cả']];
-  let period = '30d', statusFilter = '', editing = null, q = '', shown = [];
+  let period = '30d', statusFilter = '', editing = null, q = '', shown = [], limit = 100;
   App.tab('sales', {
     mount(el) {
+      const search = later(() => this.refresh());
       el.append(
         h('div', { className: 'toolbar' },
           h('div', { className: 'chips', id: 'saPeriod' }),
@@ -20,7 +21,7 @@
           h('div', { className: 'card' }, h('h3', { className: 'card-title', textContent: 'Khách thân thiết' }), h('div', { className: 'scroll', id: 'saLoyal' }))),
         h('div', { className: 'card' },
           h('div', { className: 'toolbar' }, h('h3', { className: 'card-title grow', textContent: 'Đơn hàng' }),
-            h('input', { type: 'search', placeholder: '🔍 Tên, SĐT, sản phẩm…', style: 'width:200px', oninput: e => { q = norm(e.target.value); this.refresh(); } }),
+            h('input', { type: 'search', placeholder: '🔍 Tên, SĐT, sản phẩm…', style: 'width:200px', oninput: e => { q = norm(e.target.value); limit = 100; search(); } }),
             h('select', { style: 'width:auto', onchange: e => { statusFilter = e.target.value; this.refresh(); } }, h('option', { value: '', textContent: 'Mọi trạng thái' }),
               ...Object.entries(Pure.STATUS).map(([k, t]) => h('option', { value: k, textContent: t })))),
           h('div', { className: 'scroll', id: 'saOrders' })));
@@ -49,7 +50,7 @@
       shown = list;
       $('saOrders').replaceChildren(list.length ? h('table', {},
         h('thead', {}, h('tr', {}, ...['Ngày', 'Khách', 'Sản phẩm', 'Thu', 'Lời', 'Trạng thái', ''].map((t, i) => h('th', { className: [1, 2].includes(i) ? 'left' : '', textContent: t })))),
-        h('tbody', {}, ...list.map(o => { const t = Pure.orderTotals(o); return h('tr', {},
+        h('tbody', {}, ...list.slice(0, limit).map(o => { const t = Pure.orderTotals(o); return h('tr', {},
           h('td', { textContent: fmtShort(o.at) }), h('td', { className: 'left', textContent: `${o.customer?.name || ''}${o.customer?.phone ? ' · ' + o.customer.phone : ''}` }),
           h('td', { className: 'left', textContent: (o.items || []).map(i => `${i.name} x${i.qty}`).join(', ') }),
           h('td', { textContent: money(t.revenue) }), h('td', { textContent: money(t.profit) }),
@@ -58,7 +59,8 @@
           h('td', {}, h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Sửa', onclick: () => { editing = o; this.refresh(); scrollTo({ top: 0, behavior: 'smooth' }); } }),
             h('button', { className: 'btn btn-danger btn-sm', textContent: 'Xoá', style: 'margin-left:4px', onclick: async () => {
               if (!confirm('Xoá đơn này?')) return; await DB.set(STORE, (await DB.get(STORE, [])).filter(x => x.id !== o.id)); this.refresh();
-            } }))); }))) : empty('Không có đơn trong khoảng này.'));
+            } }))); }))) : empty('Không có đơn trong khoảng này.'),
+        moreBtn(list.length, limit, () => { limit += 200; this.refresh(); }));
     }
   });
   async function save(order) {

@@ -1,6 +1,7 @@
 // Gọi Facebook Graph API, máy chủ bot (Supabase fb-admin) và API Baostar. Giống phần web (js/core.js, js/inbox.js, js/services.js).
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -116,13 +117,31 @@ Map<String, dynamic> _graphResult(http.Response r) {
   return j;
 }
 
+Map<String, dynamic> _asMap(dynamic v) => v is Map<String, dynamic> ? v : {'data': v};
+
 Map<String, dynamic> _json(String s) {
   try {
-    final v = jsonDecode(s);
-    return v is Map<String, dynamic> ? v : {'data': v};
+    return _asMap(jsonDecode(s));
   } catch (_) {
     return {};
   }
+}
+
+// Hàm ngoài cùng, không async: closure gửi sang luồng phụ chỉ mang theo đúng dữ liệu, không kéo theo trạng thái await.
+Future<dynamic> _decodeOff(String s) => Isolate.run(() => jsonDecode(s));
+Future<String> _encodeOff(Object d) => Isolate.run(() => jsonEncode(d));
+
+/// Dữ liệu lớn (kho chung, danh sách máy chủ Baostar): giải mã ở luồng phụ để màn hình không khựng. Dữ liệu nhỏ làm luôn cho nhanh.
+Future<dynamic> decodeJson(String s) async => s.length > 100000 ? await _decodeOff(s) : jsonDecode(s);
+Future<String> encodeJsonOff(Object d) => _encodeOff(d);
+
+/// Nhớ kết quả của hàm chỉ phụ thuộc chuỗi vào (bỏ dấu, chuẩn hoá link…): danh sách dài vẽ lại không phải tính lại từng dòng.
+T Function(String) memoized<T>(T Function(String) f, {int max = 20000}) {
+  final m = <String, T>{};
+  return (s) {
+    if (m.length >= max) m.clear();
+    return m.putIfAbsent(s, () => f(s));
+  };
 }
 
 class FbPage {
@@ -619,7 +638,12 @@ Future<Map<String, dynamic>> server(String action, Map<String, dynamic> body, {D
     throw ApiError('Supabase đang tạm khoá máy chủ bot vì vượt hạn mức gói (lỗi 402). Xem supabase.com › Usage; tự mở lại khi sang chu kỳ mới hoặc khi nâng gói.', 402);
   }
   if (r.statusCode < 400) serverLocked.value = false;
-  final j = _json(r.body);
+  Map<String, dynamic> j;
+  try {
+    j = _asMap(await decodeJson(r.body));
+  } on FormatException {
+    j = {};
+  }
   if (j['error'] != null) {
     // Máy chủ báo token người dùng sai / hết hạn → coi như mã 190. Lỗi token Page lưu trên máy chủ thì không đăng xuất (đăng nhập lại không sửa được).
     final msg = '${j['error']}', bad = RegExp(r'Token Facebook không hợp lệ').hasMatch(msg);
@@ -716,7 +740,7 @@ class Baostar {
     final r = timeout == null ? await req : await req.timeout(timeout);
     dynamic j;
     try {
-      j = jsonDecode(r.body);
+      j = await decodeJson(r.body);
     } catch (_) {
       throw ApiError('API Baostar trả về không phải JSON (HTTP ${r.statusCode})');
     }

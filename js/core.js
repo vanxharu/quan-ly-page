@@ -41,13 +41,21 @@ function icon(id) {
   svg.append(use); return svg;
 }
 const norm = v => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
-const fmtTime = t => t ? new Date(typeof t === 'number' && t < 1e12 ? t * 1000 : t).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
-const fmtShort = t => t ? new Date(t).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '';
+// Dùng lại bộ định dạng: toLocaleString có tuỳ chọn dựng bộ mới mỗi lần gọi, bảng vài trăm dòng là khựng.
+const dateFmt = opt => { const f = new Intl.DateTimeFormat('vi-VN', opt); return t => { const d = new Date(t); return isNaN(d) ? 'Invalid Date' : f.format(d); }; };
+const DM = { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' };
+const longFmt = dateFmt({ ...DM, year: 'numeric' }), shortFmt = dateFmt(DM), fmtHour = dateFmt({ hour: '2-digit', minute: '2-digit' });
+const fmtTime = t => t ? longFmt(typeof t === 'number' && t < 1e12 ? t * 1000 : t) : '';
+const fmtShort = t => t ? shortFmt(t) : '';
 const money = v => `${Math.round(Number(v) || 0).toLocaleString('vi-VN')}đ`;
 const num = v => Number(v || 0).toLocaleString('vi-VN');
 const initials = name => (name || '?').trim().split(/\s+/).slice(-2).map(w => w[0]).join('').toUpperCase();
 const empty = text => h('div', { className: 'empty', textContent: text });
 const uid = prefix => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+// Gõ tìm: chờ ngừng gõ một nhịp rồi mới vẽ lại, chữ không bị khựng.
+const later = (fn, ms = 150) => { let t; return () => { clearTimeout(t); t = setTimeout(fn, ms); }; };
+// Danh sách dài: chỉ dựng phần đầu, bấm để dựng thêm.
+const moreBtn = (total, limit, onclick) => total > limit ? h('button', { type: 'button', className: 'btn btn-ghost btn-sm', style: 'margin:8px', textContent: `Xem thêm (${total - limit})`, onclick }) : null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const toLocalInput = at => at ? new Date(at - new Date(at).getTimezoneOffset() * 60e3).toISOString().slice(0, 16) : '';
 const LABEL_TONE = { 'tiếp nhận': 'blue', 'đủ tiêu chuẩn': 'amber', 'đã chuyển đổi': 'green', 'không hoạt động': 'gray', 'khách hàng mới': 'purple', 'vip': 'red', 'hỏi giá': 'orange', 'có sđt': 'teal' };

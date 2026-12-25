@@ -2,17 +2,12 @@
 // báo giá dịch vụ (quotes), đơn hàng (orders), cài đặt dịch vụ (svc: tài khoản ngân hàng…), nhãn/ghi chú khách (crmApp).
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
-
-// Hàm ngoài cùng, không async: closure gửi sang luồng phụ chỉ mang theo đúng dữ liệu, không kéo theo trạng thái await.
-Future<dynamic> _decodeOff(String s) => Isolate.run(() => jsonDecode(s));
-Future<String> _encodeOff(Object d) => Isolate.run(() => jsonEncode(d));
 
 int now() => DateTime.now().millisecondsSinceEpoch;
 /// Số trong dữ liệu đồng bộ (bản PC / bản cũ có thể ghi dạng chuỗi "1700…" hoặc rác): không ép kiểu `as num`.
@@ -240,7 +235,7 @@ class Cloud {
     try {
       final raw = await (await _cacheFile(userToken)).readAsString();
       // Kho có ảnh tin mẫu vài MB: giải mã ở luồng phụ để màn hình không khựng lúc mở app.
-      return (raw.length > 100000 ? await _decodeOff(raw) : jsonDecode(raw)) as Map;
+      return await decodeJson(raw) as Map;
     } catch (_) {
       return {};
     }
@@ -255,7 +250,7 @@ class Cloud {
       try {
         // Ghi file tạm rồi đổi tên: app bị tắt giữa chừng không để lại kho hỏng (đọc lỗi → mất bản sao trên máy).
         final f = await _cacheFile(userToken), tmp = File('${f.path}.tmp');
-        await tmp.writeAsString(await _encodeOff(d), flush: true);
+        await tmp.writeAsString(await encodeJsonOff(d), flush: true);
         await tmp.rename(f.path);
       } catch (_) {}
     });

@@ -592,15 +592,21 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       },
       // Thẻ chưa mở lần nào thì chưa dựng (mở app chỉ dựng Hộp thư, không tải Đơn hàng / số dư Baostar ngầm);
       // mở rồi thì IndexedStack giữ nguyên trạng thái như trước.
-      child: IndexedStack(
-        index: tab,
-        children: [
-          const InboxScreen(),
-          opened.contains(1) ? AutomationScreen(key: automationKey) : const SizedBox.shrink(),
-          opened.contains(2) ? PostsScreen(key: postsKey, asTab: true) : const SizedBox.shrink(),
-          opened.contains(3) ? OrdersScreen() : const SizedBox.shrink(),
-          opened.contains(4) ? const MoreScreen() : const SizedBox.shrink(),
-        ],
+      // RepaintBoundary: hiệu ứng đổi tab chỉ di chuyển lớp đã vẽ, không vẽ lại cả màn từng khung hình.
+      child: RepaintBoundary(
+        child: IndexedStack(
+          index: tab,
+          children: [
+            for (final (i, screen) in [
+              const InboxScreen(),
+              opened.contains(1) ? AutomationScreen(key: automationKey) : const SizedBox.shrink(),
+              opened.contains(2) ? PostsScreen(key: postsKey, asTab: true) : const SizedBox.shrink(),
+              opened.contains(3) ? OrdersScreen() : const SizedBox.shrink(),
+              opened.contains(4) ? const MoreScreen() : const SizedBox.shrink(),
+            ].indexed)
+              TickerMode(enabled: i == tab, child: screen), // tab đang ẩn: dừng hiệu ứng chạy lặp (khung xương, vòng tải, ô trống)
+          ],
+        ),
       ),
     ), // OrdersScreen không const: đổi tab là vẽ lại từ Cloud.items
     // Thanh dưới mềm: bo góc trên, bóng nhẹ thay cho đường kẻ, biểu tượng bo tròn.
