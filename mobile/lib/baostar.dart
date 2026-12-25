@@ -2225,7 +2225,7 @@ const platforms = [
   ('Facebook', 'facebook.com', r'facebook|\bfb\b|fanpage'),
   ('Instagram', 'instagram.com', r'instagram|\big\b'),
   ('TikTok', 'tiktok.com', r'tiktok|tik tok'),
-  ('YouTube', 'youtube.com', r'youtube|\byt\b'),
+  ('YouTube', 'youtube.com', r'youtu|\byt\b'),
   ('Shopee', 'shopee.vn', r'shopee'),
   ('Threads', 'threads.net', r'threads'),
   ('Telegram', 'telegram.org', r'telegram'),
