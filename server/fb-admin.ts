@@ -97,6 +97,19 @@ async function tellPsid(token, psid, text) {
   }
   return first;
 }
+// Ảnh vé "hoàn thành" gửi sau tin chữ; lỗi thì thôi, khách đã có tin chữ.
+async function tellDone(token, psid, shop, who, group) {
+  const { doneTicket } = await import('./ticket.ts');
+  const png = await doneTicket({ shop, who: who || 'bạn', orders: group.filter(o => o.status === 'done').map(o => { const qty = qtyOfOrder(o), rem = /^partial$/i.test(o.svcStatus || '') ? Math.min(qty, Math.max(0, Number(o.remains) || 0)) : 0;
+    const start = o.startCount != null && o.startCount !== '' ? Number(o.startCount) : NaN;
+    return { name: noWarranty(svcName(o)) || 'Dịch vụ', link: o.link, service: `${o.displayName || ''} ${o.serviceName || ''}`, qty, got: qty - rem, start: Number.isFinite(start) ? start : null, id: o.providerOrderId, at: Number(o.completedAt) || Date.now() }; }) });
+  const form = new FormData();
+  form.append('access_token', token); form.append('recipient', JSON.stringify({ id: psid })); form.append('messaging_type', 'RESPONSE');
+  form.append('message', JSON.stringify({ attachment: { type: 'image', payload: {} }, metadata: 'mabot' }));
+  form.append('filedata', new Blob([png], { type: 'image/png' }), 'hoan-thanh.png');
+  const j = await (await fetch(`${GRAPH}/me/messages`, { method: 'POST', body: form })).json();
+  if (j.error) throw new Error(j.error.message);
+}
 async function fb(path, token, body, method = body ? 'POST' : 'GET') {
   const url = new URL(path.startsWith('http') ? path : GRAPH + path); if (token) url.searchParams.set('access_token', token);
   const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -400,7 +413,10 @@ const patchOrders = async (uid, patches, now, readAt) => { let same = false; con
 }); return same ? saved.orders?.at ?? null : null; };
 // Mỗi dòng trong rows nhận thêm plan: { at, next, st, waits } cho cronVaults biết khi nào mới cần đọc lại cả phần đơn.
 const PROGRESS_SAVE = 2 * 36e5;
+// Mỗi lượt báo tối đa 3 khách: vẽ ảnh tốn khoảng 0,3 giây CPU, máy chủ chỉ cho 2 giây mỗi lượt. Còn lại báo ở lượt sau (3 phút).
+const DONE_MAX = 3;
 async function orderWatch(now = Date.now(), rows = null) {
+  const pics = [];
   rows ||= await db(`user_vault?select=fb_user_id,svc:data->svc,orders:data->orders,dn:data->donenotify`);
   const out = { checked: 0, updated: 0, notified: 0, waiting: 0 };
   for (const r of rows || []) {
@@ -437,8 +453,8 @@ async function orderWatch(now = Date.now(), rows = null) {
         if (!group.every(x => SVC_FINAL.test(x.svcStatus || ''))) continue; // báo giá nhiều dịch vụ: chờ xong hết rồi báo 1 tin
         if (!group.some(x => x.doneSentAt)) for (const x of group) if (now - Number(x.completedAt || 0) < 8 * 60e3) by(Number(x.completedAt) + 8 * 60e3);
         if (group.some(x => x.doneSentAt || now - Number(x.completedAt || 0) < 8 * 60e3)) continue; // đơn cuối cũng chờ 8 phút; PC đã báo 1 đơn trong nhóm thì thôi
-        if (out.notified >= 30) by(now);
-        if (!/^[\w:.-]{1,100}$/.test(ref) || out.notified >= 30) continue;
+        if (out.notified >= DONE_MAX) by(now);
+        if (!/^[\w:.-]{1,100}$/.test(ref) || out.notified >= DONE_MAX) continue;
         const o = group.find(x => x.status === 'done'), pid = String(o.pageKey), name = String(o.customer?.name || '');
         const conv = o.psid ? (await db(`conversations?page_id=eq.${pid}&psid=eq.${encodeURIComponent(o.psid)}&select=psid,name,last_customer_at`))?.[0]
           : name ? (await db(`conversations?page_id=eq.${pid}&name=ilike.${likeName(name)}&select=psid,name,last_customer_at&order=last_at.desc&limit=1`))?.[0] : null;
@@ -457,7 +473,7 @@ async function orderWatch(now = Date.now(), rows = null) {
           const res = await tellPsid(token, conv.psid, msg);
           await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pid, psid: conv.psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { orderDone: true, mabot: true } } }).catch(() => {});
           for (const x of group) patch(x, { doneSentAt: now, doneWaitAt: 0 });
-          out.notified++;
+          out.notified++; pics.push([pid, token, conv.psid, o.pageName, conv.name || name, group]);
         } catch (e) {
           by(now); // gửi lỗi: lượt sau thử lại
           await db(`app_config?key=eq.${encodeURIComponent('od:' + ref)}`, { method: 'DELETE' }).catch(() => {});
@@ -468,6 +484,8 @@ async function orderWatch(now = Date.now(), rows = null) {
     if (Object.keys(patches).length) { out.updated += Object.keys(patches).length; plan.at = await patchOrders(uid, patches, now, plan.at); }
     for (const o of open) if (!SVC_FINAL.test(o.svcStatus || '')) { plan.st[String(o.providerOrderId)] = String(o.svcStatus || ''); if (svc.apiKey) by(now + PROGRESS_SAVE); }
   }
+  // Vẽ và gửi ảnh sau khi đã ghi doneSentAt: máy chủ có dừng giữa chừng thì lượt sau cũng không nhắn trùng.
+  for (const [pid, ...a] of pics) await tellDone(...a).catch(e => db('logs', { method: 'POST', body: { page_id: pid, kind: 'error', detail: { where: 'order_done_image', message: e.message } } }).catch(() => {}));
   return out;
 }
 
