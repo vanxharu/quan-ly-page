@@ -84,10 +84,21 @@ class Session extends ChangeNotifier {
     }
   }
 
-  Future<void> _loadVault() async {
+  /// Tải lại kho (tin mẫu…). Máy chủ lỗi / bị khoá (402) thì vẫn dùng bản đã lưu trên máy, không để app mất hết tin mẫu.
+  Future<void> refreshVault() async {
     try {
       await Cloud.load(token!);
-      vault = Vault.fromData(Cloud.data);
+    } finally {
+      if (Cloud.data.isNotEmpty) {
+        vault = Vault.fromData(Cloud.data);
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _loadVault() async {
+    try {
+      await refreshVault();
       // API key Baostar đã nhập trên web → tự điền nếu app chưa có.
       final b = await BaostarStore.load();
       if (b.key.isEmpty && vault!.baostarKey.isNotEmpty) {
