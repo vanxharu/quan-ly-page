@@ -1515,8 +1515,27 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> openTemplates() async {
     if (_templates.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Chưa có tin mẫu. Tạo ở tab Mẫu tin trên web, app tự đồng bộ.')));
-      return;
+      // Mẫu vừa tạo trên web sau lúc mở app, hoặc lần tải lúc mở app bị lỗi: hỏi lại máy chủ một lần rồi mới báo.
+      final messenger = ScaffoldMessenger.of(context)..showSnackBar(const SnackBar(content: Text('Đang tải tin mẫu từ web…')));
+      Object? err;
+      try {
+        await session.refreshVault();
+      } catch (e) {
+        err = e;
+      }
+      if (!mounted) return;
+      messenger.hideCurrentSnackBar();
+      if (_templates.isEmpty) {
+        messenger.showSnackBar(SnackBar(
+          duration: const Duration(seconds: 6),
+          content: Text(serverLocked.value
+              ? 'Máy chủ bot đang bị Supabase tạm khoá nên app chưa nhận được tin mẫu từ web. Máy chủ mở lại thì app tự nhận.'
+              : err != null
+              ? 'Chưa tải được tin mẫu: ${friendlyError(err)}'
+              : 'Chưa có tin mẫu. Tạo ở tab Mẫu tin trên web, app tự đồng bộ.'),
+        ));
+        return;
+      }
     }
     final t = await showModalBottomSheet<Template>(
       context: context,

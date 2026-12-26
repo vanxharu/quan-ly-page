@@ -1,0 +1,4 @@
+SỬA LỖI
+• Tin mẫu trong hội thoại: app không còn báo "chưa có tin mẫu" khi bạn đã tạo trên web
+Trước: Mở hội thoại bấm Tin mẫu thì app báo **chưa có tin mẫu**, dù đã tạo ở tab Mẫu tin trên web, nhất là khi máy chủ bot đang bị khoá hoặc mạng chập chờn lúc mở app.
+Sau: App dùng tin mẫu đã tải trước đó trên máy, bấm Tin mẫu thì **tải lại từ web** một lần, và nếu vẫn chưa có thì nói rõ lý do (máy chủ đang khoá, lỗi mạng, hay thật sự chưa có mẫu).
