@@ -1,0 +1,4 @@
+SỬA LỖI
+• Ảnh khách ở đầu khung chat: hiện ảnh đại diện thật thay vì chữ cái
+Trước: Mở hội thoại từ thông báo, từ bình luận, hoặc khách vừa nhắn mà hộp thư chưa kịp tải ảnh thì đầu khung chat chỉ có **chữ cái đầu tên**, dù khách có ảnh đại diện.
+Sau: Khung chat tự tải **ảnh đại diện của khách** khi mở, ảnh hiện ngay sau khi tải xong.

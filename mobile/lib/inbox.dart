@@ -887,6 +887,15 @@ class _ChatScreenState extends State<ChatScreen> {
     ChatUnsent.load().then((_) => _onUnsent()); // mở từ thông báo: hộp thư chưa kịp đọc tin lỗi lưu trên máy
     _fromCache();
     load();
+    // Mở từ thông báo / bình luận, hoặc khách mới mà hộp thư chưa kịp hỏi ảnh: tự hỏi Graph, không để đầu khung chat chỉ có chữ cái.
+    if (c.pic.isEmpty) {
+      fillPics(
+        [c],
+        onBatch: () {
+          if (mounted) setState(() {});
+        },
+      );
+    }
     // Quay lại app khi đang mở khung chat: tải tin ngay, không đợi lượt hỏi 10 giây (tin khách gửi lúc app ở nền hiện liền).
     _life = AppLifecycleListener(
       onResume: () {
