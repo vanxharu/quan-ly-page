@@ -12,3 +12,15 @@ r=parseAI('Bài đăng: một dòng\nBÌNH LUẬN:\n');assert.equal(r.post,'mộ
 r=parseAI('Chỉ có chữ, không nhãn');assert.equal(r.post,'Chỉ có chữ, không nhãn');
 r=parseAI('Đây là bài viết cho bạn:\nBÀI:\nNội dung');assert.equal(r.post,'Nội dung','lead-in line ignored');
 console.log('social-compose ok');
+// Ô ý tưởng: tách link, tự chọn kiểu bài.
+{const {splitIdea,pickTemplate}=ctx.App.social,ids=['tang','ban','hoi'];
+assert.deepEqual({...splitIdea('tặng đề N5 https://drive.google.com/x nha')},{link:'https://drive.google.com/x',topic:'tặng đề N5 nha'});
+assert.deepEqual({...splitIdea('')},{link:'',topic:''});
+assert.equal(pickTemplate('Áo thun cotton giá 99k',ids,'tang'),'ban');
+assert.equal(pickTemplate('Mọi người học tiếng Nhật bằng app gì',ids,'tang'),'hoi');
+assert.equal(pickTemplate('Học N5 mất bao lâu?',ids,'tang'),'hoi');
+assert.equal(pickTemplate('Tài liệu N5 https://x.y',ids,'hoi'),'tang');
+assert.equal(pickTemplate('Mẹo học kanji',ids,'hoi'),'hoi','no hint keeps default');
+assert.equal(pickTemplate('bánh mì ngon',ids,'tang'),'tang','"bán" inside "bánh" is not a sale word');
+assert.equal(pickTemplate('giá rẻ',['tang'],'tang'),'tang','missing template falls back');
+console.log('social-idea ok');}

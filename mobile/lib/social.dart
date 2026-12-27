@@ -94,6 +94,25 @@ final _label = RegExp(r'^\s*[#*_>\s]*(BÀI(?:\s*(?:ĐĂNG|CHÍNH))?|BÌNH\s*LU�
   return (post: post, comments: comments);
 }
 
+/// Ô ý tưởng: tách link (nếu có) khỏi chủ đề.
+({String topic, String link}) splitIdea(String raw) {
+  final link = RegExp(r'https?://\S+').firstMatch(raw)?[0] ?? '';
+  return (topic: (link.isEmpty ? raw : raw.replaceFirst(link, ' ')).replaceAll(RegExp(r'\s+'), ' ').trim(), link: link);
+}
+
+final _saleWords = RegExp(r'(?<![\p{L}\d])(bán|giá|mua|order|ship|sale|khuyến mãi|giảm giá|sản phẩm|shop|inbox|đặt hàng)(?![\p{L}\d])', caseSensitive: false, unicode: true);
+final _askStart = RegExp(r'^(hỏi|mọi người|có ai|ai đã)(?![\p{L}\d])', caseSensitive: false, unicode: true);
+
+/// Tự chọn kiểu bài theo ý tưởng: bán hàng → mẫu bán, câu hỏi → hỏi đáp, có link → tặng tài liệu / link; còn lại giữ mẫu mặc định.
+String pickTemplate(String raw, List<String> ids, String fallback) {
+  final i = splitIdea(raw);
+  String has(String id) => ids.contains(id) ? id : fallback;
+  if (_saleWords.hasMatch(i.topic)) return has('ban');
+  if (RegExp(r'\?\s*$').hasMatch(i.topic) || _askStart.hasMatch(i.topic)) return has('hoi');
+  if (i.link.isNotEmpty) return has('tang');
+  return fallback;
+}
+
 bool isJpeg(List<int> b) => b.length > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF;
 
 /// Kiểm tra trước khi đăng, báo rõ theo từng nền tảng (máy chủ kiểm lại lần nữa). '' = được.
@@ -138,12 +157,13 @@ class SocialScreen extends StatefulWidget {
 }
 
 class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver {
-  final text = TextEditingController(), topic = TextEditingController(), link = TextEditingController(), paste = TextEditingController();
+  final text = TextEditingController(), idea = TextEditingController(), paste = TextEditingController();
   final pName = TextEditingController(), pText = TextEditingController();
   List<TextEditingController> comments = [TextEditingController()];
   Set<String> nets = {'facebook', 'threads'};
   Set<String> fbPages = {};
-  bool autoComment = true, story = false, busy = false, aiBusy = false;
+  bool autoComment = true, story = false, busy = false, aiBusy = false, loaded = false;
+  String defaultPrompt = 'tang', aiNote = '';
   List<PostImage> images = [];
   DateTime? at;
   List<SocialPrompt> prompts = defaultSocialPrompts;
@@ -170,7 +190,7 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    for (final c in [text, topic, link, paste, pName, pText, ...comments]) {
+    for (final c in [text, idea, paste, pName, pText, ...comments]) {
       c.dispose();
     }
     super.dispose();
@@ -194,7 +214,7 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
       if (d['fbPages'] is List) fbPages = {...(d['fbPages'] as List).map((e) => '$e').where((id) => session.pageById(id) != null)};
       autoComment = d['autoComment'] != false;
       story = d['story'] == true;
-      promptId = '${d['prompt'] ?? promptId}';
+      promptId = defaultPrompt = '${d['prompt'] ?? promptId}';
       final cm = (d['comments'] as List?)?.map((e) => '$e').toList() ?? const [];
       if (cm.isNotEmpty) setComments(cm);
     } catch (_) {}
@@ -233,11 +253,16 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
       setState(() {
         accounts = (r['accounts'] as List? ?? []).whereType<Map>().toList();
         posts = (r['posts'] as List? ?? []).whereType<Map>().toList();
+        loaded = true;
+        // Threads / Instagram chưa kết nối: bỏ chọn, khỏi bấm đăng rồi mới báo lỗi.
+        nets.removeWhere((n) => n != 'facebook' && !connected(n));
       });
     } catch (e) {
       if (mounted) toast(friendlyError(e));
     }
   }
+
+  bool connected(String p) => accounts.any((a) => a['provider'] == p);
 
   Future<void> connect(String p) async {
     try {
@@ -249,7 +274,7 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
     }
   }
 
-  String filledPrompt() => fillSocialPrompt(prompt.text, topic: topic.text, link: link.text, nets: socialNets.keys.where(nets.contains).toList(), parts: autoComment ? comments.length : 0);
+  String filledPrompt() => fillSocialPrompt(prompt.text, topic: splitIdea(idea.text).topic, link: splitIdea(idea.text).link, nets: socialNets.keys.where(nets.contains).toList(), parts: autoComment ? comments.length : 0);
 
   void fill(({String post, List<String> comments}) r) {
     setState(() {
@@ -263,8 +288,10 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
   }
 
   Future<void> write() async {
-    if (topic.text.trim().isEmpty) return toast('Nhập chủ đề trước.');
-    setState(() => aiBusy = true);
+    setState(() {
+      aiBusy = true;
+      if (splitIdea(idea.text).link.isNotEmpty) autoComment = true; // có link: đặt link vào bình luận
+    });
     try {
       String? answer;
       if (gpt.useApi) {
@@ -276,6 +303,7 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
       if (!mounted) return;
       if ((answer ?? '').trim().isEmpty) return toast('ChatGPT chưa trả về gì.');
       fill(parseSocialAnswer(answer!));
+      setState(() => aiNote = 'Đã điền bài và bình luận bên dưới. Sửa nếu cần, bấm Viết bằng AI lần nữa để có bản khác.');
     } catch (e) {
       if (mounted) toast(friendlyError(e));
     } finally {
@@ -405,6 +433,7 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
     toast(fails > 0 ? 'Có chỗ chưa xong, xem các dòng bên dưới. Bấm lại chỉ gửi nơi còn lỗi.' : at != null ? 'Đã hẹn giờ hết.' : 'Đã đăng hết.');
     if (fails == 0) {
       text.clear();
+      idea.clear();
       images = [];
       at = null;
       fbDone = {};
@@ -423,37 +452,43 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
       body: ListView(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
         children: [
-          _section('Tài khoản Threads & Instagram'),
-          for (final p in ['threads', 'instagram'])
-            Builder(
-              builder: (_) {
-                final a = accounts.where((x) => x['provider'] == p).firstOrNull;
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(socialNets[p]!),
-                  subtitle: Text(a == null ? 'Chưa kết nối' : '@${a['username']}'),
-                  trailing: TextButton(onPressed: () => connect(p), child: Text(a == null ? 'Kết nối' : 'Kết nối lại')),
-                );
-              },
-            ),
-          _section('Tạo bài bằng AI'),
-          DropdownButton<String>(
-            isExpanded: true,
-            value: prompt.id,
-            items: [for (final p in prompts) DropdownMenuItem(value: p.id, child: Text(p.name, overflow: TextOverflow.ellipsis))],
+          _section('Bạn muốn đăng gì?'),
+          TextField(
+            controller: idea,
+            minLines: 1,
+            maxLines: 3,
             onChanged: (v) => setState(() {
-              promptId = v ?? promptId;
+              promptId = pickTemplate(v, prompts.map((p) => p.id).toList(), defaultPrompt);
               syncPromptEditor();
             }),
+            decoration: const InputDecoration(hintText: 'Chủ đề, sản phẩm hoặc dán link (để trống thì AI tự chọn)'),
           ),
-          TextField(controller: topic, decoration: const InputDecoration(labelText: 'Chủ đề / sản phẩm')),
-          TextField(controller: link, decoration: const InputDecoration(labelText: 'Link (tuỳ chọn)')),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
+          Row(
             children: [
               FilledButton.icon(onPressed: aiBusy ? null : write, icon: const Icon(Icons.auto_awesome), label: Text(aiBusy ? 'Đang viết…' : 'Viết bằng AI')),
+              const SizedBox(width: 10),
+              Expanded(
+                child: DropdownButton<String>(
+                  isExpanded: true,
+                  value: prompt.id,
+                  items: [for (final p in prompts) DropdownMenuItem(value: p.id, child: Text(p.name, overflow: TextOverflow.ellipsis))],
+                  onChanged: (v) => setState(() {
+                    promptId = v ?? promptId;
+                    syncPromptEditor();
+                  }),
+                ),
+              ),
+            ],
+          ),
+          Text(
+            aiNote.isNotEmpty ? aiNote : 'AI tự chọn kiểu bài, viết bài và các bình luận nối tiếp rồi điền thẳng vào ô dưới để bạn sửa. Có link thì link được đặt vào bình luận.',
+            style: const TextStyle(fontSize: 12),
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Tuỳ chỉnh AI (dùng ChatGPT ngoài, sửa mẫu)'),
+            children: [
               OutlinedButton(
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: filledPrompt()));
@@ -461,24 +496,18 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
                 },
                 child: const Text('Sao chép prompt'),
               ),
-            ],
-          ),
-          TextField(controller: paste, minLines: 2, maxLines: 6, decoration: const InputDecoration(labelText: 'Dán câu trả lời của AI (BÀI: … BÌNH LUẬN 1: …)')),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: () {
-                if (paste.text.trim().isEmpty) return toast('Dán câu trả lời của AI vào ô trước.');
-                fill(parseSocialAnswer(paste.text));
-                paste.clear();
-              },
-              child: const Text('Điền vào bài'),
-            ),
-          ),
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            title: const Text('Sửa mẫu prompt'),
-            children: [
+              TextField(controller: paste, minLines: 2, maxLines: 6, decoration: const InputDecoration(labelText: 'Dán câu trả lời của ChatGPT (BÀI: … BÌNH LUẬN 1: …)')),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () {
+                    if (paste.text.trim().isEmpty) return toast('Dán câu trả lời của AI vào ô trước.');
+                    fill(parseSocialAnswer(paste.text));
+                    paste.clear();
+                  },
+                  child: const Text('Điền vào bài'),
+                ),
+              ),
               const Text('Chỗ trống tự điền: {chủ đề}, {link}, {nền tảng}, {số bình luận}. Khung trả lời BÀI / BÌNH LUẬN luôn được thêm ở cuối.', style: TextStyle(fontSize: 12)),
               TextField(controller: pName, decoration: const InputDecoration(labelText: 'Tên mẫu')),
               TextField(controller: pText, minLines: 4, maxLines: 10, decoration: const InputDecoration(labelText: 'Nội dung mẫu')),
@@ -539,7 +568,11 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
             spacing: 8,
             children: [
               for (final e in socialNets.entries)
-                FilterChip(label: Text(e.value), selected: nets.contains(e.key), onSelected: (v) => setState(() => v ? nets.add(e.key) : nets.remove(e.key))),
+                FilterChip(
+                  label: Text(loaded && e.key != 'facebook' && !connected(e.key) ? '${e.value} · chưa kết nối' : e.value),
+                  selected: nets.contains(e.key),
+                  onSelected: loaded && e.key != 'facebook' && !connected(e.key) ? null : (v) => setState(() => v ? nets.add(e.key) : nets.remove(e.key)),
+                ),
             ],
           ),
           if (nets.contains('facebook')) ...[
@@ -643,6 +676,19 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text('${ok ? '✓' : '✗'} $m', style: TextStyle(color: ok ? Bs.green : Bs.red)),
+            ),
+          _section('Tài khoản Threads & Instagram'),
+          for (final p in ['threads', 'instagram'])
+            Builder(
+              builder: (_) {
+                final a = accounts.where((x) => x['provider'] == p).firstOrNull;
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(socialNets[p]!),
+                  subtitle: Text(a == null ? 'Chưa kết nối' : '@${a['username']}'),
+                  trailing: TextButton(onPressed: () => connect(p), child: Text(a == null ? 'Kết nối' : 'Kết nối lại')),
+                );
+              },
             ),
           _section('Bài Threads & Instagram'),
           if (posts.isEmpty) const Text('Chưa có bài.'),
