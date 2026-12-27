@@ -9,6 +9,7 @@
 //  - orderWatch (pg_cron): theo dõi đơn dịch vụ qua API Baostar, tự nhắn khách khi đơn hoàn thành.
 //  - scheduledOrders (pg_cron): tới giờ hẹn thì tạo đơn Baostar cho báo giá đã thu tiền mà app hẹn giờ lên đơn.
 //  - long_token: đổi token đăng nhập ngắn hạn thành token 60 ngày + token Page không hết hạn (app khỏi phải đăng nhập lại mỗi 1–2 giờ).
+//  - social_*: kết nối và đăng / hẹn bài lên Threads, Instagram (tài khoản chuyên nghiệp) của chủ app; socialCron (pg_cron) đăng bài tới giờ.
 // Cần secret FB_APP_SECRET (dán ở Edge Functions › Secrets). Tắt "Verify JWT": hàm tự kiểm tra phiên đăng nhập qua /auth/v1/user.
 
 const GRAPH = 'https://graph.facebook.com/v25.0';
@@ -1124,8 +1125,174 @@ async function stats({ userToken, days = 7 }) {
   return { pages, hours, days: dayKeys };
 }
 
+// ── Threads + Instagram: tài khoản riêng của chủ app (không phải Page), đăng chữ / ảnh / video, hẹn giờ ──
+// Đăng nhập OAuth của từng mạng (app ID/secret riêng: THREADS_APP_ID/THREADS_APP_SECRET, IG_APP_ID/IG_APP_SECRET trong Secrets).
+// Trang web gọi social_start → mở link đăng nhập → Meta gửi code về chính hàm này (GET) → đổi token 60 ngày, lưu social_accounts.
+// Bài lưu ở social_posts; pg_cron (mỗi phút) tạo container, chờ Meta xử lý xong video rồi mới publish. Token tự gia hạn trước khi hết.
+const FN_URL = 'https://kpzkokyndacmzuvyaxsc.supabase.co/functions/v1/fb-admin'; // phải trùng đúng Redirect URI khai ở app Meta
+const DONE_URL = 'https://vanxharu.github.io/quan-ly-page/social-done.html';
+const SOCIAL = {
+  threads: { name: 'Threads', auth: 'https://threads.com/oauth/authorize', token: 'https://graph.threads.com/oauth/access_token', base: 'https://graph.threads.com', api: 'https://graph.threads.com/v1.0',
+    scope: 'threads_basic,threads_content_publish', id: 'THREADS_APP_ID', secret: 'THREADS_APP_SECRET', exchange: 'th_exchange_token', refresh: 'th_refresh_token', me: 'id,username', create: 'threads', publish: 'threads_publish', status: 'status,error_message', maxText: 500, maxItems: 20 },
+  instagram: { name: 'Instagram', auth: 'https://www.instagram.com/oauth/authorize', token: 'https://api.instagram.com/oauth/access_token', base: 'https://graph.instagram.com', api: 'https://graph.instagram.com/v25.0',
+    scope: 'instagram_business_basic,instagram_business_content_publish', id: 'IG_APP_ID', secret: 'IG_APP_SECRET', exchange: 'ig_exchange_token', refresh: 'ig_refresh_token', me: 'user_id,username', create: 'media', publish: 'media_publish', status: 'status_code', maxText: 2200, maxItems: 10 },
+};
+const socialOf = p => { const c = SOCIAL[p]; if (!c) throw new Error('Mạng không hỗ trợ: ' + p); return c; };
+// Gọi Threads / Instagram Graph: POST gửi dạng form (đúng như tài liệu Meta), lỗi trả message của Meta.
+async function sapi(url, params = {}, method = 'GET') {
+  const body = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]));
+  const r = await fetch(method === 'GET' ? `${url}${url.includes('?') ? '&' : '?'}${body}` : url, method === 'GET' ? {} : { method, body });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.error) throw new Error(d.error?.error_user_msg || d.error?.message || d.error_message || `HTTP ${r.status}`);
+  return d;
+}
+async function social_start({ userToken, provider }) {
+  const uid = await fbUser(userToken), c = socialOf(provider), appId = env(c.id);
+  if (!appId || !env(c.secret)) throw new Error(`Chưa dán ${c.id} và ${c.secret} vào Secrets của Edge Functions.`);
+  const state = crypto.randomUUID().replace(/-/g, '');
+  await db('app_config', { method: 'POST', body: { key: `oauth:${state}`, value: JSON.stringify({ uid, provider, at: Date.now() }) } });
+  return { url: `${c.auth}?${new URLSearchParams({ client_id: appId, redirect_uri: FN_URL, scope: c.scope, response_type: 'code', state })}` };
+}
+// Meta chuyển trình duyệt về đây kèm code. Trang trên supabase.co không được trả HTML → chuyển tiếp sang trang báo kết quả trên GitHub Pages.
+async function social_callback(q) {
+  const back = (p, err) => new Response(null, { status: 302, headers: { Location: `${DONE_URL}?${new URLSearchParams(err ? { error: String(err).slice(0, 200), p: p || '' } : { ok: p })}` } });
+  const state = q.get('state') || '';
+  if (!/^[a-f0-9]{32}$/.test(state)) return back('', 'Thiếu mã phiên đăng nhập.');
+  const row = (await db(`app_config?key=eq.oauth:${state}&select=value`))?.[0];
+  await db(`app_config?key=eq.oauth:${state}`, { method: 'DELETE' }).catch(() => {}); // dùng một lần
+  const s = row ? JSON.parse(row.value) : null;
+  if (!s || Date.now() - s.at > 15 * 60e3) return back(s?.provider, 'Phiên đăng nhập đã hết hạn, bấm Kết nối lại trong app.');
+  if (q.get('error')) return back(s.provider, q.get('error_description') || q.get('error'));
+  try {
+    const c = socialOf(s.provider), code = (q.get('code') || '').replace(/#_$/, '');
+    const short = await sapi(c.token, { client_id: env(c.id), client_secret: env(c.secret), grant_type: 'authorization_code', redirect_uri: FN_URL, code }, 'POST');
+    const tok = (short.data?.[0] || short).access_token;
+    const long = await sapi(`${c.base}/access_token`, { grant_type: c.exchange, client_secret: env(c.secret), access_token: tok });
+    const me = await sapi(`${c.api}/me`, { fields: c.me, access_token: long.access_token });
+    await db('social_accounts?on_conflict=fb_user_id,provider', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: s.uid, provider: s.provider,
+      account_id: String(me.user_id || me.id), username: me.username || '', token: long.access_token, expires_at: new Date(Date.now() + (Number(long.expires_in) || 60 * 86400) * 1000).toISOString(), updated_at: new Date().toISOString() } });
+    return back(s.provider);
+  } catch (e) { return back(s.provider, e.message); }
+}
+async function social_list({ userToken }) {
+  const uid = await fbUser(userToken);
+  const accounts = await db(`social_accounts?fb_user_id=eq.${uid}&select=provider,account_id,username,expires_at`);
+  const posts = await db(`social_posts?fb_user_id=eq.${uid}&order=publish_at.desc&limit=60&select=id,provider,kind,text,media,publish_at,status,error,permalink`);
+  return { accounts: accounts || [], posts: posts || [] };
+}
+async function social_disconnect({ userToken, provider }) {
+  const uid = await fbUser(userToken); socialOf(provider);
+  await db(`social_accounts?fb_user_id=eq.${uid}&provider=eq.${provider}`, { method: 'DELETE' });
+  return { ok: true };
+}
+// Meta tải ảnh / video từ link công khai: trang web xin link tải lên một lần (Supabase Storage, bucket "social"), tải thẳng file lên đó.
+async function social_upload({ userToken, ext }) {
+  const uid = await fbUser(userToken), e = String(ext || '').toLowerCase();
+  if (!['jpg', 'jpeg', 'png', 'mp4', 'mov'].includes(e)) throw new Error('Chỉ nhận ảnh JPG/PNG hoặc video MP4/MOV.');
+  const path = `${uid}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${e}`, key = env('SUPABASE_SERVICE_ROLE_KEY');
+  const r = await fetch(`${env('SUPABASE_URL')}/storage/v1/object/upload/sign/social/${path}`, { method: 'POST', headers: { apikey: key, Authorization: `Bearer ${key}` } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.url) throw new Error('Chưa tạo được chỗ tải file (chạy lại server/schema.sql để có bucket social): ' + (d.message || r.status));
+  return { path, token: new URL(d.url, 'http://x').searchParams.get('token'), url: `${env('SUPABASE_URL')}/storage/v1/object/public/social/${path}` };
+}
+// providers: ['threads','instagram']; media: [{url, type:'image'|'video'}]; kind (Instagram): 'feed' | 'story'; at trống = đăng ngay.
+async function social_post({ userToken, providers, text = '', media = [], kind = 'feed', at }) {
+  const uid = await fbUser(userToken), list = [...new Set(Array.isArray(providers) ? providers : [])];
+  if (!list.length) throw new Error('Chọn Threads hoặc Instagram.');
+  text = String(text || '').trim();
+  media = (Array.isArray(media) ? media : []).map(m => ({ url: String(m?.url || ''), type: m?.type === 'video' ? 'video' : 'image' }));
+  if (media.some(m => !/^https:\/\//.test(m.url))) throw new Error('Ảnh / video phải là link https công khai.');
+  const when = at ? Date.parse(at) : Date.now();
+  if (!when) throw new Error('Giờ đăng không hợp lệ.');
+  const have = new Set(((await db(`social_accounts?fb_user_id=eq.${uid}&select=provider`)) || []).map(a => a.provider));
+  for (const p of list) {
+    const c = socialOf(p);
+    if (!have.has(p)) throw new Error(`Chưa kết nối ${c.name}.`);
+    if (text.length > c.maxText) throw new Error(`${c.name} cho tối đa ${c.maxText} ký tự (bài đang có ${text.length}).`);
+    if (media.length > c.maxItems) throw new Error(`${c.name} cho tối đa ${c.maxItems} ảnh / video mỗi bài.`);
+    if (p === 'threads' && !text && !media.length) throw new Error('Bài Threads cần chữ hoặc ảnh / video.');
+    if (p === 'instagram' && !media.length) throw new Error('Instagram bắt buộc có ảnh hoặc video.');
+    if (p === 'instagram' && kind === 'story' && media.length !== 1) throw new Error('Story Instagram chỉ đăng 1 ảnh hoặc 1 video.');
+  }
+  const rows = await db('social_posts', { method: 'POST', prefer: 'return=representation', body: list.map(p => ({ fb_user_id: uid, provider: p, kind: p === 'instagram' && kind === 'story' ? 'story' : 'feed', text, media, publish_at: new Date(when).toISOString() })) });
+  if (when <= Date.now() + 30e3) for (const r of rows || []) await socialStep(r).catch(() => {}); // đăng ngay; video chưa xử lý xong thì cron đăng tiếp
+  return { posts: (await db(`social_posts?id=in.(${(rows || []).map(r => r.id).join(',')})&select=id,provider,status,error,permalink`)) || [] };
+}
+async function social_cancel({ userToken, id }) {
+  const uid = await fbUser(userToken);
+  const done = await db(`social_posts?id=eq.${String(id).replace(/[^\w-]/g, '')}&fb_user_id=eq.${uid}&status=eq.pending`, { method: 'PATCH', prefer: 'return=representation', body: { status: 'cancelled', done_at: new Date().toISOString() } });
+  if (!done?.length) throw new Error('Bài đã đăng, đang xử lý hoặc không còn.');
+  return { ok: true };
+}
+// Một bước của một bài: tạo container (bài nhiều ảnh: tạo từng mục trước) → chờ Meta xử lý xong → publish.
+// Trả trạng thái mới; lỗi ghi vào bài. Gọi lại an toàn: bước nào đã xong (lưu ở containers) thì bỏ qua.
+async function socialStep(row) {
+  const c = socialOf(row.provider), patch = b => db(`social_posts?id=eq.${row.id}`, { method: 'PATCH', body: b });
+  const fail = async msg => { await patch({ status: 'error', error: String(msg).slice(0, 500), done_at: new Date().toISOString() }); return 'error'; };
+  // Giữ khoá 2 phút: cron chạy chồng, hoặc "đăng ngay" trùng lượt cron, không đăng một bài 2 lần.
+  const now = new Date().toISOString(), stale = new Date(Date.now() - 120e3).toISOString();
+  const got = await db(`social_posts?id=eq.${row.id}&status=in.(pending,processing)&or=(step_at.is.null,step_at.lt.${stale})`, { method: 'PATCH', prefer: 'return=representation', body: { step_at: now } });
+  if (!got?.length) return 'busy';
+  row = got[0];
+  try {
+    const acc = (await db(`social_accounts?fb_user_id=eq.${row.fb_user_id}&provider=eq.${row.provider}&select=account_id,token`))?.[0];
+    if (!acc) return fail(`Đã ngắt kết nối ${c.name}.`);
+    const T = acc.token, A = `${c.api}/${acc.account_id}`, media = row.media || [], cont = { ...(row.containers || {}) }, ig = row.provider === 'instagram';
+    const ready = async id => { const s = await sapi(`${c.api}/${id}`, { fields: c.status, access_token: T }); const st = s.status || s.status_code;
+      if (st === 'ERROR' || st === 'EXPIRED') throw new Error(`${c.name} không xử lý được ảnh / video: ${s.error_message || st}`); return st === 'FINISHED' || st === 'PUBLISHED'; };
+    const item = (m, child) => ig
+      ? { [m.type === 'video' ? 'video_url' : 'image_url']: m.url, media_type: row.kind === 'story' ? 'STORIES' : child ? (m.type === 'video' ? 'VIDEO' : undefined) : (m.type === 'video' ? 'REELS' : undefined), is_carousel_item: child || undefined }
+      : { [m.type === 'video' ? 'video_url' : 'image_url']: m.url, media_type: m.type === 'video' ? 'VIDEO' : 'IMAGE', is_carousel_item: child || undefined };
+    const caption = ig ? (row.kind === 'story' ? {} : { caption: row.text }) : { text: row.text };
+    if (!cont.parent) {
+      if (media.length > 1) {
+        if (!cont.children) { cont.children = []; for (const m of media) cont.children.push((await sapi(`${A}/${c.create}`, { ...item(m, true), access_token: T }, 'POST')).id); await patch({ containers: cont, status: 'processing' }); }
+        for (const id of cont.children) if (!(await ready(id))) { await patch({ status: 'processing', step_at: null }); return 'processing'; }
+        cont.parent = (await sapi(`${A}/${c.create}`, { media_type: 'CAROUSEL', children: cont.children.join(','), ...caption, access_token: T }, 'POST')).id;
+      } else cont.parent = (await sapi(`${A}/${c.create}`, { ...(media[0] ? item(media[0], false) : { media_type: 'TEXT' }), ...caption, access_token: T }, 'POST')).id;
+      await patch({ containers: cont, status: 'processing' });
+    }
+    if (!(await ready(cont.parent))) { await patch({ step_at: null }); return 'processing'; }
+    const pub = await sapi(`${A}/${c.publish}`, { creation_id: cont.parent, access_token: T }, 'POST');
+    const link = await sapi(`${c.api}/${pub.id}`, { fields: 'permalink', access_token: T }).then(r => r.permalink || '', () => '');
+    await patch({ status: 'published', remote_id: pub.id, permalink: link, error: '', done_at: new Date().toISOString() });
+    await socialCleanup(row);
+    return 'published';
+  } catch (e) {
+    // Meta lỗi tạm: thử lại ở lượt cron sau (tối đa đến 30 phút sau giờ hẹn), quá thì báo lỗi.
+    if (/unexpected|retry|temporar|timeout|try again|fetch|network|not (yet )?ready|is not available/i.test(e.message) && Date.now() - Date.parse(row.publish_at) < 30 * 60e3) {
+      await patch({ status: row.containers?.parent || row.containers?.children ? 'processing' : 'pending', error: `Thử lại: ${e.message}`.slice(0, 500), step_at: null }); return 'retry';
+    }
+    return fail(e.message);
+  }
+}
+// Đăng xong thì xoá file đã tải lên bucket social (Meta đã giữ bản riêng), đỡ tốn dung lượng gói Supabase.
+async function socialCleanup(row) {
+  const pre = `${env('SUPABASE_URL')}/storage/v1/object/public/social/`, paths = (row.media || []).map(m => m.url).filter(u => u.startsWith(pre)).map(u => u.slice(pre.length));
+  const others = paths.length ? await db(`social_posts?id=neq.${row.id}&status=in.(pending,processing)&select=media`) : [];
+  const keep = new Set((others || []).flatMap(o => (o.media || []).map(m => m.url))); // bài cùng ảnh đăng lên mạng kia chưa xong thì giữ
+  const del = paths.filter(p => !keep.has(pre + p)); if (!del.length) return;
+  const key = env('SUPABASE_SERVICE_ROLE_KEY');
+  await fetch(`${env('SUPABASE_URL')}/storage/v1/object/social`, { method: 'DELETE', headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: del }) }).catch(() => {});
+}
+// pg_cron mỗi phút: bài tới giờ + bài đang chờ Meta xử lý video; token còn dưới 30 ngày thì gia hạn (Meta chỉ cho gia hạn token đã quá 24 giờ).
+async function socialCron(now = Date.now()) {
+  const due = await db(`social_posts?or=(and(status.eq.pending,publish_at.lte.${new Date(now).toISOString()}),status.eq.processing)&order=publish_at.asc&limit=10&select=*`);
+  const out = { social: 0 };
+  for (const r of due || []) { if ((await socialStep(r)) === 'published') out.social++; }
+  const old = await db(`social_accounts?expires_at=lt.${new Date(now + 30 * 86400e3).toISOString()}&updated_at=lt.${new Date(now - 86400e3).toISOString()}&limit=5&select=fb_user_id,provider,token`);
+  for (const a of old || []) {
+    try {
+      const c = socialOf(a.provider), r = await sapi(`${c.base}/refresh_access_token`, { grant_type: c.refresh, access_token: a.token });
+      await db(`social_accounts?fb_user_id=eq.${a.fb_user_id}&provider=eq.${a.provider}`, { method: 'PATCH', body: { token: r.access_token, expires_at: new Date(now + (Number(r.expires_in) || 60 * 86400) * 1000).toISOString(), updated_at: new Date(now).toISOString() } });
+    } catch (e) { await db(`social_accounts?fb_user_id=eq.${a.fb_user_id}&provider=eq.${a.provider}`, { method: 'PATCH', body: { updated_at: new Date(now).toISOString() } }).catch(() => {}); } // lỗi thì thử lại sau 1 ngày
+  }
+  return out;
+}
+
 async function serve(req) {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method === 'GET') { const q = new URL(req.url).searchParams; if (q.has('state')) return social_callback(q); }
   // Lịch đăng bài (pg_cron): khoá bí mật lưu trong bảng app_config, chỉ máy chủ đọc được.
   const cronKey = req.headers.get('x-cron-key');
   if (cronKey) {
@@ -1133,6 +1300,7 @@ async function serve(req) {
     if (!want || cronKey !== want) return json({ error: 'Sai khoá.' }, 401);
     try {
       const out = await publish_due();
+      Object.assign(out, await socialCron().catch(e => ({ socialError: e.message })));
       Object.assign(out, await cronVaults(Date.now(), new Date().getUTCMinutes() % 3 === 0).catch(e => ({ vaultError: e.message })));
       await sendPics();
       return json(out);
@@ -1144,7 +1312,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    const appFn = { push_register, inbox, comments, auto_log, bot, stats, msg_insights, bot_settings, diag, flows, run_flow, post_schedule }[peek.action];
+    const appFn = { push_register, inbox, comments, auto_log, bot, stats, msg_insights, bot_settings, diag, flows, run_flow, post_schedule, social_start, social_list, social_disconnect, social_upload, social_post, social_cancel }[peek.action];
     if (appFn) { try { return json(await appFn(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
@@ -1159,4 +1327,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, sendPics, drawPlaced, cronVaults, quotesNext, doneMessage, statusPatch, scheduledOrders, orderTarget, placedText, svcName, editVault, splitText, serve };
+if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, sendPics, drawPlaced, cronVaults, quotesNext, doneMessage, statusPatch, scheduledOrders, orderTarget, placedText, svcName, editVault, splitText, serve, social_start, social_callback, social_post, social_cancel, socialStep, socialCron };

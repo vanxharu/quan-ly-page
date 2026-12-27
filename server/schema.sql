@@ -184,3 +184,38 @@ create table if not exists push_devices (
 );
 create index if not exists push_devices_pages on push_devices using gin (page_ids);
 alter table push_devices enable row level security;
+
+-- Threads / Instagram: tài khoản đăng bài của chủ app. Token chỉ hàm fb-admin (service role) đọc được → RLS bật, không policy.
+create table if not exists social_accounts (
+  fb_user_id text not null,
+  provider text not null check (provider in ('threads', 'instagram')),
+  account_id text not null,
+  username text not null default '',
+  token text not null,
+  expires_at timestamptz,
+  updated_at timestamptz not null default now(),
+  primary key (fb_user_id, provider)
+);
+alter table social_accounts enable row level security;
+-- Bài Threads / Instagram (đăng ngay hoặc hẹn giờ). status: pending → processing (chờ Meta xử lý ảnh/video) → published | error | cancelled.
+create table if not exists social_posts (
+  id uuid primary key default gen_random_uuid(),
+  fb_user_id text not null,
+  provider text not null check (provider in ('threads', 'instagram')),
+  kind text not null default 'feed' check (kind in ('feed', 'story')),
+  text text not null default '',
+  media jsonb not null default '[]',                -- [{url, type:'image'|'video'}]
+  publish_at timestamptz not null default now(),
+  status text not null default 'pending',
+  containers jsonb not null default '{}',           -- {children:[id], parent:id} đã tạo trên Meta
+  step_at timestamptz,                              -- khoá: cron chạy chồng không đăng 2 lần
+  remote_id text,
+  permalink text not null default '',
+  error text not null default '',
+  created_at timestamptz not null default now(),
+  done_at timestamptz
+);
+create index if not exists social_posts_due on social_posts (status, publish_at);
+alter table social_posts enable row level security;
+-- Ảnh / video cho Threads, Instagram: Meta tải từ link công khai. Tên file ngẫu nhiên; máy chủ xoá sau khi đăng xong.
+insert into storage.buckets (id, name, public, file_size_limit) values ('social', 'social', true, 52428800) on conflict (id) do nothing;

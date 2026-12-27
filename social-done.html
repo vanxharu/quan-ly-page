@@ -1,0 +1,9 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kết nối Threads / Instagram</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#F8FAFC;color:#0F172A;font:16px/1.6 system-ui,sans-serif;text-align:center;padding:16px}
+@media (prefers-color-scheme:dark){body{background:#0B0F19;color:#F9FAFB}}</style></head><body><main><h1 id="t"></h1><p id="m"></p></main>
+<script>
+// Máy chủ (fb-admin) chuyển về đây sau khi đổi mã đăng nhập Threads / Instagram thành token; trang này chỉ báo kết quả.
+const q = new URLSearchParams(location.search), name = { threads: 'Threads', instagram: 'Instagram' }, ok = name[q.get('ok')];
+document.getElementById('t').textContent = ok ? `Đã kết nối ${ok}` : 'Chưa kết nối được';
+document.getElementById('m').textContent = ok ? 'Quay lại app Meta Assistant, tài khoản sẽ hiện trong vài giây. Có thể đóng trang này.' : (q.get('error') || 'Quay lại app và bấm Kết nối lần nữa.');
+</script></body></html>
