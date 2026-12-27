@@ -38,7 +38,7 @@ const defaultSocialPrompts = [
   SocialPrompt(
     'tang',
     'Tặng tài liệu / link (chuỗi kiểu Threads)',
-    '${_voice}Viết một bài cho {nền tảng} về: {chủ đề}.\nBài chính: 2–4 câu ngắn, dưới 450 ký tự, câu đầu gây tò mò, mời mọi người nhận tài liệu / quà. Link đặt riêng một dòng: {link}\nViết {số bình luận} bình luận nối tiếp do chính tác giả đăng ngay dưới bài, mỗi bình luận dưới 450 ký tự, thêm giá trị mới (mẹo, tài liệu khác, link liên quan), không lặp lại bài chính.',
+    '${_voice}Viết một chuỗi bài cho {nền tảng} về: {chủ đề}, đúng kiểu chuỗi Threads: bài chính rồi chính tác giả trả lời nối tiếp.\nBài chính: 1 câu ngắn mời nhận (dưới 120 ký tự), xuống dòng ghi link thứ nhất trên một dòng riêng, rồi 1 câu ngắn kêu gọi (lưu lại, ưu đãi nếu chủ đề có nói). Tổng dưới 300 ký tự.\nViết {số bình luận} bình luận nối tiếp, mỗi bình luận: 1 dòng tiêu đề ngắn giới thiệu, xuống dòng ghi một link trên dòng riêng. Có nhiều link thì mỗi bình luận dùng link tiếp theo; hết link thì nhắc lại link thứ nhất kèm lời mời ngắn khác.\nLink: {link}\nKhông viết đoạn dài, không chèn mẹo hay giải thích, không đặt link giữa câu.\nVí dụ cách trình bày (chỉ là ví dụ, thay bằng link thật ở trên; không có link thì bỏ dòng link):\nTặng mọi người bộ đề mini test N5 nha\nhttps://link-1\nAi cần thì lưu lại dùng dần nhé ^^\n---\nWeb luyện dịch tiếng Nhật miễn phí\nhttps://link-2',
   ),
   SocialPrompt(
     'ban',
@@ -52,12 +52,19 @@ const defaultSocialPrompts = [
   ),
 ];
 
+/// Nhiều link (cách nhau dấu cách): đánh số để AI đặt link 1 vào bài, link 2, 3… vào từng bình luận.
+String _linkList(String l) {
+  final a = l.split(RegExp(r'\s+')).where((x) => x.isNotEmpty).toList();
+  if (a.isEmpty) return '(không có link, bỏ qua phần link)';
+  return a.length == 1 ? a.first : [for (var i = 0; i < a.length; i++) 'link ${i + 1}: ${a[i]}'].join('; ');
+}
+
 /// Điền mẫu prompt, luôn thêm khung trả lời BÀI / BÌNH LUẬN n để tự tách được (sửa mẫu không làm hỏng việc tách).
 String fillSocialPrompt(String tpl, {String topic = '', String link = '', List<String> nets = const [], int parts = 0}) {
   final names = nets.isEmpty ? 'mạng xã hội' : nets.map((n) => socialNets[n] ?? n).join(', ');
   final body = tpl
       .replaceAll('{chủ đề}', topic.trim().isEmpty ? '(tự chọn chủ đề phù hợp)' : topic.trim())
-      .replaceAll('{link}', link.trim().isEmpty ? '(không có link, bỏ qua phần link)' : link.trim())
+      .replaceAll('{link}', _linkList(link))
       .replaceAll('{nền tảng}', names)
       .replaceAll('{số bình luận}', '$parts');
   final cm = [for (var i = 1; i <= parts; i++) 'BÌNH LUẬN $i:\n<nội dung bình luận $i>\n'].join();
@@ -99,8 +106,9 @@ final _label = RegExp(r'^\s*[#*_>\s]*(BÀI(?:\s*(?:ĐĂNG|CHÍNH))?|BÌNH\s*LU�
 
 /// Ô ý tưởng: tách link (nếu có) khỏi chủ đề.
 ({String topic, String link}) splitIdea(String raw) {
-  final link = RegExp(r'https?://\S+').firstMatch(raw)?[0] ?? '';
-  return (topic: (link.isEmpty ? raw : raw.replaceFirst(link, ' ')).replaceAll(RegExp(r'\s+'), ' ').trim(), link: link);
+  final links = [for (final m in RegExp(r'https?://\S+').allMatches(raw)) m[0]!];
+  final topic = links.fold(raw, (t, l) => t.replaceFirst(l, ' ')).replaceAll(RegExp(r'\s+'), ' ').trim();
+  return (topic: topic, link: links.join(' '));
 }
 
 final _saleWords = RegExp(r'(?<![\p{L}\d])(bán|giá|mua|order|ship|sale|khuyến mãi|giảm giá|sản phẩm|shop|inbox|đặt hàng)(?![\p{L}\d])', caseSensitive: false, unicode: true);
@@ -412,6 +420,10 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
     setState(() {
       aiBusy = true;
       if (splitIdea(idea.text).link.isNotEmpty) autoComment = true; // có link: đặt link vào bình luận
+      final nLinks = splitIdea(idea.text).link.split(' ').where((x) => x.isNotEmpty).length; // mỗi link sau link đầu một bình luận
+      while (comments.length < nLinks - 1 && comments.length < maxSocialComments) {
+        comments.add(TextEditingController());
+      }
     });
     try {
       String? answer;
@@ -893,7 +905,7 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
                   padding: const EdgeInsets.fromLTRB(10, 0, 0, 0),
                   child: Row(
                     children: [
-                      Text('${i + 1}/${comments.length}', style: const TextStyle(fontSize: 12)),
+                      Text('${i + 2}/${comments.length + 1}', style: const TextStyle(fontSize: 12)), // đánh số như chuỗi Threads: bài chính là 1
                       const SizedBox(width: 8),
                       Expanded(
                         child: TextField(

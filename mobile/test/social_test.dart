@@ -53,4 +53,11 @@ void main() {
     expect(pickTemplate('bánh mì ngon', ids, 'tang'), 'tang');
     expect(pickTemplate('giá rẻ', ['tang'], 'tang'), 'tang');
   });
+  test('nhiều link: link 1 vào bài, link 2 vào bình luận', () {
+    final i = splitIdea('tặng đề N5 https://a.vn/x và web luyện dịch https://b.vn/y');
+    expect(i.link, 'https://a.vn/x https://b.vn/y');
+    expect(i.topic, 'tặng đề N5 và web luyện dịch');
+    final p = fillSocialPrompt(defaultSocialPrompts.first.text, topic: i.topic, link: i.link, parts: 1);
+    expect(p, contains('link 1: https://a.vn/x; link 2: https://b.vn/y'));
+  });
 }
