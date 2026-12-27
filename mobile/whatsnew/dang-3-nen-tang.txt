@@ -1,0 +1,6 @@
+TÍNH NĂNG MỚI
+• **Đăng 3 nền tảng** (Menu › Đăng 3 nền tảng): soạn một bài, chọn Page Facebook, Threads, Instagram rồi đăng ngay hoặc hẹn giờ cả ba một lượt.
+• **Tự bình luận sau khi đăng**: viết 1 đến 5 ô bình luận. Trên Threads chúng nối nhau thành chuỗi 1/2, 2/2; trên Facebook và Instagram là bình luận dưới bài. Bài hẹn giờ thì máy chủ tự bình luận khi bài lên.
+• Tạo bài bằng AI: 3 mẫu prompt sửa được, bấm Viết bằng AI (ChatGPT trong app) hoặc Sao chép prompt rồi dán câu trả lời để tự điền bài và bình luận.
+• Lưu làm mặc định: nhớ nơi đăng, Page, bình luận, mẫu prompt.
+• Kết nối tài khoản Threads và Instagram ngay trong màn này.

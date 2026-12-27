@@ -186,7 +186,8 @@ void _needKey(GptSettings s) {
 }
 
 /// Viết bài bằng ChatGPT.
-Future<String> gptWritePost(GptSettings s, {String topic = '', String pageName = ''}) async {
+/// [prompt]: gửi đúng lời nhắn này thay lời nhắc viết bài của Page (màn Đăng 3 nền tảng).
+Future<String> gptWritePost(GptSettings s, {String topic = '', String pageName = '', String? prompt}) async {
   _needKey(s);
   final r = await gptClient
       .post(
@@ -196,7 +197,7 @@ Future<String> gptWritePost(GptSettings s, {String topic = '', String pageName =
           'model': s.textModel,
           'messages': [
             {'role': 'system', 'content': 'Bạn là trợ lý soạn nội dung Fanpage bằng tiếng Việt.'},
-            {'role': 'user', 'content': postMessages(s, topic, pageName)},
+            {'role': 'user', 'content': prompt ?? postMessages(s, topic, pageName)},
           ],
         }),
       )

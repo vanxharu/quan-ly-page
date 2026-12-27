@@ -1,0 +1,679 @@
+// Thêm › Đăng 3 nền tảng: soạn một bài, đăng ngay hoặc hẹn giờ lên Page Facebook, Threads, Instagram một lượt, rồi tự bình luận
+// dưới bài (Threads: trả lời nối tiếp thành chuỗi 1/2, 2/2…). Giống tab Đăng bài › Đăng 3 nền tảng của bản PC (js/social.js):
+// cùng máy chủ (social_*, fb_comment_later), cùng mẫu prompt và khung trả lời BÀI / BÌNH LUẬN n.
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'api.dart';
+import 'gpt.dart';
+import 'gptweb.dart';
+import 'main.dart';
+import 'pageapi.dart';
+import 'post.dart';
+import 'posts.dart';
+import 'theme.dart';
+
+const socialNets = {'facebook': 'Facebook', 'threads': 'Threads', 'instagram': 'Instagram'};
+const _textLimit = {'facebook': 63206, 'threads': 500, 'instagram': 2200};
+const _commentLimit = {'facebook': 8000, 'threads': 500, 'instagram': 2200};
+const maxSocialComments = 5;
+const _voice = 'Bạn là người viết nội dung mạng xã hội tiếng Việt, giọng gần gũi, tự nhiên như người thật chia sẻ, không sáo rỗng, tối đa 2 emoji và 2 hashtag.\n';
+
+class SocialPrompt {
+  final String id, name, text;
+  const SocialPrompt(this.id, this.name, this.text);
+  Map<String, String> toJson() => {'id': id, 'name': name, 'text': text};
+}
+
+const defaultSocialPrompts = [
+  SocialPrompt(
+    'tang',
+    'Tặng tài liệu / link (chuỗi kiểu Threads)',
+    '${_voice}Viết một bài cho {nền tảng} về: {chủ đề}.\nBài chính: 2–4 câu ngắn, dưới 450 ký tự, câu đầu gây tò mò, mời mọi người nhận tài liệu / quà. Link đặt riêng một dòng: {link}\nViết {số bình luận} bình luận nối tiếp do chính tác giả đăng ngay dưới bài, mỗi bình luận dưới 450 ký tự, thêm giá trị mới (mẹo, tài liệu khác, link liên quan), không lặp lại bài chính.',
+  ),
+  SocialPrompt(
+    'ban',
+    'Bán hàng / giới thiệu sản phẩm',
+    '${_voice}Viết bài bán hàng cho {nền tảng} về: {chủ đề}.\nBài chính dưới 450 ký tự: nêu vấn đề khách hay gặp, sản phẩm giải quyết thế nào, một lợi ích nổi bật, mời nhắn tin. Không tự bịa giá hay khuyến mãi.\nViết {số bình luận} bình luận tác giả tự đăng dưới bài: bình luận 1 có link xem / mua {link} và một câu chốt ngắn; các bình luận sau trả lời câu khách hay hỏi (giao hàng, đổi trả, cách dùng).',
+  ),
+  SocialPrompt(
+    'hoi',
+    'Hỏi đáp tăng tương tác',
+    '${_voice}Viết bài cho {nền tảng} về: {chủ đề}, dạng câu hỏi mở để mọi người bình luận trả lời, dưới 300 ký tự.\nViết {số bình luận} bình luận tác giả tự đăng dưới bài: chia sẻ câu trả lời của chính mình hoặc gợi ý thêm, kèm link {link} nếu có.',
+  ),
+];
+
+/// Điền mẫu prompt, luôn thêm khung trả lời BÀI / BÌNH LUẬN n để tự tách được (sửa mẫu không làm hỏng việc tách).
+String fillSocialPrompt(String tpl, {String topic = '', String link = '', List<String> nets = const [], int parts = 0}) {
+  final names = nets.isEmpty ? 'mạng xã hội' : nets.map((n) => socialNets[n] ?? n).join(', ');
+  final body = tpl
+      .replaceAll('{chủ đề}', topic.trim().isEmpty ? '(tự chọn chủ đề phù hợp)' : topic.trim())
+      .replaceAll('{link}', link.trim().isEmpty ? '(không có link, bỏ qua phần link)' : link.trim())
+      .replaceAll('{nền tảng}', names)
+      .replaceAll('{số bình luận}', '$parts');
+  final cm = [for (var i = 1; i <= parts; i++) 'BÌNH LUẬN $i:\n<nội dung bình luận $i>\n'].join();
+  return '$body\n\nTrả lời đúng mẫu dưới đây, không thêm lời dẫn hay giải thích:\nBÀI:\n<nội dung bài>\n$cm';
+}
+
+final _label = RegExp(r'^\s*[#*_>\s]*(BÀI(?:\s*(?:ĐĂNG|CHÍNH))?|BÌNH\s*LUẬN(?:\s*\d+)?)\s*[*_]*\s*[:：]\s*[*_]*\s?(.*)$', caseSensitive: false, unicode: true);
+
+/// Tách câu trả lời của AI thành bài + các bình luận (chịu được **BÀI:**, ### Bình luận 2: …). Không có nhãn thì cả đoạn là bài.
+({String post, List<String> comments}) parseSocialAnswer(String raw) {
+  var post = '';
+  final comments = <String>[], buf = <String>[];
+  String? cur;
+  void flush() {
+    if (cur == null) return;
+    final t = buf.join('\n').trim();
+    if (cur == 'post') {
+      post = t;
+    } else if (t.isNotEmpty) {
+      comments.add(t);
+    }
+    buf.clear();
+  }
+
+  for (final line in raw.replaceAll('\r', '').split('\n')) {
+    final m = _label.firstMatch(line);
+    if (m != null) {
+      flush();
+      cur = m[1]!.toUpperCase().startsWith('BÀI') ? 'post' : 'cm';
+      if ((m[2] ?? '').isNotEmpty) buf.add(m[2]!);
+    } else if (cur != null) {
+      buf.add(line);
+    }
+  }
+  flush();
+  if (post.isEmpty && comments.isEmpty) post = raw.trim();
+  return (post: post, comments: comments);
+}
+
+bool isJpeg(List<int> b) => b.length > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF;
+
+/// Kiểm tra trước khi đăng, báo rõ theo từng nền tảng (máy chủ kiểm lại lần nữa). '' = được.
+String checkSocialPost({
+  required Set<String> nets,
+  required String text,
+  required List<String> comments,
+  required List<Uint8List> images,
+  required int fbPages,
+  DateTime? at,
+  bool story = false,
+  DateTime? now,
+}) {
+  final n = now ?? DateTime.now();
+  if (nets.isEmpty) return 'Chọn ít nhất một nơi đăng.';
+  if (at != null && at.isBefore(n.subtract(const Duration(minutes: 1)))) return 'Giờ đăng đã qua.';
+  if (comments.length > maxSocialComments) return 'Tối đa $maxSocialComments bình luận nối tiếp.';
+  for (final p in socialNets.keys.where(nets.contains)) {
+    if (text.length > _textLimit[p]!) return '${socialNets[p]} cho tối đa ${_textLimit[p]} ký tự (bài đang có ${text.length}). Rút ngắn bài hoặc bỏ chọn ${socialNets[p]}.';
+    final i = comments.indexWhere((c) => c.length > _commentLimit[p]!);
+    if (i >= 0) return '${socialNets[p]}: bình luận ${i + 1} dài ${comments[i].length} ký tự, tối đa ${_commentLimit[p]}.';
+  }
+  if (nets.contains('facebook')) {
+    if (fbPages == 0) return 'Facebook: chọn ít nhất một Page.';
+    if (text.isEmpty && images.isEmpty) return 'Facebook cần chữ hoặc ảnh.';
+    if (at != null && at.isBefore(n.add(const Duration(minutes: 10)))) return 'Facebook: giờ hẹn phải sau hiện tại ít nhất 10 phút.';
+  }
+  if (nets.contains('threads') && text.isEmpty && images.isEmpty) return 'Bài Threads cần chữ hoặc ảnh.';
+  if (nets.contains('instagram')) {
+    if (images.isEmpty) return 'Instagram bắt buộc có ảnh. Thêm ảnh hoặc bỏ chọn Instagram.';
+    if (story && images.length != 1) return 'Story Instagram chỉ đăng 1 ảnh.';
+    if (images.any((b) => !isJpeg(b))) return 'Instagram chỉ nhận ảnh JPG. Chọn ảnh chụp (JPG) thay cho ảnh chụp màn hình (PNG), hoặc bỏ chọn Instagram.';
+  }
+  if (images.length > maxPostImages) return 'Tối đa $maxPostImages ảnh mỗi bài.';
+  return '';
+}
+
+class SocialScreen extends StatefulWidget {
+  const SocialScreen({super.key});
+  @override
+  State<SocialScreen> createState() => _SocialScreenState();
+}
+
+class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver {
+  final text = TextEditingController(), topic = TextEditingController(), link = TextEditingController(), paste = TextEditingController();
+  final pName = TextEditingController(), pText = TextEditingController();
+  List<TextEditingController> comments = [TextEditingController()];
+  Set<String> nets = {'facebook', 'threads'};
+  Set<String> fbPages = {};
+  bool autoComment = true, story = false, busy = false, aiBusy = false;
+  List<PostImage> images = [];
+  DateTime? at;
+  List<SocialPrompt> prompts = defaultSocialPrompts;
+  String promptId = 'tang';
+  List<Map> accounts = [], posts = [];
+  final log = <(bool, String)>[];
+  GptSettings gpt = GptSettings();
+  Map<String, String> fbDone = {}; // Page đã lên bài này (bấm lại chỉ gửi Page còn lỗi), khoá theo nội dung
+
+  String get token => session.token ?? '';
+  SocialPrompt get prompt => prompts.firstWhere((p) => p.id == promptId, orElse: () => prompts.first);
+  List<String> get commentTexts => autoComment ? comments.map((c) => c.text.trim()).where((t) => t.isNotEmpty).toList() : [];
+  void toast(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (session.pages.isNotEmpty) fbPages = {session.pages.first.id};
+    GptSettings.load().then((g) => gpt = g);
+    loadSaved().then((_) => refresh());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    for (final c in [text, topic, link, paste, pName, pText, ...comments]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  // Quay lại app sau khi đăng nhập Threads / Instagram ở trình duyệt: tải lại tài khoản.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) refresh();
+  }
+
+  Future<void> loadSaved() async {
+    final p = await SharedPreferences.getInstance();
+    try {
+      final l = (jsonDecode(p.getString('socialPrompts') ?? '[]') as List).whereType<Map>().map((m) => SocialPrompt('${m['id']}', '${m['name']}', '${m['text']}')).toList();
+      if (l.isNotEmpty) prompts = l;
+    } catch (_) {}
+    try {
+      final d = jsonDecode(p.getString('socialDefaults') ?? '{}') as Map;
+      if (d['nets'] is List) nets = {...(d['nets'] as List).map((e) => '$e')};
+      if (d['fbPages'] is List) fbPages = {...(d['fbPages'] as List).map((e) => '$e').where((id) => session.pageById(id) != null)};
+      autoComment = d['autoComment'] != false;
+      story = d['story'] == true;
+      promptId = '${d['prompt'] ?? promptId}';
+      final cm = (d['comments'] as List?)?.map((e) => '$e').toList() ?? const [];
+      if (cm.isNotEmpty) setComments(cm);
+    } catch (_) {}
+    syncPromptEditor();
+    if (mounted) setState(() {});
+  }
+
+  void setComments(List<String> l) {
+    for (final c in comments) {
+      c.dispose();
+    }
+    comments = [for (final t in (l.isEmpty ? [''] : l.take(maxSocialComments))) TextEditingController(text: t)];
+  }
+
+  void syncPromptEditor() {
+    pName.text = prompt.name;
+    pText.text = prompt.text;
+  }
+
+  Future<void> saveDefaults() async {
+    final cm = comments.map((c) => c.text.trim()).where((t) => t.isNotEmpty).toList();
+    await (await SharedPreferences.getInstance()).setString(
+      'socialDefaults',
+      jsonEncode({'nets': nets.toList(), 'fbPages': fbPages.toList(), 'autoComment': autoComment, 'story': story, 'prompt': promptId, 'comments': cm}),
+    );
+    toast('Đã lưu làm mặc định.');
+  }
+
+  Future<void> savePrompts() async => (await SharedPreferences.getInstance()).setString('socialPrompts', jsonEncode(prompts.map((p) => p.toJson()).toList()));
+
+  Future<void> refresh() async {
+    if (token.isEmpty) return;
+    try {
+      final r = await server('social_list', {'userToken': token});
+      if (!mounted) return;
+      setState(() {
+        accounts = (r['accounts'] as List? ?? []).whereType<Map>().toList();
+        posts = (r['posts'] as List? ?? []).whereType<Map>().toList();
+      });
+    } catch (e) {
+      if (mounted) toast(friendlyError(e));
+    }
+  }
+
+  Future<void> connect(String p) async {
+    try {
+      final r = await server('social_start', {'userToken': token, 'provider': p});
+      await launchUrl(Uri.parse('${r['url']}'), mode: LaunchMode.externalApplication);
+      toast('Đăng nhập ${socialNets[p]} ở trình duyệt, xong quay lại app.');
+    } catch (e) {
+      toast(friendlyError(e));
+    }
+  }
+
+  String filledPrompt() => fillSocialPrompt(prompt.text, topic: topic.text, link: link.text, nets: socialNets.keys.where(nets.contains).toList(), parts: autoComment ? comments.length : 0);
+
+  void fill(({String post, List<String> comments}) r) {
+    setState(() {
+      text.text = r.post;
+      if (r.comments.isNotEmpty) {
+        setComments(r.comments);
+        autoComment = true;
+      }
+    });
+    toast('Đã điền bài${r.comments.isNotEmpty ? ' và ${r.comments.length.clamp(0, maxSocialComments)} bình luận' : ''}. Sửa lại nếu cần rồi bấm đăng.');
+  }
+
+  Future<void> write() async {
+    if (topic.text.trim().isEmpty) return toast('Nhập chủ đề trước.');
+    setState(() => aiBusy = true);
+    try {
+      String? answer;
+      if (gpt.useApi) {
+        answer = await gptWritePost(gpt, prompt: filledPrompt());
+      } else {
+        final r = await Navigator.push<GptWebResult>(context, MaterialPageRoute(builder: (_) => GptWebScreen(settings: gpt, postPrompt: filledPrompt())));
+        answer = r?.text;
+      }
+      if (!mounted) return;
+      if ((answer ?? '').trim().isEmpty) return toast('ChatGPT chưa trả về gì.');
+      fill(parseSocialAnswer(answer!));
+    } catch (e) {
+      if (mounted) toast(friendlyError(e));
+    } finally {
+      if (mounted) setState(() => aiBusy = false);
+    }
+  }
+
+  Future<void> pickImages() async {
+    final files = await ImagePicker().pickMultiImage();
+    final add = <PostImage>[];
+    for (final f in files) {
+      add.add((bytes: await f.readAsBytes(), name: f.name));
+    }
+    if (mounted) setState(() => images = [...images, ...add].take(maxPostImages).toList());
+  }
+
+  Future<void> pickTime() async {
+    final t = await pickPostTime(context, at, pageIds: fbPages);
+    if (t != null && mounted) setState(() => at = t);
+  }
+
+  // Ảnh cho Threads / Instagram: Meta tải từ link công khai, nên tải lên kho "social" của máy chủ trước (link ký một lần).
+  Future<Map<String, String>> upload(PostImage img) async {
+    final r = await server('social_upload', {'userToken': token, 'ext': isPng(img.bytes) ? 'png' : 'jpg'});
+    final base = fbAdmin.substring(0, fbAdmin.indexOf('/functions/'));
+    final put = await client
+        .put(
+          Uri.parse('$base/storage/v1/object/upload/sign/social/${r['path']}').replace(queryParameters: {'token': '${r['token']}'}),
+          headers: {'content-type': isPng(img.bytes) ? 'image/png' : 'image/jpeg', 'apikey': supabaseKey},
+          body: img.bytes,
+        )
+        .timeout(const Duration(seconds: 90));
+    if (put.statusCode >= 400) throw ApiError('Tải ảnh lên chưa được (${put.statusCode}).');
+    return {'url': '${r['url']}', 'type': 'image'};
+  }
+
+  Future<void> send() async {
+    final body = text.text.trim(), cm = commentTexts;
+    final bad = checkSocialPost(nets: nets, text: body, comments: cm, images: [for (final i in images) i.bytes], fbPages: fbPages.length, at: at, story: story);
+    if (bad.isNotEmpty) return toast(bad);
+    setState(() {
+      busy = true;
+      log.clear();
+    });
+    var fails = 0;
+    void say(bool ok, String m) => setState(() => log.add((ok, m)));
+    // Threads + Instagram: máy chủ đăng, rồi bình luận khi bài lên (kể cả bài hẹn giờ, tắt app vẫn chạy).
+    final srv = ['threads', 'instagram'].where(nets.contains).toList();
+    if (srv.isNotEmpty) {
+      try {
+        final media = [for (final i in images) await upload(i)];
+        final r = await server('social_post', {
+          'userToken': token,
+          'providers': srv,
+          'text': body,
+          'media': media,
+          'kind': story ? 'story' : 'feed',
+          'at': at?.toUtc().toIso8601String() ?? '',
+          'comments': cm,
+        }, timeout: const Duration(seconds: 90));
+        for (final p in (r['posts'] as List? ?? []).whereType<Map>()) {
+          final name = socialNets[p['provider']] ?? '${p['provider']}';
+          if (p['status'] == 'error') {
+            fails++;
+            say(false, '$name: ${p['error']}');
+            continue;
+          }
+          nets.remove(p['provider']); // bấm lại chỉ gửi nơi còn lỗi
+          final cs = '${p['comment_state'] ?? ''}';
+          if (cs == 'error') fails++;
+          final note = cs == 'done' ? ', đã bình luận' : cs == 'error' ? ', bình luận lỗi: ${p['comment_error']}' : cs == 'pending' ? ', bình luận sẽ lên ngay sau bài' : '';
+          say(cs != 'error', '$name: ${at != null ? 'đã hẹn ${fmtWhen(at!)}' : p['status'] == 'published' ? 'đã đăng' : 'Meta đang xử lý, bài sẽ tự lên'}$note');
+        }
+      } catch (e) {
+        fails++;
+        say(false, 'Threads / Instagram: ${friendlyError(e)}');
+      }
+    }
+    // Facebook: đăng lên từng Page; bình luận ngay (đăng ngay) hoặc máy chủ giữ tới giờ (hẹn giờ).
+    if (nets.contains('facebook')) {
+      final key = [body, '$at', ...images.map((i) => '${i.name}${i.bytes.length}')].join('|');
+      for (final id in fbPages.toList()) {
+        final page = session.pageById(id);
+        if (page == null || fbDone[id] == key) continue;
+        try {
+          final postId = images.length > 1
+              ? await guardDuplicate(page, body, at, () => publishMultiPhotoPost(page, body, images, at: at))
+              : await publishPost(page, body, image: images.firstOrNull?.bytes, filename: images.firstOrNull?.name ?? 'bai-viet.jpg', button: false, at: at);
+          fbDone[id] = key;
+          var note = at != null ? 'đã hẹn ${fmtWhen(at!)}' : 'đã đăng';
+          var ok = true;
+          if (cm.isNotEmpty && postId.isEmpty) {
+            note += ', Facebook không trả mã bài nên chưa bình luận';
+            ok = false;
+          } else if (cm.isNotEmpty && at != null) {
+            try {
+              await server('fb_comment_later', {'userToken': token, 'pageId': id, 'postId': postId, 'at': at!.toUtc().toIso8601String(), 'comments': cm});
+              note += ', bình luận sẽ lên khi bài lên';
+            } catch (e) {
+              note += ', chưa giữ được bình luận: ${friendlyError(e)}';
+              ok = false;
+            }
+          } else if (cm.isNotEmpty) {
+            var n = 0;
+            try {
+              for (final m in cm) {
+                await fbPost('/$postId/comments', page.token, {'message': m});
+                n++;
+              }
+              note += ', đã bình luận $n phần';
+            } catch (e) {
+              note += ', bình luận ${n + 1} lỗi: ${friendlyError(e)}';
+              ok = false;
+            }
+          }
+          if (!ok) fails++;
+          say(ok, 'Facebook · ${page.name}: $note');
+        } catch (e) {
+          fails++;
+          say(false, 'Facebook · ${page.name}: ${postError(e)}');
+        }
+      }
+      if (fbPages.every((id) => fbDone[id] == key)) nets.remove('facebook');
+    }
+    if (!mounted) return;
+    setState(() => busy = false);
+    toast(fails > 0 ? 'Có chỗ chưa xong, xem các dòng bên dưới. Bấm lại chỉ gửi nơi còn lỗi.' : at != null ? 'Đã hẹn giờ hết.' : 'Đã đăng hết.');
+    if (fails == 0) {
+      text.clear();
+      images = [];
+      at = null;
+      fbDone = {};
+      await loadSaved();
+    }
+    refresh();
+  }
+
+  Widget _section(String t) => SectionHeader(t);
+
+  @override
+  Widget build(BuildContext context) {
+    final pages = session.pages, story0 = nets.contains('instagram') && story;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Đăng 3 nền tảng'), actions: [IconButton(onPressed: refresh, icon: const Icon(Icons.refresh), tooltip: 'Tải lại')]),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
+        children: [
+          _section('Tài khoản Threads & Instagram'),
+          for (final p in ['threads', 'instagram'])
+            Builder(
+              builder: (_) {
+                final a = accounts.where((x) => x['provider'] == p).firstOrNull;
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(socialNets[p]!),
+                  subtitle: Text(a == null ? 'Chưa kết nối' : '@${a['username']}'),
+                  trailing: TextButton(onPressed: () => connect(p), child: Text(a == null ? 'Kết nối' : 'Kết nối lại')),
+                );
+              },
+            ),
+          _section('Tạo bài bằng AI'),
+          DropdownButton<String>(
+            isExpanded: true,
+            value: prompt.id,
+            items: [for (final p in prompts) DropdownMenuItem(value: p.id, child: Text(p.name, overflow: TextOverflow.ellipsis))],
+            onChanged: (v) => setState(() {
+              promptId = v ?? promptId;
+              syncPromptEditor();
+            }),
+          ),
+          TextField(controller: topic, decoration: const InputDecoration(labelText: 'Chủ đề / sản phẩm')),
+          TextField(controller: link, decoration: const InputDecoration(labelText: 'Link (tuỳ chọn)')),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              FilledButton.icon(onPressed: aiBusy ? null : write, icon: const Icon(Icons.auto_awesome), label: Text(aiBusy ? 'Đang viết…' : 'Viết bằng AI')),
+              OutlinedButton(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: filledPrompt()));
+                  toast('Đã chép prompt. Dán vào ChatGPT, rồi chép câu trả lời về ô bên dưới.');
+                },
+                child: const Text('Sao chép prompt'),
+              ),
+            ],
+          ),
+          TextField(controller: paste, minLines: 2, maxLines: 6, decoration: const InputDecoration(labelText: 'Dán câu trả lời của AI (BÀI: … BÌNH LUẬN 1: …)')),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () {
+                if (paste.text.trim().isEmpty) return toast('Dán câu trả lời của AI vào ô trước.');
+                fill(parseSocialAnswer(paste.text));
+                paste.clear();
+              },
+              child: const Text('Điền vào bài'),
+            ),
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Sửa mẫu prompt'),
+            children: [
+              const Text('Chỗ trống tự điền: {chủ đề}, {link}, {nền tảng}, {số bình luận}. Khung trả lời BÀI / BÌNH LUẬN luôn được thêm ở cuối.', style: TextStyle(fontSize: 12)),
+              TextField(controller: pName, decoration: const InputDecoration(labelText: 'Tên mẫu')),
+              TextField(controller: pText, minLines: 4, maxLines: 10, decoration: const InputDecoration(labelText: 'Nội dung mẫu')),
+              Wrap(
+                spacing: 6,
+                children: [
+                  TextButton(
+                    onPressed: () async {
+                      if (pName.text.trim().isEmpty || pText.text.trim().isEmpty) return toast('Nhập tên và nội dung mẫu.');
+                      setState(() => prompts = [for (final p in prompts) p.id == promptId ? SocialPrompt(p.id, pName.text.trim(), pText.text.trim()) : p]);
+                      await savePrompts();
+                      toast('Đã lưu mẫu prompt.');
+                    },
+                    child: const Text('Lưu mẫu'),
+                  ),
+                  TextButton(
+                    onPressed: () async {
+                      if (pName.text.trim().isEmpty || pText.text.trim().isEmpty) return toast('Nhập tên và nội dung mẫu.');
+                      final id = 'pr${DateTime.now().millisecondsSinceEpoch}';
+                      setState(() {
+                        prompts = [...prompts, SocialPrompt(id, pName.text.trim(), pText.text.trim())];
+                        promptId = id;
+                      });
+                      await savePrompts();
+                    },
+                    child: const Text('Thêm thành mẫu mới'),
+                  ),
+                  TextButton(
+                    onPressed: prompts.length < 2
+                        ? null
+                        : () async {
+                            setState(() {
+                              prompts = prompts.where((p) => p.id != promptId).toList();
+                              promptId = prompts.first.id;
+                              syncPromptEditor();
+                            });
+                            await savePrompts();
+                          },
+                    child: const Text('Xoá mẫu'),
+                  ),
+                  TextButton(
+                    onPressed: () async {
+                      setState(() {
+                        prompts = defaultSocialPrompts;
+                        promptId = 'tang';
+                        syncPromptEditor();
+                      });
+                      await savePrompts();
+                    },
+                    child: const Text('Khôi phục mẫu gốc'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          _section('Soạn bài'),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final e in socialNets.entries)
+                FilterChip(label: Text(e.value), selected: nets.contains(e.key), onSelected: (v) => setState(() => v ? nets.add(e.key) : nets.remove(e.key))),
+            ],
+          ),
+          if (nets.contains('facebook')) ...[
+            const SizedBox(height: 6),
+            const Text('Page Facebook:', style: TextStyle(fontSize: 12)),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final p in pages)
+                  FilterChip(label: Text(p.name), selected: fbPages.contains(p.id), onSelected: (v) => setState(() => v ? fbPages.add(p.id) : fbPages.remove(p.id))),
+              ],
+            ),
+          ],
+          if (nets.contains('instagram'))
+            SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Instagram: đăng Story (không có bình luận)'), value: story, onChanged: (v) => setState(() => story = v)),
+          TextField(
+            controller: text,
+            minLines: 4,
+            maxLines: 12,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'Nội dung bài',
+              helperText: socialNets.keys.where(nets.contains).map((p) => '${socialNets[p]}: ${text.text.length}/${_textLimit[p]}').join(' · '),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Tự bình luận sau khi đăng'),
+            subtitle: Text(
+              story0
+                  ? 'Story Instagram không có bình luận.'
+                  : 'Threads: trả lời nối tiếp thành chuỗi 1/2, 2/2…; Facebook / Instagram: bình luận dưới bài. Instagram không bấm được link.',
+              style: const TextStyle(fontSize: 12),
+            ),
+            value: autoComment,
+            onChanged: (v) => setState(() => autoComment = v),
+          ),
+          if (autoComment) ...[
+            for (var i = 0; i < comments.length; i++)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(padding: const EdgeInsets.only(top: 16, right: 8), child: Text('${i + 1}/${comments.length}', style: const TextStyle(fontSize: 12))),
+                  Expanded(
+                    child: TextField(
+                      controller: comments[i],
+                      minLines: 1,
+                      maxLines: 6,
+                      decoration: InputDecoration(hintText: i == 0 ? 'Bình luận đầu tiên, vd: link tài liệu, mã giảm giá…' : 'Phần nối tiếp…'),
+                    ),
+                  ),
+                  if (comments.length > 1)
+                    IconButton(
+                      tooltip: 'Bỏ bình luận ${i + 1}',
+                      icon: const Icon(Icons.close),
+                      onPressed: () => setState(() => comments.removeAt(i).dispose()),
+                    ),
+                ],
+              ),
+            if (comments.length < maxSocialComments)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(onPressed: () => setState(() => comments.add(TextEditingController())), icon: const Icon(Icons.add), label: const Text('Thêm phần nối tiếp')),
+              ),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(onPressed: pickImages, icon: const Icon(Icons.image_outlined), label: Text(images.isEmpty ? 'Thêm ảnh' : '${images.length} ảnh')),
+              if (images.isNotEmpty) TextButton(onPressed: () => setState(() => images = []), child: const Text('Bỏ ảnh')),
+              OutlinedButton.icon(onPressed: pickTime, icon: const Icon(Icons.schedule), label: Text(at == null ? 'Đăng ngay' : 'Hẹn ${fmtWhen(at!)}')),
+              if (at != null) TextButton(onPressed: () => setState(() => at = null), child: const Text('Bỏ hẹn giờ')),
+            ],
+          ),
+          if (images.isNotEmpty)
+            SizedBox(
+              height: 72,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final i in images) Padding(padding: const EdgeInsets.only(right: 6, top: 6), child: Image.memory(i.bytes, height: 64, width: 64, fit: BoxFit.cover)),
+                ],
+              ),
+            ),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: busy ? null : send,
+            child: Text(busy ? 'Đang gửi…' : '${at == null ? 'Đăng ngay' : 'Hẹn giờ'}${nets.length > 1 ? ' lên ${nets.length} nơi' : ''}'),
+          ),
+          Row(
+            children: [
+              TextButton(onPressed: saveDefaults, child: const Text('Lưu làm mặc định')),
+              TextButton(onPressed: () => loadSaved(), child: const Text('Về mặc định')),
+            ],
+          ),
+          const Text('Mặc định gồm: nơi đăng, Page Facebook, bật / tắt tự bình luận, nội dung các ô bình luận, mẫu prompt, Story Instagram.', style: TextStyle(fontSize: 12)),
+          for (final (ok, m) in log)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('${ok ? '✓' : '✗'} $m', style: TextStyle(color: ok ? Bs.green : Bs.red)),
+            ),
+          _section('Bài Threads & Instagram'),
+          if (posts.isEmpty) const Text('Chưa có bài.'),
+          for (final p in posts)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                '${socialNets[p['provider']] ?? p['provider']}${p['kind'] == 'story' ? ' Story' : ''} · ${_status(p)}',
+              ),
+              subtitle: Text(
+                [
+                  '${p['text'] ?? ''}'.isEmpty ? '(${(p['media'] as List? ?? []).length} ảnh / video)' : '${p['text']}',
+                  if ('${p['error'] ?? ''}'.isNotEmpty) '${p['error']}',
+                  if (_commentLine(p).isNotEmpty) _commentLine(p),
+                ].join('\n'),
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: Text(fmtWhen(DateTime.tryParse('${p['publish_at']}')?.toLocal() ?? DateTime.now()), style: const TextStyle(fontSize: 12)),
+              onTap: '${p['permalink'] ?? ''}'.isEmpty ? null : () => launchUrl(Uri.parse('${p['permalink']}'), mode: LaunchMode.externalApplication),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static String _status(Map p) => const {'pending': 'Chờ đăng', 'processing': 'Meta đang xử lý', 'published': 'Đã đăng', 'error': 'Lỗi', 'cancelled': 'Đã huỷ'}[p['status']] ?? '${p['status']}';
+  static String _commentLine(Map p) => switch (p['comment_state']) {
+    'done' => 'Bình luận: đã đăng ${(p['comment_ids'] as List? ?? []).length} phần',
+    'pending' => 'Bình luận: ${(p['comments'] as List? ?? []).length} phần chờ đăng',
+    'error' => 'Bình luận lỗi: ${p['comment_error']}',
+    _ => '',
+  };
+}
