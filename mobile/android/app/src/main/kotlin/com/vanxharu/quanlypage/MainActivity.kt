@@ -139,20 +139,19 @@ class MainActivity : FlutterActivity() {
                         result.success("nolink")
                     }
                 }
-                // Đăng bài bằng app khác (Meta Business Suite): gửi ảnh (hoặc chữ nếu không có ảnh) qua ACTION_SEND để app đó tự điền bài.
+                // Đăng bài bằng app khác (Meta Business Suite): gửi chữ + ảnh qua ACTION_SEND để app đó tự điền bài.
                 // "ok" / "missing" (chưa cài) / "nolink" (app không nhận chia sẻ) / "error".
                 "shareTo" -> {
                     val pkg = call.argument<String>("package") ?: ""
                     val text = call.argument<String>("text") ?: ""
                     val path = call.argument<String>("path")
                     val send = Intent(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    // Chữ gửi kèm cả khi có ảnh: Business Suite có thể tự điền ô chữ; bỏ qua thì người dùng dán (đã chép sẵn).
+                    if (text.isNotEmpty()) send.putExtra(Intent.EXTRA_TEXT, text)
                     try {
-                        if (path.isNullOrEmpty()) {
-                            send.type = "text/plain"
-                            if (text.isNotEmpty()) send.putExtra(Intent.EXTRA_TEXT, text)
-                        } else {
+                        if (path.isNullOrEmpty()) send.type = "text/plain" else {
                             // Business Suite từ chối ảnh từ FileProvider ("Không hỗ trợ chia sẻ loại nội dung này") dù đúng kiểu ảnh:
-                            // gửi như app Thư viện ảnh, tức ảnh nằm trong MediaStore. Chữ không gửi kèm, đã được chép sẵn để dán.
+                            // gửi như app Thư viện ảnh, tức ảnh nằm trong MediaStore.
                             val file = File(path)
                             val mime = if (file.extension.equals("png", true)) "image/png" else "image/jpeg"
                             val uri = galleryUri(file, mime) ?: FileProvider.getUriForFile(this, "$packageName.update_provider", file)
