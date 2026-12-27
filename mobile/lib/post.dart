@@ -162,7 +162,7 @@ String? samePostId(List feed, String text, DateTime now) {
 
 const _native = MethodChannel('quanlypage/update');
 
-/// Gửi ảnh (hoặc chữ nếu không có ảnh) sang Meta Business Suite để app đó tự điền bài; chữ luôn được chép sẵn để dán. Trả "ok" / "missing" / "nolink" / "error".
+/// Gửi chữ + ảnh sang Meta Business Suite để app đó tự điền bài; chữ luôn được chép sẵn để dán nếu app bỏ qua. Trả "ok" / "missing" / "nolink" / "error".
 /// Không có Business Suite nhận chia sẻ thì [fallback] mở bảng chọn app (Facebook, Business Suite web…).
 Future<String> shareToBusinessSuite(String text, Uint8List? image, {bool fallback = true}) async {
   // Có bản Business Suite bỏ qua chữ được chia sẻ: chép sẵn để dán.
@@ -622,8 +622,7 @@ class _PostScreenState extends State<PostScreen> {
     setState(() => busy = false);
     switch (r) {
       case 'ok':
-        // Có ảnh thì Business Suite chỉ nhận ảnh: chữ phải dán tay (đã chép sẵn).
-        final paste = image != null ? 'Nhấn giữ ô chữ › Dán để thêm nội dung bài (đã được chép). Ảnh cũng đã lưu vào Thư viện ảnh, thư mục QuanLyPage.' : 'Nếu ô chữ trống: nhấn giữ › Dán (nội dung đã được chép).';
+        final paste = image != null ? 'Nếu ô chữ trống: nhấn giữ › Dán (nội dung đã được chép). Ảnh cũng đã lưu vào Thư viện ảnh, thư mục QuanLyPage.' : 'Nếu ô chữ trống: nhấn giữ › Dán (nội dung đã được chép).';
         toast(button ? 'Đã mở Business Suite. Nhớ bật nút "Gửi tin nhắn" trong khung soạn bài. $paste' : 'Đã mở Business Suite. $paste');
       case 'chooser':
         toast('Business Suite không nhận chia sẻ, chọn app để đăng. Nội dung đã được chép.');

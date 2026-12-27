@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Đăng bài qua Business Suite: bước 2 gửi kèm cả nội dung bài, để Business Suite **tự điền ô chữ** nếu nó nhận. Nếu ô chữ vẫn trống thì nhấn giữ › Dán, nội dung đã được chép sẵn.
