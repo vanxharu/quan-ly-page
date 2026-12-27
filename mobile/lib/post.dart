@@ -24,6 +24,7 @@ import 'msgbutton.dart';
 import 'notify.dart' show plainAlert;
 import 'pageapi.dart';
 import 'posts.dart';
+import 'social.dart';
 import 'taskbar.dart';
 import 'theme.dart';
 
@@ -244,6 +245,12 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   String gptWhat = ''; // việc đã bấm (gptBusy đổi sang "image" khi tới bước vẽ ảnh)
   GptSettings gpt = GptSettings();
   String gptAccount = ''; // tài khoản ChatGPT đã đăng nhập trong app ('' = chưa)
+  // Đăng thêm Threads / Instagram (máy chủ đăng) và tự bình luận sau khi đăng (gộp từ màn Đăng 3 nền tảng).
+  Set<String> extra = {};
+  List<Map> socialAccounts = [];
+  bool socialLoaded = false, autoComment = false;
+  List<TextEditingController> comments = [TextEditingController()];
+  bool socialOn(String p) => socialAccounts.any((a) => a['provider'] == p);
 
   @override
   void initState() {
@@ -253,6 +260,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     refreshAccount();
     SharedPreferences.getInstance().then((p) => mounted ? setState(() => viaBs = p.getBool('postViaBs') ?? false) : null);
     loadDraft();
+    loadSocial();
     text.addListener(saveDraftSoon);
     topic.addListener(saveDraftSoon);
     WidgetsBinding.instance.addObserver(this);
@@ -267,6 +275,62 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   bool _bsChecking = false;
 
   /// Đã gửi bài sang Business Suite (bước 2): tìm bài trên Page, thấy thì bỏ nháp; chưa thấy thì hỏi một lần "đã đăng chưa".
+  Future<void> loadSocial() async {
+    try {
+      final r = await server('social_list', {'userToken': session.token ?? ''});
+      final p = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() {
+        socialAccounts = (r['accounts'] as List? ?? []).whereType<Map>().toList();
+        socialLoaded = true;
+        extra = {...(p.getStringList('postExtraNets') ?? const <String>[])}.where(socialOn).toSet();
+        autoComment = p.getBool('postAutoComment') ?? false;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> saveSocialChoice() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('postExtraNets', extra.toList());
+    await p.setBool('postAutoComment', autoComment);
+  }
+
+  Future<void> connectSocial(String provider) async {
+    try {
+      final r = await server('social_start', {'userToken': session.token ?? '', 'provider': provider});
+      await launchUrl(Uri.parse('${r['url']}'), mode: LaunchMode.externalApplication);
+      toast('Đăng nhập ${socialNets[provider]} ở trình duyệt, xong quay lại app.');
+    } catch (e) {
+      toast(friendlyError(e));
+    }
+  }
+
+  /// Bật tự bình luận: ChatGPT viết bài + chuỗi bình luận theo mẫu tự chọn (Tặng link / Bán hàng / Hỏi đáp), null = lời nhắc cũ của Page.
+  String? chainPrompt(String title) {
+    if (!autoComment) return null;
+    final i = splitIdea(title), ids = defaultSocialPrompts.map((p) => p.id).toList();
+    final tpl = defaultSocialPrompts.firstWhere((p) => p.id == pickTemplate(title, ids, 'tang'));
+    final nLinks = i.link.split(' ').where((x) => x.isNotEmpty).length;
+    while (comments.length < nLinks - 1 && comments.length < maxSocialComments) {
+      comments.add(TextEditingController());
+    }
+    return fillSocialPrompt(tpl.text, topic: i.topic, link: i.link, nets: ['facebook', ...extra], parts: comments.length);
+  }
+
+  /// Câu trả lời ChatGPT: bật tự bình luận thì tách bài + các bình luận vào ô; trả nội dung bài.
+  String applyGptText(String t) {
+    if (!autoComment) return text.text = t;
+    final r = parseSocialAnswer(t);
+    text.text = r.post;
+    if (r.comments.isNotEmpty) {
+      for (final c in comments) {
+        c.dispose();
+      }
+      comments = [for (final c in r.comments.take(maxSocialComments)) TextEditingController(text: c)];
+    }
+    return r.post;
+  }
+
   Future<void> checkBsPosted() async {
     if (_bsChecking || !_draftLoaded || busy) return;
     _bsChecking = true;
@@ -420,6 +484,9 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     saveDraft();
     text.dispose();
     topic.dispose();
+    for (final c in comments) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -479,7 +546,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         MaterialPageRoute(
           builder: (_) => GptWebScreen(
             settings: gpt,
-            postPrompt: what == 'image' ? null : postMessages(gpt, topic.text, pageName),
+            postPrompt: what == 'image' ? null : chainPrompt(topic.text) ?? postMessages(gpt, topic.text, pageName),
             makeImage: what != 'text',
             imageFor: what == 'image' ? text.text.trim() : null,
           ),
@@ -488,7 +555,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       await refreshAccount();
       if (r == null) return;
       if (!mounted) return _stash(r.text, r.image);
-      if (r.text != null) text.text = r.text!;
+      if (r.text != null) applyGptText(r.text!);
       if (r.image != null) setImage(r.image, 'chatgpt.jpg');
       setState(() {});
       toast(
@@ -509,10 +576,10 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     try {
       var body = text.text.trim(), title = topic.text; // chụp trước: rời màn giữa chừng thì ô soạn đã bị huỷ
       if (what != 'image') {
-        final t = await gptWritePost(gpt, topic: title, pageName: pageName);
-        body = t.trim();
+        final t = await gptWritePost(gpt, topic: title, pageName: pageName, prompt: chainPrompt(title));
+        body = autoComment ? parseSocialAnswer(t).post : t.trim();
         if (mounted) {
-          setState(() => text.text = t);
+          setState(() => applyGptText(t));
           await saveDraft();
         } else {
           await _stash(t, null); // đã rời màn hình: cất bài vào nháp, mở lại Đăng bài là thấy
@@ -751,12 +818,16 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     // Mỗi Page một lần (danh sách Page có thể lặp một Page).
     final seen = <String>{};
     final pages = session.pages.where((p) => chosen.contains(p.id) && seen.add(p.id)).toList();
-    if (pages.isEmpty || (text.text.trim().isEmpty && image == null)) return;
+    if ((pages.isEmpty && extra.isEmpty) || (text.text.trim().isEmpty && image == null)) return;
     final when = at;
     if (when != null) {
       final err = scheduleTimeError(when);
       if (err != null) return toast(err);
     }
+    final cm = autoComment ? comments.map((c) => c.text.trim()).where((t) => t.isNotEmpty).toList() : <String>[];
+    // Threads / Instagram / bình luận: kiểm tra giới hạn từng nơi trước khi đăng gì.
+    final bad = checkSocialPost(nets: {...extra, if (pages.isNotEmpty) 'facebook'}, text: text.text.trim(), comments: cm, images: [for (final i in images) i.bytes], fbPages: pages.length, at: when);
+    if (bad.isNotEmpty) return toast(bad);
     // Đăng lên nhiều Page là việc công khai, không tự gỡ được: hỏi lại một lần.
     if (pages.length > 1) {
       final go = await bsDialog<bool>(
@@ -817,11 +888,44 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           autos[p] = autoOrderNewPost(p, done[p.id]!, when).then((t) => autoText.value = {...autoText.value, p.id: t});
         }
         task.update(ok: task.ok + 1);
-        results.add((id: p.id, line: '✅ ${p.name}${note.isNotEmpty ? '\n   ⚠️ $note' : ''}'));
+        final cmNote = cm.isEmpty ? '' : await fbComments(p, done[p.id]!, cm, when);
+        results.add((id: p.id, line: '✅ ${p.name}${note.isNotEmpty ? '\n   ⚠️ $note' : ''}${cmNote.isNotEmpty ? '\n   $cmNote' : ''}'));
         unawaited(ActivityLog.add(when == null ? 'post' : 'schedule', p.name, activityPostText(body, images.length, when)));
       } catch (e) {
         results.add((id: p.id, line: '❌ ${p.name}: ${postError(e)}'));
         task.update(fail: task.fail + 1);
+      }
+    }
+    // Threads / Instagram: máy chủ đăng (và bình luận khi bài lên, kể cả bài hẹn giờ).
+    var extraFails = 0;
+    if (extra.isNotEmpty) {
+      try {
+        final tok = session.token ?? '', media = [for (final i in images) await uploadSocialImage(tok, i)];
+        final r = await server('social_post', {
+          'userToken': tok,
+          'providers': extra.toList(),
+          'text': text.text.trim(),
+          'media': media,
+          'kind': 'feed',
+          'at': when?.toUtc().toIso8601String() ?? '',
+          'comments': cm,
+        }, timeout: const Duration(seconds: 90));
+        for (final x in (r['posts'] as List? ?? []).whereType<Map>()) {
+          final name = socialNets[x['provider']] ?? '${x['provider']}';
+          if (x['status'] == 'error') {
+            extraFails++;
+            results.add((id: '${x['provider']}', line: '❌ $name: ${x['error']}'));
+            continue;
+          }
+          final cs = '${x['comment_state'] ?? ''}';
+          results.add((
+            id: '${x['provider']}',
+            line: '✅ $name${cs == 'done' ? ', đã bình luận' : cs == 'pending' ? ', bình luận lên ngay sau bài' : cs == 'error' ? '\n   ⚠️ Bình luận lỗi: ${x['comment_error']}' : ''}',
+          ));
+        }
+      } catch (e) {
+        extraFails++;
+        results.add((id: 'social', line: '❌ Threads / Instagram: ${friendlyError(e)}'));
       }
     }
     task.end(results.where((r) => r.line.startsWith('❌')).map((r) => r.line.substring(2)).firstOrNull);
@@ -850,17 +954,20 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       step = '';
       // Đăng lỗi một phần: bỏ chọn các Page đã đăng, bấm Đăng lại chỉ đăng Page lỗi (không đăng trùng).
       if (ok < pages.length) chosen.removeAll(done.keys);
-      if (ok == pages.length) at = null;
+      if (extraFails > 0 && ok < pages.length) extra.clear(); // Threads / IG đã gửi: bấm lại chỉ đăng Page lỗi
+      if (ok == pages.length && extraFails == 0) at = null;
     });
-    if (ok == pages.length) await clearDraft();
+    if (ok == pages.length && extraFails == 0) await clearDraft();
     if (!mounted) return alertLate();
     final firstId = done.values.firstWhere((id) => id.isNotEmpty, orElse: () => '');
     await bsDialog(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(
-          ok == pages.length
+          ok == pages.length && extraFails == 0
               ? (when == null ? 'Đã đăng bài' : 'Đã hẹn giờ ${fmtWhen(when)}')
+              : pages.isEmpty
+              ? 'Có nơi chưa đăng được'
               : '${when == null ? 'Đăng' : 'Hẹn'} xong $ok/${pages.length} Page',
         ),
         content: ValueListenableBuilder(
@@ -885,6 +992,100 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     );
     alertLate(shown: {for (final e in autoText.value.entries) if (e.value != waiting) e.key});
   }
+
+  /// Bình luận nối tiếp dưới bài Facebook: đăng ngay thì bình luận luôn; hẹn giờ thì máy chủ bình luận khi bài lên.
+  Future<String> fbComments(FbPage p, String postId, List<String> cm, DateTime? when) async {
+    if (postId.isEmpty) return '⚠️ Facebook không trả mã bài nên chưa bình luận';
+    if (when != null) {
+      try {
+        await server('fb_comment_later', {'userToken': session.token ?? '', 'pageId': p.id, 'postId': postId, 'at': when.toUtc().toIso8601String(), 'comments': cm});
+        return '💬 Bình luận sẽ lên khi bài lên';
+      } catch (e) {
+        return '⚠️ Chưa giữ được bình luận: ${friendlyError(e)}';
+      }
+    }
+    var n = 0;
+    try {
+      for (final m in cm) {
+        await fbPost('/$postId/comments', p.token, {'message': m});
+        n++;
+      }
+      return '💬 Đã bình luận $n phần';
+    } catch (e) {
+      return '⚠️ Bình luận ${n + 1} lỗi: ${friendlyError(e)}';
+    }
+  }
+
+  /// Threads / Instagram cạnh ô chọn Page; chưa kết nối thì chạm để kết nối.
+  Widget socialRow(bool lock) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        for (final n in ['threads', 'instagram'])
+          !socialLoaded || socialOn(n)
+              ? FilterChip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text('Cả ${socialNets[n]}'),
+                  selected: extra.contains(n),
+                  onSelected: lock || !socialLoaded
+                      ? null
+                      : (v) {
+                          setState(() => v ? extra.add(n) : extra.remove(n));
+                          saveSocialChoice();
+                        },
+                )
+              : ActionChip(visualDensity: VisualDensity.compact, avatar: const Icon(Icons.link, size: 16), label: Text('Nối ${socialNets[n]}'), onPressed: lock ? null : () => connectSocial(n)),
+      ],
+    ),
+  );
+
+  /// Tự bình luận nối tiếp (như chuỗi Threads: bài chính là 1/n).
+  Widget commentBox(bool lock) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        value: autoComment,
+        onChanged: lock
+            ? null
+            : (v) {
+                setState(() => autoComment = v);
+                saveSocialChoice();
+              },
+        title: const Text('Tự bình luận sau khi đăng'),
+        subtitle: const Text('Bật thì ChatGPT viết luôn chuỗi bình luận; dán link vào ô chủ đề, mỗi link một phần.', style: TextStyle(color: Bs.text2, fontSize: 13)),
+      ),
+      if (autoComment) ...[
+        for (var i = 0; i < comments.length; i++)
+          Card(
+            margin: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              children: [
+                Padding(padding: const EdgeInsets.only(left: 10, right: 8), child: Text('${i + 2}/${comments.length + 1}', style: const TextStyle(fontSize: 12))),
+                Expanded(
+                  child: TextField(
+                    controller: comments[i],
+                    enabled: !lock,
+                    minLines: 1,
+                    maxLines: 5,
+                    decoration: InputDecoration(border: InputBorder.none, hintText: i == 0 ? 'Bình luận: tiêu đề ngắn + link…' : 'Phần nối tiếp…'),
+                  ),
+                ),
+                if (comments.length > 1)
+                  IconButton(icon: const Icon(Icons.close, size: 18), tooltip: 'Bỏ phần ${i + 2}', onPressed: lock ? null : () => setState(() => comments.removeAt(i).dispose())),
+              ],
+            ),
+          ),
+        if (comments.length < maxSocialComments)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(onPressed: lock ? null : () => setState(() => comments.add(TextEditingController())), icon: const Icon(Icons.add, size: 18), label: const Text('Thêm phần nối tiếp')),
+          ),
+      ],
+    ],
+  );
 
   Widget gptCard() {
     final working = gptBusy.isNotEmpty, lock = working || busy;
@@ -1019,7 +1220,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final lock = busy || gptBusy.isNotEmpty;
     final hasContent = text.text.trim().isNotEmpty || image != null;
-    final can = !lock && hasContent && (viaBs || chosen.isNotEmpty);
+    final can = !lock && hasContent && (viaBs || chosen.isNotEmpty || extra.isNotEmpty);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Đăng bài'),
@@ -1041,6 +1242,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           const SizedBox(height: 6),
           // Gọn như bản PC: một ô hiện Page đã chọn, bấm mở bảng chọn (tìm theo tên / ID, ảnh đại diện, ID để phân biệt Page trùng tên).
           pageField(lock),
+          if (!viaBs) socialRow(lock),
           const SizedBox(height: 12),
           TextField(
             controller: text,
@@ -1051,6 +1253,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
             textCapitalization: TextCapitalization.sentences,
             decoration: const InputDecoration(hintText: 'Nội dung bài viết…', border: OutlineInputBorder()),
           ),
+          if (!viaBs) commentBox(lock),
           const SizedBox(height: 10),
           if (images.length == 1)
             Stack(
@@ -1186,7 +1389,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
               label: Text(
                 busy
                     ? (at == null ? 'Đang đăng$step…' : 'Đang hẹn giờ$step…')
-                    : '${at == null ? 'Đăng' : 'Hẹn giờ'} ${chosen.length > 1 ? 'lên ${chosen.length} Page' : 'bài'}',
+                    : '${at == null ? 'Đăng' : 'Hẹn giờ'} ${chosen.length > 1 ? 'lên ${chosen.length} Page' : 'bài'}${extra.isEmpty ? '' : ' + ${extra.map((n) => socialNets[n]).join(', ')}'}',
               ),
             ),
             if (busy && button)
