@@ -136,20 +136,26 @@ class MainActivity : FlutterActivity() {
                         result.success("nolink")
                     }
                 }
-                // Đăng bài bằng app khác (Meta Business Suite): gửi sẵn chữ + ảnh qua ACTION_SEND để app đó tự điền bài.
+                // Đăng bài bằng app khác (Meta Business Suite): gửi ảnh (hoặc chữ nếu không có ảnh) qua ACTION_SEND để app đó tự điền bài.
                 // "ok" / "missing" (chưa cài) / "nolink" (app không nhận chia sẻ) / "error".
                 "shareTo" -> {
                     val pkg = call.argument<String>("package") ?: ""
                     val text = call.argument<String>("text") ?: ""
                     val path = call.argument<String>("path")
                     val send = Intent(Intent.ACTION_SEND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    if (text.isNotEmpty()) send.putExtra(Intent.EXTRA_TEXT, text)
                     try {
-                        if (path.isNullOrEmpty()) send.type = "text/plain" else {
-                            val uri = FileProvider.getUriForFile(this, "$packageName.update_provider", File(path))
-                            send.type = "image/*"
+                        if (path.isNullOrEmpty()) {
+                            send.type = "text/plain"
+                            if (text.isNotEmpty()) send.putExtra(Intent.EXTRA_TEXT, text)
+                        } else {
+                            // Business Suite báo "Không hỗ trợ chia sẻ loại nội dung này" khi nhận ảnh kèm chữ, kiểu "image/*"
+                            // hay ClipData dạng text/uri-list: chỉ gửi ảnh với đúng kiểu ảnh; chữ đã được chép sẵn để dán.
+                            val file = File(path)
+                            val uri = FileProvider.getUriForFile(this, "$packageName.update_provider", file)
+                            val mime = if (file.extension.equals("png", true)) "image/png" else "image/jpeg"
+                            send.type = mime
                             send.putExtra(Intent.EXTRA_STREAM, uri)
-                            send.clipData = android.content.ClipData.newRawUri("", uri)
+                            send.clipData = android.content.ClipData("", arrayOf(mime), android.content.ClipData.Item(uri))
                             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         if (pkg.isNotEmpty()) send.setPackage(pkg)

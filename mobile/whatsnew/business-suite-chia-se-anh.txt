@@ -1,0 +1,4 @@
+SỬA LỖI
+• Đăng bài qua Business Suite: bước 2 không còn bị từ chối
+Trước: Bấm **2. Điền bài + ảnh vào Business Suite** thì Business Suite báo "Không hỗ trợ chia sẻ loại nội dung này", ảnh và chữ không vào khung soạn bài.
+Sau: Business Suite mở khung soạn bài có sẵn ảnh. Nội dung bài đã được chép, **nhấn giữ ô chữ › Dán** là xong.
