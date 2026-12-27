@@ -19,7 +19,8 @@ const assert=require('assert');
     if(url.includes('baostar')){const b=JSON.parse(o.body);smm.push(b);assert.equal(b.key,'K');return res({success:true,data:b.order?status[b.order]:Object.fromEntries(b.orders.split(',').map(id=>[id,status[id]]))});}
     if(url.includes('/me/messages')){sent.push(JSON.parse(o.body));return res({message_id:'m.'+sent.length});}
     if(url.includes('user_vault?select=fb_user_id'))return res([{fb_user_id:'77',svc:{value:{apiKey:'K',apiUrl:'https://smm.baostar.net/api/v2'}},orders,dn:null}]);
-    if(url.includes('user_vault?fb_user_id=eq.77'))return res([{data:{orders,tpl:{at:5}}}]);
+    if(url.includes('user_vault?fb_user_id=eq.77'))return res([require('./vault-pick.cjs')({orders,tpl:{at:5}},url)]);
+    if(url.includes('rpc/vault_patch')){const d=JSON.parse(o.body).p_parts;writes.push(d);orders=d.orders;return res(true);}
     if(url.includes('user_vault?on_conflict')){const d=JSON.parse(o.body).data;writes.push(d);orders=d.orders;return res(null);}
     if(url.includes('app_config?key=eq.')){const k=decodeURIComponent(url.split('key=eq.')[1].split('&')[0]);if(o.method==='DELETE'){cfg.delete(k);return res(null);}return res(cfg.has(k)?[{value:cfg.get(k)}]:[]);}
     if(url.endsWith('/rest/v1/app_config')){const b=JSON.parse(o.body);if(cfg.has(b.key))return res([]);cfg.set(b.key,b.value);return res([b]);}
@@ -37,7 +38,7 @@ const assert=require('assert');
   assert.equal(by('o2').svcStatus,'Completed');assert.equal(by('o3').status,'shipping');
   assert.equal(sent.length,0);assert.equal(r.waiting,1);assert.ok(by('o5').doneWaitAt);
   assert.ok(by('o1').updatedAt===now,'updatedAt stamped so clients take the server copy');
-  assert.deepEqual(writes.at(-1).tpl,{at:5},'other vault parts untouched');
+  assert.deepEqual(Object.keys(writes.at(-1)),['orders'],'only the orders part is written, other vault parts untouched');
 
   // Lượt 2 sau 10 phút: o1 được báo đúng 1 lần; nhóm AB12 chưa xong hết → chưa báo.
   r=await orderWatch(now+10*M);

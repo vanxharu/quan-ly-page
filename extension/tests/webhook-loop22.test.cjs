@@ -35,7 +35,8 @@ const ok=out=>({ok:true,status:200,text:async()=>JSON.stringify(out),json:async(
   global.fetch=async(url,o={})=>{url=String(url);
     if(url.includes('baostar')){adds++;throw new TypeError('fetch failed');}
     if(url.includes('user_vault?select=fb_user_id'))return ok([{fb_user_id:'7',svc:vault.svc,orders:vault.orders,quotes:{value:{items:[q],gone:{}}}}]); // bản đọc lúc đầu lượt, đã cũ
-    if(url.includes('user_vault?fb_user_id'))return ok([{data:JSON.parse(JSON.stringify(vault))}]);
+    if(url.includes('user_vault?fb_user_id'))return ok([require('./vault-pick.cjs')(vault,url)]);
+    if(url.includes('rpc/vault_patch')){Object.assign(vault,JSON.parse(o.body).p_parts);return ok(true);}
     if(url.includes('user_vault?on_conflict')){Object.assign(vault,JSON.parse(o.body).data);return ok(null);}
     if(url.endsWith('/app_config')){const k=JSON.parse(o.body).key;if(cfg.has(k))return ok([]);cfg.add(k);return ok([{key:k}]);}
     return ok([]);};

@@ -174,6 +174,19 @@ create table if not exists user_vault (
   updated_at timestamptz not null default now()
 );
 alter table user_vault enable row level security;
+-- Ghi gộp một vài phần của kho (data || p_parts) thay vì đọc cả kho vài MB rồi ghi lại: đỡ tốn Egress của gói Supabase.
+-- p_at = updated_at máy chủ đã đọc (khác thì trả false để đọc lại); null = ghi không kiểm mốc, chưa có kho thì tạo.
+create or replace function vault_patch(p_uid text, p_parts jsonb, p_at timestamptz) returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  if p_at is null then
+    insert into user_vault (fb_user_id, data, updated_at) values (p_uid, p_parts, now())
+      on conflict (fb_user_id) do update set data = user_vault.data || excluded.data, updated_at = now();
+    return true;
+  end if;
+  update user_vault set data = data || p_parts, updated_at = now() where fb_user_id = p_uid and updated_at = p_at;
+  return found;
+end $$;
+revoke execute on function vault_patch(text, jsonb, timestamptz) from public, anon, authenticated;
 
 -- App Android: máy nhận thông báo tin khách mới (mã FCM + các Page tài khoản Facebook đó quản lý). Chỉ máy chủ đọc/ghi.
 create table if not exists push_devices (

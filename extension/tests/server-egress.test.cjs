@@ -13,6 +13,7 @@ global.fetch=async(url,o={})=>{url=String(url);const res=(out,n=true)=>{const s=
   if(url.includes('graph.facebook'))
     {if(url.includes('messages'))sent.push(JSON.parse(o.body).message.text);return res({message_id:'m'+sent.length},false);}
   const u=new URL(url),q=u.searchParams,table=u.pathname.split('/').pop(),m=o.method||'GET',b=o.body?JSON.parse(o.body):null;
+  if(table==='vault_patch'){Object.assign(vault,b.p_parts);return res(true);}
   if(table==='user_vault'){
     if(m==='PATCH'){vault=b.data;return res([{fb_user_id:'77'}]);}
     const sel=q.get('select');if(sel==='data,updated_at'){full++;return res([{data:vault,updated_at:'t'}]);}

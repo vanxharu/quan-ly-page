@@ -212,17 +212,19 @@ async function vaultOf(uid, keys) {
 // Có máy khác ghi kho xen vào giữa lúc đọc và lúc ghi thì đọc lại rồi sửa lại (như editVault của fb-admin): không đè mất đơn vừa lưu.
 async function saveQuote(uid, id, change) {
   for (let i = 0; ; i++) {
-    const row = await one(`user_vault?fb_user_id=eq.${uid}&select=data,updated_at`);
-    if (!row?.data) return null;
-    const d = row.data, now = Date.now(), qv = d.quotes?.value || { items: [], gone: {} };
+    // Chỉ đọc phần 'quotes' (cả kho vài MB vì ảnh tin mẫu, đọc cả kho mỗi lần làm vượt Egress gói Supabase miễn phí).
+    const row = await one(`user_vault?fb_user_id=eq.${uid}&select=updated_at,quotes:data->quotes`);
+    if (!row) return null;
+    const d = { quotes: row.quotes }, now = Date.now(), qv = d.quotes?.value || { items: [], gone: {} };
     const items = qv.items || [], cur = items.find(x => x.id === id), next = typeof change === 'function' ? change(cur) : change;
     if (!next) return cur;
     const gone = next.gone ? { ...(qv.gone || {}), [id]: now } : qv.gone || {};
     const list = next.gone ? items.filter(x => x.id !== id) : cur ? items.map(x => x.id === id ? { ...x, ...next, updatedAt: now } : x) : [...items, { ...next, updatedAt: now }];
     d.quotes = { at: Math.max(now, Number(d.quotes?.at || 0) + 1), value: { ...qv, items: list, gone } };
-    const body = { data: d, updated_at: new Date().toISOString() }, saved = list.find(x => x.id === id) || null;
-    if (!row.updated_at || i >= 5) { await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, ...body } }); return saved; }
-    if ((await db(`user_vault?fb_user_id=eq.${uid}&updated_at=eq.${encodeURIComponent(row.updated_at)}&select=fb_user_id`, { method: 'PATCH', prefer: 'return=representation', body }))?.length) return saved;
+    const saved = list.find(x => x.id === id) || null;
+    // Ghi gộp đúng phần 'quotes' (hàm vault_patch trong schema.sql), kiểm mốc updated_at; sau 5 lần bị ghi xen thì ghi không kiểm mốc.
+    if ((await db('rpc/vault_patch', { method: 'POST', body: { p_uid: String(uid), p_parts: { quotes: d.quotes }, p_at: row.updated_at && i < 5 ? row.updated_at : null } })) === true) return saved;
+    if (i >= 5) throw new Error('Chưa ghi được kho (hàm vault_patch): chạy lại server/schema.sql.');
   }
 }
 

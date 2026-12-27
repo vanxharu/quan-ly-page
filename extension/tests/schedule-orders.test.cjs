@@ -18,7 +18,8 @@ const assert=require('assert');
       return res(b.service===98?{message:'Server Error'}:b.service===97?{order:'0'}:b.service===99?{error:'Máy chủ bảo trì'}:{success:true,data:{order:5000+adds.length}});}
     if(url.includes('/me/messages')){sent.push(JSON.parse(o.body));return res({message_id:'m'});}
     if(url.includes('user_vault?select=fb_user_id')){assert.match(url,/like\.\*scheduleAt\*/);return res([{fb_user_id:'77',svc:{value:{apiKey:'K',apiUrl:'https://smm.baostar.net/api/v2'}},quotes,orders}]);}
-    if(url.includes('user_vault?fb_user_id=eq.77'))return res([{data:{quotes,orders,tpl:{at:5}}}]);
+    if(url.includes('user_vault?fb_user_id=eq.77'))return res([require('./vault-pick.cjs')({quotes,orders,tpl:{at:5}},url)]);
+    if(url.includes('rpc/vault_patch')){const d=JSON.parse(o.body).p_parts;assert.ok(!('tpl' in d),'other parts not rewritten');if(d.quotes)quotes=d.quotes;if(d.orders)orders=d.orders;return res(true);}
     if(url.includes('user_vault?on_conflict')){const d=JSON.parse(o.body).data;quotes=d.quotes;orders=d.orders;assert.deepEqual(d.tpl,{at:5});return res(null);}
     if(url.endsWith('/rest/v1/app_config')){const b=JSON.parse(o.body);if(cfg.has(b.key))return res([]);cfg.set(b.key,b.value);return res([b]);}
     if(url.includes('app_config?key=eq.')){const k=decodeURIComponent(url.split('key=eq.')[1].split('&')[0]);return res(cfg.has(k)?[{value:cfg.get(k)}]:[]);}
