@@ -12,7 +12,7 @@ App.CONFIG_ID = '1092800303751533';
 // Điều hướng 2 tầng giống tiện ích: nhóm → tab con [id, nhãn, biểu tượng].
 App.NAV = {
   messages: ['Tin nhắn', [['inbox', 'Hộp thư', 'i-msg'], ['templates', 'Mẫu tin', 'i-msg'], ['crm', 'Khách hàng', 'i-user'], ['bulk', 'Gửi hàng loạt', 'i-send']]],
-  publishing: ['Đăng bài', [['planner', 'Lịch đăng', 'i-cal'], ['scheduled', 'Lịch nội dung', 'i-cal'], ['posts', 'Bài đã đăng', 'i-grid'], ['social', 'Threads & Instagram', 'i-send'], ['topics', 'Cách AI viết', 'i-grid']]],
+  publishing: ['Đăng bài', [['planner', 'Lịch đăng', 'i-cal'], ['scheduled', 'Lịch nội dung', 'i-cal'], ['posts', 'Bài đã đăng', 'i-grid'], ['social', 'Đăng 3 nền tảng', 'i-send'], ['topics', 'Cách AI viết', 'i-grid']]],
   auto: ['Tự động', [['autoplan', 'Kế hoạch', 'i-cal'], ['botrules', 'Từ khoá', 'i-msg'], ['botcomments', 'Bình luận tự động', 'i-like'], ['botflows', 'Kịch bản', 'i-grid'], ['botmenu', 'Menu & lời chào', 'i-gear'], ['botnotice', 'Nhắc & báo khách', 'i-send'], ['botlog', 'Nhật ký & đơn bot', 'i-cal']]],
   engage: ['Tương tác', [['comments', 'Bình luận', 'i-like'], ['scanner', 'Quét bài viết', 'i-search']]],
   manage: ['Quản lý', [['dashboard', 'Tổng quan', 'i-grid'], ['pagehub', 'Chi tiết Page', 'i-grid'], ['stats', 'Số liệu', 'i-grid'], ['assets', 'Tài sản của tôi', 'i-user'], ['activity', 'Nhật ký hoạt động', 'i-cal'], ['sales', 'Bán hàng', 'i-cart'], ['services', 'Dịch vụ', 'i-like'], ['settings', 'Cài đặt', 'i-gear']]]
