@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -225,6 +226,7 @@ class _PostScreenState extends State<PostScreen> {
     SharedPreferences.getInstance().then((p) => mounted ? setState(() => viaBs = p.getBool('postViaBs') ?? false) : null);
     loadDraft();
     text.addListener(saveDraftSoon);
+    topic.addListener(saveDraftSoon);
   }
 
   // Bản nháp: chữ + ảnh được lưu trên máy, thoát màn hình / tắt app không mất bài ChatGPT vừa tạo. Đăng xong thì xoá.
@@ -233,6 +235,8 @@ class _PostScreenState extends State<PostScreen> {
   Future<Directory> _draftDir() async => getApplicationSupportDirectory();
 
   static Future<void>? _posting; // lượt đăng đang chạy (kể cả khi đã rời màn hình)
+  static Future<void>? _generating; // ChatGPT (khoá API) đang viết / vẽ, kể cả khi đã rời màn hình
+  bool _draftLoaded = false; // chưa đọc xong nháp thì không lưu: rời màn sớm sẽ ghi nháp rỗng đè mất bài
 
   Future<void> loadDraft() async {
     // Rời màn khi đang đăng rồi mở lại: chờ lượt đó xong mới đọc nháp, không hiện lại bài đang đăng (bấm Đăng ra 2 bài).
@@ -242,17 +246,43 @@ class _PostScreenState extends State<PostScreen> {
       if (!mounted) return;
       setState(() => (busy = false, step = ''));
     }
-    final p = await SharedPreferences.getInstance();
-    final t = p.getString('postDraft') ?? '';
-    final imgs = await readDraftImages(await _draftDir());
-    if (!mounted || (t.isEmpty && imgs.isEmpty)) return;
-    setState(() {
-      if (text.text.isEmpty) text.text = t;
-      if (images.isEmpty && imgs.isNotEmpty) {
-        images = [for (final (i, b) in imgs.indexed) (bytes: b, name: '${i == 0 ? 'bai-viet' : 'bai-viet-${i + 1}'}.${isPng(b) ? 'png' : 'jpg'}')];
-        _savedImages = images; // vừa đọc từ đĩa, khỏi ghi lại
-      }
-    });
+    // Rời màn khi ChatGPT đang viết rồi mở lại: chờ viết xong (bài được cất vào nháp) rồi mới đọc, không ghi đè mất bài.
+    if (_generating case final run?) {
+      setState(() => gptBusy = gptWhat = 'text');
+      await run.catchError((_) {});
+      if (!mounted) return;
+      setState(() => gptBusy = '');
+    }
+    try {
+      final p = await SharedPreferences.getInstance();
+      final t = p.getString('postDraft') ?? '';
+      final imgs = await readDraftImages(await _draftDir());
+      if (!mounted || (t.isEmpty && imgs.isEmpty)) return;
+      Map m = {};
+      try {
+        m = jsonDecode(p.getString('postDraftMeta') ?? '{}') as Map;
+      } catch (_) {}
+      setState(() {
+        if (text.text.isEmpty) text.text = t;
+        if (images.isEmpty && imgs.isNotEmpty) {
+          images = [for (final (i, b) in imgs.indexed) (bytes: b, name: '${i == 0 ? 'bai-viet' : 'bai-viet-${i + 1}'}.${isPng(b) ? 'png' : 'jpg'}')];
+          _savedImages = images; // vừa đọc từ đĩa, khỏi ghi lại
+        }
+        if (topic.text.isEmpty) topic.text = '${m['topic'] ?? ''}';
+        // Mở từ một Page cụ thể (Thông tin chi tiết) thì giữ Page đó, không lấy Page của nháp.
+        final ids = [for (final id in (m['pages'] as List?) ?? const []) '$id'].where((id) => session.pageById(id) != null);
+        if (widget.page == null && ids.isNotEmpty) {
+          chosen
+            ..clear()
+            ..addAll(ids);
+        }
+        final when = m['at'] is int ? DateTime.fromMillisecondsSinceEpoch(m['at'] as int) : null;
+        if (when != null && when.isAfter(DateTime.now())) at = when;
+        if (m['button'] is bool) button = m['button'] as bool;
+      });
+    } finally {
+      _draftLoaded = true;
+    }
   }
 
   void saveDraftSoon() {
@@ -263,8 +293,12 @@ class _PostScreenState extends State<PostScreen> {
   List<PostImage>? _savedImages; // ảnh đã ghi nháp lần trước (danh sách luôn thay mới khi đổi ảnh, không sửa tại chỗ)
 
   Future<void> saveDraft() async {
+    if (!_draftLoaded) return;
     final t = text.text, cur = images; // chụp trước khi chờ: dispose() cũng gọi hàm này
-    (await SharedPreferences.getInstance()).setString('postDraft', t);
+    final meta = jsonEncode({'topic': topic.text, 'pages': chosen.toList(), 'at': at?.millisecondsSinceEpoch, 'button': button});
+    final p = await SharedPreferences.getInstance();
+    await p.setString('postDraft', t);
+    await p.setString('postDraftMeta', meta);
     // Chỉ gõ chữ thì không ghi lại vài MB ảnh mỗi lần (gõ bài dài khỏi khựng).
     if (identical(cur, _savedImages)) return;
     _savedImages = cur;
@@ -361,7 +395,8 @@ class _PostScreenState extends State<PostScreen> {
         ),
       );
       await refreshAccount();
-      if (!mounted || r == null) return;
+      if (r == null) return;
+      if (!mounted) return _stash(r.text, r.image);
       if (r.text != null) text.text = r.text!;
       if (r.image != null) setImage(r.image, 'chatgpt.jpg');
       setState(() {});
@@ -377,29 +412,30 @@ class _PostScreenState extends State<PostScreen> {
     setState(() => gptBusy = gptWhat = what);
     // Thoát app khi đang tạo vẫn chạy tiếp (thông báo "Đang tạo bài…").
     await GptWebScreenBg.start(what == 'image' ? 'Đang tạo ảnh…' : 'Đang viết bài…');
+    final run = Completer<void>();
+    _generating = run.future;
     var done = '';
     try {
+      var body = text.text.trim(), title = topic.text; // chụp trước: rời màn giữa chừng thì ô soạn đã bị huỷ
       if (what != 'image') {
-        final t = await gptWritePost(gpt, topic: topic.text, pageName: pageName);
-        if (!mounted) {
-          // Đã rời màn hình: cất bài vào nháp, mở lại Đăng bài là thấy.
-          await (await SharedPreferences.getInstance()).setString('postDraft', t);
-          done = 'Đã viết xong bài. Bấm để mở app.';
-          return;
+        final t = await gptWritePost(gpt, topic: title, pageName: pageName);
+        body = t.trim();
+        if (mounted) {
+          setState(() => text.text = t);
+          await saveDraft();
+        } else {
+          await _stash(t, null); // đã rời màn hình: cất bài vào nháp, mở lại Đăng bài là thấy
         }
-        setState(() => text.text = t);
-        await saveDraft();
       }
       if (what != 'text') {
         if (mounted) setState(() => gptBusy = 'image');
         await GptWebScreenBg.update('Đang tạo ảnh…');
-        final img = await gptMakeImage(gpt, text.text.trim());
-        if (!mounted) {
-          await writeDraftImages(await _draftDir(), [img]);
-          done = 'Đã tạo xong ảnh. Bấm để mở app.';
-          return;
+        final img = await gptMakeImage(gpt, body);
+        if (mounted) {
+          setImage(img, isPng(img) ? 'chatgpt.png' : 'chatgpt.jpg');
+        } else {
+          await _stash(null, img);
         }
-        setImage(img, isPng(img) ? 'chatgpt.png' : 'chatgpt.jpg');
       }
       done = what == 'both'
           ? 'Đã tạo xong bài và ảnh. Bấm để mở app.'
@@ -410,9 +446,17 @@ class _PostScreenState extends State<PostScreen> {
       if (mounted) toast(friendlyError(e));
       done = 'Tạo bài bị lỗi. Bấm để mở app xem.';
     } finally {
+      _generating = null;
+      run.complete();
       if (mounted) setState(() => gptBusy = '');
       await GptWebScreenBg.stop(done);
     }
+  }
+
+  /// Đã rời màn hình khi ChatGPT làm xong: cất bài / ảnh vào nháp, mở lại Đăng bài là thấy.
+  Future<void> _stash(String? t, Uint8List? img) async {
+    if (t != null) await (await SharedPreferences.getInstance()).setString('postDraft', t);
+    if (img != null) await writeDraftImages(await _draftDir(), [img]);
   }
 
   Future<void> openGptSettings() async {

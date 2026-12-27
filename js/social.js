@@ -5,7 +5,7 @@
   const NET = { facebook: 'Facebook', threads: 'Threads', instagram: 'Instagram' }, SRV = ['threads', 'instagram'];
   const LIMIT = { facebook: 63206, threads: 500, instagram: 2200 }, CLIMIT = { facebook: 8000, threads: 500, instagram: 2200 }, MAX_CM = 5;
   const ST = { pending: ['Chờ đăng', 'pending'], processing: ['Meta đang xử lý', 'pending'], published: ['Đã đăng', 'ok'], error: ['Lỗi', 'err'], cancelled: ['Đã huỷ', ''], done: ['Đã bình luận', 'ok'] };
-  const PROMPT_KEY = 'socialPromptsV1', DEF_KEY = 'socialDefaultsV1';
+  const PROMPT_KEY = 'socialPromptsV1', DEF_KEY = 'socialDefaultsV1', DRAFT_KEY = 'socialDraftV1';
   const VOICE = 'Bạn là người viết nội dung mạng xã hội tiếng Việt, giọng gần gũi, tự nhiên như người thật chia sẻ, không sáo rỗng, tối đa 2 emoji và 2 hashtag.\n';
   const PROMPTS = [
     { id: 'tang', name: 'Tặng tài liệu / link (chuỗi kiểu Threads)', text: VOICE + 'Viết một bài cho {nền tảng} về: {chủ đề}.\nBài chính: 2–4 câu ngắn, dưới 450 ký tự, câu đầu gây tò mò, mời mọi người nhận tài liệu / quà. Link đặt riêng một dòng: {link}\nViết {số bình luận} bình luận nối tiếp do chính tác giả đăng ngay dưới bài, mỗi bình luận dưới 450 ký tự, thêm giá trị mới (mẹo, tài liệu khác, link liên quan), không lặp lại bài chính.' },
@@ -77,7 +77,7 @@
       el.append(
         h('div', { className: 'card' }, h('h3', { className: 'card-title', textContent: 'Bạn muốn đăng gì?' }),
           h('textarea', { id: 'soIdea', rows: 2, placeholder: 'Gõ chủ đề, sản phẩm hoặc dán link, vd: tặng đề thi N5 https://… (để trống thì AI tự chọn chủ đề)', 'aria-label': 'Ý tưởng bài đăng',
-            oninput: () => { $('soPrompt').value = pickTemplate($('soIdea').value, S.prompts.map(p => p.id), S.defaults.prompt); this.drawPrompt($('soPrompt').value); } }),
+            oninput: () => { $('soPrompt').value = pickTemplate($('soIdea').value, S.prompts.map(p => p.id), S.defaults.prompt); this.drawPrompt($('soPrompt').value); this.saveDraft(); } }),
           h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px' }, btn('Viết bằng AI', e => this.write(e.currentTarget), 'btn-primary', 'soWrite'),
             h('span', { className: 'hint', textContent: 'Kiểu bài:' }), h('select', { id: 'soPrompt', style: 'width:auto', 'aria-label': 'Kiểu bài', onchange: () => this.drawPrompt() })),
           h('div', { className: 'hint', id: 'soAiStep', role: 'status', textContent: 'AI tự chọn kiểu bài, viết bài và các bình luận nối tiếp rồi điền thẳng vào ô dưới để bạn sửa. Có link thì link được đặt vào bình luận.' }),
@@ -115,7 +115,26 @@
       window.addEventListener('focus', () => { if (App.current() === 'social') this.refresh(); });
       App.onPageChange?.push(() => this.form());
       this.applyDefaults();
-      Promise.all([DB.get(PROMPT_KEY, PROMPTS), DB.get(DEF_KEY, DEFAULTS)]).then(([p, d]) => { S.prompts = p?.length ? p : PROMPTS; S.defaults = { ...DEFAULTS, ...d }; this.applyDefaults(); }).catch(() => {});
+      Promise.all([DB.get(PROMPT_KEY, PROMPTS), DB.get(DEF_KEY, DEFAULTS)]).then(([p, d]) => { S.prompts = p?.length ? p : PROMPTS; S.defaults = { ...DEFAULTS, ...d }; this.applyDefaults(); }).catch(() => {})
+        .then(() => DB.get(DRAFT_KEY, null)).then(d => d && this.applyDraft(d)).catch(() => {}).finally(() => { S.draftReady = true; });
+    },
+    // ── Bản nháp: bài (AI viết hoặc tự gõ), ý tưởng, bình luận, ảnh / video, nơi đăng, giờ… giữ trên máy tới khi đăng xong hoặc xoá.
+    // Đóng app / tải lại trang trước khi đăng không mất bài. Chưa đọc xong nháp thì không lưu (khỏi ghi nháp rỗng đè mất bài).
+    saveDraft() {
+      if (!S.draftReady) return;
+      const d = { idea: $('soIdea').value, text: $('soText').value, comments: [...S.comments], auto: $('soAuto').checked, nets: this.picked(), kind: $('soKind').value, at: $('soAt').value, prompt: $('soPrompt').value, files: [...S.files] };
+      (d.idea.trim() || d.text.trim() || d.files.length ? DB.set(DRAFT_KEY, d) : DB.del(DRAFT_KEY)).catch(() => {});
+    },
+    applyDraft(d) {
+      if ($('soText').value.trim() || $('soIdea').value.trim()) return; // đã gõ bài mới trong lúc đọc nháp: giữ bài đang gõ
+      $('soIdea').value = d.idea || ''; $('soText').value = d.text || ''; $('soAt').value = d.at || '';
+      for (const n of Object.keys(NET)) $('soOn' + n).checked = (d.nets || []).includes(n) && !$('soOn' + n).disabled;
+      $('soAuto').checked = !!d.auto; $('soKind').value = d.kind === 'story' ? 'story' : 'feed';
+      S.comments = d.comments?.length ? d.comments.slice(0, MAX_CM) : [''];
+      S.files = (d.files || []).filter(f => f instanceof Blob); // ảnh / video giữ nguyên tệp trong IndexedDB
+      if (d.prompt) this.drawPrompt(d.prompt);
+      this.drawComments();
+      $('soAiStep').textContent = 'Đã mở lại bài đang soạn dở (tự lưu trên máy này tới khi đăng xong).';
     },
     // ── Mẫu prompt + AI ──
     prompt() { return S.prompts.find(p => p.id === $('soPrompt').value) || S.prompts[0]; },
@@ -201,6 +220,7 @@
       $('soFiles').replaceChildren(...S.files.map((f, i) => h('span', { className: 'chip' }, (isVideo(f) ? '🎬 ' : '🖼 ') + f.name.slice(0, 30) + ' ',
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Bỏ file', textContent: '×', onclick: () => { S.files.splice(i, 1); this.form(); } }))));
       $('soGo').textContent = ($('soAt').value ? 'Hẹn giờ' : 'Đăng ngay') + (nets.length > 1 ? ` lên ${nets.length} nơi` : '');
+      this.saveDraft();
     },
     // Kiểm tra trước khi tải file / đăng, báo rõ theo từng nền tảng (máy chủ kiểm lại lần nữa).
     check(nets, text, comments, at) {
@@ -277,7 +297,7 @@
         if ((App.selected?.() || []).every(p => S.fbDone.ids.has(p.id))) $('soOnfacebook').checked = false;
       } catch (e) { fails++; log('err', `✗ Facebook: ${e.message}`); }
       toast(fails ? 'Có chỗ chưa xong, xem các dòng dưới nút đăng. Bấm lại chỉ gửi nơi còn lỗi.' : at ? 'Đã hẹn giờ hết.' : 'Đã đăng hết.', fails ? 8000 : 4000);
-      if (!fails) { $('soText').value = ''; $('soIdea').value = ''; $('soAt').value = ''; S.files = []; this.applyDefaults(); }
+      if (!fails) { $('soText').value = ''; $('soIdea').value = ''; $('soAt').value = ''; S.files = []; DB.del(DRAFT_KEY).catch(() => {}); this.applyDefaults(); }
       btn.disabled = false; this.form(); this.refresh();
     },
     async refresh() {

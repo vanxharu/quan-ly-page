@@ -1,0 +1,4 @@
+SỬA LỖI
+• Bài AI viết và ảnh AI tạo: không còn mất khi thoát ra trước lúc đăng
+Trước: Ở Đăng 3 nền tảng, bài và bình luận AI vừa viết, ảnh đã chọn mất hết khi thoát màn hoặc tắt app. Ở Đăng bài và Tạo nhiều bài, thoát màn lúc ChatGPT đang viết / vẽ thì bài đang làm dở biến mất.
+Sau: Bài, bình luận, ảnh, nơi đăng, Page và giờ hẹn được **tự lưu nháp** trên máy. Thoát màn, tắt app rồi mở lại vẫn còn nguyên, cho tới khi bạn đăng xong hoặc xoá. Bài ChatGPT làm xong sau khi bạn đã thoát màn cũng được cất vào nháp.
