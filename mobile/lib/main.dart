@@ -214,7 +214,7 @@ final session = Session();
 bool isCachePrefKey(String k) => k == 'convCache' || k.startsWith('msgs_') || k.startsWith('testTo_');
 
 bool isAccountPrefKey(String k) =>
-    const {'convCache', 'postDraft', 'postDraftMeta', 'socialDraft', bankLogKey, 'gptAccount', 'adAccountId', ActivityLog.prefsKey}.contains(k) ||
+    const {'convCache', 'postDraft', 'postDraftMeta', 'postBsSent', 'socialDraft', bankLogKey, 'gptAccount', 'adAccountId', ActivityLog.prefsKey}.contains(k) ||
     k.startsWith('msgs_') ||
     k.startsWith('chatx_') ||
     k.startsWith(orderUnsavedKey) ||

@@ -1,0 +1,4 @@
+SỬA LỖI
+• Đăng bài qua Business Suite: nháp tự bỏ khi bài đã lên
+Trước: Đăng xong trong Business Suite, quay lại app vẫn thấy bài cũ nằm trong nháp ở màn Đăng bài.
+Sau: Quay lại app, app tìm bài trên Page (cả bài đã lên lịch); thấy thì **tự bỏ nháp**. Chưa thấy thì app hỏi một lần, bấm **Xoá nháp** nếu bạn đã đăng.

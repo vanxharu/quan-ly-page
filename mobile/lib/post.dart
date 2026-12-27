@@ -146,6 +146,34 @@ Future<String?> recentSamePost(FbPage p, String text) async {
   }
 }
 
+// ── Đăng qua Business Suite: bài lên từ app Business Suite nên app này không biết. Bước 2 ghi lại lần gửi; quay lại app thì tìm bài trên Page để bỏ nháp. ──
+const bsSentKey = 'postBsSent';
+
+/// Có bài [text] trong [feed] (đã đăng hoặc đã hẹn) tạo từ lúc gửi sang Business Suite: so 40 ký tự đầu (bỏ khoảng trắng),
+/// vì khi dán trong Business Suite có thể thêm dòng nhắn tin hoặc sửa cuối bài.
+bool bsPostMatch(List feed, String text, DateTime since) {
+  String n(String s) => s.replaceAll(RegExp(r'\s+'), '');
+  final want = n(text);
+  if (want.isEmpty) return false;
+  final head = want.substring(0, want.length < 40 ? want.length : 40);
+  return feed.any((x) {
+    if (x is! Map) return false;
+    final t = DateTime.tryParse('${x['created_time'] ?? ''}');
+    return !(t?.isBefore(since.subtract(const Duration(minutes: 2))) ?? false) && n('${x['message'] ?? ''}').contains(head);
+  });
+}
+
+/// Bài [text] đã lên Page (feed) hoặc đã lên lịch (scheduled_posts) sau [since]. Lỗi khi đọc → coi như chưa thấy.
+Future<bool> bsPostFound(FbPage p, String text, DateTime since) async {
+  for (final edge in ['feed', 'scheduled_posts']) {
+    try {
+      final r = await fbGet('/${p.id}/$edge', p.token, {'fields': 'message,created_time', 'limit': '10'});
+      if (bsPostMatch(r['data'] as List? ?? const [], text, since)) return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
 /// Tìm trong [feed] bài có nội dung bắt đầu bằng [text] (bỏ khoảng trắng), tạo trong 5 phút trước [now].
 String? samePostId(List feed, String text, DateTime now) {
   String n(String s) => s.replaceAll(RegExp(r'\s+'), '');
@@ -202,7 +230,7 @@ class PostScreen extends StatefulWidget {
   State<PostScreen> createState() => _PostScreenState();
 }
 
-class _PostScreenState extends State<PostScreen> {
+class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   final text = TextEditingController(), topic = TextEditingController();
   final chosen = <String>{};
   List<PostImage> images = []; // tối đa [maxPostImages] ảnh; 1 ảnh đăng như cũ, nhiều ảnh đăng bài attached_media
@@ -227,6 +255,67 @@ class _PostScreenState extends State<PostScreen> {
     loadDraft();
     text.addListener(saveDraftSoon);
     topic.addListener(saveDraftSoon);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  // Quay lại app (từ Business Suite): bài đã lên thì bỏ nháp.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) checkBsPosted();
+  }
+
+  bool _bsChecking = false;
+
+  /// Đã gửi bài sang Business Suite (bước 2): tìm bài trên Page, thấy thì bỏ nháp; chưa thấy thì hỏi một lần "đã đăng chưa".
+  Future<void> checkBsPosted() async {
+    if (_bsChecking || !_draftLoaded || busy) return;
+    _bsChecking = true;
+    try {
+      final p = await SharedPreferences.getInstance();
+      Map m;
+      try {
+        m = jsonDecode(p.getString(bsSentKey) ?? '') as Map;
+      } catch (_) {
+        return;
+      }
+      final page = session.pageById('${m['page']}'), sent = '${m['text'] ?? ''}';
+      final since = DateTime.fromMillisecondsSinceEpoch((m['at'] as num?)?.toInt() ?? 0);
+      // Nháp đã đổi (bài khác) hoặc gửi quá lâu rồi: lần gửi đó không còn liên quan.
+      if (page == null || sent != text.text.trim() || DateTime.now().difference(since) > const Duration(days: 2)) {
+        await p.remove(bsSentKey);
+        return;
+      }
+      // Vừa bấm Đăng trong Business Suite: bài có thể lên chậm vài giây.
+      for (var i = 0; i < 3; i++) {
+        if (i > 0) await Future.delayed(const Duration(seconds: 3));
+        if (!mounted) return;
+        if (sent.isNotEmpty && await bsPostFound(page, sent, since)) {
+          await p.remove(bsSentKey);
+          if (!mounted || text.text.trim() != sent) return;
+          await clearDraft();
+          toast('Bài đã lên Page "${page.name}": đã bỏ nháp.');
+          return;
+        }
+      }
+      if (!mounted || m['asked'] == true) return;
+      await p.setString(bsSentKey, jsonEncode({...m, 'asked': true}));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 12),
+          content: Text('Chưa thấy bài trên Page "${page.name}". Nếu đã đăng trong Business Suite, bấm Xoá nháp.'),
+          action: SnackBarAction(
+            label: 'Xoá nháp',
+            onPressed: () async {
+              await p.remove(bsSentKey);
+              if (mounted) await clearDraft();
+            },
+          ),
+        ),
+      );
+    } finally {
+      _bsChecking = false;
+    }
   }
 
   // Bản nháp: chữ + ảnh được lưu trên máy, thoát màn hình / tắt app không mất bài ChatGPT vừa tạo. Đăng xong thì xoá.
@@ -282,6 +371,7 @@ class _PostScreenState extends State<PostScreen> {
       });
     } finally {
       _draftLoaded = true;
+      checkBsPosted(); // mở lại Đăng bài sau khi đã đăng ở Business Suite (app bị tắt giữa chừng)
     }
   }
 
@@ -325,6 +415,7 @@ class _PostScreenState extends State<PostScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _draftTimer?.cancel();
     saveDraft();
     text.dispose();
@@ -616,6 +707,10 @@ class _PostScreenState extends State<PostScreen> {
     // Bài nào cũng ghi thêm dòng link nhắn tin; Business Suite còn bật được nút "Gửi tin nhắn" thật trong khung soạn bài.
     final page = session.pages.where((p) => chosen.contains(p.id)).firstOrNull;
     final body = button && page != null ? withMessengerLine(page.id, t) : t;
+    // Bài sẽ lên từ Business Suite: ghi lại để khi quay lại app tìm bài trên Page rồi bỏ nháp.
+    if (page != null) {
+      (await SharedPreferences.getInstance()).setString(bsSentKey, jsonEncode({'page': page.id, 'at': DateTime.now().millisecondsSinceEpoch, 'text': t}));
+    }
     setState(() => busy = true);
     final r = await shareToBusinessSuite(body, image);
     if (!mounted) return;
