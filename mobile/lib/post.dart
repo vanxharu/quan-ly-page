@@ -623,7 +623,7 @@ class _PostScreenState extends State<PostScreen> {
     switch (r) {
       case 'ok':
         // Có ảnh thì Business Suite chỉ nhận ảnh: chữ phải dán tay (đã chép sẵn).
-        final paste = image != null ? 'Nhấn giữ ô chữ › Dán để thêm nội dung bài (đã được chép).' : 'Nếu ô chữ trống: nhấn giữ › Dán (nội dung đã được chép).';
+        final paste = image != null ? 'Nhấn giữ ô chữ › Dán để thêm nội dung bài (đã được chép). Ảnh cũng đã lưu vào Thư viện ảnh, thư mục QuanLyPage.' : 'Nếu ô chữ trống: nhấn giữ › Dán (nội dung đã được chép).';
         toast(button ? 'Đã mở Business Suite. Nhớ bật nút "Gửi tin nhắn" trong khung soạn bài. $paste' : 'Đã mở Business Suite. $paste');
       case 'chooser':
         toast('Business Suite không nhận chia sẻ, chọn app để đăng. Nội dung đã được chép.');

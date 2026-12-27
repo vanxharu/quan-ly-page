@@ -1,0 +1,4 @@
+SỬA LỖI
+• Đăng bài qua Business Suite: bước 2 vẫn bị từ chối
+Trước: Bấm **2. Điền bài + ảnh vào Business Suite** thì Business Suite vẫn báo "Không hỗ trợ chia sẻ loại nội dung này".
+Sau: App gửi ảnh sang Business Suite giống như chia sẻ từ Thư viện ảnh. Ảnh cũng được lưu vào **Thư viện ảnh, thư mục QuanLyPage**, nên nếu cần có thể chọn tay ảnh này trong khung soạn bài.

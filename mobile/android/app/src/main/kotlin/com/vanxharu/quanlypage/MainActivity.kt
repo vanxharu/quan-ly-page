@@ -2,10 +2,13 @@ package com.vanxharu.quanlypage
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
@@ -148,11 +151,11 @@ class MainActivity : FlutterActivity() {
                             send.type = "text/plain"
                             if (text.isNotEmpty()) send.putExtra(Intent.EXTRA_TEXT, text)
                         } else {
-                            // Business Suite báo "Không hỗ trợ chia sẻ loại nội dung này" khi nhận ảnh kèm chữ, kiểu "image/*"
-                            // hay ClipData dạng text/uri-list: chỉ gửi ảnh với đúng kiểu ảnh; chữ đã được chép sẵn để dán.
+                            // Business Suite từ chối ảnh từ FileProvider ("Không hỗ trợ chia sẻ loại nội dung này") dù đúng kiểu ảnh:
+                            // gửi như app Thư viện ảnh, tức ảnh nằm trong MediaStore. Chữ không gửi kèm, đã được chép sẵn để dán.
                             val file = File(path)
-                            val uri = FileProvider.getUriForFile(this, "$packageName.update_provider", file)
                             val mime = if (file.extension.equals("png", true)) "image/png" else "image/jpeg"
+                            val uri = galleryUri(file, mime) ?: FileProvider.getUriForFile(this, "$packageName.update_provider", file)
                             send.type = mime
                             send.putExtra(Intent.EXTRA_STREAM, uri)
                             send.clipData = android.content.ClipData("", arrayOf(mime), android.content.ClipData.Item(uri))
@@ -223,6 +226,29 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    /** Lưu ảnh vào Thư viện ảnh (Pictures/QuanLyPage) và trả địa chỉ MediaStore của nó; Android 9 trở xuống hoặc lỗi thì null. */
+    // shortcut: mỗi lần bấm bước 2 thêm một ảnh vào Thư viện, chưa dọn ảnh cũ; dọn nếu người dùng thấy rối.
+    private fun galleryUri(file: File, mime: String): Uri? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/QuanLyPage")
+        }
+        val uri = try {
+            contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        return try {
+            contentResolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+            uri
+        } catch (e: Exception) {
+            contentResolver.delete(uri, null, null)
+            null
         }
     }
 }
