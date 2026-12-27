@@ -390,8 +390,8 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
   Widget postsTab() {
     if (loading && posts.isEmpty) return const Center(child: CircularProgressIndicator());
     final orders = Cloud.items('orders').whereType<Map>().where(isOwnOrder).toList(), now = DateTime.now();
-    final counts = {for (final p in this.posts) p.id: ownOrderCount(p.id, p.link, orders)};
-    final posts = orderSuggestions(this.posts, (p) => counts[p.id] ?? 0, now);
+    final counts = {for (final p in posts) p.id: ownOrderCount(p.id, p.link, orders)};
+    final shown = orderSuggestions(posts, (p) => counts[p.id] ?? 0, now);
     return Column(
       children: [
         const Padding(
@@ -406,7 +406,7 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
         Expanded(
           child: RefreshIndicator(
             onRefresh: loadPosts,
-            child: posts.isEmpty
+            child: shown.isEmpty
                 ? ListView(
                     children: const [
                       Padding(
@@ -416,9 +416,9 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
                     ],
                   )
                 : ListView.builder(
-                    itemCount: posts.length,
+                    itemCount: shown.length,
                     itemBuilder: (_, i) {
-                      final p = posts[i], on = picked.contains(p.id);
+                      final p = shown[i], on = picked.contains(p.id);
                       final title = p.message.trim().isEmpty ? '(Bài chỉ có ảnh)' : p.message.trim().split('\n').first;
                       return CheckboxListTile(
                         value: on,
