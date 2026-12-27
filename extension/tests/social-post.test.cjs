@@ -1,7 +1,7 @@
 // Threads / Instagram: kết nối OAuth (state dùng một lần), kiểm tra bài trước khi lưu, đăng theo bước container → chờ xử lý → publish, khoá chống đăng 2 lần.
 const assert=require('assert');
 (async()=>{
-  Object.assign(process.env,{SUPABASE_URL:'https://db.test',SUPABASE_SERVICE_ROLE_KEY:'k',FB_APP_SECRET:'s',THREADS_APP_ID:'th1',THREADS_APP_SECRET:'ths',IG_APP_ID:'ig1',IG_APP_SECRET:'igs'});
+  Object.assign(process.env,{SUPABASE_URL:'https://db.test',SUPABASE_SERVICE_ROLE_KEY:'k',FB_APP_SECRET:'s',THREADS_APP_ID:'th1',THREADS_APP_SECRET:'ths',IG_CONFIG_ID:'cfg1'});
   const APP_ID=require('fs').readFileSync(__dirname+'/../../server/fb-admin.ts','utf8').match(/APP_ID\s*=\s*'(\d+)'/)[1];
   const cfg=new Map(),accounts=new Map(),posts=new Map(),fbc=new Map(),meta=[];let fbFail=0;let status='FINISHED',seq=0;
   const res=(out,ok=true)=>({ok,status:ok?200:400,text:async()=>JSON.stringify(out),json:async()=>out});
@@ -9,7 +9,7 @@ const assert=require('assert');
   global.fetch=async(url,o={})=>{url=String(url);const m=o.method||'GET',body=o.body&&typeof o.body==='string'?JSON.parse(o.body):null;
     if(url.includes('debug_token'))return res({data:{is_valid:true,app_id:APP_ID,user_id:'77'}});
     if(url.includes('graph.facebook.com')&&url.includes('/me/accounts'))return res({data:[{id:'500'}]});
-    if(url.includes('graph.facebook.com')&&/\/comments/.test(url)){meta.push(['FB',url.split('?')[0],body]);if(fbFail){fbFail--;return res({error:{message:'Unsupported post request. Object does not exist'}});}return res({id:'fbc'+meta.length});}
+    if(url.includes('graph.facebook.com')&&/\/\d+_\d+\/comments/.test(url)){meta.push(['FB',url.split('?')[0],body]);if(fbFail){fbFail--;return res({error:{message:'Unsupported post request. Object does not exist'}});}return res({id:'fbc'+meta.length});}
     if(url.includes('/rest/v1/page_tokens'))return res([{token:'PT'}]);
     if(url.includes('/rest/v1/push_devices'))return res([]);
     if(url.includes('/rest/v1/post_comments')){
@@ -37,8 +37,10 @@ const assert=require('assert');
       return res([]);}
     if(url.includes('/storage/v1/object/upload/sign/'))return res({url:'/object/upload/sign/social/x?token=tk'});
     if(url.includes('/storage/v1/object/social')&&m==='DELETE'){meta.push(['DELETE-STORAGE',body]);return res([]);}
-    if(/graph\.threads\.com|graph\.instagram\.com|api\.instagram\.com/.test(url)){const p=m==='GET'?Object.fromEntries(q(url)):Object.fromEntries(new URLSearchParams(o.body));meta.push([m,url.split('?')[0],p]);
-      if(url.includes('/oauth/access_token'))return res(url.includes('api.instagram')?{data:[{access_token:'short',user_id:'9'}]}:{access_token:'short',user_id:'9'});
+    if(/graph\.threads\.com|graph\.facebook\.com/.test(url)){const p=m==='GET'?Object.fromEntries(q(url)):Object.fromEntries(new URLSearchParams(o.body));meta.push([m,url.split('?')[0],p]);
+      if(url.includes('graph.facebook.com/')&&url.includes('/oauth/access_token'))return res({access_token:'suat',token_type:'bearer'});
+      if(url.includes('/me/assigned_instagram_accounts'))return res({data:[{id:'IG9',username:'van'}]});
+      if(url.includes('/oauth/access_token'))return res({access_token:'short',user_id:'9'});
       if(url.includes('/access_token'))return res({access_token:'long',expires_in:5184000});
       if(url.endsWith('/me')||url.includes('/me?'))return res(url.includes('instagram')?{user_id:'IG9',username:'van'}:{id:'TH9',username:'_vanxharu'});
       if(/\/(threads|media)$/.test(url.split('?')[0]))return res({id:'c'+meta.length});
@@ -57,8 +59,12 @@ const assert=require('assert');
   assert.equal(r.status,302);assert.match(r.headers.get('Location'),/ok=threads/);
   assert.equal(accounts.get('threads').account_id,'TH9');assert.equal(accounts.get('threads').token,'long');
   r=await M.social_callback(new URLSearchParams({state,code:'abc'}));assert.match(r.headers.get('Location'),/error=/,'state used once');
-  const s2=new URL((await M.social_start({userToken:'u',provider:'instagram'})).url).searchParams.get('state');
-  await M.social_callback(new URLSearchParams({state:s2,code:'x'}));assert.equal(accounts.get('instagram').account_id,'IG9');
+  // Instagram (Unified login): hộp đăng nhập Facebook theo cấu hình IG_CONFIG_ID, đổi code bằng app ID + FB_APP_SECRET, token system-user không hết hạn.
+  const igUrl=(await M.social_start({userToken:'u',provider:'instagram'})).url,s2=new URL(igUrl).searchParams.get('state');
+  assert.match(igUrl,new RegExp(`^https://www\\.facebook\\.com/dialog/oauth\\?client_id=${APP_ID}&config_id=cfg1&redirect_uri=`));
+  meta.length=0;r=await M.social_callback(new URLSearchParams({state:s2,code:'x'}));assert.match(r.headers.get('Location'),/ok=instagram/);
+  assert.equal(accounts.get('instagram').account_id,'IG9');assert.equal(accounts.get('instagram').token,'suat');assert.equal(accounts.get('instagram').expires_at,null);
+  const ex=meta.find(c=>String(c[1]).endsWith('/oauth/access_token'));assert.equal(ex[2].client_id,APP_ID);assert.equal(ex[2].client_secret,'s');
 
   // Kiểm tra trước khi lưu.
   await assert.rejects(M.social_post({userToken:'u',providers:['instagram'],text:'hi'}),/bắt buộc có ảnh/);
