@@ -269,22 +269,27 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   // Quay lại app (từ Business Suite): bài đã lên thì bỏ nháp.
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.resumed) checkBsPosted();
+    if (s != AppLifecycleState.resumed) return;
+    checkBsPosted();
+    if (_linking.isNotEmpty) loadSocial(); // vừa đăng nhập Threads / Instagram ở trình duyệt
   }
 
   bool _bsChecking = false;
+  String _linking = ''; // đang kết nối mạng này ở trình duyệt, '' = không
 
-  /// Đã gửi bài sang Business Suite (bước 2): tìm bài trên Page, thấy thì bỏ nháp; chưa thấy thì hỏi một lần "đã đăng chưa".
   Future<void> loadSocial() async {
     try {
-      final r = await server('social_list', {'userToken': session.token ?? ''});
       final p = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      // Bình luận dưới bài Facebook không cần máy chủ: nhớ lựa chọn cả khi máy chủ đang khoá.
+      if (!socialLoaded && _linking.isEmpty) setState(() => autoComment = p.getBool('postAutoComment') ?? false);
+      final r = await server('social_list', {'userToken': session.token ?? ''});
       if (!mounted) return;
       setState(() {
         socialAccounts = (r['accounts'] as List? ?? []).whereType<Map>().toList();
+        if (!socialLoaded) extra = {...(p.getStringList('postExtraNets') ?? const <String>[])}.where(socialOn).toSet();
         socialLoaded = true;
-        extra = {...(p.getStringList('postExtraNets') ?? const <String>[])}.where(socialOn).toSet();
-        autoComment = p.getBool('postAutoComment') ?? false;
+        if (socialOn(_linking)) _linking = '';
       });
     } catch (_) {}
   }
@@ -298,6 +303,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   Future<void> connectSocial(String provider) async {
     try {
       final r = await server('social_start', {'userToken': session.token ?? '', 'provider': provider});
+      _linking = provider;
       await launchUrl(Uri.parse('${r['url']}'), mode: LaunchMode.externalApplication);
       toast('Đăng nhập ${socialNets[provider]} ở trình duyệt, xong quay lại app.');
     } catch (e) {
@@ -322,15 +328,18 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     if (!autoComment) return text.text = t;
     final r = parseSocialAnswer(t);
     text.text = r.post;
-    if (r.comments.isNotEmpty) {
-      for (final c in comments) {
-        c.dispose();
-      }
-      comments = [for (final c in r.comments.take(maxSocialComments)) TextEditingController(text: c)];
-    }
+    if (r.comments.isNotEmpty) setComments(r.comments);
     return r.post;
   }
 
+  void setComments(List<String> l) {
+    for (final c in comments) {
+      c.dispose();
+    }
+    comments = [for (final c in l.isEmpty ? const [''] : l.take(maxSocialComments)) TextEditingController(text: c)];
+  }
+
+  /// Đã gửi bài sang Business Suite (bước 2): tìm bài trên Page, thấy thì bỏ nháp; chưa thấy thì hỏi một lần "đã đăng chưa".
   Future<void> checkBsPosted() async {
     if (_bsChecking || !_draftLoaded || busy) return;
     _bsChecking = true;
@@ -423,8 +432,9 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         }
         if (topic.text.isEmpty) topic.text = '${m['topic'] ?? ''}';
         // Mở từ một Page cụ thể (Thông tin chi tiết) thì giữ Page đó, không lấy Page của nháp.
-        final ids = [for (final id in (m['pages'] as List?) ?? const []) '$id'].where((id) => session.pageById(id) != null);
-        if (widget.page == null && ids.isNotEmpty) {
+        // Danh sách rỗng = các Page đều đã đăng, chỉ còn Threads / Instagram lỗi: không tự chọn lại Page nào.
+        final saved = m['pages'] as List?, ids = [for (final id in saved ?? const []) '$id'].where((id) => session.pageById(id) != null);
+        if (widget.page == null && saved != null && (saved.isEmpty || ids.isNotEmpty)) {
           chosen
             ..clear()
             ..addAll(ids);
@@ -432,6 +442,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         final when = m['at'] is int ? DateTime.fromMillisecondsSinceEpoch(m['at'] as int) : null;
         if (when != null && when.isAfter(DateTime.now())) at = when;
         if (m['button'] is bool) button = m['button'] as bool;
+        final cm = [for (final c in (m['comments'] as List?) ?? const []) '$c'];
+        if (cm.isNotEmpty && comments.every((c) => c.text.isEmpty)) setComments(cm);
       });
     } finally {
       _draftLoaded = true;
@@ -449,7 +461,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   Future<void> saveDraft() async {
     if (!_draftLoaded) return;
     final t = text.text, cur = images; // chụp trước khi chờ: dispose() cũng gọi hàm này
-    final meta = jsonEncode({'topic': topic.text, 'pages': chosen.toList(), 'at': at?.millisecondsSinceEpoch, 'button': button});
+    final meta = jsonEncode({'topic': topic.text, 'pages': chosen.toList(), 'at': at?.millisecondsSinceEpoch, 'button': button, 'comments': [for (final c in comments) c.text]});
     final p = await SharedPreferences.getInstance();
     await p.setString('postDraft', t);
     await p.setString('postDraftMeta', meta);
@@ -461,7 +473,10 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
 
   Future<void> clearDraft() async {
     text.clear();
-    setState(() => images = []);
+    setState(() {
+      images = [];
+      setComments(const []); // không để bình luận của bài này dính sang bài sau
+    });
     await saveDraft();
   }
 
@@ -611,9 +626,22 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     }
   }
 
+  static Future<void> _editMeta(SharedPreferences p, Map change) async {
+    Map m = {};
+    try {
+      m = jsonDecode(p.getString('postDraftMeta') ?? '{}') as Map;
+    } catch (_) {}
+    await p.setString('postDraftMeta', jsonEncode({...m, ...change}));
+  }
+
   /// Đã rời màn hình khi ChatGPT làm xong: cất bài / ảnh vào nháp, mở lại Đăng bài là thấy.
   Future<void> _stash(String? t, Uint8List? img) async {
-    if (t != null) await (await SharedPreferences.getInstance()).setString('postDraft', t);
+    if (t != null) {
+      final p = await SharedPreferences.getInstance();
+      final r = autoComment ? parseSocialAnswer(t) : (post: t, comments: const <String>[]);
+      await p.setString('postDraft', r.post);
+      if (r.comments.isNotEmpty) await _editMeta(p, {'comments': r.comments.take(maxSocialComments).toList()});
+    }
     if (img != null) await writeDraftImages(await _draftDir(), [img]);
   }
 
@@ -864,7 +892,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       }
     }
 
-    final task = AppTask('post', '${when == null ? 'Đăng' : 'Hẹn'} bài lên ${pages.length} Page', pages.length);
+    final nets = {...extra}, netNames = nets.map((n) => socialNets[n]).join(', ');
+    final task = AppTask('post', '${when == null ? 'Đăng' : 'Hẹn'} bài lên ${pages.isEmpty ? netNames : '${pages.length} Page'}', pages.length + nets.length);
     for (final (i, p) in pages.indexed) {
       task.update(note: 'Đang gửi: ${p.name}');
       if (pages.length > 1 && mounted) setState(() => step = ' ${i + 1}/${pages.length}');
@@ -897,14 +926,17 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       }
     }
     // Threads / Instagram: máy chủ đăng (và bình luận khi bài lên, kể cả bài hẹn giờ).
-    var extraFails = 0;
-    if (extra.isNotEmpty) {
+    var extraFails = 0, sending = false;
+    final netsDone = <String>{}; // đã gửi (hoặc có thể đã gửi): bấm lại không đăng lần nữa
+    if (nets.isNotEmpty) {
+      task.update(note: 'Đang gửi: $netNames');
       try {
         final tok = session.token ?? '', media = [for (final i in images) await uploadSocialImage(tok, i)];
+        sending = true;
         final r = await server('social_post', {
           'userToken': tok,
-          'providers': extra.toList(),
-          'text': text.text.trim(),
+          'providers': nets.toList(),
+          'text': sent.trim(),
           'media': media,
           'kind': 'feed',
           'at': when?.toUtc().toIso8601String() ?? '',
@@ -914,9 +946,12 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           final name = socialNets[x['provider']] ?? '${x['provider']}';
           if (x['status'] == 'error') {
             extraFails++;
+            task.update(fail: task.fail + 1);
             results.add((id: '${x['provider']}', line: '❌ $name: ${x['error']}'));
             continue;
           }
+          netsDone.add('${x['provider']}');
+          task.update(ok: task.ok + 1);
           final cs = '${x['comment_state'] ?? ''}';
           results.add((
             id: '${x['provider']}',
@@ -925,46 +960,57 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         }
       } catch (e) {
         extraFails++;
-        results.add((id: 'social', line: '❌ Threads / Instagram: ${friendlyError(e)}'));
+        task.update(fail: task.fail + nets.length);
+        final lost = sending && e is! ApiError && isNetworkError(e);
+        if (lost) netsDone.addAll(nets);
+        results.add((id: 'social', line: '❌ $netNames: ${lost ? 'mất kết nối lúc gửi, bài có thể đã lên. Kiểm tra trên $netNames, chưa có thì chọn lại rồi đăng.' : friendlyError(e)}'));
       }
     }
     task.end(results.where((r) => r.line.startsWith('❌')).map((r) => r.line.substring(2)).firstOrNull);
-    if (mounted && pages.length == 1) task.close(); // hộp kết quả hiện ngay trên màn này
+    if (mounted && pages.length <= 1) task.close(); // hộp kết quả hiện ngay trên màn này
     if (!mounted) {
       // Rời màn khi đang đăng: báo kết quả bằng thông báo, và bỏ nháp đã đăng xong (không thì mở lại tưởng chưa đăng, bấm ra 2 bài).
-      if (done.length == pages.length) {
-        final prefs = await SharedPreferences.getInstance();
-        if ((prefs.getString('postDraft') ?? '') == sent) {
+      final prefs = await SharedPreferences.getInstance();
+      if ((prefs.getString('postDraft') ?? '') == sent) {
+        if (done.length == pages.length && extraFails == 0) {
           await prefs.remove('postDraft');
+          await _editMeta(prefs, {'comments': const [], 'at': null});
           await writeDraftImages(await _draftDir(), const []);
+        } else {
+          // Còn nơi lỗi: nháp chỉ giữ nơi chưa đăng, mở lại bấm Đăng không ra 2 bài ở nơi đã lên.
+          await _editMeta(prefs, {'pages': [for (final p in pages) if (!done.containsKey(p.id)) p.id]});
+          await prefs.setStringList('postExtraNets', nets.difference(netsDone).toList());
         }
       }
       await Future.wait(autos.values);
       await plainAlert(
-        '${when == null ? 'Đăng' : 'Hẹn'} xong ${done.length}/${pages.length} Page',
+        pages.isEmpty ? '${when == null ? 'Đăng' : 'Hẹn'} bài lên $netNames' : '${when == null ? 'Đăng' : 'Hẹn'} xong ${done.length}/${pages.length} Page',
         report(),
         channel: 'postRemind',
         channelName: 'Nhắc lên bài',
       ).catchError((_) {});
       return;
     }
-    final ok = done.length;
+    final ok = done.length, left = ok < pages.length || extraFails > 0;
     setState(() {
       busy = false;
       step = '';
-      // Đăng lỗi một phần: bỏ chọn các Page đã đăng, bấm Đăng lại chỉ đăng Page lỗi (không đăng trùng).
-      if (ok < pages.length) chosen.removeAll(done.keys);
-      if (extraFails > 0 && ok < pages.length) extra.clear(); // Threads / IG đã gửi: bấm lại chỉ đăng Page lỗi
-      if (ok == pages.length && extraFails == 0) at = null;
+      // Đăng lỗi một phần: bỏ chọn các nơi đã đăng (Page, Threads, Instagram), bấm Đăng lại chỉ đăng nơi lỗi (không đăng trùng).
+      if (left) {
+        chosen.removeAll(done.keys);
+        extra.removeAll(netsDone);
+      } else {
+        at = null;
+      }
     });
-    if (ok == pages.length && extraFails == 0) await clearDraft();
+    await (left ? saveDraft() : clearDraft());
     if (!mounted) return alertLate();
     final firstId = done.values.firstWhere((id) => id.isNotEmpty, orElse: () => '');
     await bsDialog(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(
-          ok == pages.length && extraFails == 0
+          !left
               ? (when == null ? 'Đã đăng bài' : 'Đã hẹn giờ ${fmtWhen(when)}')
               : pages.isEmpty
               ? 'Có nơi chưa đăng được'
@@ -973,7 +1019,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         content: ValueListenableBuilder(
           valueListenable: autoText,
           builder: (_, _, _) => Text(
-            [report(), if (ok > 0 && ok < pages.length) '\nChỉ còn chọn Page lỗi: bấm ${when == null ? 'Đăng' : 'Hẹn giờ'} để thử lại.'].join('\n'),
+            [report(), if (left && (ok > 0 || netsDone.isNotEmpty) && (chosen.isNotEmpty || extra.isNotEmpty)) '\nChỉ còn chọn nơi lỗi: bấm ${when == null ? 'Đăng' : 'Hẹn giờ'} để thử lại.'].join('\n'),
           ),
         ),
         actions: [
@@ -1067,6 +1113,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                 Expanded(
                   child: TextField(
                     controller: comments[i],
+                    onChanged: (_) => saveDraftSoon(),
                     enabled: !lock,
                     minLines: 1,
                     maxLines: 5,

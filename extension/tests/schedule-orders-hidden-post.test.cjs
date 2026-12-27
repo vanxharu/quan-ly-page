@@ -23,7 +23,8 @@ const assert=require('assert');
     if(url.includes('page_tokens'))return res([{token:'pt'}]);
     const sp=url.match(/scheduled_posts\?post_id=eq\.(\w+)&/);if(sp)return res(posts[sp[1]]?[posts[sp[1]]]:[]);
     if(url.includes('user_vault?select=fb_user_id'))return res([{fb_user_id:'77',svc:{value:{apiKey:'K'}},quotes,orders}]);
-    if(url.includes('user_vault?fb_user_id=eq.77'))return res([{data:{quotes,orders}}]);
+    if(url.includes('user_vault?fb_user_id=eq.77'))return res([require('./vault-pick.cjs')({quotes,orders},url)]);
+    if(url.includes('rpc/vault_patch')){const d=JSON.parse(o.body).p_parts;if(d.quotes)quotes=d.quotes;if(d.orders)orders=d.orders;return res(true);}
     if(url.includes('user_vault?on_conflict')){const d=JSON.parse(o.body).data;quotes=d.quotes;orders=d.orders;return res(null);}
     if(url.endsWith('/rest/v1/app_config')){const b=JSON.parse(o.body);if(cfg.has(b.key))return res([]);cfg.set(b.key,b.value);return res([b]);}
     return res([]);};

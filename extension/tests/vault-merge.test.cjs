@@ -33,6 +33,17 @@ const assert=require('assert');
   const r=await serve(new Request('https://x',{method:'POST',body:JSON.stringify({action:'vault_set',userToken:'T',parts:{svc:{at:Date.now(),value:{apiKey:'mới'}}},have:{orders:row.data.orders.at,svc:900,tpl:1}})})).then(r=>r.json());
   assert.equal(fullReads,0,'no full vault read');assert.equal(row.data.svc.value.apiKey,'mới');assert.equal(r.data.tpl.at,7,'other changed part returned');assert.ok(!r.data.orders,'unchanged part not resent');
 
+  // CSDL chưa chạy lại schema.sql (không có hàm vault_patch): vẫn ghi được, máy khác ghi xen vẫn không mất đơn.
+  const real=global.fetch;let missing=0;
+  global.fetch=async(url,o={})=>{url=String(url);
+    if(url.includes('rpc/vault_patch')){missing++;return {ok:false,status:404,text:async()=>'{"code":"PGRST202","message":"Could not find the function public.vault_patch"}'};}
+    if(url.includes('user_vault')&&o.method==='PATCH'){if(decodeURIComponent(url.split('updated_at=eq.')[1].split('&')[0])!==row.updated_at)return res([]);row={data:JSON.parse(o.body).data,updated_at:'t'+ ++n};return res([{fb_user_id:'77'}]);}
+    return real(url,o);};
+  const before=ids();intrude=()=>{row.data.orders.value.items.push({id:'x2',at:2});row.updated_at='x2';};
+  await editVault('77',['orders'],d=>{d.orders.value.items.push({id:'x3',at:3});});
+  assert.equal(ids(),before+',x2,x3');assert.equal(row.data.tpl.at,7,'other parts kept');assert.equal(missing,2);
+  global.fetch=real;
+
   const long=Array.from({length:60},(_,i)=>`• Dịch vụ ${i} · https://facebook.com/${'9'.repeat(40)}`).join('\n'),parts=splitText(long);
   assert.ok(parts.length>1&&parts.every(p=>p.length<=2000));assert.equal(parts.join('\n'),long);
   console.log('vault-merge ok');

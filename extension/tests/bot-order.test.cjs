@@ -26,8 +26,9 @@ global.fetch=async(url,opt={})=>{
   if(table==='messages'&&method==='POST')return ok([{id:1}]); // tin mới: PostgREST trả dòng vừa ghi
   if(table==='pages')return ok([{name:'Shop',picture:''}]);
   if(table==='conversations'){if(method==='GET')return ok([state.conv]);if(method==='PATCH')Object.assign(state.conv,JSON.parse(opt.body));return ok([]);}
+  if(table==='vault_patch'){Object.assign(vault,JSON.parse(opt.body).p_parts);return ok(true);}
   if(table==='user_vault'){
-    if(method==='GET'){const sel=u.searchParams.get('select');if(sel.startsWith('data,'))return ok([{data:JSON.parse(JSON.stringify(vault))}]);
+    if(method==='GET'){const sel=u.searchParams.get('select');if(sel.startsWith('data,')&&!sel.includes(':'))return ok([{data:JSON.parse(JSON.stringify(vault))}]);
       const row={};for(const p of sel.split(','))row[p.split(':')[0]]=vault[p.split(':')[0]];return ok([row]);}
     Object.assign(vault,JSON.parse(opt.body).data);return ok([]);
   }

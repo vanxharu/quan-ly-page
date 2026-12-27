@@ -45,7 +45,13 @@ async function db(path, { method = 'GET', body, prefer } = {}) {
 // làm vượt 5 GB Egress của gói Supabase miễn phí) và ghi gộp các phần đó bằng hàm vault_patch. [edit] sửa thẳng vào data, trả false = không cần ghi.
 const vaultCols = keys => keys.map(k => `${k}:data->${k}`).join(',');
 async function vaultPatch(uid, parts, at) {
-  return (await db('rpc/vault_patch', { method: 'POST', body: { p_uid: String(uid), p_parts: parts, p_at: at } })) === true;
+  try { return (await db('rpc/vault_patch', { method: 'POST', body: { p_uid: String(uid), p_parts: parts, p_at: at } })) === true; }
+  catch (e) { if (!/PGRST202/.test(e.message)) throw e; }
+  // Chưa chạy lại server/schema.sql nên CSDL chưa có hàm vault_patch (PGRST202): đọc cả kho rồi ghi như trước, tốn dung lượng hơn nhưng không mất đơn.
+  const row = (await db(`user_vault?fb_user_id=eq.${uid}&select=data,updated_at`))?.[0], body = { data: { ...row?.data, ...parts }, updated_at: new Date().toISOString() };
+  if (at && row?.updated_at !== at) return false;
+  if (!row) { await db('user_vault', { method: 'POST', body: { fb_user_id: String(uid), ...body } }); return true; }
+  return !!(await db(`user_vault?fb_user_id=eq.${uid}&updated_at=eq.${encodeURIComponent(row.updated_at)}&select=fb_user_id`, { method: 'PATCH', prefer: 'return=representation', body }))?.length;
 }
 async function editVault(uid, keys, edit) {
   for (let i = 0; ; i++) {
@@ -55,7 +61,7 @@ async function editVault(uid, keys, edit) {
     const parts = Object.fromEntries(keys.filter(k => data[k] !== undefined).map(k => [k, data[k]]));
     // Sau 5 lần vẫn bị ghi xen (hoặc chưa có kho) thì gộp không kiểm mốc: vẫn chỉ thay đúng các phần này.
     if (await vaultPatch(uid, parts, row?.updated_at && i < 5 ? row.updated_at : null)) return data;
-    if (i >= 5) throw new Error('Chưa ghi được kho (hàm vault_patch): chạy lại server/schema.sql.');
+    if (i >= 5) throw new Error('Chưa ghi được kho: nhiều máy đang ghi cùng lúc, thử lại sau ít giây.');
   }
 }
 // Mốc giờ mới của một phần trong kho: luôn lớn hơn mốc đang lưu (đồng hồ máy khác chạy nhanh hơn vẫn nhận bản này).

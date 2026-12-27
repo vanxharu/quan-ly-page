@@ -69,6 +69,7 @@
     if (error) throw new Error('Tải file lên chưa được: ' + error.message);
     return { url: r.url, type: video ? 'video' : 'image' };
   }
+  const LOST = /failed to (fetch|send a request)|networkerror|load failed/i;
   const isVideo = f => f.type.startsWith('video/');
   const red = 'color:var(--red,#DC2626)';
 
@@ -268,9 +269,11 @@
       let fails = 0;
       // Threads + Instagram: máy chủ đăng, rồi bình luận khi bài lên (kể cả bài hẹn giờ, app đóng vẫn chạy).
       const srv = nets.filter(n => SRV.includes(n));
+      let posting = false; // đã gửi lệnh đăng: rớt mạng từ đây thì máy chủ có thể đã đăng
       if (srv.length) try {
         const media = []; for (const f of S.files) { btn.textContent = `Đang tải file ${media.length + 1}/${S.files.length}…`; media.push(await upload(f)); }
         btn.textContent = 'Đang gửi Threads / Instagram…';
+        posting = true;
         const r = await call('social_post', { providers: srv, text, media, kind: $('soKind').value, at, comments });
         for (const p of r.posts) {
           if (p.status === 'error') { fails++; log('err', `✗ ${NET[p.provider]}: ${p.error}`); continue; }
@@ -280,7 +283,11 @@
           log(cmErr ? 'pending' : 'ok', `✓ ${NET[p.provider]}: ${at ? 'đã hẹn ' + fmtTime(Date.parse(at)) : p.status === 'published' ? 'đã đăng' : 'Meta đang xử lý video, bài sẽ tự lên'}${cm}`,
             p.permalink ? h('a', { className: 'btn btn-sm btn-ghost', href: p.permalink, target: '_blank', rel: 'noopener', textContent: 'Xem ↗' }) : null);
         }
-      } catch (e) { fails++; log('err', `✗ Threads / Instagram: ${e.message}`); }
+      } catch (e) {
+        fails++; const lost = posting && LOST.test(e.message);
+        if (lost) srv.forEach(p => { $('soOn' + p).checked = false; });
+        log('err', `✗ Threads / Instagram: ${lost ? 'mất kết nối lúc gửi, bài có thể đã lên. Xem danh sách bài bên dưới; chưa có thì chọn lại rồi đăng.' : e.message}`);
+      }
       // Facebook: đăng từ trình duyệt lên từng Page; bình luận ngay (đăng ngay) hoặc máy chủ giữ tới giờ (hẹn giờ).
       if (nets.includes('facebook')) try {
         const key = [text, at, ...S.files.map(f => f.name + f.size)].join('|');
@@ -297,12 +304,12 @@
             else if (comments.length && when) { try { await call('fb_comment_later', { pageId: String(page.id), postId: String(id), at, comments }); note += ', bình luận sẽ lên khi bài lên'; } catch (e) { note += `, chưa giữ được bình luận: ${e.message}`; cls = 'pending'; fails++; } }
             else if (comments.length) { let n = 0; try { for (const m of comments) { await api(`/${id}/comments`, { message: m }, 'POST', page.access_token); n++; } note += `, đã bình luận ${n} phần`; } catch (e) { note += `, bình luận ${n + 1} lỗi: ${e.message}`; cls = 'pending'; fails++; } }
             log(cls, `✓ Facebook · ${page.name}: ${note}`, id ? App.metaLink(when ? App.metaScheduledUrl(page.id) : App.metaPostUrl(id), when ? 'Xem lịch hẹn ↗' : 'Xem bài ↗') : null);
-          } catch (e) { fails++; log('err', `✗ Facebook · ${page.name}: ${e.message}`); }
+          } catch (e) { fails++; log('err', `✗ Facebook · ${page.name}: ${!e.code && LOST.test(e.message) ? 'mất kết nối, bài có thể đã lên. Kiểm tra Page trước khi bấm đăng lại.' : e.message}`); }
         }
         if ((App.selected?.() || []).every(p => S.fbDone.ids.has(p.id))) $('soOnfacebook').checked = false;
       } catch (e) { fails++; log('err', `✗ Facebook: ${e.message}`); }
       toast(fails ? 'Có chỗ chưa xong, xem các dòng dưới nút đăng. Bấm lại chỉ gửi nơi còn lỗi.' : at ? 'Đã hẹn giờ hết.' : 'Đã đăng hết.', fails ? 8000 : 4000);
-      if (!fails) { $('soText').value = ''; $('soIdea').value = ''; $('soAt').value = ''; S.files = []; DB.del(DRAFT_KEY).catch(() => {}); this.applyDefaults(); }
+      if (!fails) { S.fbDone = { key: '', ids: new Set() }; $('soText').value = ''; $('soIdea').value = ''; $('soAt').value = ''; S.files = []; DB.del(DRAFT_KEY).catch(() => {}); this.applyDefaults(); }
       btn.disabled = false; this.form(); this.refresh();
     },
     async refresh() {
@@ -317,7 +324,7 @@
       this.form();
       $('soAcc').replaceChildren(...SRV.map(p => { const a = S.accounts.find(x => x.provider === p), name = NET[p];
         return h('div', { className: 'row', style: 'gap:8px;margin:6px 0' }, h('strong', { style: 'width:90px', textContent: name }),
-          h('span', { className: 'grow ' + (a ? '' : 'muted'), textContent: a ? `@${a.username} · token tới ${fmtTime(Date.parse(a.expires_at))}` : 'Chưa kết nối' }),
+          h('span', { className: 'grow ' + (a ? '' : 'muted'), textContent: a ? `@${a.username}${a.expires_at ? ` · token tới ${fmtTime(Date.parse(a.expires_at))}` : ''}` : 'Chưa kết nối' }),
           a ? h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Ngắt', onclick: async () => { if (!confirm(`Ngắt ${name}? Bài hẹn chưa đăng sẽ báo lỗi.`)) return; try { await call('social_disconnect', { provider: p }); } catch (e) { toast(e.message, 6000); } this.refresh(); } }) : null,
           h('button', { className: 'btn btn-sm ' + (a ? 'btn-soft' : 'btn-primary'), textContent: a ? 'Kết nối lại' : 'Kết nối', onclick: () => this.connect(p) })); }));
       const cmLine = p => p.comment_state === 'done' ? `Bình luận: đã đăng ${(p.comment_ids || []).length} phần` : p.comment_state === 'pending' ? `Bình luận: ${(p.comments || []).length} phần chờ đăng${p.comment_error ? ' · ' + p.comment_error : ''}` : p.comment_state === 'error' ? `Bình luận lỗi: ${p.comment_error}` : '';
