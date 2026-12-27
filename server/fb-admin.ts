@@ -1126,7 +1126,7 @@ async function stats({ userToken, days = 7 }) {
 }
 
 // ── Threads + Instagram: tài khoản riêng của chủ app (không phải Page), đăng chữ / ảnh / video, hẹn giờ ──
-// Đăng nhập OAuth của từng mạng (app ID/secret riêng: THREADS_APP_ID/THREADS_APP_SECRET, IG_APP_ID/IG_APP_SECRET trong Secrets).
+// Đăng nhập OAuth của từng mạng (Secrets: THREADS_APP_ID/THREADS_APP_SECRET; Instagram dùng FB_APP_SECRET + IG_CONFIG_ID của cấu hình Unified login).
 // Trang web gọi social_start → mở link đăng nhập → Meta gửi code về chính hàm này (GET) → đổi token 60 ngày, lưu social_accounts.
 // Bài lưu ở social_posts; pg_cron (mỗi phút) tạo container, chờ Meta xử lý xong video rồi mới publish. Token tự gia hạn trước khi hết.
 const FN_URL = 'https://kpzkokyndacmzuvyaxsc.supabase.co/functions/v1/fb-admin'; // phải trùng đúng Redirect URI khai ở app Meta
@@ -1134,8 +1134,10 @@ const DONE_URL = 'https://vanxharu.github.io/quan-ly-page/social-done.html';
 const SOCIAL = {
   threads: { name: 'Threads', auth: 'https://threads.com/oauth/authorize', token: 'https://graph.threads.com/oauth/access_token', base: 'https://graph.threads.com', api: 'https://graph.threads.com/v1.0',
     scope: 'threads_basic,threads_content_publish,threads_manage_replies', id: 'THREADS_APP_ID', secret: 'THREADS_APP_SECRET', exchange: 'th_exchange_token', refresh: 'th_refresh_token', me: 'id,username', create: 'threads', publish: 'threads_publish', status: 'status,error_message', maxText: 500, maxItems: 20, maxComment: 500 },
-  instagram: { name: 'Instagram', auth: 'https://www.instagram.com/oauth/authorize', token: 'https://api.instagram.com/oauth/access_token', base: 'https://graph.instagram.com', api: 'https://graph.instagram.com/v25.0',
-    scope: 'instagram_business_basic,instagram_business_content_publish,instagram_business_manage_comments', id: 'IG_APP_ID', secret: 'IG_APP_SECRET', exchange: 'ig_exchange_token', refresh: 'ig_refresh_token', me: 'user_id,username', create: 'media', publish: 'media_publish', status: 'status_code', maxText: 2200, maxItems: 10, maxComment: 2200 },
+  // Instagram: app mới chỉ còn "API setup with Unified login" (Facebook Login for Business có tài sản Instagram, token system-user không hết hạn).
+  // Dùng app ID / FB_APP_SECRET của VNPAGE + cấu hình riêng IG_CONFIG_ID; gọi graph.facebook.com.
+  instagram: { name: 'Instagram', unified: true, auth: 'https://www.facebook.com/dialog/oauth', token: `${GRAPH}/oauth/access_token`, api: GRAPH,
+    config: 'IG_CONFIG_ID', create: 'media', publish: 'media_publish', status: 'status_code', maxText: 2200, maxItems: 10, maxComment: 2200 },
 };
 const socialOf = p => { const c = SOCIAL[p]; if (!c) throw new Error('Mạng không hỗ trợ: ' + p); return c; };
 // Gọi Threads / Instagram Graph: POST gửi dạng form (đúng như tài liệu Meta), lỗi trả message của Meta.
@@ -1147,11 +1149,12 @@ async function sapi(url, params = {}, method = 'GET') {
   return d;
 }
 async function social_start({ userToken, provider }) {
-  const uid = await fbUser(userToken), c = socialOf(provider), appId = env(c.id);
-  if (!appId || !env(c.secret)) throw new Error(`Chưa dán ${c.id} và ${c.secret} vào Secrets của Edge Functions.`);
+  const uid = await fbUser(userToken), c = socialOf(provider);
+  if (c.unified ? !env(c.config) : !env(c.id) || !env(c.secret)) throw new Error(`Chưa dán ${c.unified ? c.config : `${c.id} và ${c.secret}`} vào Secrets của Edge Functions.`);
   const state = crypto.randomUUID().replace(/-/g, '');
   await db('app_config', { method: 'POST', body: { key: `oauth:${state}`, value: JSON.stringify({ uid, provider, at: Date.now() }) } });
-  return { url: `${c.auth}?${new URLSearchParams({ client_id: appId, redirect_uri: FN_URL, scope: c.scope, response_type: 'code', state })}` };
+  const q = c.unified ? { client_id: APP_ID, config_id: env(c.config), redirect_uri: FN_URL, response_type: 'code', state } : { client_id: env(c.id), redirect_uri: FN_URL, scope: c.scope, response_type: 'code', state };
+  return { url: `${c.auth}?${new URLSearchParams(q)}` };
 }
 // Meta chuyển trình duyệt về đây kèm code. Trang trên supabase.co không được trả HTML → chuyển tiếp sang trang báo kết quả trên GitHub Pages.
 async function social_callback(q) {
@@ -1165,12 +1168,20 @@ async function social_callback(q) {
   if (q.get('error')) return back(s.provider, q.get('error_description') || q.get('error'));
   try {
     const c = socialOf(s.provider), code = (q.get('code') || '').replace(/#_$/, '');
-    const short = await sapi(c.token, { client_id: env(c.id), client_secret: env(c.secret), grant_type: 'authorization_code', redirect_uri: FN_URL, code }, 'POST');
-    const tok = (short.data?.[0] || short).access_token;
-    const long = await sapi(`${c.base}/access_token`, { grant_type: c.exchange, client_secret: env(c.secret), access_token: tok });
-    const me = await sapi(`${c.api}/me`, { fields: c.me, access_token: long.access_token });
+    let long, me;
+    if (c.unified) {
+      long = await sapi(c.token, { client_id: APP_ID, client_secret: env('FB_APP_SECRET'), redirect_uri: FN_URL, code });
+      // shortcut: lấy tài khoản Instagram đầu tiên được gán; cần chọn tài khoản nếu sau này nối nhiều Instagram.
+      me = (await sapi(`${c.api}/me/assigned_instagram_accounts`, { fields: 'id,username', access_token: long.access_token })).data?.[0];
+      if (!me) throw new Error('Chưa chọn tài khoản Instagram nào khi đăng nhập. Bấm Kết nối lại và tích tài khoản Instagram.');
+    } else {
+      const short = await sapi(c.token, { client_id: env(c.id), client_secret: env(c.secret), grant_type: 'authorization_code', redirect_uri: FN_URL, code }, 'POST');
+      long = await sapi(`${c.base}/access_token`, { grant_type: c.exchange, client_secret: env(c.secret), access_token: (short.data?.[0] || short).access_token });
+      me = await sapi(`${c.api}/me`, { fields: c.me, access_token: long.access_token });
+    }
+    const exp = Number(long.expires_in) || (c.unified ? 0 : 60 * 86400); // token system-user (Unified login) không hết hạn → expires_at trống, không gia hạn
     await db('social_accounts?on_conflict=fb_user_id,provider', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: s.uid, provider: s.provider,
-      account_id: String(me.user_id || me.id), username: me.username || '', token: long.access_token, expires_at: new Date(Date.now() + (Number(long.expires_in) || 60 * 86400) * 1000).toISOString(), updated_at: new Date().toISOString() } });
+      account_id: String(me.user_id || me.id), username: me.username || '', token: long.access_token, expires_at: exp ? new Date(Date.now() + exp * 1000).toISOString() : null, updated_at: new Date().toISOString() } });
     return back(s.provider);
   } catch (e) { return back(s.provider, e.message); }
 }
