@@ -31,3 +31,16 @@ assert.equal(i.link,'https://a.vn/x https://b.vn/y');assert.equal(i.topic,'tặn
 const p=fillPrompt(PROMPTS[0].text,{topic:i.topic,link:i.link,parts:1});
 assert.match(p,/link 1: https:\/\/a\.vn\/x; link 2: https:\/\/b\.vn\/y/);assert.match(p,/dòng riêng/);
 console.log('social-links ok');}
+// Đăng: xong hết rồi đăng lại đúng nội dung cũ thì phải đăng thật; Threads rớt mạng lúc gửi thì bỏ chọn, không gửi lại.
+(async()=>{const els={},$=id=>els[id]||={value:'',checked:false,disabled:false,textContent:'',replaceChildren(){this.log=[];},append(x){(this.log||=[]).push(x.textContent);}};
+let tab,published=0,srv=0,lost=false;
+const c={URL,Blob,Date,Promise,Set,Array,Object,$,toast(){},h:(t,p)=>p||{},fmtTime:String,DB:{del:async()=>{},set:async()=>{},get:async()=>null},fileToDataUrl:async()=>'',api:async()=>({}),
+  App:{tab:(n,t)=>{tab=t;},userToken:'T',selected:()=>[{id:'1',name:'A',access_token:'x'}],publish:async()=>({id:'1_'+ ++published}),metaLink:()=>null,metaPostUrl:String,
+    server:{call:async()=>{srv++;if(lost)throw new Error('Failed to send a request to the Edge Function');return{posts:[{provider:'threads',status:'published'}]};}}}};
+vm.createContext(c);vm.runInContext(fs.readFileSync(__dirname+'/../../js/social.js','utf8'),c);
+Object.assign(tab,{form(){},refresh(){},applyDefaults(){}});
+const go=async()=>{$('soText').value='Chào buổi sáng';$('soOnfacebook').checked=$('soOnthreads').checked=true;await tab.send($('soGo'));};
+await go();await go();assert.equal(published,2,'same text posted again after a full success');assert.equal(srv,2);
+lost=true;await go();assert.equal($('soOnthreads').checked,false);assert.match($('soLog').log.join(),/có thể đã lên/);
+$('soOnfacebook').checked=true;await tab.send($('soGo'));assert.equal(published,3,'Page already done is skipped on retry');assert.equal(srv,3);
+console.log('social-send ok');})().catch(e=>{console.error(e);process.exit(1);});

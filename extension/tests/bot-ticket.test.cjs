@@ -20,6 +20,7 @@ global.fetch=async(url,o={})=>{url=String(url);const m=o.method||'GET',ok=x=>({o
   if(t==='pages')return ok([{name:'Shop Tương Tác',picture:''}]);
   if(t==='conversations'){if(m==='GET')return ok([conv]);if(m==='PATCH')Object.assign(conv,JSON.parse(o.body));return ok([]);}
   if(t==='app_config'){if(m==='POST'){const b=JSON.parse(o.body);if(cfg.has(b.key))return ok([]);cfg.set(b.key,b.value);return ok([b]);}const k=(q.get('key')||'').slice(3);return ok(cfg.has(k)?[{value:cfg.get(k)}]:[]);}
+  if(t==='vault_patch'){Object.assign(vault,JSON.parse(o.body).p_parts);return ok(true);}
   if(t==='user_vault'){if(m!=='GET'){Object.assign(vault,JSON.parse(o.body).data);return ok([]);}const sel=q.get('select');if(sel.startsWith('data,')||sel==='data')return ok([{data:structuredClone(vault)}]);
     const row={fb_user_id:'77'};for(const p of sel.split(',')){const k=p.split(':')[0];if(vault[k])row[k]=structuredClone(vault[k]);}return ok([row]);}
   return ok([]);};

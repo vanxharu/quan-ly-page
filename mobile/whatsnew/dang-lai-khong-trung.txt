@@ -1,0 +1,10 @@
+SỬA LỖI
+• Đăng bài kèm Threads / Instagram: bấm đăng lại **không còn ra 2 bài**
+Trước: Page đã đăng xong nhưng Threads hoặc Instagram lỗi, bấm Đăng lần nữa thì Page bị đăng thêm một bài giống hệt. Ngược lại, Page lỗi mà Threads đã lên thì Threads bị đăng trùng.
+Sau: App tự bỏ chọn nơi đã đăng xong, bấm Đăng lại chỉ gửi nơi còn lỗi. Mất mạng giữa chừng thì app nhắc kiểm tra trước khi đăng lại.
+• Tự bình luận sau khi đăng: không dính bình luận cũ, không mất bình luận đang soạn
+Trước: Đăng xong, các ô bình luận vẫn giữ chữ của bài trước nên dễ đăng nhầm sang bài sau. Thoát màn Đăng bài thì bình luận ChatGPT viết bị mất, bài mở lại còn lẫn chữ "BÀI:", "BÌNH LUẬN 1:".
+Sau: Đăng xong ô bình luận được xoá. Thoát ra rồi mở lại vẫn còn đủ bài và bình luận.
+• Nối Threads / Instagram: hiện ngay sau khi đăng nhập
+Trước: Đăng nhập xong quay lại app vẫn thấy nút "Nối", phải thoát màn Đăng bài rồi mở lại.
+Sau: Quay lại app là chọn được luôn.

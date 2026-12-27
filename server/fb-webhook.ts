@@ -210,6 +210,14 @@ async function vaultOf(uid, keys) {
 }
 // Sửa 1 báo giá trong phần 'quotes' (đọc lại bản mới nhất ngay trước khi ghi, như saveScheduled của fb-admin).
 // Có máy khác ghi kho xen vào giữa lúc đọc và lúc ghi thì đọc lại rồi sửa lại (như editVault của fb-admin): không đè mất đơn vừa lưu.
+async function vaultPatch(uid, parts, at) { // giống vaultPatch của fb-admin
+  try { return (await db('rpc/vault_patch', { method: 'POST', body: { p_uid: String(uid), p_parts: parts, p_at: at } })) === true; }
+  catch (e) { if (!/PGRST202/.test(e.message)) throw e; }
+  // Chưa chạy lại server/schema.sql nên CSDL chưa có hàm vault_patch (PGRST202): đọc cả kho rồi ghi như trước, tốn dung lượng hơn nhưng không mất đơn.
+  const row = await one(`user_vault?fb_user_id=eq.${uid}&select=data,updated_at`);
+  if (!row || at && row.updated_at !== at) return false;
+  return !!(await db(`user_vault?fb_user_id=eq.${uid}&updated_at=eq.${encodeURIComponent(row.updated_at)}&select=fb_user_id`, { method: 'PATCH', prefer: 'return=representation', body: { data: { ...row.data, ...parts }, updated_at: new Date().toISOString() } }))?.length;
+}
 async function saveQuote(uid, id, change) {
   for (let i = 0; ; i++) {
     // Chỉ đọc phần 'quotes' (cả kho vài MB vì ảnh tin mẫu, đọc cả kho mỗi lần làm vượt Egress gói Supabase miễn phí).
@@ -223,8 +231,8 @@ async function saveQuote(uid, id, change) {
     d.quotes = { at: Math.max(now, Number(d.quotes?.at || 0) + 1), value: { ...qv, items: list, gone } };
     const saved = list.find(x => x.id === id) || null;
     // Ghi gộp đúng phần 'quotes' (hàm vault_patch trong schema.sql), kiểm mốc updated_at; sau 5 lần bị ghi xen thì ghi không kiểm mốc.
-    if ((await db('rpc/vault_patch', { method: 'POST', body: { p_uid: String(uid), p_parts: { quotes: d.quotes }, p_at: row.updated_at && i < 5 ? row.updated_at : null } })) === true) return saved;
-    if (i >= 5) throw new Error('Chưa ghi được kho (hàm vault_patch): chạy lại server/schema.sql.');
+    if (await vaultPatch(uid, { quotes: d.quotes }, row.updated_at && i < 5 ? row.updated_at : null)) return saved;
+    if (i >= 5) throw new Error('Chưa ghi được kho: nhiều máy đang ghi cùng lúc, thử lại sau ít giây.');
   }
 }
 
