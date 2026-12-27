@@ -8,16 +8,18 @@
   const PROMPT_KEY = 'socialPromptsV1', DEF_KEY = 'socialDefaultsV1', DRAFT_KEY = 'socialDraftV1';
   const VOICE = 'Bạn là người viết nội dung mạng xã hội tiếng Việt, giọng gần gũi, tự nhiên như người thật chia sẻ, không sáo rỗng, tối đa 2 emoji và 2 hashtag.\n';
   const PROMPTS = [
-    { id: 'tang', name: 'Tặng tài liệu / link (chuỗi kiểu Threads)', text: VOICE + 'Viết một bài cho {nền tảng} về: {chủ đề}.\nBài chính: 2–4 câu ngắn, dưới 450 ký tự, câu đầu gây tò mò, mời mọi người nhận tài liệu / quà. Link đặt riêng một dòng: {link}\nViết {số bình luận} bình luận nối tiếp do chính tác giả đăng ngay dưới bài, mỗi bình luận dưới 450 ký tự, thêm giá trị mới (mẹo, tài liệu khác, link liên quan), không lặp lại bài chính.' },
+    { id: 'tang', name: 'Tặng tài liệu / link (chuỗi kiểu Threads)', text: VOICE + 'Viết một chuỗi bài cho {nền tảng} về: {chủ đề}, đúng kiểu chuỗi Threads: bài chính rồi chính tác giả trả lời nối tiếp.\nBài chính: 1 câu ngắn mời nhận (dưới 120 ký tự), xuống dòng ghi link thứ nhất trên một dòng riêng, rồi 1 câu ngắn kêu gọi (lưu lại, ưu đãi nếu chủ đề có nói). Tổng dưới 300 ký tự.\nViết {số bình luận} bình luận nối tiếp, mỗi bình luận: 1 dòng tiêu đề ngắn giới thiệu, xuống dòng ghi một link trên dòng riêng. Có nhiều link thì mỗi bình luận dùng link tiếp theo; hết link thì nhắc lại link thứ nhất kèm lời mời ngắn khác.\nLink: {link}\nKhông viết đoạn dài, không chèn mẹo hay giải thích, không đặt link giữa câu.\nVí dụ cách trình bày (chỉ là ví dụ, thay bằng link thật ở trên; không có link thì bỏ dòng link):\nTặng mọi người bộ đề mini test N5 nha\nhttps://link-1\nAi cần thì lưu lại dùng dần nhé ^^\n---\nWeb luyện dịch tiếng Nhật miễn phí\nhttps://link-2' },
     { id: 'ban', name: 'Bán hàng / giới thiệu sản phẩm', text: VOICE + 'Viết bài bán hàng cho {nền tảng} về: {chủ đề}.\nBài chính dưới 450 ký tự: nêu vấn đề khách hay gặp, sản phẩm giải quyết thế nào, một lợi ích nổi bật, mời nhắn tin. Không tự bịa giá hay khuyến mãi.\nViết {số bình luận} bình luận tác giả tự đăng dưới bài: bình luận 1 có link xem / mua {link} và một câu chốt ngắn; các bình luận sau trả lời câu khách hay hỏi (giao hàng, đổi trả, cách dùng).' },
     { id: 'hoi', name: 'Hỏi đáp tăng tương tác', text: VOICE + 'Viết bài cho {nền tảng} về: {chủ đề}, dạng câu hỏi mở để mọi người bình luận trả lời, dưới 300 ký tự.\nViết {số bình luận} bình luận tác giả tự đăng dưới bài: chia sẻ câu trả lời của chính mình hoặc gợi ý thêm, kèm link {link} nếu có.' },
   ];
   const DEFAULTS = { nets: ['facebook', 'threads'], autoComment: true, comments: [''], prompt: 'tang', kind: 'feed' };
 
+  // Nhiều link (cách nhau dấu cách): đánh số để AI đặt link 1 vào bài, link 2, 3… vào từng bình luận.
+  const linkList = l => { const a = String(l || '').split(/\s+/).filter(Boolean); return !a.length ? '(không có link, bỏ qua phần link)' : a.length === 1 ? a[0] : a.map((x, i) => `link ${i + 1}: ${x}`).join('; '); };
   // Điền mẫu prompt, luôn thêm khung trả lời BÀI / BÌNH LUẬN n để tự tách được (sửa mẫu không làm hỏng việc tách).
   function fillPrompt(tpl, { topic = '', link = '', nets = [], parts = 0 } = {}) {
     const names = nets.map(n => NET[n] || n).join(', ') || 'mạng xã hội';
-    const body = String(tpl || '').replace(/\{chủ đề\}/g, topic.trim() || '(tự chọn chủ đề phù hợp)').replace(/\{link\}/g, link.trim() || '(không có link, bỏ qua phần link)')
+    const body = String(tpl || '').replace(/\{chủ đề\}/g, topic.trim() || '(tự chọn chủ đề phù hợp)').replace(/\{link\}/g, linkList(link))
       .replace(/\{nền tảng\}/g, names).replace(/\{số bình luận\}/g, String(parts));
     return body + '\n\nTrả lời đúng mẫu dưới đây, không thêm lời dẫn hay giải thích:\nBÀI:\n<nội dung bài>\n' + Array.from({ length: parts }, (_, i) => `BÌNH LUẬN ${i + 1}:\n<nội dung bình luận ${i + 1}>\n`).join('');
   }
@@ -36,8 +38,8 @@
   }
   // Ô ý tưởng: tách link (nếu có) khỏi chủ đề.
   function splitIdea(raw) {
-    const t = String(raw || ''), link = (t.match(/https?:\/\/\S+/) || [''])[0];
-    return { link, topic: t.replace(link, ' ').replace(/\s+/g, ' ').trim() };
+    const t = String(raw || ''), links = t.match(/https?:\/\/\S+/g) || [];
+    return { link: links.join(' '), topic: links.reduce((x, l) => x.replace(l, ' '), t).replace(/\s+/g, ' ').trim() };
   }
   // Tự chọn kiểu bài theo ý tưởng: bán hàng → mẫu bán, câu hỏi → hỏi đáp, có link → tặng tài liệu / link; còn lại giữ mẫu mặc định.
   function pickTemplate(raw, ids, fallback) {
@@ -147,6 +149,9 @@
     filled() { const { topic, link } = splitIdea($('soIdea').value); return fillPrompt(this.prompt().text, { topic, link, nets: this.picked(), parts: $('soAuto').checked ? S.comments.length : 0 }); },
     async write(b) {
       if (splitIdea($('soIdea').value).link && !$('soAuto').checked) { $('soAuto').checked = true; this.form(); } // có link: đặt link vào bình luận
+      const nLinks = splitIdea($('soIdea').value).link.split(' ').filter(Boolean).length; // mỗi link sau link đầu một bình luận
+      while (S.comments.length < Math.min(MAX_CM, nLinks - 1)) S.comments.push('');
+      this.drawComments();
       if (!App.hasAI?.()) return toast('Chưa có AI trong app (đăng nhập ChatGPT trong app Windows hoặc nhập API key ở Cài đặt). Dùng Sao chép prompt để dán vào ChatGPT.', 9000);
       b.disabled = true; $('soAiStep').textContent = 'Đang viết…';
       try {
@@ -203,7 +208,7 @@
     // ── Soạn bài ──
     drawComments() {
       $('soCm').replaceChildren(...S.comments.map((t, i) => h('div', { className: 'row', style: 'gap:6px;align-items:flex-start;margin-top:6px' },
-        h('span', { className: 'hint', style: 'min-width:34px;padding-top:8px', textContent: `${i + 1}/${S.comments.length}` }),
+        h('span', { className: 'hint', style: 'min-width:34px;padding-top:8px', textContent: `${i + 2}/${S.comments.length + 1}` }), // đánh số như chuỗi Threads: bài chính là 1
         h('textarea', { rows: 2, value: t, placeholder: i ? 'Phần nối tiếp…' : 'Bình luận đầu tiên, vd: link tài liệu, mã giảm giá…', 'aria-label': `Bình luận ${i + 1}`, style: 'flex:1', oninput: e => { S.comments[i] = e.target.value; this.form(); } }),
         S.comments.length > 1 ? h('button', { type: 'button', className: 'icon-btn', 'aria-label': `Bỏ bình luận ${i + 1}`, textContent: '×', onclick: () => { S.comments.splice(i, 1); this.drawComments(); } }) : null)));
       this.form();

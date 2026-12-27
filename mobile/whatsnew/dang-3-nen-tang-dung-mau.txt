@@ -1,0 +1,4 @@
+SỬA LỖI
+• Đăng 3 nền tảng: AI viết chưa đúng kiểu chuỗi Threads
+Trước: AI viết một đoạn dài, link nằm giữa câu, bình luận nối tiếp là một mẹo dài không có link.
+Sau: AI viết đúng mẫu: bài chính 1 câu ngắn, **link nằm riêng một dòng** (hiện ảnh xem trước), rồi bình luận nối tiếp gồm 1 dòng tiêu đề và một link. Dán 2 link thì link 1 vào bài, link 2 vào bình luận; các ô đánh số 2/2, 3/3 như trên Threads.

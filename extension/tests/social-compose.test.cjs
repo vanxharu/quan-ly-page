@@ -24,3 +24,10 @@ assert.equal(pickTemplate('Mẹo học kanji',ids,'hoi'),'hoi','no hint keeps de
 assert.equal(pickTemplate('bánh mì ngon',ids,'tang'),'tang','"bán" inside "bánh" is not a sale word');
 assert.equal(pickTemplate('giá rẻ',['tang'],'tang'),'tang','missing template falls back');
 console.log('social-idea ok');}
+// Nhiều link: link 1 vào bài, link 2… vào từng bình luận (như mẫu chuỗi Threads).
+{const {splitIdea,fillPrompt,PROMPTS}=ctx.App.social;
+const i=splitIdea('tặng đề N5 https://a.vn/x và web luyện dịch https://b.vn/y');
+assert.equal(i.link,'https://a.vn/x https://b.vn/y');assert.equal(i.topic,'tặng đề N5 và web luyện dịch');
+const p=fillPrompt(PROMPTS[0].text,{topic:i.topic,link:i.link,parts:1});
+assert.match(p,/link 1: https:\/\/a\.vn\/x; link 2: https:\/\/b\.vn\/y/);assert.match(p,/dòng riêng/);
+console.log('social-links ok');}

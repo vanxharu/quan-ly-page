@@ -1,0 +1,4 @@
+CẢI TIẾN
+• **Đăng 3 nền tảng gộp vào tab Đăng bài**: ngay dưới ô chọn Page có nút **Cả Threads** và **Cả Instagram** (chưa kết nối thì chạm "Nối Threads / Nối Instagram"). Bấm Đăng là lên Facebook và các nơi đã chọn một lượt, dùng luôn ChatGPT, ảnh, hẹn giờ giờ vàng của màn Đăng bài.
+• Công tắc **Tự bình luận sau khi đăng** trong tab Đăng bài: bật thì ChatGPT viết luôn bài + chuỗi bình luận; dán link vào ô chủ đề, mỗi link một phần. Bài hẹn giờ thì máy chủ bình luận khi bài lên.
+• Bỏ mục Đăng 3 nền tảng riêng trong Menu.
