@@ -1,0 +1,4 @@
+CẢI TIẾN
+• **Đăng 3 nền tảng gọn trong một màn**: trên cùng chỉ còn ô "Bạn muốn đăng gì?" và nút to **Viết bằng AI**. Nút Đăng ngay / Hẹn giờ luôn nằm ở đáy màn, không phải cuộn tìm.
+• Page Facebook gom vào một nút "FB: … Page": chạm để mở danh sách có ảnh, Chọn tất cả / Bỏ hết, app nhớ lựa chọn cho lần sau.
+• Facebook, Threads, Instagram và kiểu bài là các nút nhỏ trên một hàng; bình luận nối tiếp hiện thành thẻ gọn. Tuỳ chỉnh AI, Lưu làm mặc định chuyển vào nút ⋮ trên cùng.
