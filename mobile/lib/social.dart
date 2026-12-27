@@ -1,12 +1,15 @@
 // Thêm › Đăng 3 nền tảng: soạn một bài, đăng ngay hoặc hẹn giờ lên Page Facebook, Threads, Instagram một lượt, rồi tự bình luận
 // dưới bài (Threads: trả lời nối tiếp thành chuỗi 1/2, 2/2…). Giống tab Đăng bài › Đăng 3 nền tảng của bản PC (js/social.js):
 // cùng máy chủ (social_*, fb_comment_later), cùng mẫu prompt và khung trả lời BÀI / BÌNH LUẬN n.
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -113,6 +116,37 @@ String pickTemplate(String raw, List<String> ids, String fallback) {
   return fallback;
 }
 
+// ── Bản nháp: bài (AI viết hoặc tự gõ), bình luận, ảnh, nơi đăng, Page, giờ… lưu trên máy tới khi đăng xong hoặc xoá. ──
+const socialDraftKey = 'socialDraft';
+Future<Directory> socialDraftDir() async => Directory('${(await getApplicationSupportDirectory()).path}/social-draft');
+
+/// Nháp không có gì đáng giữ (chưa có bài, ý tưởng hay ảnh; ô bình luận mặc định không tính): xoá thay vì lưu.
+bool socialDraftEmpty(Map d) => '${d['text'] ?? ''}'.trim().isEmpty && '${d['idea'] ?? ''}'.trim().isEmpty && d['images'] != true;
+
+/// Ghi nháp (chữ vào SharedPreferences, ảnh vào thư mục riêng). [images] null = giữ ảnh đang có trên đĩa.
+Future<void> writeSocialDraft(Map<String, Object?> d, List<Uint8List>? images) async {
+  final p = await SharedPreferences.getInstance();
+  final dir = await socialDraftDir();
+  if (socialDraftEmpty(d)) {
+    await p.remove(socialDraftKey);
+    if (await dir.exists()) await dir.delete(recursive: true);
+    return;
+  }
+  if (images != null) {
+    await dir.create(recursive: true);
+    await writeDraftImages(dir, images);
+  }
+  await p.setString(socialDraftKey, jsonEncode(d));
+}
+
+Future<Map<String, Object?>> readSocialDraft() async {
+  try {
+    final d = jsonDecode((await SharedPreferences.getInstance()).getString(socialDraftKey) ?? '{}');
+    if (d is Map) return {for (final e in d.entries) '${e.key}': e.value};
+  } catch (_) {}
+  return {};
+}
+
 bool isJpeg(List<int> b) => b.length > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF;
 
 /// Kiểm tra trước khi đăng, báo rõ theo từng nền tảng (máy chủ kiểm lại lần nữa). '' = được.
@@ -159,7 +193,7 @@ class SocialScreen extends StatefulWidget {
 class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver {
   final text = TextEditingController(), idea = TextEditingController(), paste = TextEditingController();
   final pName = TextEditingController(), pText = TextEditingController();
-  List<TextEditingController> comments = [TextEditingController()];
+  late List<TextEditingController> comments = [_cm()];
   Set<String> nets = {'facebook', 'threads'};
   Set<String> fbPages = {};
   bool autoComment = true, story = false, busy = false, aiBusy = false, loaded = false;
@@ -172,6 +206,11 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
   final log = <(bool, String)>[];
   GptSettings gpt = GptSettings();
   Map<String, String> fbDone = {}; // Page đã lên bài này (bấm lại chỉ gửi Page còn lỗi), khoá theo nội dung
+  Timer? _draftTimer;
+  bool _draftLoaded = false; // chưa đọc xong nháp thì không lưu: rời màn sớm sẽ ghi nháp rỗng đè mất bài
+  List<PostImage>? _savedImages; // ảnh đã ghi nháp lần trước (chỉ gõ chữ thì khỏi ghi lại ảnh)
+  // Lượt đăng / AI viết còn chạy sau khi rời màn: mở lại màn chờ xong mới đọc nháp (không hiện lại bài đang đăng, không ghi đè bài AI vừa viết).
+  static Future<void>? _sending, _writing;
 
   String get token => session.token ?? '';
   SocialPrompt get prompt => prompts.firstWhere((p) => p.id == promptId, orElse: () => prompts.first);
@@ -184,11 +223,79 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.addObserver(this);
     if (session.pages.isNotEmpty) fbPages = {session.pages.first.id};
     GptSettings.load().then((g) => gpt = g);
-    loadSaved().then((_) => refresh());
+    loadSaved().then((_) => loadDraft()).then((_) => refresh());
+  }
+
+  // Mọi thay đổi trên màn (bài AI viết, ảnh, nơi đăng, Page, giờ…) đều đi qua setState: lưu nháp ngay sau đó.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    saveDraftSoon();
+  }
+
+  void saveDraftSoon() {
+    if (!_draftLoaded) return;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 600), saveDraft);
+  }
+
+  Map<String, Object?> draftJson() => {
+    'text': text.text,
+    'idea': idea.text,
+    'comments': [for (final c in comments) c.text],
+    'autoComment': autoComment,
+    'nets': nets.toList(),
+    'fbPages': fbPages.toList(),
+    'at': at?.millisecondsSinceEpoch,
+    'story': story,
+    'prompt': promptId,
+    'images': images.isNotEmpty,
+  };
+
+  Future<void> saveDraft() async {
+    if (!_draftLoaded) return;
+    final d = draftJson(), cur = images; // chụp trước khi chờ: dispose() cũng gọi hàm này
+    final changed = !identical(cur, _savedImages);
+    _savedImages = cur;
+    await writeSocialDraft(d, changed ? [for (final i in cur) i.bytes] : null);
+  }
+
+  Future<void> loadDraft() async {
+    for (final run in [_sending, _writing]) {
+      if (run == null) continue;
+      if (mounted) setState(() => busy = true);
+      await run.catchError((_) {});
+      if (!mounted) return;
+      setState(() => busy = false);
+    }
+    try {
+      final d = await readSocialDraft();
+      if (socialDraftEmpty(d)) return;
+      final imgs = d['images'] == true ? await readDraftImages(await socialDraftDir()) : <Uint8List>[];
+      if (!mounted) return;
+      text.text = '${d['text'] ?? ''}';
+      idea.text = '${d['idea'] ?? ''}';
+      if (d['comments'] is List) setComments([for (final c in d['comments'] as List) '$c']);
+      autoComment = d['autoComment'] != false;
+      if (d['nets'] is List) nets = {for (final n in d['nets'] as List) '$n'};
+      if (d['fbPages'] is List) fbPages = {for (final id in d['fbPages'] as List) '$id'}.where((id) => session.pageById(id) != null).toSet();
+      at = d['at'] is int ? DateTime.fromMillisecondsSinceEpoch(d['at'] as int) : null;
+      story = d['story'] == true;
+      if (prompts.any((p) => p.id == d['prompt'])) promptId = '${d['prompt']}';
+      syncPromptEditor();
+      images = [for (final (i, b) in imgs.indexed) (bytes: b, name: 'anh-${i + 1}.${isPng(b) ? 'png' : 'jpg'}')];
+      _savedImages = images; // vừa đọc từ đĩa, khỏi ghi lại
+    } catch (_) {
+    } finally {
+      _draftLoaded = true;
+      if (mounted) setState(() {});
+    }
   }
 
   @override
   void dispose() {
+    _draftTimer?.cancel();
+    saveDraft();
     WidgetsBinding.instance.removeObserver(this);
     for (final c in [text, idea, paste, pName, pText, ...comments]) {
       c.dispose();
@@ -226,8 +333,11 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
     for (final c in comments) {
       c.dispose();
     }
-    comments = [for (final t in (l.isEmpty ? [''] : l.take(maxSocialComments))) TextEditingController(text: t)];
+    comments = [for (final t in (l.isEmpty ? [''] : l.take(maxSocialComments))) _cm(t)];
   }
+
+  /// Ô bình luận: gõ vào là lưu nháp.
+  TextEditingController _cm([String t = '']) => TextEditingController(text: t)..addListener(saveDraftSoon);
 
   void syncPromptEditor() {
     pName.text = prompt.name;
@@ -288,6 +398,17 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
   }
 
   Future<void> write() async {
+    if (_writing != null) return;
+    final run = _write();
+    _writing = run;
+    try {
+      await run;
+    } finally {
+      _writing = null;
+    }
+  }
+
+  Future<void> _write() async {
     setState(() {
       aiBusy = true;
       if (splitIdea(idea.text).link.isNotEmpty) autoComment = true; // có link: đặt link vào bình luận
@@ -300,7 +421,18 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
         final r = await Navigator.push<GptWebResult>(context, MaterialPageRoute(builder: (_) => GptWebScreen(settings: gpt, postPrompt: filledPrompt())));
         answer = r?.text;
       }
-      if (!mounted) return;
+      if (!mounted) {
+        // Đã rời màn khi AI viết xong: cất bài + bình luận vào nháp, mở lại Đăng 3 nền tảng là thấy.
+        if ((answer ?? '').trim().isEmpty) return;
+        final r = parseSocialAnswer(answer!), d = await readSocialDraft();
+        d['text'] = r.post;
+        if (r.comments.isNotEmpty) {
+          d['comments'] = r.comments.take(maxSocialComments).toList();
+          d['autoComment'] = true;
+        }
+        await writeSocialDraft(d, null);
+        return;
+      }
       if ((answer ?? '').trim().isEmpty) return toast('ChatGPT chưa trả về gì.');
       fill(parseSocialAnswer(answer!));
     } catch (e) {
@@ -340,6 +472,17 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
   }
 
   Future<void> send() async {
+    if (_sending != null) return;
+    final run = _send();
+    _sending = run;
+    try {
+      await run;
+    } finally {
+      _sending = null;
+    }
+  }
+
+  Future<void> _send() async {
     final body = text.text.trim(), cm = commentTexts;
     final bad = checkSocialPost(nets: nets, text: body, comments: cm, images: [for (final i in images) i.bytes], fbPages: fbPages.length, at: at, story: story);
     if (bad.isNotEmpty) return toast(bad);
@@ -427,7 +570,11 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
       }
       if (fbPages.every((id) => fbDone[id] == key)) nets.remove('facebook');
     }
-    if (!mounted) return;
+    if (!mounted) {
+      // Rời màn khi đang đăng: đăng xong hết thì bỏ nháp (không thì mở lại tưởng chưa đăng, bấm ra 2 bài).
+      if (fails == 0 && '${(await readSocialDraft())['text'] ?? ''}'.trim() == body) await writeSocialDraft({}, null);
+      return;
+    }
     setState(() => busy = false);
     toast(fails > 0 ? 'Có chỗ chưa xong, xem các dòng bên dưới. Bấm lại chỉ gửi nơi còn lỗi.' : at != null ? 'Đã hẹn giờ hết.' : 'Đã đăng hết.');
     if (fails == 0) {
@@ -436,6 +583,7 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
       images = [];
       at = null;
       fbDone = {};
+      await writeSocialDraft({}, null); // đăng xong: bỏ nháp ngay (tắt app liền sau đó cũng không hiện lại bài đã đăng)
       await loadSaved();
     }
     refresh();
@@ -764,7 +912,7 @@ class _SocialScreenState extends State<SocialScreen> with WidgetsBindingObserver
             if (comments.length < maxSocialComments)
               Align(
                 alignment: Alignment.centerLeft,
-                child: TextButton.icon(onPressed: () => setState(() => comments.add(TextEditingController())), icon: const Icon(Icons.add, size: 18), label: const Text('Thêm phần nối tiếp')),
+                child: TextButton.icon(onPressed: () => setState(() => comments.add(_cm())), icon: const Icon(Icons.add, size: 18), label: const Text('Thêm phần nối tiếp')),
               ),
           ],
           Row(

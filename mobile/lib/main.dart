@@ -214,7 +214,7 @@ final session = Session();
 bool isCachePrefKey(String k) => k == 'convCache' || k.startsWith('msgs_') || k.startsWith('testTo_');
 
 bool isAccountPrefKey(String k) =>
-    const {'convCache', 'postDraft', bankLogKey, 'gptAccount', 'adAccountId', ActivityLog.prefsKey}.contains(k) ||
+    const {'convCache', 'postDraft', 'postDraftMeta', 'socialDraft', bankLogKey, 'gptAccount', 'adAccountId', ActivityLog.prefsKey}.contains(k) ||
     k.startsWith('msgs_') ||
     k.startsWith('chatx_') ||
     k.startsWith(orderUnsavedKey) ||
@@ -231,7 +231,7 @@ Future<void> clearAccountFiles() async {
       final img = File('$dir/$n');
       if (await img.exists()) await img.delete();
     }
-    for (final n in ['bulk-draft', 'bulk-draft.tmp', 'bulk-draft.old']) {
+    for (final n in ['bulk-draft', 'bulk-draft.tmp', 'bulk-draft.old', 'social-draft']) {
       final bulk = Directory('$dir/$n');
       if (await bulk.exists()) await bulk.delete(recursive: true);
     }

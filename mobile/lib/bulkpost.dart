@@ -325,11 +325,17 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
   }
 
   static Future<void>? _scheduling; // lượt "Hẹn tất cả" / "Đăng ngay" đang chạy (kể cả khi đã rời màn hình)
+  static Future<void>? _generating; // lượt tạo bài đang chạy: rời màn rồi mở lại thì chờ bài đang tạo được cất vào nháp
 
   Future<void> loadDraft() async {
     // Rời màn khi đang hẹn rồi mở lại: chờ hẹn xong mới đọc nháp, không hiện lại bài đang hẹn (bấm Hẹn tất cả ra 2 bài).
     if (_scheduling case final run?) {
       setState(() => working = 'Đang gửi nốt loạt bài trước…');
+      await run;
+      if (mounted) setState(() => working = '');
+    }
+    if (_generating case final run?) {
+      if (mounted) setState(() => working = 'Đang tạo nốt bài trước…');
       await run;
       if (mounted) setState(() => working = '');
     }
@@ -399,6 +405,8 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     var made = 0;
     // Chạy tiếp khi ra ngoài app / tắt màn hình (thông báo "Đang tạo…"), báo một lần khi xong cả lượt.
     await GptWebScreenBg.start('Đang tạo ${jobs.length} bài…');
+    final run = Completer<void>();
+    _generating = run.future;
     try {
       for (final (k, job) in jobs.indexed) {
         if (stop || !mounted) break;
@@ -413,11 +421,13 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         try {
           if (gpt.useApi) {
             text = await gptWritePost(gpt, topic: topic, pageName: job.page.name);
-            if (withImage && mounted && !stop) {
-              setState(() {
-                working = 'Đang vẽ ảnh bài ${k + 1}/${jobs.length}…';
-                prog = (k + 0.5) / jobs.length;
-              });
+            if (withImage && !stop) {
+              if (mounted) {
+                setState(() {
+                  working = 'Đang vẽ ảnh bài ${k + 1}/${jobs.length}…';
+                  prog = (k + 0.5) / jobs.length;
+                });
+              }
               image = await gptMakeImage(gpt, text);
             }
           } else {
@@ -457,7 +467,17 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         } catch (e) {
           if (mounted) toast('Bài ${k + 1}: ${friendlyError(e)}');
         }
-        if (text == null || text.trim().isEmpty || !mounted) continue;
+        if (text == null || text.trim().isEmpty) continue;
+        if (!mounted) {
+          // Đã rời màn khi bài đang tạo xong: cất bài (chữ + ảnh) vào nháp, mở lại Tạo nhiều bài là thấy; không tạo bài kế tiếp.
+          final row = (page: job.page.id, text: text.trim(), image: image, at: nextFreeSlot(job.page.id), want: withImage);
+          made++;
+          await (bulkDraftSaving = bulkDraftSaving.then((_) async {
+            final d = await _dir();
+            await writeDraftDir(d, [...await readDraftDir(d).catchError((_) => <DraftRow>[]), row], keep: session.token != null);
+          }));
+          break;
+        }
         made++;
         final at = nextFreeSlot(job.page.id);
         final item = BulkItem(job.page, text.trim(), image: image, at: at)..wantImage = withImage;
@@ -466,6 +486,8 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         saveDraft();
       }
     } finally {
+      _generating = null;
+      run.complete();
       await GptWebScreenBg.stop(made > 0 ? 'Đã tạo xong $made bài. Bấm để mở app.' : '');
     }
     if (mounted) setState(() => working = '');
