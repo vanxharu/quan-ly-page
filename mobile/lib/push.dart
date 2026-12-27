@@ -182,6 +182,10 @@ class Push {
   }
 
   static void _foreground(RemoteMessage m) {
+    if (m.data['type'] == 'newPost') {
+      showNewPost(Map.of(m.data)).catchError((_) {});
+      return;
+    }
     // Thông báo thường của máy chủ (vd bài hẹn đăng lỗi): app đang mở thì Android không tự hiện, hiện giúp.
     if (m.notification case final n? when m.data['psid'] == null) {
       plainAlert(n.title ?? '', n.body ?? '').catchError((_) {});

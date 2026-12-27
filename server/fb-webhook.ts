@@ -529,12 +529,30 @@ async function pushNewMessage(pageId, psid, name, text, pic = '') {
   const msgFor = tok => tok.startsWith('d:')
     ? { token: tok.slice(2), data, android: { priority: 'HIGH', collapse_key: `${pageId}_${psid}` } }
     : { token: tok, notification: { title, body: String(text || '').slice(0, 200) }, data, android: { priority: 'HIGH', collapse_key: `${pageId}_${psid}`, notification: { channel_id: 'messages', sound: 'default', notification_priority: 'PRIORITY_HIGH' } } };
+  await fcmSend(sa, auth, devices, msgFor);
+}
+async function fcmSend(sa, auth, devices, msgFor) {
   await Promise.all(devices.map(async d => {
     const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, { method: 'POST', headers: { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: msgFor(d.token) }) });
     // Máy đã gỡ app / mã hết hạn → xoá để lần sau khỏi gửi. Lỗi 400 khác (vd tin quá lớn) không phải lỗi của máy: giữ mã, không thì máy mất thông báo.
     if (r.status === 404 || r.status === 400) { const e = await r.text(); if (/UNREGISTERED|registration token/i.test(e)) await db(`push_devices?token=eq.${encodeURIComponent(d.token)}`, { method: 'DELETE' }).catch(() => {}); }
   }));
+}
+
+// Bài mới Page tự đăng (Business Suite, app, Facebook): báo app Android để hỏi có lên đơn Baostar không.
+// App tự lọc theo công tắc "Hỏi lên đơn bài mới" của từng Page, nên ở đây gửi mọi bài mới. Bài nhiều ảnh tới nhiều lần: app hiện đè 1 thông báo.
+const NEW_POST_ITEMS = ['status', 'photo', 'video', 'post', 'share'];
+const isNewPagePost = (pageId, v) => v.verb === 'add' && NEW_POST_ITEMS.includes(v.item) && /^\d+_\d+$/.test(String(v.post_id || ''))
+  && String(v.post_id).startsWith(`${pageId}_`) && String(v.from?.id || pageId) === String(pageId) && Number(v.published ?? 1) !== 0;
+async function pushNewPost(pageId, postId) {
+  const raw = env('FCM_SERVICE_ACCOUNT'); if (!raw) return;
+  // Chỉ máy có app mới (mã "d:"): app cũ không biết loại tin này, Android sẽ hiện thông báo trống.
+  const devices = (await db(`push_devices?page_ids=cs.%7B${pageId}%7D&select=token`) || []).filter(d => String(d.token).startsWith('d:'));
+  if (!devices.length) return;
+  const sa = JSON.parse(raw), [auth, page] = await Promise.all([fcmToken(sa), one(`pages?id=eq.${pageId}&select=name`).catch(() => null)]);
+  const data = { type: 'newPost', pageId: String(pageId), postId: String(postId), pageName: String(page?.name || '') };
+  await fcmSend(sa, auth, devices, tok => ({ token: tok.slice(2), data, android: { priority: 'HIGH', collapse_key: `post_${postId}` } }));
 }
 
 // later: việc chạy song song (thông báo điện thoại) mà handle() chờ ở cuối, để bot trả lời khách không phải đợi.
@@ -830,6 +848,7 @@ async function handleEntries(body, later) {
         await log(entry.id, 'error', { where: 'standby', message: 'Hội thoại đang do ứng dụng khác (vd AI của Meta) giữ nên bot không trả lời; tin vẫn được lưu và báo điện thoại. Muốn bot trả lời: đặt VNPAGE làm ứng dụng nhận tin mặc định ở facebook.com/settings?tab=msgr_conversation_routing.' });
       }
     }
+    for (const ch of entry.changes || []) if (ch.field === 'feed' && isNewPagePost(String(entry.id), ch.value || {})) later.push(pushNewPost(String(entry.id), String(ch.value.post_id)).catch(e => log(entry.id, 'error', { where: 'push', message: e.message })));
     for (const ch of entry.changes || []) if (ch.field === 'feed') await onComment(String(entry.id), token, settings, ch.value || {}).catch(dropTokenOn(entry.id)).catch(e => log(entry.id, 'error', { where: 'comment', message: e.message }));
   }
 }
@@ -852,4 +871,4 @@ async function serve(req) {
   return new Response('ok');
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { noWarranty, cleanMessage, serve, handle, keywordRecent, hasBannedWord, shownText, pushNewMessage, matchRule, ruleMessage, linkOf, sharedLink, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };
+if (typeof module !== 'undefined') module.exports = { noWarranty, cleanMessage, serve, handle, isNewPagePost, keywordRecent, hasBannedWord, shownText, pushNewMessage, matchRule, ruleMessage, linkOf, sharedLink, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };

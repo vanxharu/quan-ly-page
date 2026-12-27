@@ -18,7 +18,8 @@ import 'automation.dart' show AutomationScreen, automationKey;
 import 'comments.dart';
 import 'goldtime.dart' show resyncPostReminders;
 import 'more.dart';
-import 'notify.dart' show initNotify, launchData, onBankTap, onPostReminderTap;
+import 'assets.dart' show AssetsScreen, orderAskedPost;
+import 'notify.dart' show initNotify, launchData, launchNewPost, onBankTap, onNewPostTap, onPostReminderTap;
 import 'post.dart' show PostScreen;
 import 'posts.dart' show PostsScreen, postsKey;
 import 'pricelist.dart';
@@ -262,6 +263,8 @@ void main() {
   onPostReminderTap = () => navKey.currentState?.push(MaterialPageRoute(builder: (_) => const PostScreen()));
   Watch.init(() => session.token);
   onBankTap = () => navKey.currentState?.push(MaterialPageRoute(builder: (_) => const BankLogScreen()));
+  onNewPostTap = (d, order) =>
+      order ? orderAskedPost(d).catchError((_) {}) : navKey.currentState?.push(MaterialPageRoute(builder: (_) => const AssetsScreen()));
   session.restore().then((_) async {
     if (session.token != null) Push.register(session.token!);
     // Mở app bằng thông báo nhắc lên bài (khi app đang tắt hẳn).
@@ -270,6 +273,8 @@ void main() {
       final type = session.token == null ? null : (await launchData())?['type'];
       if (type == 'postReminder') onPostReminderTap?.call();
       if (type == 'bankLog') onBankTap?.call();
+      final np = session.token == null ? null : await launchNewPost();
+      if (np != null) onNewPostTap?.call(np.$1, np.$2);
     } catch (_) {}
     // Hẹn lại nhắc giờ vàng theo múi giờ hiện tại của máy (đổi múi giờ / giờ mùa hè từ lần hẹn trước).
     await resyncPostReminders().catchError((e) => debugPrint('main: hẹn lại nhắc giờ vàng lỗi: $e'));
