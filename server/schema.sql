@@ -216,6 +216,27 @@ create table if not exists social_posts (
   done_at timestamptz
 );
 create index if not exists social_posts_due on social_posts (status, publish_at);
+-- Bình luận tự đăng sau bài (Threads: trả lời nối tiếp thành chuỗi; Instagram: bình luận dưới bài). comment_state: '' (không có) | pending | done | error.
+alter table social_posts add column if not exists comments jsonb not null default '[]';
+alter table social_posts add column if not exists comment_ids jsonb not null default '[]';
+alter table social_posts add column if not exists comment_state text not null default '';
+alter table social_posts add column if not exists comment_error text not null default '';
+-- Bình luận cho bài Facebook hẹn giờ: Facebook tự đăng bài, máy chủ đăng bình luận bằng token Page khi tới giờ.
+create table if not exists post_comments (
+  id uuid primary key default gen_random_uuid(),
+  fb_user_id text not null,
+  page_id text not null,
+  post_id text not null,
+  comments jsonb not null default '[]',
+  comment_ids jsonb not null default '[]',
+  publish_at timestamptz not null,
+  status text not null default 'pending',          -- pending | done | error
+  error text not null default '',
+  created_at timestamptz not null default now(),
+  done_at timestamptz
+);
+create index if not exists post_comments_due on post_comments (status, publish_at);
+alter table post_comments enable row level security;
 alter table social_posts enable row level security;
 -- Ảnh / video cho Threads, Instagram: Meta tải từ link công khai. Tên file ngẫu nhiên; máy chủ xoá sau khi đăng xong.
 insert into storage.buckets (id, name, public, file_size_limit) values ('social', 'social', true, 52428800) on conflict (id) do nothing;

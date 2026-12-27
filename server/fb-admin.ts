@@ -1133,9 +1133,9 @@ const FN_URL = 'https://kpzkokyndacmzuvyaxsc.supabase.co/functions/v1/fb-admin';
 const DONE_URL = 'https://vanxharu.github.io/quan-ly-page/social-done.html';
 const SOCIAL = {
   threads: { name: 'Threads', auth: 'https://threads.com/oauth/authorize', token: 'https://graph.threads.com/oauth/access_token', base: 'https://graph.threads.com', api: 'https://graph.threads.com/v1.0',
-    scope: 'threads_basic,threads_content_publish', id: 'THREADS_APP_ID', secret: 'THREADS_APP_SECRET', exchange: 'th_exchange_token', refresh: 'th_refresh_token', me: 'id,username', create: 'threads', publish: 'threads_publish', status: 'status,error_message', maxText: 500, maxItems: 20 },
+    scope: 'threads_basic,threads_content_publish,threads_manage_replies', id: 'THREADS_APP_ID', secret: 'THREADS_APP_SECRET', exchange: 'th_exchange_token', refresh: 'th_refresh_token', me: 'id,username', create: 'threads', publish: 'threads_publish', status: 'status,error_message', maxText: 500, maxItems: 20, maxComment: 500 },
   instagram: { name: 'Instagram', auth: 'https://www.instagram.com/oauth/authorize', token: 'https://api.instagram.com/oauth/access_token', base: 'https://graph.instagram.com', api: 'https://graph.instagram.com/v25.0',
-    scope: 'instagram_business_basic,instagram_business_content_publish', id: 'IG_APP_ID', secret: 'IG_APP_SECRET', exchange: 'ig_exchange_token', refresh: 'ig_refresh_token', me: 'user_id,username', create: 'media', publish: 'media_publish', status: 'status_code', maxText: 2200, maxItems: 10 },
+    scope: 'instagram_business_basic,instagram_business_content_publish,instagram_business_manage_comments', id: 'IG_APP_ID', secret: 'IG_APP_SECRET', exchange: 'ig_exchange_token', refresh: 'ig_refresh_token', me: 'user_id,username', create: 'media', publish: 'media_publish', status: 'status_code', maxText: 2200, maxItems: 10, maxComment: 2200 },
 };
 const socialOf = p => { const c = SOCIAL[p]; if (!c) throw new Error('Mạng không hỗ trợ: ' + p); return c; };
 // Gọi Threads / Instagram Graph: POST gửi dạng form (đúng như tài liệu Meta), lỗi trả message của Meta.
@@ -1177,8 +1177,9 @@ async function social_callback(q) {
 async function social_list({ userToken }) {
   const uid = await fbUser(userToken);
   const accounts = await db(`social_accounts?fb_user_id=eq.${uid}&select=provider,account_id,username,expires_at`);
-  const posts = await db(`social_posts?fb_user_id=eq.${uid}&order=publish_at.desc&limit=60&select=id,provider,kind,text,media,publish_at,status,error,permalink`);
-  return { accounts: accounts || [], posts: posts || [] };
+  const posts = await db(`social_posts?fb_user_id=eq.${uid}&order=publish_at.desc&limit=60&select=id,provider,kind,text,media,publish_at,status,error,permalink,comments,comment_ids,comment_state,comment_error`);
+  const fbComments = await db(`post_comments?fb_user_id=eq.${uid}&order=publish_at.desc&limit=30&select=id,page_id,post_id,comments,comment_ids,publish_at,status,error`);
+  return { accounts: accounts || [], posts: posts || [], fbComments: fbComments || [] };
 }
 async function social_disconnect({ userToken, provider }) {
   const uid = await fbUser(userToken); socialOf(provider);
@@ -1195,11 +1196,13 @@ async function social_upload({ userToken, ext }) {
   if (!r.ok || !d.url) throw new Error('Chưa tạo được chỗ tải file (chạy lại server/schema.sql để có bucket social): ' + (d.message || r.status));
   return { path, token: new URL(d.url, 'http://x').searchParams.get('token'), url: `${env('SUPABASE_URL')}/storage/v1/object/public/social/${path}` };
 }
-// providers: ['threads','instagram']; media: [{url, type:'image'|'video'}]; kind (Instagram): 'feed' | 'story'; at trống = đăng ngay.
-async function social_post({ userToken, providers, text = '', media = [], kind = 'feed', at }) {
+// Bình luận tự đăng sau bài: mảng chữ, mỗi phần một bình luận (Threads: trả lời nối nhau thành chuỗi 1/2, 2/2…). Tối đa 5 phần.
+const cleanComments = list => { const out = (Array.isArray(list) ? list : []).map(c => String(c || '').trim()).filter(Boolean); if (out.length > 5) throw new Error('Tối đa 5 bình luận nối tiếp mỗi bài.'); return out; };
+// providers: ['threads','instagram']; media: [{url, type:'image'|'video'}]; kind (Instagram): 'feed' | 'story'; at trống = đăng ngay; comments: ['…'].
+async function social_post({ userToken, providers, text = '', media = [], kind = 'feed', at, comments = [] }) {
   const uid = await fbUser(userToken), list = [...new Set(Array.isArray(providers) ? providers : [])];
   if (!list.length) throw new Error('Chọn Threads hoặc Instagram.');
-  text = String(text || '').trim();
+  text = String(text || '').trim(); comments = cleanComments(comments);
   media = (Array.isArray(media) ? media : []).map(m => ({ url: String(m?.url || ''), type: m?.type === 'video' ? 'video' : 'image' }));
   if (media.some(m => !/^https:\/\//.test(m.url))) throw new Error('Ảnh / video phải là link https công khai.');
   const when = at ? Date.parse(at) : Date.now();
@@ -1213,10 +1216,13 @@ async function social_post({ userToken, providers, text = '', media = [], kind =
     if (p === 'threads' && !text && !media.length) throw new Error('Bài Threads cần chữ hoặc ảnh / video.');
     if (p === 'instagram' && !media.length) throw new Error('Instagram bắt buộc có ảnh hoặc video.');
     if (p === 'instagram' && kind === 'story' && media.length !== 1) throw new Error('Story Instagram chỉ đăng 1 ảnh hoặc 1 video.');
+    const long = comments.findIndex(t => t.length > c.maxComment);
+    if (long >= 0) throw new Error(`${c.name}: bình luận ${long + 1} dài ${comments[long].length} ký tự, tối đa ${c.maxComment}.`);
   }
-  const rows = await db('social_posts', { method: 'POST', prefer: 'return=representation', body: list.map(p => ({ fb_user_id: uid, provider: p, kind: p === 'instagram' && kind === 'story' ? 'story' : 'feed', text, media, publish_at: new Date(when).toISOString() })) });
+  const rows = await db('social_posts', { method: 'POST', prefer: 'return=representation', body: list.map(p => { const story = p === 'instagram' && kind === 'story', cm = story ? [] : comments; // Story không có bình luận
+    return { fb_user_id: uid, provider: p, kind: story ? 'story' : 'feed', text, media, publish_at: new Date(when).toISOString(), comments: cm, comment_state: cm.length ? 'pending' : '' }; }) });
   if (when <= Date.now() + 30e3) for (const r of rows || []) await socialStep(r).catch(() => {}); // đăng ngay; video chưa xử lý xong thì cron đăng tiếp
-  return { posts: (await db(`social_posts?id=in.(${(rows || []).map(r => r.id).join(',')})&select=id,provider,status,error,permalink`)) || [] };
+  return { posts: (await db(`social_posts?id=in.(${(rows || []).map(r => r.id).join(',')})&select=id,provider,status,error,permalink,comment_state,comment_error`)) || [] };
 }
 async function social_cancel({ userToken, id }) {
   const uid = await fbUser(userToken);
@@ -1255,8 +1261,10 @@ async function socialStep(row) {
     if (!(await ready(cont.parent))) { await patch({ step_at: null }); return 'processing'; }
     const pub = await sapi(`${A}/${c.publish}`, { creation_id: cont.parent, access_token: T }, 'POST');
     const link = await sapi(`${c.api}/${pub.id}`, { fields: 'permalink', access_token: T }).then(r => r.permalink || '', () => '');
-    await patch({ status: 'published', remote_id: pub.id, permalink: link, error: '', done_at: new Date().toISOString() });
+    const done_at = new Date().toISOString();
+    await patch({ status: 'published', remote_id: pub.id, permalink: link, error: '', done_at, step_at: null });
     await socialCleanup(row);
+    if (row.comment_state === 'pending') await socialComments({ ...row, remote_id: pub.id, done_at, step_at: null }).catch(() => {});
     return 'published';
   } catch (e) {
     // Meta lỗi tạm: thử lại ở lượt cron sau (tối đa đến 30 phút sau giờ hẹn), quá thì báo lỗi.
@@ -1265,6 +1273,70 @@ async function socialStep(row) {
     }
     return fail(e.message);
   }
+}
+// Bình luận sau khi bài lên: Threads trả lời nối tiếp (phần 2 trả lời phần 1…) thành chuỗi như tự viết; Instagram bình luận dưới bài.
+// Lưu id từng phần đã đăng (comment_ids) nên gọi lại không đăng trùng. Lỗi tạm thì cron thử lại trong 30 phút; bài vẫn tính là đã đăng.
+async function socialComments(row) {
+  const c = socialOf(row.provider), patch = b => db(`social_posts?id=eq.${row.id}`, { method: 'PATCH', body: b });
+  const stale = new Date(Date.now() - 120e3).toISOString();
+  const got = await db(`social_posts?id=eq.${row.id}&comment_state=eq.pending&or=(step_at.is.null,step_at.lt.${stale})`, { method: 'PATCH', prefer: 'return=representation', body: { step_at: new Date().toISOString() } });
+  if (!got?.length) return 'busy';
+  row = got[0];
+  const ids = [...(row.comment_ids || [])], cont = { ...(row.containers || {}) };
+  try {
+    const acc = (await db(`social_accounts?fb_user_id=eq.${row.fb_user_id}&provider=eq.${row.provider}&select=account_id,token`))?.[0];
+    if (!acc) throw new Error(`Đã ngắt kết nối ${c.name}.`);
+    const T = acc.token;
+    for (let i = ids.length; i < (row.comments || []).length; i++) {
+      if (row.provider === 'threads') {
+        if (!cont.reply) { cont.reply = (await sapi(`${c.api}/${acc.account_id}/threads`, { media_type: 'TEXT', text: row.comments[i], reply_to_id: ids[i - 1] || row.remote_id, access_token: T }, 'POST')).id; await patch({ containers: cont }); }
+        const s = await sapi(`${c.api}/${cont.reply}`, { fields: c.status, access_token: T });
+        if (s.status === 'ERROR' || s.status === 'EXPIRED') throw new Error(`Threads không nhận bình luận ${i + 1}: ${s.error_message || s.status}`);
+        if (s.status !== 'FINISHED' && s.status !== 'PUBLISHED') { await patch({ step_at: null }); return 'processing'; }
+        ids.push((await sapi(`${c.api}/${acc.account_id}/threads_publish`, { creation_id: cont.reply, access_token: T }, 'POST')).id);
+        delete cont.reply;
+      } else ids.push((await sapi(`${c.api}/${row.remote_id}/comments`, { message: row.comments[i], access_token: T }, 'POST')).id);
+      await patch({ comment_ids: ids, containers: cont });
+    }
+    await patch({ comment_state: 'done', comment_error: '', step_at: null });
+    return 'done';
+  } catch (e) {
+    const temp = /unexpected|retry|temporar|timeout|try again|fetch|network|not (yet )?ready|is not available/i.test(e.message) && Date.now() - Date.parse(row.done_at || row.publish_at) < 30 * 60e3;
+    const why = /permission|scope|\(#10\)|\(#200\)/i.test(e.message) ? ` (bấm Kết nối lại ${c.name} để cấp quyền bình luận)` : '';
+    await patch({ comment_ids: ids, containers: cont, step_at: null, ...(temp ? { comment_error: `Thử lại: ${e.message}`.slice(0, 500) } : { comment_state: 'error', comment_error: (e.message + why).slice(0, 500) }) });
+    return temp ? 'retry' : 'error';
+  }
+}
+// Facebook: bài hẹn giờ do Facebook tự đăng, nên máy chủ giữ bình luận và đăng bằng token Page khi tới giờ (bảng post_comments).
+// Page chưa nối máy chủ thì tự nối (bot tắt), như post_schedule.
+async function fb_comment_later({ userToken, pageId, postId, at, comments }) {
+  const uid = await fbUser(userToken), ids = await userPages(userToken), list = cleanComments(comments);
+  if (!/^\d+$/.test(String(pageId)) || !ids.includes(String(pageId))) throw new Error('Không có quyền bình luận cho Page này.');
+  // Mã bài dạng <page>_<bài> phải thuộc đúng Page; video hẹn giờ chỉ có mã số.
+  if (!/^\d+(_\d+)?$/.test(String(postId)) || String(postId).includes('_') && !String(postId).startsWith(pageId + '_') || !Date.parse(at)) throw new Error('Thiếu mã bài hoặc giờ đăng.');
+  if (!list.length) throw new Error('Chưa có bình luận.');
+  if (list.some(t => t.length > 8000)) throw new Error('Bình luận Facebook tối đa 8000 ký tự.');
+  if (!(await pageToken(pageId))) await connect({ userToken, pageIds: [String(pageId)], botOff: true });
+  if (!(await pageToken(pageId))) throw new Error('Máy chủ chưa có quyền Page này để bình luận đúng giờ.');
+  await db('post_comments', { method: 'POST', body: { fb_user_id: uid, page_id: String(pageId), post_id: String(postId), comments: list, publish_at: new Date(at).toISOString() } });
+  return { ok: true };
+}
+async function fbCommentsDue(now = Date.now()) {
+  const due = await db(`post_comments?status=eq.pending&publish_at=lte.${new Date(now).toISOString()}&order=publish_at.asc&limit=10&select=*`);
+  let n = 0;
+  for (const r of due || []) {
+    const ids = [...(r.comment_ids || [])], patch = b => db(`post_comments?id=eq.${r.id}`, { method: 'PATCH', body: b });
+    try {
+      const tok = await pageToken(r.page_id); if (!tok) throw new Error('Máy chủ không còn token Page.');
+      for (let i = ids.length; i < r.comments.length; i++) { ids.push((await fb(`/${r.post_id}/comments`, tok, { message: r.comments[i] })).id); await patch({ comment_ids: ids }); }
+      await patch({ status: 'done', error: '', done_at: new Date(now).toISOString() }); n++;
+    } catch (e) {
+      // Facebook đăng bài hẹn trễ vài phút: chưa thấy bài thì thử lại mỗi phút, quá 30 phút sau giờ hẹn mới báo lỗi.
+      const late = now - Date.parse(r.publish_at) > 30 * 60e3;
+      await patch(late ? { status: 'error', error: e.message.slice(0, 500), done_at: new Date(now).toISOString() } : { error: `Thử lại: ${e.message}`.slice(0, 500) });
+    }
+  }
+  return n;
 }
 // Đăng xong thì xoá file đã tải lên bucket social (Meta đã giữ bản riêng), đỡ tốn dung lượng gói Supabase.
 async function socialCleanup(row) {
@@ -1280,6 +1352,9 @@ async function socialCron(now = Date.now()) {
   const due = await db(`social_posts?or=(and(status.eq.pending,publish_at.lte.${new Date(now).toISOString()}),status.eq.processing)&order=publish_at.asc&limit=10&select=*`);
   const out = { social: 0 };
   for (const r of due || []) { if ((await socialStep(r)) === 'published') out.social++; }
+  const talk = await db(`social_posts?status=eq.published&comment_state=eq.pending&order=done_at.asc&limit=10&select=*`);
+  for (const r of talk || []) await socialComments(r);
+  out.fbComments = await fbCommentsDue(now);
   const old = await db(`social_accounts?expires_at=lt.${new Date(now + 30 * 86400e3).toISOString()}&updated_at=lt.${new Date(now - 86400e3).toISOString()}&limit=5&select=fb_user_id,provider,token`);
   for (const a of old || []) {
     try {
@@ -1312,7 +1387,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    const appFn = { push_register, inbox, comments, auto_log, bot, stats, msg_insights, bot_settings, diag, flows, run_flow, post_schedule, social_start, social_list, social_disconnect, social_upload, social_post, social_cancel }[peek.action];
+    const appFn = { push_register, inbox, comments, auto_log, bot, stats, msg_insights, bot_settings, diag, flows, run_flow, post_schedule, social_start, social_list, social_disconnect, social_upload, social_post, social_cancel, fb_comment_later }[peek.action];
     if (appFn) { try { return json(await appFn(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
@@ -1327,4 +1402,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, sendPics, drawPlaced, cronVaults, quotesNext, doneMessage, statusPatch, scheduledOrders, orderTarget, placedText, svcName, editVault, splitText, serve, social_start, social_callback, social_post, social_cancel, socialStep, socialCron };
+if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, sendPics, drawPlaced, cronVaults, quotesNext, doneMessage, statusPatch, scheduledOrders, orderTarget, placedText, svcName, editVault, splitText, serve, social_start, social_callback, social_post, social_cancel, socialStep, socialCron, socialComments, fb_comment_later, fbCommentsDue };
