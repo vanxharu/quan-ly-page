@@ -12,6 +12,7 @@ import 'dashboard.dart';
 import 'inbox.dart';
 import 'insights.dart';
 import 'main.dart';
+import 'social.dart';
 import 'taskbar.dart';
 import 'theme.dart';
 
@@ -105,6 +106,7 @@ class MoreScreen extends StatelessWidget {
                   'Lượt xem, người xem, tương tác 7/28 ngày, bài hàng đầu, kế hoạch tuần',
                   const InsightsScreen(),
                 ),
+                item(Icons.send_outlined, Bs.blue, 'Đăng 3 nền tảng', 'Một bài lên Facebook, Threads, Instagram, tự bình luận nối tiếp', const SocialScreen()),
                 item(Icons.campaign_outlined, Bs.cyan, 'Gửi tin hàng loạt', 'Cho khách nhắn trong 24 giờ qua', const BulkScreen()),
                 item(Icons.bolt, Bs.cyan, 'Tin nhắn nhanh', 'Sửa tin mẫu "/" (dùng chung với PC)', const QuickRepliesScreen()),
                 item(Icons.rocket_launch_outlined, Bs.amber, 'Tài sản của tôi', 'Lên đơn Baostar cho Page, bài viết; tự lên đơn bài mới', const AssetsScreen()),

@@ -1,0 +1,43 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:quanlypage/social.dart';
+
+void main() {
+  test('fillSocialPrompt: điền chỗ trống và luôn thêm khung BÀI / BÌNH LUẬN n', () {
+    final p = fillSocialPrompt(defaultSocialPrompts.first.text, topic: 'đề N5', link: 'https://drive.google.com/x', nets: ['threads', 'facebook'], parts: 2);
+    expect(p, contains('về: đề N5'));
+    expect(p, contains('Threads, Facebook'));
+    expect(p, contains('Viết 2 bình luận'));
+    expect(p, contains('BÀI:\n<nội dung bài>\nBÌNH LUẬN 1:\n<nội dung bình luận 1>\nBÌNH LUẬN 2:'));
+    expect(p.contains('{'), isFalse);
+    expect(fillSocialPrompt('x {số bình luận}'), isNot(contains('BÌNH LUẬN')));
+  });
+  test('parseSocialAnswer: tách bài + bình luận, chịu Markdown, bỏ lời dẫn', () {
+    var r = parseSocialAnswer('Đây là bài cho bạn:\n**BÀI:**\nTặng mn đề N5 nha\nhttps://drive.google.com/x\n\n### Bình luận 1:\nWeb luyện dịch\nhttps://momo.app\nBÌNH LUẬN 2: Phần ba');
+    expect(r.post, 'Tặng mn đề N5 nha\nhttps://drive.google.com/x');
+    expect(r.comments, ['Web luyện dịch\nhttps://momo.app', 'Phần ba']);
+    r = parseSocialAnswer('Bài đăng: một dòng\nBÌNH LUẬN:\n');
+    expect(r.post, 'một dòng');
+    expect(r.comments, isEmpty);
+    expect(parseSocialAnswer('Chỉ có chữ').post, 'Chỉ có chữ');
+  });
+  test('checkSocialPost: giới hạn từng nền tảng', () {
+    final now = DateTime(2026, 12, 27, 9);
+    final jpg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]), png = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0]);
+    String c({Set<String> nets = const {'threads'}, String text = 'hi', List<String> cm = const [], List<Uint8List> img = const [], int pages = 1, DateTime? at, bool story = false}) =>
+        checkSocialPost(nets: nets, text: text, comments: cm, images: img, fbPages: pages, at: at, story: story, now: now);
+    expect(c(), '');
+    expect(c(nets: {}), contains('Chọn ít nhất'));
+    expect(c(text: 'x' * 501), contains('500 ký tự'));
+    expect(c(cm: ['x' * 501]), contains('bình luận 1 dài 501'));
+    expect(c(cm: List.filled(6, 'a')), contains('Tối đa 5'));
+    expect(c(nets: {'instagram'}), contains('bắt buộc có ảnh'));
+    expect(c(nets: {'instagram'}, img: [png]), contains('chỉ nhận ảnh JPG'));
+    expect(c(nets: {'instagram'}, img: [jpg]), '');
+    expect(c(nets: {'instagram'}, img: [jpg, jpg], story: true), contains('Story'));
+    expect(c(nets: {'facebook'}, pages: 0), contains('chọn ít nhất một Page'));
+    expect(c(nets: {'facebook'}, at: now.add(const Duration(minutes: 5))), contains('10 phút'));
+    expect(c(nets: {'facebook'}, at: now.add(const Duration(hours: 1))), '');
+  });
+}
