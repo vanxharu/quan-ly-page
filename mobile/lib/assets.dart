@@ -156,17 +156,16 @@ bool hasOwnOrder(String postId, Iterable<Map> orders, Iterable<Map> quotes, List
 
 int engagement(PagePost p) => p.reactions + p.comments + p.shares;
 
-/// Thứ tự gợi ý lên đơn: chưa lên đơn trước, bài 7 ngày gần đây trước bài cũ, ít tương tác trước, cùng thì bài mới trước.
-List<PagePost> orderSuggestions(List<PagePost> l, int Function(PagePost) ordered, [DateTime? now]) {
-  final from = (now ?? DateTime.now()).subtract(const Duration(days: 7));
-  int rank(PagePost p) => (ordered(p) > 0 ? 2 : 0) + (p.at.isBefore(from) ? 1 : 0);
-  return [...l]..sort((a, b) {
-    final r = rank(a).compareTo(rank(b));
-    if (r != 0) return r;
-    final e = engagement(a).compareTo(engagement(b));
-    return e != 0 ? e : b.at.compareTo(a.at);
-  });
-}
+/// Bộ lọc bài ở Tài sản của tôi: 'all' giữ nguyên (mới nhất trước), 'unordered' chỉ bài chưa lên đơn,
+/// 'low' ít tương tác trước (cùng thì bài mới trước).
+List<PagePost> filterPosts(List<PagePost> l, String filter, int Function(PagePost) ordered) => switch (filter) {
+  'unordered' => l.where((p) => ordered(p) == 0).toList(),
+  'low' => [...l]..sort((x, y) {
+    final e = engagement(x).compareTo(engagement(y));
+    return e != 0 ? e : y.at.compareTo(x.at);
+  }),
+  _ => l,
+};
 
 /// Bấm Đồng ý trên thông báo bài mới: tạo đơn luôn theo máy chủ + số lượng đã cài của Page, báo kết quả bằng thông báo.
 Future<void> orderAskedPost(Map d) async {
@@ -216,6 +215,7 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
   final nums = <String, PageNums>{};
   Map<String, int> unread = {};
   List<PagePost> posts = [];
+  String filter = 'all'; // Tất cả / Chưa lên đơn / Ít tương tác
   final picked = <String>{};
   bool loading = false;
   String err = '';
@@ -387,16 +387,32 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
     );
   }
 
+  /// Số đơn tài sản của từng bài đang hiện.
+  Map<String, int> orderCounts() {
+    final orders = Cloud.items('orders').whereType<Map>().where(isOwnOrder).toList();
+    return {for (final p in posts) p.id: ownOrderCount(p.id, p.link, orders)};
+  }
+
+  /// Bài theo bộ lọc đang chọn; Chọn hết và Lên đơn chỉ tính các bài này.
+  List<PagePost> visible([Map<String, int>? counts]) {
+    final c = counts ?? orderCounts();
+    return filterPosts(posts, filter, (p) => c[p.id] ?? 0);
+  }
+
   Widget postsTab() {
     if (loading && posts.isEmpty) return const Center(child: CircularProgressIndicator());
-    final orders = Cloud.items('orders').whereType<Map>().where(isOwnOrder).toList(), now = DateTime.now();
-    final counts = {for (final p in posts) p.id: ownOrderCount(p.id, p.link, orders)};
-    final shown = orderSuggestions(posts, (p) => counts[p.id] ?? 0, now);
+    final now = DateTime.now(), counts = orderCounts(), shown = visible(counts);
     return Column(
       children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Text('Xếp gợi ý: bài chưa lên đơn trước, rồi bài ít tương tác trong 7 ngày.', style: TextStyle(fontSize: 12, color: Bs.text2)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: Wrap(
+            spacing: 8,
+            children: [
+              for (final (k, t) in const [('all', 'Tất cả'), ('unordered', 'Chưa lên đơn'), ('low', 'Ít tương tác')])
+                ChoiceChip(label: Text(t), selected: filter == k, onSelected: (_) => setState(() => filter = k)),
+            ],
+          ),
         ),
         if (err.isNotEmpty)
           Padding(
@@ -411,7 +427,7 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
                     children: const [
                       Padding(
                         padding: EdgeInsets.all(32),
-                        child: Center(child: Text('Chưa có bài viết nào.')),
+                        child: Center(child: Text('Không có bài viết nào.')),
                       ),
                     ],
                   )
@@ -484,7 +500,7 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
                   ),
           ),
         ),
-        if (picked.isNotEmpty)
+        if (shown.any((p) => picked.contains(p.id)))
           SafeArea(
             top: false,
             child: Padding(
@@ -492,7 +508,7 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
                 onPressed: () {
-                  final sel = posts.where((p) => picked.contains(p.id)).toList();
+                  final sel = shown.where((p) => picked.contains(p.id)).toList();
                   final pages = sel.map((p) => p.page.id).toSet();
                   openOwnOrder(
                     context,
@@ -501,7 +517,7 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
                   ).then((done) => done && mounted ? setState(picked.clear) : null);
                 },
                 icon: const Icon(Icons.rocket_launch_outlined),
-                label: Text('Lên đơn cho ${picked.length} bài'),
+                label: Text('Lên đơn cho ${shown.where((p) => picked.contains(p.id)).length} bài'),
               ),
             ),
           ),
@@ -515,9 +531,14 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
       title: const Text(ownName),
       actions: [
         if (tabs.index == 1 && posts.isNotEmpty)
-          TextButton(
-            onPressed: () => setState(() => picked.length == posts.length ? picked.clear() : picked.addAll(posts.map((p) => p.id))),
-            child: Text(picked.length == posts.length ? 'Bỏ chọn hết' : 'Chọn hết'),
+          Builder(
+            builder: (_) {
+              final ids = visible().map((p) => p.id).toSet(), all = ids.isNotEmpty && picked.containsAll(ids);
+              return TextButton(
+                onPressed: () => setState(() => all ? picked.removeAll(ids) : picked.addAll(ids)),
+                child: Text(all ? 'Bỏ chọn hết' : 'Chọn hết'),
+              );
+            },
           ),
       ],
       bottom: TabBar(

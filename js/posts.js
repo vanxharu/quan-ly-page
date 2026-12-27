@@ -1,7 +1,7 @@
 /* Đăng bài › Bài đã đăng: bài của các Page đang chọn kèm lượt xem, tương tác; sửa, xoá, xem số liệu chi tiết, lên đơn Baostar.
  * Quản lý › Tài sản của tôi: Page của bạn, đơn mua cho Page / bài của mình, tự lên đơn cho bài mới. */
 (() => {
-  const loaded = {}, S = { posts: [], errors: [], next: new Map(), picked: new Set(), q: '', sort: 'new' };
+  const loaded = {}, S = { posts: [], errors: [], next: new Map(), picked: new Set(), q: '', sort: 'new', filter: 'all' };
   const BASE = 'id,message,full_picture,permalink_url,created_time', COUNT = BASE + ',shares,reactions.summary(true).limit(0),comments.summary(true).limit(0)';
   const FULL = COUNT + ',insights.metric(post_media_view,post_total_media_view_unique)';
   const shape = page => p => { const ins = Object.fromEntries((p.insights?.data || []).map(x => [x.name, x.values?.[0]?.value]));
@@ -15,9 +15,9 @@
     } catch (e) { err = e; if (e.rateLimited) break; }
     throw err;
   };
-  // Gợi ý lên đơn (như app Android): chưa lên đơn trước, bài 7 ngày gần đây trước, ít tương tác trước, cùng thì bài mới trước.
-  App.orderSuggest = (list, ordered, now = Date.now()) => { const rank = p => (ordered(p) > 0 ? 2 : 0) + (p.at < now - 7 * 864e5 ? 1 : 0), eng = p => p.likes + p.comments + p.shares;
-    return [...list].sort((a, b) => rank(a) - rank(b) || eng(a) - eng(b) || b.at - a.at); };
+  // Lọc bài (như app Android): 'unordered' chỉ bài chưa lên đơn, 'low' ít tương tác trước (cùng thì bài mới trước), còn lại giữ nguyên.
+  App.filterPosts = (list, f, ordered) => { const eng = p => p.likes + p.comments + p.shares;
+    return f === 'unordered' ? list.filter(p => !ordered(p)) : f === 'low' ? [...list].sort((a, b) => eng(a) - eng(b) || b.at - a.at) : list; };
   // Số đơn tài sản (trừ đơn huỷ) theo link đã chuẩn hoá: bài nhận ra theo link dựng từ mã bài hoặc permalink.
   const ownCounts = async () => { const V = App.services, m = new Map(); if (!V) return m;
     for (const o of await DB.get('shopOrdersV1', []).catch(() => [])) if (V.isOwn(o) && o.status !== 'cancelled' && o.link) { const k = V.linkKey(o.link); m.set(k, (m.get(k) || 0) + 1); }
@@ -56,7 +56,8 @@
           h('span', { className: 'row', style: 'gap:8px' }, h('button', { className: 'btn btn-danger', id: 'psDel', hidden: true, onclick: () => this.remove(S.posts.filter(p => S.picked.has(p.id))) }), h('button', { className: 'btn btn-primary', id: 'psOrder', hidden: true, onclick: () => this.order() }),
             h('button', { className: 'btn btn-soft', onclick: () => this.refresh() }, icon('i-sync'), 'Tải lại'))),
         h('div', { className: 'toolbar' }, h('input', { type: 'search', className: 'grow', placeholder: 'Tìm trong nội dung bài…', 'aria-label': 'Tìm bài', oninput: e => { S.q = e.target.value; this.draw(); } }),
-          h('select', { style: 'width:auto', 'aria-label': 'Sắp xếp', onchange: e => { S.sort = e.target.value; this.draw(); } }, ...[['new', 'Mới nhất'], ['suggest', 'Gợi ý lên đơn'], ['views', 'Nhiều lượt xem'], ['likes', 'Nhiều cảm xúc'], ['comments', 'Nhiều bình luận']].map(([v, t]) => h('option', { value: v, textContent: t })))),
+          h('select', { style: 'width:auto', 'aria-label': 'Sắp xếp', onchange: e => { S.sort = e.target.value; this.draw(); } }, ...[['new', 'Mới nhất'], ['views', 'Nhiều lượt xem'], ['likes', 'Nhiều cảm xúc'], ['comments', 'Nhiều bình luận']].map(([v, t]) => h('option', { value: v, textContent: t }))),
+          h('select', { style: 'width:auto', 'aria-label': 'Lọc bài', onchange: e => { S.filter = e.target.value; this.draw(); } }, ...[['all', 'Tất cả bài'], ['unordered', 'Chưa lên đơn'], ['low', 'Ít tương tác']].map(([v, t]) => h('option', { value: v, textContent: t })))),
         h('div', { id: 'psErr' }), h('div', { className: 'list', id: 'psList', style: 'max-height:none' }), h('button', { type: 'button', className: 'btn btn-ghost', id: 'psMore', hidden: true, textContent: 'Tải thêm bài cũ hơn', onclick: e => this.more(e.target) })));
     },
     async refresh(panel) {
@@ -86,7 +87,7 @@
     },
     draw() {
       const q = norm(S.q), found = S.posts.filter(p => !q || norm(p.text).includes(q)), n = S.picked.size;
-      const list = S.sort === 'suggest' ? App.orderSuggest(found, orderedN) : found.sort((a, b) => (S.sort === 'new' ? 0 : (b[S.sort] ?? -1) - (a[S.sort] ?? -1)) || b.at - a.at);
+      const list = App.filterPosts(found.sort((a, b) => (S.sort === 'new' ? 0 : (b[S.sort] ?? -1) - (a[S.sort] ?? -1)) || b.at - a.at), S.filter, orderedN);
       const badge = p => [Date.now() - p.at < 864e5 ? 'Mới' : '', orderedN(p) ? `Đã lên đơn ${orderedN(p)} lần` : 'Chưa lên đơn'].filter(Boolean).join(' · ');
       $('psTitle').textContent = `Bài đã đăng (${list.length})`; $('psDel').hidden = $('psOrder').hidden = !n; $('psDel').textContent = `Xoá ${n} bài`; $('psOrder').textContent = `🚀 Lên đơn ${n} bài`; $('psMore').hidden = !S.next.size;
       $('psErr').replaceChildren(...S.errors.map(e => h('div', { className: 'status err', textContent: e })));
