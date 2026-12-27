@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Tài sản của tôi › Bài viết: danh sách lại **hiện bài như bình thường** (mới nhất trước). Phía trên có 3 nút lọc: **Tất cả**, **Chưa lên đơn** (chỉ hiện bài chưa có đơn) và **Ít tương tác** (bài ít thích, bình luận, chia sẻ lên trước). Chọn hết và nút Lên đơn chỉ tính các bài đang hiện theo bộ lọc.

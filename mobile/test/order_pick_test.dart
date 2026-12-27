@@ -1,4 +1,4 @@
-// Chọn bài để lên đơn Baostar: nhận ra bài đã lên đơn, xếp bài chưa lên đơn / ít tương tác trước, Đồng ý trên thông báo bài mới.
+// Chọn bài để lên đơn Baostar: nhận ra bài đã lên đơn, lọc bài chưa lên đơn / ít tương tác, Đồng ý trên thông báo bài mới.
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -47,17 +47,12 @@ void main() {
     expect(hasOwnOrder(id, const [], [{...q, 'scheduleAt': 0}], const []), false, reason: 'báo giá đã xong thì đơn nằm ở danh sách đơn');
   });
 
-  test('orderSuggestions: chưa lên đơn trước, 7 ngày gần đây trước, ít tương tác trước, cùng thì bài mới trước', () {
-    final l = [
-      post('a', r: 1, daysAgo: 1), // đã lên đơn
-      post('b', r: 50, daysAgo: 1),
-      post('c', r: 2, c: 1, daysAgo: 2),
-      post('d', r: 0, daysAgo: 10), // cũ
-      post('e', r: 3, daysAgo: 0),
-      post('f', r: 3, daysAgo: 3),
-    ];
-    final out = orderSuggestions(l, (p) => p.id == 'a' ? 1 : 0, DateTime(2026, 12, 27, 12));
-    expect(out.map((p) => p.id).toList(), ['e', 'c', 'f', 'b', 'd', 'a']);
+  test('filterPosts: Tất cả giữ nguyên, Chưa lên đơn bỏ bài đã có đơn, Ít tương tác xếp ít trước (cùng thì bài mới trước)', () {
+    final l = [post('a', r: 1, daysAgo: 0), post('b', r: 50, daysAgo: 1), post('c', r: 3, daysAgo: 2), post('d', r: 3, daysAgo: 3)];
+    int ordered(PagePost p) => p.id == 'a' ? 1 : 0;
+    expect(filterPosts(l, 'all', ordered).map((p) => p.id).toList(), ['a', 'b', 'c', 'd']);
+    expect(filterPosts(l, 'unordered', ordered).map((p) => p.id).toList(), ['b', 'c', 'd']);
+    expect(filterPosts(l, 'low', ordered).map((p) => p.id).toList(), ['a', 'c', 'd', 'b']);
   });
 
   test('AutoOwn lưu cả công tắc Hỏi lên đơn bài mới', () async {
