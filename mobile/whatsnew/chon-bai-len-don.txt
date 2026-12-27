@@ -1,0 +1,3 @@
+TÍNH NĂNG MỚI
+• Tài sản của tôi › Bài viết: bài được **xếp gợi ý lên đơn**. Bài chưa lên đơn lên đầu, rồi tới bài ít thích, bình luận, chia sẻ trong 7 ngày gần đây. Mỗi bài ghi "Mới" (dưới 24 giờ), "Chưa lên đơn" hoặc "Đã lên đơn N lần". Bài đăng qua Business Suite cũng có trong danh sách.
+• Tài sản của tôi › Page: công tắc mới **Hỏi lên đơn khi có bài mới** (tắt sẵn). Bật cho Page nào thì mỗi lần Page đó có bài mới, kể cả bài đăng qua Business Suite, điện thoại báo "Bài mới trên …". Bấm Đồng ý là app tạo đơn ngay theo máy chủ và số lượng đã chọn của Page; bấm Bỏ qua là thôi. Bài đã có đơn thì app không lên thêm.

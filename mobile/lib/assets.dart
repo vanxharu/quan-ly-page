@@ -10,6 +10,7 @@ import 'api.dart';
 import 'baostar.dart';
 import 'cloud.dart';
 import 'main.dart';
+import 'notify.dart' show plainAlert, savedPage;
 import 'pagestats.dart';
 import 'post.dart' show postLink;
 import 'posts.dart' show compactCount;
@@ -40,17 +41,28 @@ Map<String, dynamic> ownQuote(List<Map> lines, FbPage? page) {
 // ── Tự lên đơn cho bài mới (lưu trên máy, theo từng Page) ──
 
 /// Cài đặt tự lên đơn của một Page: bật/tắt, máy chủ Baostar, số lượng.
+/// [ask]: có bài mới trên Page (kể cả đăng qua Business Suite) thì điện thoại hỏi, bấm Đồng ý là tạo đơn luôn.
 class AutoOwn {
-  final bool on;
+  final bool on, ask;
   final String serviceId, name;
   final int qty;
-  const AutoOwn({this.on = false, this.serviceId = '', this.name = '', this.qty = 0});
+  const AutoOwn({this.on = false, this.ask = false, this.serviceId = '', this.name = '', this.qty = 0});
   bool get ready => serviceId.isNotEmpty && qty > 0;
-  factory AutoOwn.fromJson(Map j) =>
-      AutoOwn(on: j['on'] == true, serviceId: '${j['serviceId'] ?? ''}', name: '${j['name'] ?? ''}', qty: ((j['qty'] as num?) ?? 0).toInt());
-  Map toJson() => {'on': on, 'serviceId': serviceId, 'name': name, 'qty': qty};
-  AutoOwn copy({bool? on, String? serviceId, String? name, int? qty}) =>
-      AutoOwn(on: on ?? this.on, serviceId: serviceId ?? this.serviceId, name: name ?? this.name, qty: qty ?? this.qty);
+  factory AutoOwn.fromJson(Map j) => AutoOwn(
+    on: j['on'] == true,
+    ask: j['ask'] == true,
+    serviceId: '${j['serviceId'] ?? ''}',
+    name: '${j['name'] ?? ''}',
+    qty: ((j['qty'] as num?) ?? 0).toInt(),
+  );
+  Map toJson() => {'on': on, 'ask': ask, 'serviceId': serviceId, 'name': name, 'qty': qty};
+  AutoOwn copy({bool? on, bool? ask, String? serviceId, String? name, int? qty}) => AutoOwn(
+    on: on ?? this.on,
+    ask: ask ?? this.ask,
+    serviceId: serviceId ?? this.serviceId,
+    name: name ?? this.name,
+    qty: qty ?? this.qty,
+  );
 }
 
 class AutoOwnStore {
@@ -74,13 +86,22 @@ class AutoOwnStore {
 /// Bài vừa đăng từ app sẽ được tạo đơn sau giờ đăng này (Facebook cần chút thời gian để bài hiện công khai).
 const autoOrderDelay = Duration(minutes: 3);
 
+/// Mã các bài máy này đã tự lên đơn (mới nhất cuối): thông báo "bài mới" của máy chủ thì khỏi hỏi lại bài đó.
+const ownOrderedKey = 'ownOrderedPosts';
+
+Future<void> _rememberOrdered(String postId) async {
+  final prefs = await SharedPreferences.getInstance(), l = prefs.getStringList(ownOrderedKey) ?? [];
+  await prefs.setStringList(ownOrderedKey, [...l.where((x) => x != postId), postId].reversed.take(100).toList().reversed.toList());
+}
+
 /// Bài mới đăng / hẹn từ app: Page bật tự lên đơn thì tạo đơn Baostar cho bài.
 /// Đăng ngay: tạo đơn luôn. Hẹn giờ: máy chủ tự tạo đơn sau giờ đăng [autoOrderDelay], kể cả khi tắt app.
+/// [asked]: Văn bấm Đồng ý trên thông báo bài mới, dùng công tắc "Hỏi lên đơn bài mới" thay cho "Tự lên đơn".
 /// Trả dòng báo kết quả để hiện cùng kết quả đăng; '' = Page không bật. Không ném lỗi (bài đã đăng xong).
-Future<String> autoOrderNewPost(FbPage p, String postId, DateTime? at, {Future<List<SmmService>> Function()? services}) async {
+Future<String> autoOrderNewPost(FbPage p, String postId, DateTime? at, {Future<List<SmmService>> Function()? services, bool asked = false}) async {
   if (postId.isEmpty) return '';
   final c = (await AutoOwnStore.load())[p.id];
-  if (c == null || !c.on || !c.ready) return '';
+  if (c == null || !(asked ? c.ask : c.on) || !c.ready) return '';
   try {
     // Danh sách máy chủ nhớ trên máy (1 ngày) là đủ, khỏi tải lại vài nghìn dịch vụ; không thấy máy chủ mới hỏi Baostar.
     final b = services == null ? await BaostarStore.load() : null;
@@ -101,13 +122,70 @@ Future<String> autoOrderNewPost(FbPage p, String postId, DateTime? at, {Future<L
       final when = at.add(autoOrderDelay).millisecondsSinceEpoch;
       q['scheduleAt'] = when;
       await Cloud.saveList('quotes', upsert: [q]);
+      await _rememberOrdered(postId);
       return '🚀 Tự lên đơn $what lúc ${whenText(when)}';
     }
+    await _rememberOrdered(postId); // ghi trước khi gửi: lỗi giữa chừng vẫn không hỏi lên đơn lần nữa
     final ids = await placeQuote(q, isNew: true); // tự lưu báo giá kèm khoá trước khi gửi Baostar
     return '🚀 Đã tự lên đơn $what · ${ids.map((i) => '#$i').join(', ')}';
   } catch (e) {
     return '⚠️ Chưa tự lên đơn được: ${friendlyError(e)}';
   }
+}
+
+// ── Chọn bài để lên đơn: bài chưa lên đơn và ít tương tác lên trước ──
+
+/// Link đơn có phải của bài này: đúng link bài (permalink hoặc link dựng từ mã bài) hoặc có mã số của bài.
+bool linkIsPost(String link, String postId, String permalink) {
+  String norm(String l) => l.trim().toLowerCase().replaceFirst(RegExp(r'^https?://(www\.|m\.|web\.)?'), '').replaceFirst(RegExp(r'/+$'), '');
+  final l = norm(link), tail = postId.split('_').last;
+  if (l.isEmpty) return false;
+  if (l == norm(postLink(postId)) || (permalink.isNotEmpty && l == norm(permalink))) return true;
+  return tail.length >= 8 && RegExp('(?<!\\d)$tail(?!\\d)').hasMatch(l);
+}
+
+/// Số đơn tài sản (trừ đơn huỷ) đã lên cho bài.
+int ownOrderCount(String postId, String permalink, Iterable<Map> orders) =>
+    orders.where((o) => isOwnOrder(o) && o['status'] != 'cancelled' && linkIsPost('${o['link'] ?? ''}', postId, permalink)).length;
+
+/// Bài đã có đơn, hoặc đang có báo giá tài sản chờ lên đơn (hẹn giờ), hoặc máy này vừa tự lên đơn.
+bool hasOwnOrder(String postId, Iterable<Map> orders, Iterable<Map> quotes, List<String> ordered) =>
+    ordered.contains(postId) ||
+    ownOrderCount(postId, '', orders) > 0 ||
+    quotes.any((q) => isOwnOrder(q) && ((q['scheduleAt'] ?? 0) as num) > 0 && linesOf(q).any((l) => linkIsPost('${l['link'] ?? ''}', postId, '')));
+
+int engagement(PagePost p) => p.reactions + p.comments + p.shares;
+
+/// Thứ tự gợi ý lên đơn: chưa lên đơn trước, bài 7 ngày gần đây trước bài cũ, ít tương tác trước, cùng thì bài mới trước.
+List<PagePost> orderSuggestions(List<PagePost> l, int Function(PagePost) ordered, [DateTime? now]) {
+  final from = (now ?? DateTime.now()).subtract(const Duration(days: 7));
+  int rank(PagePost p) => (ordered(p) > 0 ? 2 : 0) + (p.at.isBefore(from) ? 1 : 0);
+  return [...l]..sort((a, b) {
+    final r = rank(a).compareTo(rank(b));
+    if (r != 0) return r;
+    final e = engagement(a).compareTo(engagement(b));
+    return e != 0 ? e : b.at.compareTo(a.at);
+  });
+}
+
+/// Bấm Đồng ý trên thông báo bài mới: tạo đơn luôn theo máy chủ + số lượng đã cài của Page, báo kết quả bằng thông báo.
+Future<void> orderAskedPost(Map d) async {
+  final pageId = '${d['pageId'] ?? ''}', postId = '${d['postId'] ?? ''}';
+  var r = '';
+  try {
+    final p = session.pages.where((x) => x.id == pageId).firstOrNull ?? await savedPage(pageId);
+    if (p == null || postId.isEmpty) throw ApiError('chưa đăng nhập Page này trong app');
+    // Đơn mới nhất (cả đơn lên từ máy tính) để không lên trùng một bài.
+    if (session.token != null) await Cloud.load(session.token!).catchError((_) {});
+    final ordered = (await SharedPreferences.getInstance()).getStringList(ownOrderedKey) ?? const [];
+    r = hasOwnOrder(postId, Cloud.items('orders').whereType<Map>(), Cloud.items('quotes').whereType<Map>(), ordered)
+        ? 'Bài này đã có đơn, không lên thêm.'
+        : await autoOrderNewPost(p, postId, null, asked: true);
+    if (r.isEmpty) r = 'Page chưa bật Hỏi lên đơn bài mới (Menu › Tài sản của tôi).';
+  } catch (e) {
+    r = '⚠️ Chưa lên đơn được: ${friendlyError(e)}';
+  }
+  await plainAlert('Lên đơn bài mới · ${d['pageName'] ?? ''}', r, channel: 'ownOrder', channelName: 'Lên đơn bài mới');
 }
 
 // ── Màn Tài sản của tôi: Page + bài viết, lên đơn, tự lên đơn bài mới ──
@@ -200,8 +278,8 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
     if (mounted) setState(() => auto[p.id] = c);
   }
 
-  /// Chọn dịch vụ + số lượng tự lên đơn cho bài mới của Page. Xong thì bật luôn.
-  Future<void> configure(FbPage p) async {
+  /// Chọn dịch vụ + số lượng tự lên đơn cho bài mới của Page. Xong thì bật luôn công tắc vừa gạt ([ask]: Hỏi lên đơn bài mới).
+  Future<void> configure(FbPage p, {bool ask = false}) async {
     final s = await Navigator.push<SmmService>(context, MaterialPageRoute(builder: (_) => const NewOrderScreen(pickOnly: true, platform: 'Facebook')));
     if (s == null || !mounted) return;
     final cur = auto[p.id] ?? const AutoOwn();
@@ -228,7 +306,7 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Số lượng phải từ ${count(s.min)} đến ${count(s.max)}.')));
       return;
     }
-    await setAuto(p, AutoOwn(on: true, serviceId: s.id, name: friendlyName(s), qty: v));
+    await setAuto(p, cur.copy(on: ask ? cur.on : true, ask: ask ? true : cur.ask, serviceId: s.id, name: friendlyName(s), qty: v));
   }
 
   Widget pageCard(FbPage p) {
@@ -260,6 +338,17 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
             subtitle: Text(c.ready ? '${c.name} · ${count(c.qty)} mỗi bài đăng từ app' : 'Chưa chọn dịch vụ', style: const TextStyle(fontSize: 12)),
             value: c.on && c.ready,
             onChanged: (on) => on && !c.ready ? configure(p) : setAuto(p, c.copy(on: on)),
+          ),
+          SwitchListTile(
+            title: const Text('Hỏi lên đơn khi có bài mới'),
+            subtitle: Text(
+              c.ready
+                  ? 'Cả bài đăng qua Business Suite: điện thoại báo, bấm Đồng ý là tạo đơn ${c.name} · ${count(c.qty)}'
+                  : 'Cả bài đăng qua Business Suite. Chưa chọn dịch vụ',
+              style: const TextStyle(fontSize: 12),
+            ),
+            value: c.ask && c.ready,
+            onChanged: (on) => on && !c.ready ? configure(p, ask: true) : setAuto(p, c.copy(ask: on)),
           ),
           if (c.ready)
             Align(
@@ -300,8 +389,15 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
 
   Widget postsTab() {
     if (loading && posts.isEmpty) return const Center(child: CircularProgressIndicator());
+    final orders = Cloud.items('orders').whereType<Map>().where(isOwnOrder).toList(), now = DateTime.now();
+    final counts = {for (final p in this.posts) p.id: ownOrderCount(p.id, p.link, orders)};
+    final posts = orderSuggestions(this.posts, (p) => counts[p.id] ?? 0, now);
     return Column(
       children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Text('Xếp gợi ý: bài chưa lên đơn trước, rồi bài ít tương tác trong 7 ngày.', style: TextStyle(fontSize: 12, color: Bs.text2)),
+        ),
         if (err.isNotEmpty)
           Padding(
             padding: const EdgeInsets.all(12),
@@ -371,7 +467,16 @@ class _AssetsScreenState extends State<AssetsScreen> with SingleTickerProviderSt
                                 ],
                               ),
                             ),
-                            Text(p.page.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                            Text(
+                              [
+                                if (now.difference(p.at) < const Duration(hours: 24)) 'Mới',
+                                (counts[p.id] ?? 0) > 0 ? 'Đã lên đơn ${counts[p.id]} lần' : 'Chưa lên đơn',
+                                p.page.name,
+                              ].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: (counts[p.id] ?? 0) > 0 ? Bs.text2 : Bs.blue),
+                            ),
                           ],
                         ),
                       );

@@ -15,6 +15,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart' show FbPage, friendlyError, server, splitMessage;
+import 'assets.dart' show AutoOwnStore, ownOrderedKey;
 
 const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
 const _appId = String.fromEnvironment('FIREBASE_APP_ID');
@@ -34,6 +35,9 @@ void Function()? onPostReminderTap;
 /// Bấm thông báo tiền vào chưa khớp: app mở Lịch sử nhận tiền để gán. Gán trong main.dart.
 void Function()? onBankTap;
 
+/// Thông báo bài mới của Page: [order] = bấm Đồng ý (tạo đơn luôn), không thì mở Tài sản của tôi. Gán trong main.dart.
+void Function(Map<String, dynamic> data, bool order)? onNewPostTap;
+
 int notifId(Map d) => '${d['pageId']}_${d['psid']}'.hashCode & 0x7fffffff;
 
 Future<void> initNotify() async {
@@ -44,6 +48,44 @@ Future<void> initNotify() async {
     onDidReceiveBackgroundNotificationResponse: notifyBackgroundResponse,
   );
   _ready = true;
+}
+
+/// Mở app bằng thông báo bài mới khi app đang tắt hẳn: (dữ liệu, bấm Đồng ý). Bấm Bỏ qua / thông báo khác → null.
+Future<(Map<String, dynamic>, bool)?> launchNewPost() async {
+  final d = await _plugin.getNotificationAppLaunchDetails();
+  final r = d?.notificationResponse, m = _decode(r?.payload);
+  if (d?.didNotificationLaunchApp != true || m == null || m['type'] != 'newPost' || r!.actionId == 'own_skip') return null;
+  return (m, r.actionId == 'own_order');
+}
+
+/// Máy chủ báo Page có bài mới (kể cả đăng qua Business Suite): Page bật "Hỏi lên đơn bài mới" thì hỏi có lên đơn không.
+/// Bài máy này vừa tự lên đơn (đăng từ app) thì thôi. Chạy được ở luồng nền.
+Future<void> showNewPost(Map<String, dynamic> d) async {
+  final c = (await AutoOwnStore.load())['${d['pageId']}'];
+  if (c == null || !c.ask || !c.ready) return;
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload(); // màn chính (isolate khác) vừa ghi bài đã tự lên đơn
+  if ((prefs.getStringList(ownOrderedKey) ?? const []).contains('${d['postId']}')) return;
+  await initNotify();
+  final page = '${d['pageName'] ?? ''}'.isEmpty ? 'Page' : '${d['pageName']}';
+  await _plugin.show(
+    id: 'post_${d['postId']}'.hashCode & 0x7fffffff, // bài nhiều ảnh báo nhiều lần: hiện đè một thông báo
+    title: 'Bài mới trên $page',
+    body: 'Lên đơn ${c.name} · ${c.qty} cho bài này?',
+    payload: jsonEncode({...d, 'type': 'newPost'}),
+    notificationDetails: const NotificationDetails(
+      android: AndroidNotificationDetails(
+        'ownOrder',
+        'Lên đơn bài mới',
+        importance: Importance.high,
+        priority: Priority.high,
+        actions: [
+          AndroidNotificationAction('own_order', 'Đồng ý', showsUserInterface: true, cancelNotification: true),
+          AndroidNotificationAction('own_skip', 'Bỏ qua', cancelNotification: true),
+        ],
+      ),
+    ),
+  );
 }
 
 /// Mở app bằng thông báo khi app đang tắt hẳn.
@@ -193,6 +235,10 @@ void _onResponse(NotificationResponse r) {
   if (d == null) return;
   if (d['type'] == 'postReminder') return onPostReminderTap?.call();
   if (d['type'] == 'bankLog') return onBankTap?.call();
+  if (d['type'] == 'newPost') {
+    if (r.actionId != 'own_skip') onNewPostTap?.call(d, r.actionId == 'own_order');
+    return;
+  }
   if (r.actionId == null) {
     onNotificationTap?.call(d);
   } else {
@@ -203,7 +249,7 @@ void _onResponse(NotificationResponse r) {
 @pragma('vm:entry-point')
 Future<void> notifyBackgroundResponse(NotificationResponse r) async {
   final d = _decode(r.payload);
-  if (d != null && r.actionId != null) await _act(r, d);
+  if (d != null && d['type'] != 'newPost' && r.actionId != null) await _act(r, d); // Bỏ qua bài mới: chỉ đóng thông báo
 }
 
 /// Chữ hiện lại khi trả lời từ thông báo bị lỗi. Tin dài đứt giữa chừng: chỉ đưa phần khách chưa nhận, chép lại không gửi trùng.
@@ -320,6 +366,7 @@ Future<void> _act(NotificationResponse r, Map<String, dynamic> d) async {
 /// Tin đến khi app đang chạy nền hoặc đã tắt: Firebase chạy hàm này ở luồng riêng.
 @pragma('vm:entry-point')
 Future<void> pushBackground(RemoteMessage m) async {
+  if (m.data['type'] == 'newPost') return showNewPost(Map.of(m.data));
   if (m.notification != null || m.data['psid'] == null) return; // tin kiểu cũ: Android đã tự hiện
   if (Firebase.apps.isEmpty) {
     await Firebase.initializeApp(

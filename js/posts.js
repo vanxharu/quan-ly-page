@@ -15,6 +15,14 @@
     } catch (e) { err = e; if (e.rateLimited) break; }
     throw err;
   };
+  // Gợi ý lên đơn (như app Android): chưa lên đơn trước, bài 7 ngày gần đây trước, ít tương tác trước, cùng thì bài mới trước.
+  App.orderSuggest = (list, ordered, now = Date.now()) => { const rank = p => (ordered(p) > 0 ? 2 : 0) + (p.at < now - 7 * 864e5 ? 1 : 0), eng = p => p.likes + p.comments + p.shares;
+    return [...list].sort((a, b) => rank(a) - rank(b) || eng(a) - eng(b) || b.at - a.at); };
+  // Số đơn tài sản (trừ đơn huỷ) theo link đã chuẩn hoá: bài nhận ra theo link dựng từ mã bài hoặc permalink.
+  const ownCounts = async () => { const V = App.services, m = new Map(); if (!V) return m;
+    for (const o of await DB.get('shopOrdersV1', []).catch(() => [])) if (V.isOwn(o) && o.status !== 'cancelled' && o.link) { const k = V.linkKey(o.link); m.set(k, (m.get(k) || 0) + 1); }
+    return m; };
+  const orderedN = p => { const V = App.services; return V && S.own ? Math.max(S.own.get(V.linkKey(V.postLink(p.id))) || 0, S.own.get(V.linkKey(p.link)) || 0) : 0; };
   const nums = p => [p.views != null ? `👁 ${num(p.views)}` : '', p.reach != null ? `👤 ${num(p.reach)}` : '', `👍 ${num(p.likes)}`, `💬 ${num(p.comments)}`, `↗ ${num(p.shares)}`].filter(Boolean).join('  ');
 
   App.dialog = (title, ...body) => { const dlg = h('dialog', { className: 'svc-dialog', onclose: () => dlg.remove() }, h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: title }),
@@ -48,10 +56,11 @@
           h('span', { className: 'row', style: 'gap:8px' }, h('button', { className: 'btn btn-danger', id: 'psDel', hidden: true, onclick: () => this.remove(S.posts.filter(p => S.picked.has(p.id))) }), h('button', { className: 'btn btn-primary', id: 'psOrder', hidden: true, onclick: () => this.order() }),
             h('button', { className: 'btn btn-soft', onclick: () => this.refresh() }, icon('i-sync'), 'Tải lại'))),
         h('div', { className: 'toolbar' }, h('input', { type: 'search', className: 'grow', placeholder: 'Tìm trong nội dung bài…', 'aria-label': 'Tìm bài', oninput: e => { S.q = e.target.value; this.draw(); } }),
-          h('select', { style: 'width:auto', 'aria-label': 'Sắp xếp', onchange: e => { S.sort = e.target.value; this.draw(); } }, ...[['new', 'Mới nhất'], ['views', 'Nhiều lượt xem'], ['likes', 'Nhiều cảm xúc'], ['comments', 'Nhiều bình luận']].map(([v, t]) => h('option', { value: v, textContent: t })))),
+          h('select', { style: 'width:auto', 'aria-label': 'Sắp xếp', onchange: e => { S.sort = e.target.value; this.draw(); } }, ...[['new', 'Mới nhất'], ['suggest', 'Gợi ý lên đơn'], ['views', 'Nhiều lượt xem'], ['likes', 'Nhiều cảm xúc'], ['comments', 'Nhiều bình luận']].map(([v, t]) => h('option', { value: v, textContent: t })))),
         h('div', { id: 'psErr' }), h('div', { className: 'list', id: 'psList', style: 'max-height:none' }), h('button', { type: 'button', className: 'btn btn-ghost', id: 'psMore', hidden: true, textContent: 'Tải thêm bài cũ hơn', onclick: e => this.more(e.target) })));
     },
     async refresh(panel) {
+      S.own = await ownCounts();
       const done = App.reuseLoad(panel, loaded); if (!done) return this.draw();
       const key = App.selected().map(p => p.id).join(); this.key = key; S.posts = []; S.errors = []; S.picked.clear(); S.next = new Map(App.selected().map(p => [p, '']));
       $('psList').replaceChildren(empty('Đang tải bài…')); await this.load(key); if (this.key === key && !S.errors.length) done();
@@ -76,7 +85,9 @@
       App.services.ownOrder(posts[0].page, posts.map(p => App.services.postLink(p.id)));
     },
     draw() {
-      const q = norm(S.q), list = S.posts.filter(p => !q || norm(p.text).includes(q)).sort((a, b) => (S.sort === 'new' ? 0 : (b[S.sort] ?? -1) - (a[S.sort] ?? -1)) || b.at - a.at), n = S.picked.size;
+      const q = norm(S.q), found = S.posts.filter(p => !q || norm(p.text).includes(q)), n = S.picked.size;
+      const list = S.sort === 'suggest' ? App.orderSuggest(found, orderedN) : found.sort((a, b) => (S.sort === 'new' ? 0 : (b[S.sort] ?? -1) - (a[S.sort] ?? -1)) || b.at - a.at);
+      const badge = p => [Date.now() - p.at < 864e5 ? 'Mới' : '', orderedN(p) ? `Đã lên đơn ${orderedN(p)} lần` : 'Chưa lên đơn'].filter(Boolean).join(' · ');
       $('psTitle').textContent = `Bài đã đăng (${list.length})`; $('psDel').hidden = $('psOrder').hidden = !n; $('psDel').textContent = `Xoá ${n} bài`; $('psOrder').textContent = `🚀 Lên đơn ${n} bài`; $('psMore').hidden = !S.next.size;
       $('psErr').replaceChildren(...S.errors.map(e => h('div', { className: 'status err', textContent: e })));
       const act = (t, fn, cls = 'btn-ghost') => h('button', { type: 'button', className: 'btn btn-sm ' + cls, textContent: t, onclick: fn });
@@ -84,7 +95,7 @@
         h('input', { type: 'checkbox', checked: S.picked.has(p.id), 'aria-label': 'Chọn bài', onchange: e => { e.target.checked ? S.picked.add(p.id) : S.picked.delete(p.id); this.draw(); } }),
         p.img ? h('img', { className: 'thumb', src: p.img, alt: '', loading: 'lazy' }) : null,
         h('div', { className: 'body' }, h('div', { className: 'top' }, App.pageTag(p.page), h('span', { className: 'time', textContent: fmtTime(p.at) })),
-          h('div', { className: 'snippet', style: 'margin-top:3px', dataset: { noI18n: '' }, textContent: p.text || '(bài chỉ có ảnh)' }), h('div', { className: 'hint', style: 'margin-top:4px', textContent: nums(p) }),
+          h('div', { className: 'snippet', style: 'margin-top:3px', dataset: { noI18n: '' }, textContent: p.text || '(bài chỉ có ảnh)' }), h('div', { className: 'hint', style: 'margin-top:4px', textContent: `${nums(p)}  ·  ${badge(p)}` }),
           h('div', { className: 'row', style: 'gap:4px;margin-top:6px' }, App.metaLink(p.link, 'Xem ↗'), act('Số liệu', () => App.postDetail(p)), act('Sửa', () => edit(p, () => this.draw())), act('🚀 Lên đơn', () => this.order([p]), 'btn-soft'), act('Xoá', () => this.remove([p]), 'btn-danger')))))
         : [empty(S.posts.length ? 'Không có bài khớp.' : 'Chưa có bài.')]));
     }
