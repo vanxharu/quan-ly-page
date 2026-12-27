@@ -40,4 +40,17 @@ void main() {
     expect(c(nets: {'facebook'}, at: now.add(const Duration(minutes: 5))), contains('10 phút'));
     expect(c(nets: {'facebook'}, at: now.add(const Duration(hours: 1))), '');
   });
+  test('splitIdea + pickTemplate: tách link, tự chọn kiểu bài', () {
+    final i = splitIdea('tặng đề N5 https://drive.google.com/x nha');
+    expect(i.link, 'https://drive.google.com/x');
+    expect(i.topic, 'tặng đề N5 nha');
+    const ids = ['tang', 'ban', 'hoi'];
+    expect(pickTemplate('Áo thun cotton giá 99k', ids, 'tang'), 'ban');
+    expect(pickTemplate('Mọi người học tiếng Nhật bằng app gì', ids, 'tang'), 'hoi');
+    expect(pickTemplate('Học N5 mất bao lâu?', ids, 'tang'), 'hoi');
+    expect(pickTemplate('Tài liệu N5 https://x.y', ids, 'hoi'), 'tang');
+    expect(pickTemplate('Mẹo học kanji', ids, 'hoi'), 'hoi');
+    expect(pickTemplate('bánh mì ngon', ids, 'tang'), 'tang');
+    expect(pickTemplate('giá rẻ', ['tang'], 'tang'), 'tang');
+  });
 }

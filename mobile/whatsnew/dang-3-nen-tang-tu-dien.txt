@@ -1,0 +1,4 @@
+CẢI TIẾN
+• **Đăng 3 nền tảng tự điền**: chỉ cần gõ chủ đề, sản phẩm hoặc dán link vào ô "Bạn muốn đăng gì?" rồi bấm Viết bằng AI. App tự chọn kiểu bài (bán hàng, hỏi đáp, tặng tài liệu / link), viết bài và các bình luận nối tiếp rồi điền thẳng vào ô để bạn sửa. Có link thì link tự vào bình luận.
+• Threads, Instagram chưa kết nối thì tự bỏ chọn và ghi "chưa kết nối", khỏi bấm đăng rồi mới báo lỗi. Phần tài khoản chuyển xuống cuối màn.
+• Sao chép prompt, dán câu trả lời và sửa mẫu gom vào mục "Tuỳ chỉnh AI" cho gọn.

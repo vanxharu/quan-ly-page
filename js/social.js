@@ -34,7 +34,20 @@
     if (!out.post && !out.comments.length) out.post = String(raw || '').trim();
     return out;
   }
-  App.social = { fillPrompt, parseAI, PROMPTS };
+  // Ô ý tưởng: tách link (nếu có) khỏi chủ đề.
+  function splitIdea(raw) {
+    const t = String(raw || ''), link = (t.match(/https?:\/\/\S+/) || [''])[0];
+    return { link, topic: t.replace(link, ' ').replace(/\s+/g, ' ').trim() };
+  }
+  // Tự chọn kiểu bài theo ý tưởng: bán hàng → mẫu bán, câu hỏi → hỏi đáp, có link → tặng tài liệu / link; còn lại giữ mẫu mặc định.
+  function pickTemplate(raw, ids, fallback) {
+    const { link, topic } = splitIdea(raw), has = id => ids.includes(id) ? id : '';
+    if (/(?<![\p{L}\d])(bán|giá|mua|order|ship|sale|khuyến mãi|giảm giá|sản phẩm|shop|inbox|đặt hàng)(?![\p{L}\d])/iu.test(topic)) return has('ban') || fallback;
+    if (/\?\s*$/.test(topic) || /^(hỏi|mọi người|có ai|ai đã)(?![\p{L}\d])/iu.test(topic)) return has('hoi') || fallback;
+    if (link) return has('tang') || fallback;
+    return fallback;
+  }
+  App.social = { fillPrompt, parseAI, splitIdea, pickTemplate, PROMPTS };
 
   const S = { accounts: [], posts: [], fbComments: [], files: [], comments: [''], prompts: PROMPTS, defaults: DEFAULTS, fbDone: { key: '', ids: new Set() } };
   const call = (action, body = {}) => {
@@ -62,22 +75,17 @@
       const net = id => h('label', { className: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', id: 'soOn' + id, onchange: () => this.form() }), NET[id]);
       const btn = (text, onclick, cls = 'btn-ghost', id) => h('button', { type: 'button', className: 'btn btn-sm ' + cls, textContent: text, onclick, ...(id ? { id } : {}) });
       el.append(
-        h('div', { className: 'card' }, h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: 'Tài khoản Threads & Instagram' }),
-          h('button', { className: 'btn btn-soft', onclick: () => this.refresh() }, icon('i-sync'), 'Tải lại')), h('div', { id: 'soAcc' }),
-          h('p', { className: 'hint', textContent: 'Facebook dùng các Page đang chọn ở thanh trên cùng. Instagram phải là tài khoản chuyên nghiệp. Token Threads / Instagram dùng 60 ngày, máy chủ tự gia hạn.' })),
-        h('div', { className: 'card section-gap' }, h('h3', { className: 'card-title', textContent: 'Tạo bài bằng AI' }),
-          h('p', { className: 'hint', textContent: 'Chọn mẫu, nhập chủ đề, bấm Viết bằng AI (dùng AI đã cài trong app). Hoặc Sao chép prompt, dán vào ChatGPT, rồi dán câu trả lời vào ô dưới và bấm Điền vào bài.' }),
-          h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap' },
-            h('select', { id: 'soPrompt', style: 'width:auto', 'aria-label': 'Mẫu prompt', onchange: () => this.drawPrompt() }),
-            h('input', { id: 'soTopic', placeholder: 'Chủ đề / sản phẩm', 'aria-label': 'Chủ đề', style: 'flex:1;min-width:180px' }),
-            h('input', { id: 'soLink', placeholder: 'Link (tuỳ chọn)', 'aria-label': 'Link', style: 'flex:1;min-width:160px' })),
-          h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:8px' }, btn('Viết bằng AI', e => this.write(e.currentTarget), 'btn-primary', 'soWrite'),
-            btn('Sao chép prompt', () => this.copyPrompt()), h('a', { className: 'btn btn-sm btn-ghost', href: 'https://chatgpt.com/', target: '_blank', rel: 'noopener', textContent: 'Mở ChatGPT ↗' })),
-          h('div', { className: 'hint', id: 'soAiStep', role: 'status' }),
-          h('textarea', { id: 'soPaste', rows: 3, placeholder: 'Dán câu trả lời của AI vào đây (BÀI: … BÌNH LUẬN 1: …)', style: 'margin-top:8px' }),
-          h('div', { className: 'row', style: 'justify-content:flex-end;margin-top:6px' }, btn('Điền vào bài', () => this.applyPaste(), 'btn-soft')),
-          h('details', { style: 'margin-top:8px' }, h('summary', { textContent: 'Sửa mẫu prompt' }),
-            h('p', { className: 'hint', textContent: 'Chỗ trống tự điền: {chủ đề}, {link}, {nền tảng}, {số bình luận} (bằng số ô bình luận đang có). Khung trả lời BÀI / BÌNH LUẬN luôn được thêm ở cuối.' }),
+        h('div', { className: 'card' }, h('h3', { className: 'card-title', textContent: 'Bạn muốn đăng gì?' }),
+          h('textarea', { id: 'soIdea', rows: 2, placeholder: 'Gõ chủ đề, sản phẩm hoặc dán link, vd: tặng đề thi N5 https://… (để trống thì AI tự chọn chủ đề)', 'aria-label': 'Ý tưởng bài đăng',
+            oninput: () => { $('soPrompt').value = pickTemplate($('soIdea').value, S.prompts.map(p => p.id), S.defaults.prompt); this.drawPrompt($('soPrompt').value); } }),
+          h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px' }, btn('Viết bằng AI', e => this.write(e.currentTarget), 'btn-primary', 'soWrite'),
+            h('span', { className: 'hint', textContent: 'Kiểu bài:' }), h('select', { id: 'soPrompt', style: 'width:auto', 'aria-label': 'Kiểu bài', onchange: () => this.drawPrompt() })),
+          h('div', { className: 'hint', id: 'soAiStep', role: 'status', textContent: 'AI tự chọn kiểu bài, viết bài và các bình luận nối tiếp rồi điền thẳng vào ô dưới để bạn sửa. Có link thì link được đặt vào bình luận.' }),
+          h('details', { style: 'margin-top:8px' }, h('summary', { textContent: 'Tuỳ chỉnh AI (dùng ChatGPT ngoài, sửa mẫu)' }),
+            h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:6px' }, btn('Sao chép prompt', () => this.copyPrompt()), h('a', { className: 'btn btn-sm btn-ghost', href: 'https://chatgpt.com/', target: '_blank', rel: 'noopener', textContent: 'Mở ChatGPT ↗' })),
+            h('textarea', { id: 'soPaste', rows: 3, placeholder: 'Dán câu trả lời của ChatGPT vào đây (BÀI: … BÌNH LUẬN 1: …)', style: 'margin-top:6px' }),
+            h('div', { className: 'row', style: 'justify-content:flex-end;margin-top:6px' }, btn('Điền vào bài', () => this.applyPaste(), 'btn-soft')),
+            h('p', { className: 'hint', textContent: 'Sửa mẫu: chỗ trống tự điền {chủ đề}, {link}, {nền tảng}, {số bình luận}. Khung trả lời BÀI / BÌNH LUẬN luôn được thêm ở cuối.' }),
             h('input', { id: 'soPName', placeholder: 'Tên mẫu', 'aria-label': 'Tên mẫu' }),
             h('textarea', { id: 'soPText', rows: 7, style: 'margin-top:6px', 'aria-label': 'Nội dung mẫu prompt' }),
             h('div', { className: 'row', style: 'gap:6px;flex-wrap:wrap;margin-top:6px' }, btn('Lưu mẫu', () => this.savePrompt(), 'btn-soft'), btn('Thêm thành mẫu mới', () => this.savePrompt(true)),
@@ -99,6 +107,9 @@
             h('button', { className: 'btn btn-primary', id: 'soGo', onclick: e => this.send(e.currentTarget) })),
           h('p', { className: 'hint', textContent: 'Mặc định gồm: nơi đăng, bật / tắt tự bình luận, nội dung các ô bình luận, mẫu prompt, loại bài Instagram.' }),
           h('div', { className: 'log', id: 'soLog' })),
+        h('div', { className: 'card section-gap' }, h('div', { className: 'card-head' }, h('h3', { className: 'card-title', textContent: 'Tài khoản Threads & Instagram' }),
+          h('button', { className: 'btn btn-soft', onclick: () => this.refresh() }, icon('i-sync'), 'Tải lại')), h('div', { id: 'soAcc' }),
+          h('p', { className: 'hint', textContent: 'Facebook dùng các Page đang chọn ở thanh trên cùng. Instagram phải là tài khoản chuyên nghiệp. Token Threads / Instagram dùng 60 ngày, máy chủ tự gia hạn.' })),
         h('div', { className: 'card section-gap' }, h('h3', { className: 'card-title', textContent: 'Bài Threads & Instagram' }), h('div', { className: 'list', id: 'soList', style: 'max-height:none' })),
         h('div', { className: 'card section-gap', id: 'soFbCard', hidden: true }, h('h3', { className: 'card-title', textContent: 'Bình luận cho bài Facebook hẹn giờ' }), h('div', { className: 'list', id: 'soFbList', style: 'max-height:none' })));
       window.addEventListener('focus', () => { if (App.current() === 'social') this.refresh(); });
@@ -114,15 +125,15 @@
       sel.value = S.prompts.some(p => p.id === want) ? want : S.prompts[0].id;
       const p = this.prompt(); $('soPName').value = p.name; $('soPText').value = p.text;
     },
-    filled() { return fillPrompt(this.prompt().text, { topic: $('soTopic').value, link: $('soLink').value, nets: this.picked(), parts: $('soAuto').checked ? S.comments.length : 0 }); },
+    filled() { const { topic, link } = splitIdea($('soIdea').value); return fillPrompt(this.prompt().text, { topic, link, nets: this.picked(), parts: $('soAuto').checked ? S.comments.length : 0 }); },
     async write(b) {
-      if (!$('soTopic').value.trim()) return toast('Nhập chủ đề trước.');
+      if (splitIdea($('soIdea').value).link && !$('soAuto').checked) { $('soAuto').checked = true; this.form(); } // có link: đặt link vào bình luận
       if (!App.hasAI?.()) return toast('Chưa có AI trong app (đăng nhập ChatGPT trong app Windows hoặc nhập API key ở Cài đặt). Dùng Sao chép prompt để dán vào ChatGPT.', 9000);
       b.disabled = true; $('soAiStep').textContent = 'Đang viết…';
       try {
         const r = await App.gptAsk({ prompt: this.filled(), wait: 3 * 60e3, onStep: t => { $('soAiStep').textContent = t; } });
         if (!String(r?.text || '').trim()) throw new Error(r?.error === 'login' ? 'chưa đăng nhập ChatGPT' : r?.error || 'AI không trả lời');
-        this.fill(parseAI(r.text)); $('soAiStep').textContent = '';
+        this.fill(parseAI(r.text)); $('soAiStep').textContent = 'Đã điền bài và bình luận bên dưới. Sửa nếu cần, bấm Viết bằng AI lần nữa để có bản khác.'; $('soText').scrollIntoView?.({ block: 'center', behavior: 'smooth' });
       } catch (e) { $('soAiStep').textContent = 'AI chưa viết được: ' + e.message; }
       b.disabled = false;
     },
@@ -266,7 +277,7 @@
         if ((App.selected?.() || []).every(p => S.fbDone.ids.has(p.id))) $('soOnfacebook').checked = false;
       } catch (e) { fails++; log('err', `✗ Facebook: ${e.message}`); }
       toast(fails ? 'Có chỗ chưa xong, xem các dòng dưới nút đăng. Bấm lại chỉ gửi nơi còn lỗi.' : at ? 'Đã hẹn giờ hết.' : 'Đã đăng hết.', fails ? 8000 : 4000);
-      if (!fails) { $('soText').value = ''; $('soAt').value = ''; S.files = []; this.applyDefaults(); }
+      if (!fails) { $('soText').value = ''; $('soIdea').value = ''; $('soAt').value = ''; S.files = []; this.applyDefaults(); }
       btn.disabled = false; this.form(); this.refresh();
     },
     async refresh() {
@@ -275,6 +286,10 @@
       this.draw();
     },
     draw() {
+      // Threads / Instagram chưa kết nối: bỏ chọn và khoá ô, ghi rõ để khỏi bấm đăng rồi mới báo lỗi.
+      for (const p of SRV) { const on = S.accounts.some(a => a.provider === p), box = $('soOn' + p); box.disabled = !on; if (!on) box.checked = false;
+        box.parentElement.lastChild.textContent = NET[p] + (on ? '' : ' (chưa kết nối, xem cuối trang)'); }
+      this.form();
       $('soAcc').replaceChildren(...SRV.map(p => { const a = S.accounts.find(x => x.provider === p), name = NET[p];
         return h('div', { className: 'row', style: 'gap:8px;margin:6px 0' }, h('strong', { style: 'width:90px', textContent: name }),
           h('span', { className: 'grow ' + (a ? '' : 'muted'), textContent: a ? `@${a.username} · token tới ${fmtTime(Date.parse(a.expires_at))}` : 'Chưa kết nối' }),
