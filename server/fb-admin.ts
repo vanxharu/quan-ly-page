@@ -40,16 +40,22 @@ async function db(path, { method = 'GET', body, prefer } = {}) {
   if (!r.ok) throw new Error(`db ${path.split('?')[0]}: ${r.status} ${await r.text()}`);
   const t = await r.text(); return t ? JSON.parse(t) : null;
 }
-// Sửa kho (user_vault) của một tài khoản trên bản mới nhất. Máy khác ghi xen vào giữa lúc đọc và lúc ghi (cả kho là một dòng, vài MB)
-// thì đọc lại rồi sửa lại, không đè mất đơn / báo giá máy kia vừa lưu. [edit] sửa thẳng vào data, trả false = không cần ghi.
-async function editVault(uid, edit) {
+// Sửa kho (user_vault) của một tài khoản trên bản mới nhất. Máy khác ghi xen vào giữa lúc đọc và lúc ghi thì đọc lại rồi sửa lại,
+// không đè mất đơn / báo giá máy kia vừa lưu. Chỉ đọc đúng các phần [keys] (cả kho vài MB vì ảnh tin mẫu: đọc cả kho mỗi lần ghi
+// làm vượt 5 GB Egress của gói Supabase miễn phí) và ghi gộp các phần đó bằng hàm vault_patch. [edit] sửa thẳng vào data, trả false = không cần ghi.
+const vaultCols = keys => keys.map(k => `${k}:data->${k}`).join(',');
+async function vaultPatch(uid, parts, at) {
+  return (await db('rpc/vault_patch', { method: 'POST', body: { p_uid: String(uid), p_parts: parts, p_at: at } })) === true;
+}
+async function editVault(uid, keys, edit) {
   for (let i = 0; ; i++) {
-    const row = (await db(`user_vault?fb_user_id=eq.${uid}&select=data,updated_at`))?.[0], data = row?.data || {};
+    const row = (await db(`user_vault?fb_user_id=eq.${uid}&select=updated_at,${vaultCols(keys)}`))?.[0];
+    const data = Object.fromEntries(keys.filter(k => row?.[k] != null).map(k => [k, row[k]]));
     if (edit(data) === false) return data;
-    const body = { data, updated_at: new Date().toISOString() };
-    // shortcut: sau 5 lần vẫn bị ghi xen thì ghi đè như trước; cần khoá trong CSDL nếu nhiều máy ghi liên tục.
-    if (!row?.updated_at || i >= 5) { await db('user_vault?on_conflict=fb_user_id', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { fb_user_id: uid, ...body } }); return data; }
-    if ((await db(`user_vault?fb_user_id=eq.${uid}&updated_at=eq.${encodeURIComponent(row.updated_at)}&select=fb_user_id`, { method: 'PATCH', prefer: 'return=representation', body }))?.length) return data;
+    const parts = Object.fromEntries(keys.filter(k => data[k] !== undefined).map(k => [k, data[k]]));
+    // Sau 5 lần vẫn bị ghi xen (hoặc chưa có kho) thì gộp không kiểm mốc: vẫn chỉ thay đúng các phần này.
+    if (await vaultPatch(uid, parts, row?.updated_at && i < 5 ? row.updated_at : null)) return data;
+    if (i >= 5) throw new Error('Chưa ghi được kho (hàm vault_patch): chạy lại server/schema.sql.');
   }
 }
 // Mốc giờ mới của một phần trong kho: luôn lớn hơn mốc đang lưu (đồng hồ máy khác chạy nhanh hơn vẫn nhận bản này).
@@ -413,7 +419,7 @@ function doneMessage(group, text, name) {
 }
 // Ghi các trường đã đổi vào phần 'orders' (đọc lại bản mới nhất ngay trước khi ghi: PC/app vừa sửa thì không mất).
 // Trả mốc "at" mới của phần đơn nếu không máy nào sửa đơn từ lúc đọc (readAt) tới lúc ghi; có sửa xen vào → null, lượt sau đọc lại.
-const patchOrders = async (uid, patches, now, readAt) => { let same = false; const saved = await editVault(uid, d => {
+const patchOrders = async (uid, patches, now, readAt) => { let same = false; const saved = await editVault(uid, ['orders'], d => {
   if (!d.orders?.value) return false;
   const v = d.orders.value; same = d.orders.at === readAt;
   d.orders = bump(d.orders, now, { ...v, items: (v.items || []).map(o => patches[o.id] ? { ...o, ...patches[o.id], updatedAt: now } : o) });
@@ -512,7 +518,7 @@ function orderRec(providerOrderId, provider, l, q, now) {
     note: `Đơn dịch vụ #${providerOrderId} · ${q.payCode || ''} · lên theo giờ hẹn` };
 }
 // Ghi đơn mới + báo giá (sửa hoặc bỏ) vào kho, đọc lại bản mới nhất ngay trước khi ghi.
-const saveScheduled = (uid, q, made, done, now) => editVault(uid, d => {
+const saveScheduled = (uid, q, made, done, now) => editVault(uid, ['orders', 'quotes'], d => {
   if (!Object.keys(d).length) return false;
   const ov = d.orders?.value || { items: [], gone: {} }, qv = d.quotes?.value || { items: [], gone: {} };
   if (made.length) d.orders = bump(d.orders, now, { ...ov, items: [...(ov.items || []), ...made] });
@@ -547,7 +553,7 @@ async function postStateOf(q) {
 // huỷ hoặc đổi giờ. Trả báo giá mới nhất đã khoá, null = không được tạo lúc này.
 async function lockQuote(uid, q0, now) {
   let got = null;
-  await editVault(uid, d => {
+  await editVault(uid, ['quotes'], d => {
     got = null;
     const q = (d.quotes?.value?.items || []).find(x => x?.id === q0.id);
     if (!q || q.state !== 'paid' || Number(q.scheduleAt) !== Number(q0.scheduleAt) || now - Number(q.creatingAt || 0) < 180e3) return false;
@@ -689,14 +695,18 @@ async function vault_set({ userToken, parts, have }) {
   const id = await fbUser(userToken);
   if (!parts || typeof parts !== 'object') throw new Error('Thiếu dữ liệu.');
   if (JSON.stringify(parts).length > 15e6) throw new Error('Dữ liệu quá lớn (tối đa 15MB, thường do ảnh trong tin mẫu).');
-  const cur = await editVault(id, d => {
-    for (const [k, v] of Object.entries(parts)) {
-      if (!v || typeof v.at !== 'number') continue;
+  const keys = Object.keys(parts).filter(k => /^\w{1,40}$/.test(k) && parts[k] && typeof parts[k].at === 'number');
+  const cur = keys.length ? await editVault(id, keys, d => {
+    for (const k of keys) {
+      const v = parts[k];
       if (isList(v.value) && isList(d[k]?.value)) d[k] = bump(d[k], v.at, mergeLists(v.value, d[k].value));
       else if (!d[k] || v.at >= (d[k].at || 0)) d[k] = { at: v.at, value: v.value };
     }
-  });
-  return { user: id, data: changedParts(cur, have) };
+  }) : {};
+  // Trả máy gửi: phần vừa ghi mà bản trên máy chủ khác bản máy gửi (đã gộp), cộng phần khác đã đổi so với have (như vault_get, chỉ đọc mốc trước).
+  const out = Object.fromEntries(Object.entries(cur).filter(([k, v]) => v?.at !== parts[k]?.at));
+  const rest = await vault_get({ userToken, have: have && typeof have === 'object' ? { ...have, ...Object.fromEntries(Object.entries(cur).map(([k, v]) => [k, v?.at])) } : have });
+  return { user: id, data: { ...rest.data, ...out } };
 }
 
 // Đổi token đăng nhập ngắn hạn (1–2 giờ) của app thành token 60 ngày, kèm token Page lấy từ đó (không hết hạn).
@@ -974,7 +984,7 @@ async function paidWaits(now = Date.now(), rows = null) {
       } catch (e) { await db('logs', { method: 'POST', body: { page_id: String(q.pageKey), kind: 'error', detail: { where: 'paid_wait', message: e.message } } }).catch(() => {}); }
       marked[q.id] = now; // lỗi gửi (quá 24 giờ…) cũng không thử lại mỗi phút
     }
-    if (Object.keys(marked).length) await editVault(uid, d => {
+    if (Object.keys(marked).length) await editVault(uid, ['quotes'], d => {
       const v = d.quotes?.value; if (!v) return false;
       d.quotes = bump(d.quotes, now, { ...v, items: (v.items || []).map(q => marked[q.id] ? { ...q, waitSentAt: marked[q.id], updatedAt: now } : q) });
     });
