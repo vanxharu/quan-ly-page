@@ -4,7 +4,7 @@ const planner=fs.readFileSync(__dirname+'/../../js/planner.js','utf8').replace(/
 const section=planner.slice(planner.indexOf('  const metaCache = new Map();'),planner.indexOf('  async function scheduleAll('));
 function run(queue,metaPosts){
   const db={fbScheduleQueueV1:structuredClone(queue)},published=[],logs=[];
-  const ctx=vm.createContext({QUEUE:'fbScheduleQueueV1',DB:{get:async(k,f)=>structuredClone(db[k]??f),set:async(k,v)=>{db[k]=structuredClone(v);}},
+  const ctx=vm.createContext({saved:async()=>{},QUEUE:'fbScheduleQueueV1',DB:{get:async(k,f)=>structuredClone(db[k]??f),set:async(k,v)=>{db[k]=structuredClone(v);}},
     pageOf:i=>({id:i.pageKey,name:'Page '+i.pageKey,access_token:'t'}),inSel:()=>true,STATUS:{scheduled:['Đã hẹn trên FB'],posted:['Đã đăng'],scheduling:['Đang']},
     norm:v=>String(v||'').toLowerCase().replace(/\s+/g,' ').trim(),fmtTime:t=>String(t),refresh:()=>{},log:(c,t)=>logs.push(t),logLinks:()=>{},
     api:async()=>({data:metaPosts}),apiPaged:async()=>metaPosts,App:{planner:{},plannerRunning:new Set(),publish:async(p,text)=>{published.push(text);return {id:'NEW'};}},

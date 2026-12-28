@@ -68,7 +68,7 @@
     },
     async load(key) {
       const todo = [...S.next]; S.next = new Map(); S.errors = [];
-      await pool(todo, 5, async ([page, after]) => { try { const r = await App.pagePosts(page, { after }); if (this.key !== key) return; const have = new Set(S.posts.map(p => p.id)); S.posts.push(...r.posts.filter(p => !have.has(p.id))); if (r.after) S.next.set(page, r.after); } catch (e) { if (this.key === key) S.errors.push(`${page.name}: ${e.message}`); } });
+      await pool(todo, 5, async ([page, after]) => { try { const r = await App.pagePosts(page, { after }); if (this.key !== key) return; const have = new Set(S.posts.map(p => p.id)); S.posts.push(...r.posts.filter(p => !have.has(p.id))); if (r.after) S.next.set(page, r.after); } catch (e) { if (this.key === key) { S.errors.push(`${page.name}: ${e.message}`); S.next.set(page, after); } } }); // Page lỗi: giữ chỗ đọc dở, bấm Tải thêm là đọc lại
       if (this.key === key) this.draw();
     },
     async more(btn) { btn.disabled = true; await this.load(this.key); btn.disabled = false; },

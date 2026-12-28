@@ -125,7 +125,7 @@
     // Đóng app / tải lại trang trước khi đăng không mất bài. Chưa đọc xong nháp thì không lưu (khỏi ghi nháp rỗng đè mất bài).
     saveDraft() {
       if (!S.draftReady) return;
-      const d = { idea: $('soIdea').value, text: $('soText').value, comments: [...S.comments], auto: $('soAuto').checked, nets: this.picked(), kind: $('soKind').value, at: $('soAt').value, prompt: $('soPrompt').value, files: [...S.files] };
+      const d = { idea: $('soIdea').value, text: $('soText').value, comments: [...S.comments], auto: $('soAuto').checked, nets: this.picked(), kind: $('soKind').value, at: $('soAt').value, prompt: $('soPrompt').value, files: [...S.files], fbDone: { key: S.fbDone.key, ids: [...S.fbDone.ids] } };
       (d.idea.trim() || d.text.trim() || d.files.length ? DB.set(DRAFT_KEY, d) : DB.del(DRAFT_KEY)).catch(() => {});
     },
     applyDraft(d) {
@@ -135,6 +135,7 @@
       $('soAuto').checked = !!d.auto; $('soKind').value = d.kind === 'story' ? 'story' : 'feed';
       S.comments = d.comments?.length ? d.comments.slice(0, MAX_CM) : [''];
       S.files = (d.files || []).filter(f => f instanceof Blob); // ảnh / video giữ nguyên tệp trong IndexedDB
+      if (d.fbDone?.ids?.length) S.fbDone = { key: d.fbDone.key, ids: new Set(d.fbDone.ids) }; // Page đã lên bài này rồi: mở lại app bấm đăng tiếp không ra 2 bài
       if (d.prompt) this.drawPrompt(d.prompt);
       this.drawComments();
       $('soAiStep').textContent = 'Đã mở lại bài đang soạn dở (tự lưu trên máy này tới khi đăng xong).';
@@ -172,7 +173,7 @@
       this.fill(parseAI(raw)); $('soPaste').value = '';
     },
     fill(r) {
-      $('soText').value = r.post;
+      if (r.post) $('soText').value = r.post; // AI chỉ trả bình luận: giữ bài đang có
       if (r.comments.length) { S.comments = r.comments.slice(0, MAX_CM); $('soAuto').checked = true; }
       this.drawComments();
       toast(`Đã điền bài${r.comments.length ? ` và ${Math.min(r.comments.length, MAX_CM)} bình luận` : ''}. Sửa lại nếu cần rồi bấm đăng.`);
@@ -196,7 +197,7 @@
     // ── Mặc định ──
     applyDefaults() {
       const d = S.defaults;
-      for (const n of Object.keys(NET)) $('soOn' + n).checked = d.nets.includes(n);
+      for (const n of Object.keys(NET)) $('soOn' + n).checked = d.nets.includes(n) && !$('soOn' + n).disabled; // chưa kết nối (ô khoá) mà tích thì không bỏ tích được
       $('soAuto').checked = !!d.autoComment; $('soKind').value = d.kind === 'story' ? 'story' : 'feed';
       S.comments = d.comments?.length ? [...d.comments] : [''];
       this.drawPrompt(d.prompt); this.drawComments();

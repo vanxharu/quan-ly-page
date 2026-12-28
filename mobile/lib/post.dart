@@ -827,7 +827,9 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
 
   Future<void> chooseTime() async {
     final t = await pickPostTime(context, at, pageIds: chosen);
-    if (t != null && mounted) setState(() => at = t);
+    if (t == null || !mounted) return;
+    setState(() => at = t);
+    saveDraftSoon();
   }
 
   Future<void> post() async {
@@ -1003,6 +1005,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         at = null;
       }
     });
+    // Nhớ luôn nơi vừa bỏ chọn: mở lại màn Đăng bài không tự chọn lại Threads / Instagram đã lên rồi đăng lần hai.
+    if (left) await saveSocialChoice();
     await (left ? saveDraft() : clearDraft());
     if (!mounted) return alertLate();
     final firstId = done.values.firstWhere((id) => id.isNotEmpty, orElse: () => '');
@@ -1121,7 +1125,10 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 if (comments.length > 1)
-                  IconButton(icon: const Icon(Icons.close, size: 18), tooltip: 'Bỏ phần ${i + 2}', onPressed: lock ? null : () => setState(() => comments.removeAt(i).dispose())),
+                  IconButton(icon: const Icon(Icons.close, size: 18), tooltip: 'Bỏ phần ${i + 2}', onPressed: lock ? null : () {
+                    setState(() => comments.removeAt(i).dispose());
+                    saveDraftSoon();
+                  }),
               ],
             ),
           ),
@@ -1229,6 +1236,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         ..clear()
         ..addAll(picked);
     });
+    saveDraftSoon();
   }
 
   /// Lưới ảnh nhỏ (bài nhiều ảnh), mỗi ảnh có nút bỏ.
@@ -1343,7 +1351,12 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: button,
-            onChanged: lock ? null : (v) => setState(() => button = v),
+            onChanged: lock
+                ? null
+                : (v) {
+                    setState(() => button = v);
+                    saveDraftSoon();
+                  },
             title: const Text('Cho khách nhắn tin cho Page'),
             subtitle: Text(
               viaBs
@@ -1407,7 +1420,10 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
             const SizedBox(height: 6),
             Row(
               children: [
-                ChoiceChip(label: const Text('Đăng ngay'), selected: at == null, onSelected: lock ? null : (_) => setState(() => at = null)),
+                ChoiceChip(label: const Text('Đăng ngay'), selected: at == null, onSelected: lock ? null : (_) {
+                  setState(() => at = null);
+                  saveDraftSoon();
+                }),
                 const SizedBox(width: 6),
                 Flexible(
                   child: ChoiceChip(

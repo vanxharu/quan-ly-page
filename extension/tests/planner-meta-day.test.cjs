@@ -12,7 +12,7 @@ const day=(d,h)=>{const t=new Date();t.setDate(t.getDate()+d);t.setHours(h,0,0,0
     {id:'b',status:'approved',pageKey:'1',at:day(3,12),text:'Bài B trong app, ngày còn trống nên giữ nguyên giờ đã xếp'},
     {id:'c',status:'approved',pageKey:'1',at:day(3,19),text:'Bài C cùng ngày với bài B trong danh sách, phải dời sang ngày khác'},
     {id:'d',status:'approved',pageKey:'2',at:day(2,12),text:'Bài D của Page 2 cùng ngày nhưng khác Page nên không bị ảnh hưởng'}],fbScheduleSettingsV1:{}},logs=[];
-  const ctx=vm.createContext({Pure:W.Pure,QUEUE:'fbScheduleQueueV1',SETTINGS:'fbScheduleSettingsV1',DB:{get:async(k,f)=>structuredClone(db[k]??f),set:async(k,v)=>{db[k]=structuredClone(v);}},
+  const ctx=vm.createContext({Pure:W.Pure,saved:async()=>{},QUEUE:'fbScheduleQueueV1',SETTINGS:'fbScheduleSettingsV1',DB:{get:async(k,f)=>structuredClone(db[k]??f),set:async(k,v)=>{db[k]=structuredClone(v);}},
     pageOf:i=>({id:i.pageKey,name:'Page '+i.pageKey,access_token:'t'}),inSel:()=>true,STATUS:{scheduled:['Đã hẹn trên FB'],posted:['Đã đăng'],scheduling:['Đang']},
     getSettings:async()=>({windows:W.Pure.DEFAULT_WINDOWS,perDay:1,weekdays:[0,1,2,3,4,5,6],days:[],pages:{}}),cfgFor:s=>({windows:W.Pure.parseWindows(s.windows),perDay:s.perDay,weekdays:s.weekdays}),
     norm:v=>String(v||'').toLowerCase(),fmtTime:t=>String(t),refresh:()=>{},log:(c,t)=>logs.push(t),logLinks:()=>{},$:()=>({replaceChildren(){},disabled:false}),ensureGolden:async()=>{},

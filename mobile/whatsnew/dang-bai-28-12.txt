@@ -1,0 +1,13 @@
+SỬA LỖI
+• Đăng kèm Threads / Instagram: **không đăng trùng** khi thử lại.
+Trước: Một nơi bị lỗi, bạn thoát màn Đăng bài rồi mở lại thì Threads / Instagram đã lên bài lại được chọn sẵn, bấm Đăng ra 2 bài.
+Sau: Mở lại chỉ còn chọn nơi chưa đăng được.
+• Bản nháp ở Đăng bài: nhớ đủ những gì bạn đã chọn.
+Trước: Đổi Page, giờ hẹn, nút nhắn tin hoặc bỏ một ô bình luận mà app bị tắt ngang thì mở lại mất các lựa chọn đó.
+Sau: Đổi gì cũng được lưu ngay vào nháp.
+• Tạo nhiều bài: nhớ bài **có thể đã lên** do rớt mạng.
+Trước: Đang đăng cả loạt mà rớt mạng, tắt app rồi mở lại thì mất lời nhắc "có thể đã lên", dễ đăng lần hai.
+Sau: Lời nhắc vẫn còn sau khi mở lại app.
+• Bình luận tự động cho bài hẹn giờ: đi theo giờ mới.
+Trước: Đổi giờ bài hẹn thì bình luận vẫn chạy theo giờ cũ rồi báo lỗi.
+Sau: Bình luận chờ đúng lúc bài lên mới đăng (khi máy chủ mở lại).
