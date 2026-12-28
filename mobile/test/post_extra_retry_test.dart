@@ -89,11 +89,11 @@ void main() {
     }
 
     await t.pumpWidget(const MaterialApp(home: PostScreen()));
-    await settle(find.text('Đăng lên 2 Page + Threads, Instagram'));
+    await settle(find.text('Đăng ngay · 4 nơi'));
     await settle();
     expect(find.text('Bình luận nháp'), findsOneWidget);
 
-    await t.tap(find.text('Đăng lên 2 Page + Threads, Instagram'));
+    await t.tap(find.text('Đăng ngay · 4 nơi'));
     await t.pump(const Duration(milliseconds: 400));
     await t.tap(find.widgetWithText(FilledButton, 'Đăng'));
     await settle(find.text('Đăng xong 1/2 Page'));
@@ -106,7 +106,7 @@ void main() {
     // Còn Page B và Instagram: Page A, Threads không bị gửi lại.
     sent.clear();
     bad = false;
-    await t.tap(find.text('Đăng bài + Instagram'));
+    await t.tap(find.text('Đăng ngay · 2 nơi'));
     await settle(find.text('Đã đăng bài'));
     expect(sent, ['B', 'instagram']);
     expect(comments.length, 2);

@@ -7,7 +7,7 @@ import 'pageapi.dart';
 import 'post.dart';
 
 const socialNets = {'facebook': 'Facebook', 'threads': 'Threads', 'instagram': 'Instagram'};
-const _textLimit = {'facebook': 63206, 'threads': 500, 'instagram': 2200};
+const socialTextLimit = {'facebook': 63206, 'threads': 500, 'instagram': 2200};
 const _commentLimit = {'facebook': 8000, 'threads': 500, 'instagram': 2200};
 const maxSocialComments = 5;
 const _voice = 'Bạn là người viết nội dung mạng xã hội tiếng Việt, giọng gần gũi, tự nhiên như người thật chia sẻ, không sáo rỗng, tối đa 2 emoji và 2 hashtag.\n';
@@ -126,7 +126,7 @@ String checkSocialPost({
   if (at != null && at.isBefore(n.subtract(const Duration(minutes: 1)))) return 'Giờ đăng đã qua.';
   if (comments.length > maxSocialComments) return 'Tối đa $maxSocialComments bình luận nối tiếp.';
   for (final p in socialNets.keys.where(nets.contains)) {
-    if (text.length > _textLimit[p]!) return '${socialNets[p]} cho tối đa ${_textLimit[p]} ký tự (bài đang có ${text.length}). Rút ngắn bài hoặc bỏ chọn ${socialNets[p]}.';
+    if (text.length > socialTextLimit[p]!) return '${socialNets[p]} cho tối đa ${socialTextLimit[p]} ký tự (bài đang có ${text.length}). Rút ngắn bài hoặc bỏ chọn ${socialNets[p]}.';
     final i = comments.indexWhere((c) => c.length > _commentLimit[p]!);
     if (i >= 0) return '${socialNets[p]}: bình luận ${i + 1} dài ${comments[i].length} ký tự, tối đa ${_commentLimit[p]}.';
   }
