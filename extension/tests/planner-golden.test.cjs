@@ -11,7 +11,7 @@ posts.push({created_time:at(11,21),reactions:{summary:{total_count:5000}}});
 (async()=>{
   const W={MetaAIProtocol:{}};W.window=W;vm.createContext(W);vm.runInContext(fs.readFileSync(root+'lib/pure.js','utf8'),W);
   const db={fbScheduleSettingsV1:{goldenHours:true},fbScheduleQueueV1:[]},logs=[];let asked=0;
-  const ctx=vm.createContext({Pure:W.Pure,SETTINGS:'fbScheduleSettingsV1',QUEUE:'fbScheduleQueueV1',DB:{get:async(k,f)=>structuredClone(db[k]??f),set:async(k,v)=>{db[k]=structuredClone(v);}},
+  const ctx=vm.createContext({Pure:W.Pure,SETTINGS:'fbScheduleSettingsV1',saved:async()=>{},QUEUE:'fbScheduleQueueV1',DB:{get:async(k,f)=>structuredClone(db[k]??f),set:async(k,v)=>{db[k]=structuredClone(v);}},
     App:{planner:{},pageById:id=>({id,name:'Page '+id,access_token:'t'}),isSelected:()=>true},apiPaged:async()=>posts,
     pageOf:i=>({id:i.pageKey}),getSettings:async()=>({windows:W.Pure.DEFAULT_WINDOWS,perDay:1,weekdays:[0,1,2,3,4,5,6],days:[],pages:{},...db.fbScheduleSettingsV1}),
     $:()=>({replaceChildren(){}}),metaBusy:async()=>[],log:(c,t)=>logs.push(t),refresh:()=>{},confirm:()=>(asked++,true),Date,Map,Set,Math,Number,String,Object,Promise,JSON,Array});

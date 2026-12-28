@@ -100,6 +100,8 @@ void main() {
     expect(sent, ['A', 'threads', 'instagram']);
     await t.tap(find.text('Đóng'));
     await settle();
+    // Thoát rồi mở lại màn cũng chỉ còn chọn nơi lỗi.
+    expect((await SharedPreferences.getInstance()).getStringList('postExtraNets'), ['instagram']);
 
     // Còn Page B và Instagram: Page A, Threads không bị gửi lại.
     sent.clear();

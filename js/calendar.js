@@ -32,17 +32,19 @@
         const lists = await pool(pages, 5, async p => {
           const [posts, sched] = await Promise.all([
             to > Date.now() - 864e5 * 400 && from < Date.now() ? apiPaged(`/${p.id}/posts`, { fields: 'id,message,created_time,permalink_url,full_picture', since: Math.floor(from / 1000), until: Math.floor(Math.min(to, Date.now()) / 1000), limit: 100 }, p.access_token, 2).catch(e => { errors.push(`${p.name}: ${e.message}`); return []; }) : [],
-            to > Date.now() ? apiPaged(`/${p.id}/scheduled_posts`, { fields: 'id,message,scheduled_publish_time,full_picture', limit: 100 }, p.access_token).catch(() => []) : []]);
+            to > Date.now() ? apiPaged(`/${p.id}/scheduled_posts`, { fields: 'id,message,scheduled_publish_time,full_picture', limit: 100 }, p.access_token).catch(e => { errors.push(`${p.name}: ${e.message}`); return []; }) : []]);
           return [...posts.map(x => ({ type: 'posted', at: new Date(x.created_time).getTime(), text: x.message, page: p, link: x.permalink_url, img: x.full_picture || '' })),
             ...sched.map(x => ({ type: 'fb', at: x.scheduled_publish_time * 1000, text: x.message, page: p, fbId: x.id, img: x.full_picture || '' }))];
         });
         const known = new Set(lists.flat().map(x => x.fbId));
         const srv = to > Date.now() ? (await App.serverPosts().catch(e => { errors.push('Lịch trên máy chủ: ' + e.message); return []; })).filter(p => App.isSelected(p.page.id) && !known.has(p.id)) : [];
         fbCache.set(key, [...lists.flat(), ...srv.map(x => ({ type: x.failed ? 'error' : 'fb', at: x.scheduled_publish_time * 1000, text: x.message, page: x.page, fbId: x.id, img: x.full_picture || '' }))]);
+        if (month.getFullYear() !== y || month.getMonth() !== m || !$('caGrid')) return; // đã bấm sang tháng khác trong lúc tải
         $('caLog').replaceChildren(...errors.map(e => h('div', { className: 'status err', textContent: e })));
       }
       const queue = (await DB.get('fbScheduleQueueV1', [])).filter(i => i.at && !['scheduled', 'posted'].includes(i.status) && App.isSelected(App.planner.pageOf(i)?.id))
-        .map(i => ({ type: ['error', 'missed'].includes(i.status) ? 'error' : 'queue', at: i.at, text: i.text, page: App.planner.pageOf(i), id: i.id, img: i.imageData || '' }));
+        .map(i => ({ type: ['error', 'missed'].includes(i.status) ? 'error' : 'queue', at: i.at, text: i.text, page: App.planner.pageOf(i), id: i.id, img: /^data:video/.test(i.imageData || '') ? '' : i.imageData || '', busy: i.status === 'scheduling' }));
+      if (month.getFullYear() !== y || month.getMonth() !== m) return;
       const events = [...fbCache.get(key), ...queue].filter(e => e.at >= from && e.at < to).sort((a, b) => a.at - b.at);
       const today = new Date().toDateString();
       $('caGrid').replaceChildren(...['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(d => h('div', { className: 'dow', textContent: d })),
@@ -54,7 +56,7 @@
             h('div', { className: 'num', textContent: d.getDate() }),
             // Mỗi bài: ảnh nhỏ của bài (có avatar Page đè góc) + giờ + đầu nội dung, giống Business Suite.
             ...evs.slice(0, 4).map(e => h(e.link ? 'a' : 'span', { className: 'ev ev-rich ' + e.type, href: e.link || undefined, target: e.link ? '_blank' : undefined, rel: 'noopener',
-              draggable: e.type === 'queue', ondragstart: ev => ev.dataTransfer.setData('text/plain', e.id),
+              draggable: e.type === 'queue' && !e.busy, ondragstart: ev => ev.dataTransfer.setData('text/plain', e.id),
               title: `${new Date(e.at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} · ${e.page?.name || ''}\n${e.text || ''}` },
               h('span', { className: 'ev-media' }, e.img ? h('img', { src: e.img, alt: '', loading: 'lazy' }) : h('span', { className: 'ev-noimg' }),
                 h('span', { className: 'ev-avatar' }, App.avatar(e.page?.name || 'Page', App.pageAvatarUrl(e.page), 14))),

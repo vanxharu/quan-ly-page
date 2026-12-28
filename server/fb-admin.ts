@@ -1272,7 +1272,7 @@ async function socialStep(row) {
     if (!acc) return fail(`Đã ngắt kết nối ${c.name}.`);
     const T = acc.token, A = `${c.api}/${acc.account_id}`, media = row.media || [], cont = { ...(row.containers || {}) }, ig = row.provider === 'instagram';
     const ready = async id => { const s = await sapi(`${c.api}/${id}`, { fields: c.status, access_token: T }); const st = s.status || s.status_code;
-      if (st === 'ERROR' || st === 'EXPIRED') throw new Error(`${c.name} không xử lý được ảnh / video: ${s.error_message || st}`); return st === 'FINISHED' || st === 'PUBLISHED'; };
+      if (st === 'ERROR' || st === 'EXPIRED') throw new Error(`${c.name} không xử lý được ảnh / video: ${s.error_message || st}`); return st === 'FINISHED' || st === 'PUBLISHED' ? st : ''; };
     const item = (m, child) => ig
       ? { [m.type === 'video' ? 'video_url' : 'image_url']: m.url, media_type: row.kind === 'story' ? 'STORIES' : child ? (m.type === 'video' ? 'VIDEO' : undefined) : (m.type === 'video' ? 'REELS' : undefined), is_carousel_item: child || undefined }
       : { [m.type === 'video' ? 'video_url' : 'image_url']: m.url, media_type: m.type === 'video' ? 'VIDEO' : 'IMAGE', is_carousel_item: child || undefined };
@@ -1285,7 +1285,12 @@ async function socialStep(row) {
       } else cont.parent = (await sapi(`${A}/${c.create}`, { ...(media[0] ? item(media[0], false) : { media_type: 'TEXT' }), ...caption, access_token: T }, 'POST')).id;
       await patch({ containers: cont, status: 'processing' });
     }
-    if (!(await ready(cont.parent))) { await patch({ step_at: null }); return 'processing'; }
+    const state = await ready(cont.parent);
+    if (!state) { await patch({ step_at: null }); return 'processing'; }
+    if (state === 'PUBLISHED') { // lượt trước đã đăng nhưng rớt mạng trước khi nhận mã bài: không đăng lần nữa
+      await patch({ status: 'published', error: '', done_at: new Date().toISOString(), step_at: null, ...(row.comment_state === 'pending' ? { comment_state: 'error', comment_error: 'Bài đã lên nhưng mất kết nối nên chưa bình luận được, bạn tự bình luận giúp.' } : {}) });
+      await socialCleanup(row); return 'published';
+    }
     const pub = await sapi(`${A}/${c.publish}`, { creation_id: cont.parent, access_token: T }, 'POST');
     const link = await sapi(`${c.api}/${pub.id}`, { fields: 'permalink', access_token: T }).then(r => r.permalink || '', () => '');
     const done_at = new Date().toISOString();
@@ -1355,6 +1360,15 @@ async function fbCommentsDue(now = Date.now()) {
     const ids = [...(r.comment_ids || [])], patch = b => db(`post_comments?id=eq.${r.id}`, { method: 'PATCH', body: b });
     try {
       const tok = await pageToken(r.page_id); if (!tok) throw new Error('Máy chủ không còn token Page.');
+      if (!ids.length) { // giờ hẹn có thể đã đổi sau khi giữ bình luận: chờ theo giờ mới, không bình luận vào bài còn ẩn
+        const p = await fb(`/${r.post_id}?fields=is_published,scheduled_publish_time`, tok).catch(() => ({}));
+        if (p.is_published === false) {
+          const held = (await db(`scheduled_posts?post_id=eq.${r.post_id}&status=eq.pending&select=publish_at`))?.[0]?.publish_at;
+          const at = held ? Date.parse(held) : Number(p.scheduled_publish_time) * 1000 || 0;
+          if (at > now) { await patch({ publish_at: new Date(at).toISOString(), error: '' }); continue; }
+          throw new Error('Bài chưa lên Facebook.');
+        }
+      }
       for (let i = ids.length; i < r.comments.length; i++) { ids.push((await fb(`/${r.post_id}/comments`, tok, { message: r.comments[i] })).id); await patch({ comment_ids: ids }); }
       await patch({ status: 'done', error: '', done_at: new Date(now).toISOString() }); n++;
     } catch (e) {

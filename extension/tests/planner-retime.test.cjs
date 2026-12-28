@@ -9,7 +9,7 @@ const section=planner.slice(planner.indexOf('  const metaCache = new Map();'),pl
     {id:'soon',status:'approved',pageKey:'1',at:now+5*60e3,text:'Bài sắp tới giờ trong 5 phút, nội dung thứ hai khác hẳn bài một'},
     {id:'ok',status:'approved',pageKey:'2',at:now+2*86400e3,text:'Bài còn giờ hợp lệ trong tương lai, nội dung thứ ba riêng biệt'}],fbScheduleSettingsV1:{}},published=[],logs=[];
   const window={MetaAIProtocol:{}};window.window=window;vm.createContext(window);vm.runInContext(fs.readFileSync(root+'lib/pure.js','utf8'),window);
-  const ctx=vm.createContext({Pure:window.Pure,QUEUE:'fbScheduleQueueV1',SETTINGS:'fbScheduleSettingsV1',DB:{get:async(k,f)=>structuredClone(db[k]??f),set:async(k,v)=>{db[k]=structuredClone(v);}},
+  const ctx=vm.createContext({Pure:window.Pure,saved:async()=>{},QUEUE:'fbScheduleQueueV1',SETTINGS:'fbScheduleSettingsV1',DB:{get:async(k,f)=>structuredClone(db[k]??f),set:async(k,v)=>{db[k]=structuredClone(v);}},
     pageOf:i=>({id:i.pageKey,name:'Page '+i.pageKey,access_token:'t'}),inSel:()=>true,STATUS:{scheduled:['Đã hẹn trên FB'],posted:['Đã đăng'],scheduling:['Đang']},
     getSettings:async()=>({windows:window.Pure.DEFAULT_WINDOWS,perDay:1,weekdays:[0,1,2,3,4,5,6],days:[],pages:{}}),
     cfgFor:(s)=>({windows:window.Pure.parseWindows(s.windows),perDay:s.perDay,weekdays:s.weekdays}),

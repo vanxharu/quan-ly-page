@@ -320,7 +320,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
 
   Future<void> saveDraft() {
     if (!_draftLoaded) return bulkDraftSaving;
-    final snap = <DraftRow>[for (final i in items) (page: i.page.id, text: i.text.text, image: i.image, at: i.at, want: i.wantImage), ..._otherPages];
+    final snap = <DraftRow>[for (final i in items) (page: i.page.id, text: i.text.text, image: i.image, at: i.at, want: i.wantImage, unsure: i.unsure), ..._otherPages];
     return bulkDraftSaving = bulkDraftSaving.then((_) async => writeDraftDir(await _dir(), snap, keep: session.token != null));
   }
 
@@ -348,7 +348,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         if (page == null) {
           _otherPages.add(r);
         } else {
-          out.add(BulkItem(page, r.text, image: r.image, at: r.at)..wantImage = r.want);
+          out.add(BulkItem(page, r.text, image: r.image, at: r.at)..wantImage = r.want..unsure = r.unsure);
         }
       }
       if (mounted && out.isNotEmpty) setState(() => items.insertAll(0, out));
@@ -470,7 +470,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         if (text == null || text.trim().isEmpty) continue;
         if (!mounted) {
           // Đã rời màn khi bài đang tạo xong: cất bài (chữ + ảnh) vào nháp, mở lại Tạo nhiều bài là thấy; không tạo bài kế tiếp.
-          final row = (page: job.page.id, text: text.trim(), image: image, at: nextFreeSlot(job.page.id), want: withImage);
+          final row = (page: job.page.id, text: text.trim(), image: image, at: nextFreeSlot(job.page.id), want: withImage, unsure: false);
           made++;
           await (bulkDraftSaving = bulkDraftSaving.then((_) async {
             final d = await _dir();
@@ -640,6 +640,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
       onError: (i, err) {
         mark(i, 'err', err);
         update(() => i.error = err);
+        saveDraft(); // giữ dấu "có thể đã lên" kể cả khi app bị tắt giữa loạt
       },
       instant: instant,
     );
@@ -999,8 +1000,8 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
   }
 }
 
-/// want: bài bật "Tạo ảnh" (chưa có ảnh thì chưa cho hẹn).
-typedef DraftRow = ({String page, String text, Uint8List? image, DateTime? at, bool want});
+/// want: bài bật "Tạo ảnh" (chưa có ảnh thì chưa cho hẹn). unsure: lần đăng trước rớt mạng, có thể đã lên.
+typedef DraftRow = ({String page, String text, Uint8List? image, DateTime? at, bool want, bool unsure});
 
 /// Ghi bản nháp an toàn khi app bị tắt giữa chừng: ghi hết vào thư mục tạm rồi mới đổi tên thay bản cũ
 /// (lúc nào trên máy cũng còn một bản đầy đủ). [keep] = false (đã đăng xuất) hoặc danh sách rỗng → xoá nháp.
@@ -1018,7 +1019,7 @@ Future<void> writeDraftDir(Directory dir, List<DraftRow> snap, {bool keep = true
     final list = [];
     for (final (n, i) in snap.indexed) {
       if (i.image != null) await File('${tmp.path}/$n.img').writeAsBytes(i.image!);
-      list.add({'page': i.page, 'text': i.text, 'img': i.image != null, 'want': i.want, 'at': i.at?.millisecondsSinceEpoch});
+      list.add({'page': i.page, 'text': i.text, 'img': i.image != null, 'want': i.want, 'unsure': i.unsure, 'at': i.at?.millisecondsSinceEpoch});
     }
     await File('${tmp.path}/items.json').writeAsString(jsonEncode(list), flush: true);
     if (await old.exists()) await old.delete(recursive: true);
@@ -1044,7 +1045,7 @@ Future<List<DraftRow>> readDraftDir(Directory dir) async {
     if (j is! Map) continue;
     final img = j['img'] == true ? await File('${d.path}/$n.img').readAsBytes() : null;
     final at = j['at'] is int ? DateTime.fromMillisecondsSinceEpoch(j['at']) : null;
-    out.add((page: '${j['page']}', text: '${j['text'] ?? ''}', image: img, at: at, want: j['want'] == true));
+    out.add((page: '${j['page']}', text: '${j['text'] ?? ''}', image: img, at: at, want: j['want'] == true, unsure: j['unsure'] == true));
   }
   return out;
 }

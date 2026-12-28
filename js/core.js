@@ -722,6 +722,11 @@ App.publish = async (page, text, imageData, when = 0, options = {}) => {
   }
   return api(`/${page.id}/feed`, { message: text, ...sched }, 'POST', page.access_token);
 };
+// Vừa đăng / hẹn (kể cả lỗi giữa chừng): Lịch nội dung và Bài đã đăng phải đọc lại, không dùng danh sách nhớ tạm 3 phút.
+App.postsChanged = () => { App.postsAt = Date.now(); App.forgetServerPosts?.(); };
+{ const publish = App.publish; App.publish = async (...args) => { try { return await publish(...args); } finally { App.postsChanged(); } }; }
+// Rớt mạng lúc gửi (không có mã lỗi Facebook): bài có thể đã lên, phải hỏi trước khi gửi lại.
+App.maybePosted = e => !!e?.maybePosted || !e?.code && /failed to (fetch|send a request)|networkerror|load failed/i.test(e?.message || '');
 // Link mở đúng chỗ trên Meta: danh sách bài đã lên lịch của Page trong Meta Business Suite, hoặc bài đã đăng.
 App.metaScheduledUrl=pageId=>`https://business.facebook.com/latest/posts/scheduled_posts?asset_id=${encodeURIComponent(String(pageId||''))}`;
 App.metaPostUrl=postId=>`https://www.facebook.com/${encodeURIComponent(String(postId||''))}`;
@@ -901,8 +906,8 @@ App.show = showTab;
 // Mở lại tab trong 3 phút với cùng Page: giữ dữ liệu đã tải, không đọc lại Facebook (nút Tải lại / đổi Page vẫn đọc mới).
 // panel là phần tử khi showTab gọi refresh; gọi refresh() không đối số = buộc tải lại. Trả null = dùng lại; ngược lại gọi hàm trả về khi tải xong.
 App.reuseLoad = (panel, st) => { const key = App.selected().map(p => p.id).join();
-  if (panel instanceof Element && st.key === key && Date.now() - st.at < 180e3) return null;
-  return () => { st.key = key; st.at = Date.now(); }; };
+  if (panel instanceof Element && st.key === key && Date.now() - st.at < 180e3 && !(App.postsAt >= st.at)) return null;
+  const at = Date.now(); return () => { st.key = key; st.at = at; }; }; // tính từ lúc bắt đầu tải: bài đăng trong lúc tải vẫn được đọc lại
 App.current = () => current;
 App.setSelected = ids => {
   const next = new Set(ids.map(String).filter(id => App.pageById(id)));

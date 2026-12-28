@@ -78,6 +78,9 @@
     async refresh() {
       if(!$('plCfg'))return; // Có thể nhận bài AI trước lần mở tab Lịch đăng.
       App.posting?.refresh();
+      // Danh sách sắp vẽ lại khi bạn đang gõ dở một bài: lưu chữ trước, không để mất.
+      const typing = document.activeElement; if (typing?.closest?.('#plList')) typing.blur();
+      await saved();
       const s = await getSettings();
       let queue = await DB.get(QUEUE, []);
       // "Đang lên lịch…" còn lại từ lần trước (app đóng / tải lại giữa chừng): không còn chạy nữa → báo lỗi để bạn kiểm tra rồi lên lịch lại.
@@ -92,6 +95,7 @@
       App.planner.messageButtonDefault = !!s.messageButton;
       // Tự đối chiếu với lịch Meta khi mở tab (tối đa 2 phút/lần, im lặng nếu không có gì đổi).
       if (Date.now() - (App.planner.lastReconcile || 0) > 120e3) { App.planner.lastReconcile = Date.now(); reconcile({ quiet: true }).catch(() => {}); }
+      if (scope !== 'default' && !App.isSelected(scope)) scope = 'default'; // Page đang chỉnh vừa bị bỏ chọn: ô chọn hiện Mặc định thì phải sửa đúng Mặc định
       drawCfg(s); drawDays(s);
       const list = queue.filter(i => inSel(i) && (!filterStatus || i.status === filterStatus))
         .sort((a, b) => (a.at || 0) - (b.at || 0));
@@ -104,9 +108,11 @@
   const refresh = () => App.tabs.planner.refresh();
   App.planner.revealDrafts=()=>{filterStatus='draft';if($('plStatus'))$('plStatus').value='draft';return refresh();};
   const log = (cls, t) => $('plLog').append(h('div', { className: 'status ' + cls, textContent: t }));
-  async function patch(id, change) {
-    const queue = await DB.get(QUEUE, []);
-    await DB.set(QUEUE, queue.map(i => i.id === id ? { ...i, ...change } : i));
+  // Các lần sửa nối đuôi nhau: gõ chữ xong bấm Duyệt ngay (2 lần đọc rồi ghi cả danh sách) không ghi đè mất chữ vừa gõ.
+  let writes = Promise.resolve();
+  const saved = () => writes.catch(() => {});
+  function patch(id, change) {
+    return writes = saved().then(async () => DB.set(QUEUE, (await DB.get(QUEUE, [])).map(i => i.id === id ? { ...i, ...change } : i)));
   }
 
   function choosePage(item, locked) {
@@ -139,7 +145,7 @@
     const page = pageOf(i), [label, tone] = STATUS[i.status] || [i.status, 'pending'];
     const locked = ['scheduled', 'posted', 'scheduling'].includes(i.status);
     return h('div', { className: 'qitem' },
-      i.imageData ? h('img', { className: 'thumb', src: i.imageData, alt: '', style: 'width:64px;height:64px' }) : h('span'),
+      i.imageData ? h(i.imageData.startsWith('data:video/') ? 'video' : 'img', { className: 'thumb', src: i.imageData, alt: '', muted: true, style: 'width:64px;height:64px' }) : h('span'),
       h('div', {},
         h('div', { className: 'meta' },
           h('div', { className: 'planner-page-picker', title: page ? `${page.name} · ID ${page.id}` : i.pageName || 'Chọn Page nhận bài' },
@@ -160,7 +166,7 @@
       h('div', { className: 'acts' },
         !i.aiGenerating&&!(i.slot&&!String(i.text||'').trim())&&(!i.imageRequired||!!i.imageData)&&['draft', 'error', 'missed'].includes(i.status) ? h('button', { className: 'btn btn-soft btn-sm', textContent: '✓ Duyệt', onclick: () => patch(i.id, { status: 'approved', error: '' }).then(refresh) }) : null,
         i.status === 'approved' ? h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Bỏ duyệt', onclick: () => patch(i.id, { status: 'draft' }).then(refresh) }) : null,
-        i.status === 'approved' ? h('button', { className: 'btn btn-primary btn-sm', textContent: 'Lên lịch', onclick: () => scheduleOne(i).then(refresh) }) : null,
+        i.status === 'approved' ? h('button', { className: 'btn btn-primary btn-sm', textContent: 'Lên lịch', onclick: e => { e.target.disabled = true; e.target.textContent = 'Đang lên lịch…'; return scheduleOne(i).then(refresh); } }) : null,
         i.status === 'scheduled' && page ? App.metaLink(App.metaScheduledUrl(page.id)) : null,
         i.status === 'posted' && i.fbPostId ? App.metaLink(App.metaPostUrl(i.fbPostId), 'Xem bài ↗') : null,
         h('button', { className: 'btn btn-danger btn-sm', textContent: 'Xoá', onclick: () => askDelete([i]) })));
@@ -209,7 +215,7 @@
     const failed = [], keep = new Set(); let cancelled = 0;
     if (cancelFb) await pool(items.filter(i => i.status === 'scheduled' && i.fbPostId), 3, async i => {
       const page = pageOf(i);
-      try { if (!page) throw Error('Page chưa kết nối'); await api(`/${i.fbPostId}`, {}, 'DELETE', page.access_token); cancelled++; }
+      try { if (!page) throw Error('Page chưa kết nối'); await App.dropScheduled({ id: i.fbPostId, page, server: i.viaServer }); cancelled++; }
       catch (e) { failed.push(`${page?.name || i.pageName || 'Page'}: ${e.message}`); keep.add(i.id); }
     });
     const ids = new Set(items.map(i => i.id).filter(id => !keep.has(id)));
@@ -233,7 +239,7 @@
     const r = await apiPaged(`/${page.id}/scheduled_posts`, { fields: 'id,message,scheduled_publish_time', limit: 100 }, page.access_token); // hẹn hơn 100 bài: đọc hết, không thì xếp trùng giờ / trùng bài
     const list = r.map(p => ({ id: p.id, message: p.message || '', at: Number(p.scheduled_publish_time) * 1000 || 0 }));
     // Bài máy chủ bot giữ lịch (vd hẹn từ điện thoại) cũng chiếm giờ của Page: tính vào để không trùng giờ / trùng bài.
-    for (const p of await App.serverPosts?.({ fresh }).catch(() => []) || []) if (p.page.id === page.id && !p.failed && !list.some(x => x.id === p.id)) list.push({ id: p.id, message: p.message || '', at: p.scheduled_publish_time * 1000 });
+    for (const p of await App.serverPosts?.({ fresh }).catch(() => []) || []) if (p.page.id === page.id && !p.failed && !list.some(x => x.id === p.id)) list.push({ id: p.id, message: p.message || '', at: p.scheduled_publish_time * 1000, server: true });
     metaCache.set(page.id, { at: Date.now(), list });
     return list;
   }
@@ -316,7 +322,7 @@
     const pages = [...new Map(queue.filter(inSel).map(pageOf).filter(Boolean).map(p => [p.id, p])).values()];
     if (!pages.length) return quiet ? null : log('err', 'Chưa có bài nào thuộc Page đang chọn.');
     const changes = new Map(), extra = [], failed = [];
-    let linked = 0, gone = 0, unseen = 0, onMeta = 0, ok = 0;
+    let linked = 0, gone = 0, moved = 0, unseen = 0, onMeta = 0, ok = 0;
     for (const page of pages) {
       let list; try { list = await metaScheduled(page, { fresh: !quiet }); } catch (e) { failed.push(`${page.name}: ${e.message}`); continue; }
       onMeta += list.length;
@@ -327,16 +333,18 @@
         // Bản cũ báo nhầm "đã bị huỷ ngoài app" cho video (mã video, không phải mã bài) → trả lại trạng thái đã hẹn.
         if (i.status === 'error' && i.fbPostId && !/_/.test(i.fbPostId) && /^Không còn trong lịch hẹn/.test(i.error || '') && i.at > Date.now()) { changes.set(i.id, { status: 'scheduled', error: '' }); continue; }
         if (i.fbPostId && i.status === 'scheduled') {
+          const onList = list.find(p => p.id === i.fbPostId);
+          if (onList?.at && Math.abs(onList.at - i.at) > 60e3) { changes.set(i.id, { at: onList.at }); moved++; } // đổi giờ ở Business Suite / điện thoại
           // Bài đã hẹn (có mã) mà Meta không còn và chưa tới giờ: đã bị huỷ ngoài app.
           // Chỉ xét mã bài dạng "page_post": video trả mã video, bài có nút nhắn tin hẹn qua máy chủ bot không nằm trong lịch Meta → không phải bị huỷ.
-          if (i.at > Date.now() + 60e3 && /_/.test(i.fbPostId) && !i.viaServer && !list.some(p => p.id === i.fbPostId)) { changes.set(i.id, { status: 'error', error: 'Không còn trong lịch hẹn của Meta (đã bị huỷ ngoài app). Duyệt lại nếu muốn hẹn lại.' }); gone++; }
+          if (i.at > Date.now() + 60e3 && /_/.test(i.fbPostId) && !i.viaServer && !onList) { changes.set(i.id, { status: 'error', error: 'Không còn trong lịch hẹn của Meta (đã bị huỷ ngoài app). Duyệt lại nếu muốn hẹn lại.' }); gone++; }
           continue;
         }
         if (!['scheduled', 'approved', 'error', 'missed', 'draft'].includes(i.status) || i.fbPostId) continue;
         const hit = matchOnMeta(i, list, taken);
         if (!hit) { if (i.status === 'scheduled' && i.at > Date.now()) unseen++; continue; }
         taken.add(hit.id); linked++;
-        changes.set(i.id, { status: 'scheduled', fbPostId: hit.id, at: hit.at || i.at, viaBusinessSuite: false, pageKey: page.id, pageName: page.name,
+        changes.set(i.id, { status: 'scheduled', fbPostId: hit.id, at: hit.at || i.at, viaBusinessSuite: false, viaServer: !!hit.server, pageKey: page.id, pageName: page.name,
           error: i.status === 'scheduled' ? '' : 'Đã có trên lịch hẹn của Meta — không hẹn lại để tránh đăng trùng.' });
       }
       const n = list.filter(p => !taken.has(p.id)).length;
@@ -344,7 +352,7 @@
     }
     if (changes.size) await DB.set(QUEUE, (await DB.get(QUEUE, [])).map(i => changes.has(i.id) ? { ...i, ...changes.get(i.id) } : i));
     if (!quiet || changes.size) {
-      if (changes.size || !quiet) log(failed.length ? 'err' : 'ok', `Đối chiếu Meta (${pages.length} Page): Meta đang có ${onMeta} bài hẹn · ${ok} bài trong danh sách đã khớp sẵn${linked ? ` · vừa gắn thêm ${linked} bài` : ''}${gone ? `, ${gone} bài đã bị huỷ ngoài app` : ''}${unseen ? `, ${unseen} bài hẹn qua Business Suite chưa thấy trên lịch Meta (mở Business Suite › Bài đã lên lịch để kiểm tra)` : ''}.${failed.length ? ' Chưa đọc được: ' + failed.join('; ') : ''}`);
+      if (changes.size || !quiet) log(failed.length ? 'err' : 'ok', `Đối chiếu Meta (${pages.length} Page): Meta đang có ${onMeta} bài hẹn · ${ok} bài trong danh sách đã khớp sẵn${linked ? ` · vừa gắn thêm ${linked} bài` : ''}${moved ? `, ${moved} bài đã đổi giờ ngoài app` : ''}${gone ? `, ${gone} bài đã bị huỷ ngoài app` : ''}${unseen ? `, ${unseen} bài hẹn qua Business Suite chưa thấy trên lịch Meta (mở Business Suite › Bài đã lên lịch để kiểm tra)` : ''}.${failed.length ? ' Chưa đọc được: ' + failed.join('; ') : ''}`);
       if (!quiet && extra.length) { log('pending', `Trên Meta còn bài hẹn không có trong danh sách này: ${extra.map(x => `${x.page.name} (${x.n})`).join(', ')}. Nhớ tránh trùng nội dung với các bài đó.`); logLinks(extra.map(x => x.page)); }
       if (changes.size) refresh();
     }
@@ -356,7 +364,7 @@
     if (busyItems.has(item.id)) return 'skip';
     busyItems.add(item.id);
     // Đọc lại bài: trong lúc chờ các bài trước, bạn có thể đã sửa, bỏ duyệt hoặc xoá.
-    try { const i = (await DB.get(QUEUE, [])).find(x => x.id === item.id); return i?.status === 'approved' ? await scheduleItem(i) : 'skip'; }
+    try { await saved(); const i = (await DB.get(QUEUE, [])).find(x => x.id === item.id); return i?.status === 'approved' ? await scheduleItem(i) : 'skip'; }
     finally { busyItems.delete(item.id); }
   }
   const busyItems = new Set();
@@ -376,7 +384,7 @@
     const taken = new Set(queue.map(x => x.fbPostId).filter(Boolean));
     const hit = onMeta && matchOnMeta(i, onMeta, taken);
     if (hit) {
-      await patch(i.id, { status: 'scheduled', fbPostId: hit.id, at: hit.at || i.at, viaBusinessSuite: false, pageKey: page.id, pageName: page.name, error: 'Đã có trên lịch hẹn của Meta — không hẹn lại để tránh đăng trùng.' });
+      await patch(i.id, { status: 'scheduled', fbPostId: hit.id, at: hit.at || i.at, viaBusinessSuite: false, viaServer: !!hit.server, pageKey: page.id, pageName: page.name, error: 'Đã có trên lịch hẹn của Meta — không hẹn lại để tránh đăng trùng.' });
       return 'dup';
     }
     await patch(i.id, { status: 'scheduling' });
@@ -444,6 +452,7 @@
     refresh();
   }
   async function approveAll() {
+    await saved();
     const queue = await DB.get(QUEUE, []);
     // Giống nút "✓ Duyệt" của từng bài: cả bài nháp, bài lỗi, bài lỡ giờ (duyệt lại sau khi sửa lỗi).
     let n = 0;
@@ -470,7 +479,7 @@
   // Ghi giờ vừa xếp vào danh sách mới nhất: lúc chờ Meta trả lời có thể đã có bài thêm / xoá, không ghi đè cả danh sách cũ.
   async function patchMany(items) {
     const by = new Map(items.map(({ id, at, status, error }) => [id, { at, status, error }]));
-    await DB.set(QUEUE, (await DB.get(QUEUE, [])).map(i => by.has(i.id) ? { ...i, ...by.get(i.id) } : i));
+    await saved(); await DB.set(QUEUE, (await DB.get(QUEUE, [])).map(i => by.has(i.id) ? { ...i, ...by.get(i.id) } : i));
   }
 
   async function autoTime() {

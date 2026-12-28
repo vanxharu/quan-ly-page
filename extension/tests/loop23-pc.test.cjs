@@ -34,7 +34,7 @@ async function planner(){
   const w={MetaAIProtocol:{}};w.window=w;vm.createContext(w);vm.runInContext(js('lib/pure.js'),w);
   let hook=()=>{db.q.push({id:'new',status:'draft',pageKey:'1',text:'vừa thêm'});hook=()=>{};};
   const pg=id=>({id,name:'Page '+id,access_token:'t'}),DB=store(db);
-  const ctx=vm.createContext({Pure:w.Pure,QUEUE:'q',SETTINGS:'s',DB,pageOf:i=>pg(i.pageKey),inSel:i=>i.pageKey==='2',STATUS:{scheduled:['Đã hẹn'],posted:['x'],scheduling:['x']},
+  const ctx=vm.createContext({Pure:w.Pure,saved:async()=>{},QUEUE:'q',SETTINGS:'s',DB,pageOf:i=>pg(i.pageKey),inSel:i=>i.pageKey==='2',STATUS:{scheduled:['Đã hẹn'],posted:['x'],scheduling:['x']},
     getSettings:async()=>({windows:w.Pure.DEFAULT_WINDOWS,perDay:1,weekdays:[0,1,2,3,4,5,6],days:[],pages:{}}),cfgFor:s=>({windows:w.Pure.parseWindows(s.windows),perDay:s.perDay,weekdays:s.weekdays}),
     norm:v=>String(v||'').toLowerCase(),fmtTime:String,refresh(){},log(){},logLinks(){},$:()=>({replaceChildren(){}}),api:async()=>({data:[]}),ensureGolden:async()=>hook(),
     App:{pageById:pg,planner:{},plannerRunning:new Set(),publish:async(p,t)=>{out.push(p.id+':'+t);if(out.length===1)db.q.find(i=>i.id==='b').status='draft';return {id:'X'+out.length};}},

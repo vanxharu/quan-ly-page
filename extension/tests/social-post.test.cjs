@@ -3,13 +3,15 @@ const assert=require('assert');
 (async()=>{
   Object.assign(process.env,{SUPABASE_URL:'https://db.test',SUPABASE_SERVICE_ROLE_KEY:'k',FB_APP_SECRET:'s',THREADS_APP_ID:'th1',THREADS_APP_SECRET:'ths',IG_CONFIG_ID:'cfg1'});
   const APP_ID=require('fs').readFileSync(__dirname+'/../../server/fb-admin.ts','utf8').match(/APP_ID\s*=\s*'(\d+)'/)[1];
-  const cfg=new Map(),accounts=new Map(),posts=new Map(),fbc=new Map(),meta=[];let fbFail=0;let status='FINISHED',seq=0;
+  let fbState={},held=null;const cfg=new Map(),accounts=new Map(),posts=new Map(),fbc=new Map(),meta=[];let fbFail=0;let status='FINISHED',seq=0;
   const res=(out,ok=true)=>({ok,status:ok?200:400,text:async()=>JSON.stringify(out),json:async()=>out});
   const q=url=>new URL(url).searchParams;
   global.fetch=async(url,o={})=>{url=String(url);const m=o.method||'GET',body=o.body&&typeof o.body==='string'?JSON.parse(o.body):null;
     if(url.includes('debug_token'))return res({data:{is_valid:true,app_id:APP_ID,user_id:'77'}});
     if(url.includes('graph.facebook.com')&&url.includes('/me/accounts'))return res({data:[{id:'500'}]});
     if(url.includes('graph.facebook.com')&&/\/\d+_\d+\/comments/.test(url)){meta.push(['FB',url.split('?')[0],body]);if(fbFail){fbFail--;return res({error:{message:'Unsupported post request. Object does not exist'}});}return res({id:'fbc'+meta.length});}
+    if(url.includes('graph.facebook.com')&&url.includes('fields=is_published'))return res(fbState);
+    if(url.includes('/rest/v1/scheduled_posts'))return res(held?[{publish_at:held}]:[]);
     if(url.includes('/rest/v1/page_tokens'))return res([{token:'PT'}]);
     if(url.includes('/rest/v1/push_devices'))return res([]);
     if(url.includes('/rest/v1/post_comments')){
@@ -126,5 +128,17 @@ const assert=require('assert');
   assert.deepEqual(meta.filter(c=>c[0]==='FB').map(c=>c[2].message),['c1','c2']);
   await M.fb_comment_later({userToken:'u',pageId:'500',postId:'500_8',at:new Date(Date.now()-40*60e3).toISOString(),comments:['z']});
   fbFail=1;await M.fbCommentsDue();assert.equal([...fbc.values()][1].status,'error');
+  // Đổi giờ bài hẹn sau khi giữ bình luận: chờ theo giờ mới, không bình luận vào bài còn ẩn.
+  await M.fb_comment_later({userToken:'u',pageId:'500',postId:'500_9',at:new Date(Date.now()-40*60e3).toISOString(),comments:['m']});
+  const mv=[...fbc.values()][2],next=Math.floor(Date.now()/1000)+7200;meta.length=0;
+  fbState={is_published:false,scheduled_publish_time:next};await M.fbCommentsDue();
+  assert.equal(mv.status,'pending');assert.equal(Date.parse(mv.publish_at),next*1000);assert.equal(meta.length,0,'no comment on a hidden post');
+  mv.publish_at=new Date(Date.now()-60e3).toISOString();fbState={is_published:false};held=new Date(Date.now()+3600e3).toISOString();await M.fbCommentsDue();
+  assert.equal(mv.publish_at,held,'server-held post: follow the server schedule');
+  mv.publish_at=new Date(Date.now()-60e3).toISOString();fbState={is_published:true};held=null;assert.equal(await M.fbCommentsDue(),1);assert.equal(mv.status,'done');
+  // Lượt trước đã đăng nhưng rớt mạng: thấy PUBLISHED thì ghi là đã đăng, không publish lần hai.
+  status='IN_PROGRESS';out=await M.social_post({userToken:'u',providers:['threads'],text:'rớt mạng',comments:['x']});
+  status='PUBLISHED';meta.length=0;await M.socialCron();const pp=posts.get(out.posts[0].id);
+  assert.equal(pp.status,'published');assert.equal(pp.comment_state,'error');assert.ok(!meta.some(c=>/_publish$/.test(String(c[1]))),'never publishes twice');
   console.log('social-post ok');
 })().catch(e=>{console.error(e);process.exit(1);});

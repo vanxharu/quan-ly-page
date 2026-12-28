@@ -31,7 +31,7 @@
   App.dropScheduled = async p => {
     if (p.server) await App.fbAdmin('post_schedule', { op: 'cancel', postId: p.id });
     await api(`/${p.id}`, {}, 'DELETE', p.page.access_token).catch(e => { if (Number(e.code) !== 100) throw e; });
-    sched = null; await App.services?.dropAutoOwn?.(p.id);
+    App.postsChanged?.(); sched = null; await App.services?.dropAutoOwn?.(p.id);
   };
 
   // Chặn người khỏi Page: { user } = người bình luận, { psid } = khách nhắn tin.
