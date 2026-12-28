@@ -1,0 +1,5 @@
+CẢI TIẾN
+• **Màn Đăng bài gọn lại như màn Đăng 3 nền tảng**: trên cùng là ô "Bạn muốn đăng gì?" và nút to **Viết bài + ảnh bằng AI**, bên dưới có Chỉ viết bài và Chỉ tạo ảnh.
+• Nút **Hẹn giờ** và **Đăng ngay** luôn nằm ở đáy màn, không phải cuộn tìm. Còn thiếu gì thì có dòng nhắc ngay trên nút.
+• Page Facebook, Threads, Instagram là các nút nhỏ trên một hàng. Chạm nút FB để chọn Page, có thêm **Chọn tất cả / Bỏ hết**.
+• Ảnh xếp một hàng, chạm để xem lớn. Tự bình luận, nhắn tin cho Page và Business Suite gom vào một khối công tắc ở dưới.

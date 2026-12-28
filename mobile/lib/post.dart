@@ -577,7 +577,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         r.image != null
             ? 'Đã có ${r.text != null ? 'bài + ' : ''}ảnh từ ChatGPT. Xem lại rồi đăng.'
             : r.text != null
-            ? (what == 'both' ? 'Đã có bài, chưa có ảnh: bấm Tạo ảnh để thử lại.' : 'Đã có bài từ ChatGPT.')
+            ? (what == 'both' ? 'Đã có bài, chưa có ảnh: bấm Chỉ tạo ảnh để thử lại.' : 'Đã có bài từ ChatGPT.')
             : 'ChatGPT chưa trả về gì.',
       );
       return;
@@ -1023,7 +1023,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         content: ValueListenableBuilder(
           valueListenable: autoText,
           builder: (_, _, _) => Text(
-            [report(), if (left && (ok > 0 || netsDone.isNotEmpty) && (chosen.isNotEmpty || extra.isNotEmpty)) '\nChỉ còn chọn nơi lỗi: bấm ${when == null ? 'Đăng' : 'Hẹn giờ'} để thử lại.'].join('\n'),
+            [report(), if (left && (ok > 0 || netsDone.isNotEmpty) && (chosen.isNotEmpty || extra.isNotEmpty)) '\nChỉ còn chọn nơi lỗi: bấm ${when == null ? 'Đăng ngay' : 'Hẹn đăng'} để thử lại.'].join('\n'),
           ),
         ),
         actions: [
@@ -1066,165 +1066,145 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// Threads / Instagram cạnh ô chọn Page; chưa kết nối thì chạm để kết nối.
-  Widget socialRow(bool lock) => Padding(
-    padding: const EdgeInsets.only(top: 8),
-    child: Wrap(
+  /// Nơi đăng gọn trên một hàng: chạm Facebook để chọn Page; Threads / Instagram bật tắt, chưa kết nối thì chạm để kết nối.
+  Widget placeRow(bool lock) {
+    final sel = session.pages.where((p) => chosen.contains(p.id)).toList();
+    BorderSide edge(bool on) => on ? const BorderSide(color: Bs.blue) : BorderSide.none; // nền chọn nhạt, thêm viền cho dễ thấy
+    return Wrap(
       spacing: 6,
       runSpacing: 4,
       children: [
-        for (final n in ['threads', 'instagram'])
-          !socialLoaded || socialOn(n)
-              ? FilterChip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text('Cả ${socialNets[n]}'),
-                  selected: extra.contains(n),
-                  onSelected: lock || !socialLoaded
-                      ? null
-                      : (v) {
-                          setState(() => v ? extra.add(n) : extra.remove(n));
-                          saveSocialChoice();
-                        },
-                )
-              : ActionChip(visualDensity: VisualDensity.compact, avatar: const Icon(Icons.link, size: 16), label: Text('Nối ${socialNets[n]}'), onPressed: lock ? null : () => connectSocial(n)),
+        FilterChip(
+          tooltip: 'Chọn Page Facebook',
+          visualDensity: VisualDensity.compact,
+          side: edge(sel.isNotEmpty),
+          selected: sel.isNotEmpty,
+          label: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 130),
+                  child: Text(
+                    sel.isEmpty
+                        ? 'Facebook: chọn Page'
+                        : sel.length == 1
+                        ? 'FB: ${sel.first.name}'
+                        : 'FB: ${sel.length} Page',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              const Icon(Icons.arrow_drop_down, size: 18),
+            ],
+          ),
+          onSelected: lock ? null : (_) => pickPages(),
+        ),
+        if (!viaBs)
+          for (final n in ['threads', 'instagram'])
+            !socialLoaded || socialOn(n)
+                ? FilterChip(
+                    visualDensity: VisualDensity.compact,
+                    side: edge(extra.contains(n)),
+                    label: Text(socialNets[n]!),
+                    selected: extra.contains(n),
+                    onSelected: lock || !socialLoaded
+                        ? null
+                        : (v) {
+                            setState(() => v ? extra.add(n) : extra.remove(n));
+                            saveSocialChoice();
+                          },
+                  )
+                : ActionChip(visualDensity: VisualDensity.compact, avatar: const Icon(Icons.link, size: 16), label: Text('Nối ${socialNets[n]}'), onPressed: lock ? null : () => connectSocial(n)),
+      ],
+    );
+  }
+
+  /// Các phần bình luận nối tiếp (như chuỗi Threads: bài chính là 1/n).
+  Widget commentFields(bool lock) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 4, 4),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < comments.length; i++)
+          Row(
+            children: [
+              Text('${i + 2}/${comments.length + 1}', style: const TextStyle(fontSize: 12, color: Bs.text2)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: comments[i],
+                  onChanged: (_) => saveDraftSoon(),
+                  enabled: !lock,
+                  minLines: 1,
+                  maxLines: 5,
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    hintText: i == 0 ? 'Bình luận: tiêu đề ngắn + link…' : 'Phần nối tiếp…',
+                  ),
+                ),
+              ),
+              if (comments.length > 1)
+                IconButton(icon: const Icon(Icons.close, size: 18), tooltip: 'Bỏ phần ${i + 2}', onPressed: lock ? null : () {
+                  setState(() => comments.removeAt(i).dispose());
+                  saveDraftSoon();
+                }),
+            ],
+          ),
+        if (comments.length < maxSocialComments)
+          TextButton.icon(onPressed: lock ? null : () => setState(() => comments.add(TextEditingController())), icon: const Icon(Icons.add, size: 18), label: const Text('Thêm phần nối tiếp')),
       ],
     ),
   );
 
-  /// Tự bình luận nối tiếp (như chuỗi Threads: bài chính là 1/n).
-  Widget commentBox(bool lock) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: autoComment,
-        onChanged: lock
-            ? null
-            : (v) {
-                setState(() => autoComment = v);
-                saveSocialChoice();
-              },
-        title: const Text('Tự bình luận sau khi đăng'),
-        subtitle: const Text('Bật thì ChatGPT viết luôn chuỗi bình luận; dán link vào ô chủ đề, mỗi link một phần.', style: TextStyle(color: Bs.text2, fontSize: 13)),
+  /// Ô ý tưởng + nút to để ChatGPT viết bài và vẽ ảnh.
+  List<Widget> ideaBox(bool lock) => [
+    TextField(
+      controller: topic,
+      enabled: !lock,
+      minLines: 1,
+      maxLines: 3,
+      textCapitalization: TextCapitalization.sentences,
+      decoration: InputDecoration(
+        hintText: 'Bạn muốn đăng gì? Chủ đề hoặc dán link',
+        helperText: gpt.useApi
+            ? 'ChatGPT: dùng khoá API'
+            : gptAccount.isEmpty
+            ? 'ChatGPT: chưa đăng nhập'
+            : 'ChatGPT: $gptAccount',
+        suffixIcon: IconButton(tooltip: 'Cài đặt ChatGPT', onPressed: lock ? null : openGptSettings, icon: const Icon(Icons.settings_outlined)),
       ),
-      if (autoComment) ...[
-        for (var i = 0; i < comments.length; i++)
-          Card(
-            margin: const EdgeInsets.only(bottom: 6),
-            child: Row(
-              children: [
-                Padding(padding: const EdgeInsets.only(left: 10, right: 8), child: Text('${i + 2}/${comments.length + 1}', style: const TextStyle(fontSize: 12))),
-                Expanded(
-                  child: TextField(
-                    controller: comments[i],
-                    onChanged: (_) => saveDraftSoon(),
-                    enabled: !lock,
-                    minLines: 1,
-                    maxLines: 5,
-                    decoration: InputDecoration(border: InputBorder.none, hintText: i == 0 ? 'Bình luận: tiêu đề ngắn + link…' : 'Phần nối tiếp…'),
-                  ),
-                ),
-                if (comments.length > 1)
-                  IconButton(icon: const Icon(Icons.close, size: 18), tooltip: 'Bỏ phần ${i + 2}', onPressed: lock ? null : () {
-                    setState(() => comments.removeAt(i).dispose());
-                    saveDraftSoon();
-                  }),
-              ],
-            ),
-          ),
-        if (comments.length < maxSocialComments)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(onPressed: lock ? null : () => setState(() => comments.add(TextEditingController())), icon: const Icon(Icons.add, size: 18), label: const Text('Thêm phần nối tiếp')),
-          ),
-      ],
-    ],
-  );
-
-  Widget gptCard() {
-    final working = gptBusy.isNotEmpty, lock = working || busy;
-    Widget spin(String key, IconData icon) =>
-        gptBusy == key ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Icon(icon, size: 20);
-    return Card(
-      margin: EdgeInsets.zero,
-      elevation: 0,
-      color: Bs.blueSoft,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 4, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.auto_awesome, color: Bs.blue, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Tạo bằng ChatGPT', style: TextStyle(fontWeight: FontWeight.w600)),
-                      Text(
-                        gpt.useApi
-                            ? 'Dùng khoá API'
-                            : gptAccount.isEmpty
-                            ? 'Chưa đăng nhập ChatGPT'
-                            : '✓ $gptAccount',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: !gpt.useApi && gptAccount.isNotEmpty ? Bs.greenDark : Bs.text2),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(tooltip: 'Cài đặt ChatGPT', onPressed: lock ? null : openGptSettings, icon: const Icon(Icons.settings_outlined)),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: TextField(
-                controller: topic,
-                enabled: !lock,
-                minLines: 1,
-                maxLines: 3,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  hintText: 'Chủ đề / yêu cầu (để trống: ChatGPT tự chọn)',
-                  isDense: true,
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: OutlineInputBorder(borderSide: BorderSide.none),
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                FilledButton.tonalIcon(onPressed: lock ? null : () => runGpt('both'), icon: spin('both', Icons.auto_awesome), label: const Text('Bài + ảnh')),
-                OutlinedButton.icon(onPressed: lock ? null : () => runGpt('text'), icon: spin('text', Icons.edit_note), label: const Text('Viết bài')),
-                OutlinedButton.icon(onPressed: lock ? null : () => runGpt('image'), icon: spin('image', Icons.image_outlined), label: const Text('Tạo ảnh')),
-              ],
-            ),
-            if (working)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                // Thanh tiến trình: "Bài + ảnh" chia đôi (viết bài nửa đầu, vẽ ảnh nửa sau).
-                child: TimedProgress(
-                  key: ValueKey(gptBusy),
-                  from: gptBusy == 'image' && gptWhat == 'both' ? 0.5 : 0,
-                  to: gptWhat == 'both' && gptBusy != 'image' ? 0.5 : 1,
-                  typical: gptBusy == 'image' ? const Duration(seconds: 60) : const Duration(seconds: 20),
-                  label: gptBusy == 'image' ? 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…' : 'ChatGPT đang viết bài…',
-                ),
-              ),
-          ],
+    ),
+    const SizedBox(height: 8),
+    FilledButton.icon(
+      onPressed: lock ? null : () => runGpt('both'),
+      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+      icon: const Icon(Icons.auto_awesome),
+      label: Text(gptBusy.isEmpty ? 'Viết bài + ảnh bằng AI' : 'AI đang làm…'),
+    ),
+    if (gptBusy.isEmpty)
+      Row(
+        children: [
+          Expanded(child: TextButton.icon(onPressed: lock ? null : () => runGpt('text'), icon: const Icon(Icons.edit_note, size: 20), label: const Text('Chỉ viết bài'))),
+          Expanded(child: TextButton.icon(onPressed: lock ? null : () => runGpt('image'), icon: const Icon(Icons.image_outlined, size: 20), label: const Text('Chỉ tạo ảnh'))),
+        ],
+      )
+    else
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        // Thanh tiến trình: "Bài + ảnh" chia đôi (viết bài nửa đầu, vẽ ảnh nửa sau).
+        child: TimedProgress(
+          key: ValueKey(gptBusy),
+          from: gptBusy == 'image' && gptWhat == 'both' ? 0.5 : 0,
+          to: gptWhat == 'both' && gptBusy != 'image' ? 0.5 : 1,
+          typical: gptBusy == 'image' ? const Duration(seconds: 60) : const Duration(seconds: 20),
+          label: gptBusy == 'image' ? 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…' : 'ChatGPT đang viết bài…',
         ),
       ),
-    );
-  }
-
-  Widget pageField(bool lock) => PageSelectField(selected: session.pages.where((p) => chosen.contains(p.id)).toList(), onTap: lock ? null : pickPages);
+  ];
 
   /// Bảng chọn Page (như "Chọn Fanpage" bản PC). Business Suite: chọn một Page; Đăng từ app: chọn nhiều Page.
   Future<void> pickPages() async {
@@ -1239,43 +1219,199 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     saveDraftSoon();
   }
 
-  /// Lưới ảnh nhỏ (bài nhiều ảnh), mỗi ảnh có nút bỏ.
-  Widget imageGrid(bool lock) => GridView.count(
-    crossAxisCount: 4,
-    shrinkWrap: true,
-    physics: const NeverScrollableScrollPhysics(),
-    mainAxisSpacing: 6,
-    crossAxisSpacing: 6,
+  /// Hàng ảnh nhỏ: chạm để xem lớn, mỗi ảnh có nút bỏ, ô cuối để thêm ảnh.
+  Widget imageStrip(bool lock) => images.isEmpty
+      ? OutlinedButton.icon(onPressed: lock ? null : pick, icon: const Icon(Icons.add_photo_alternate_outlined), label: const Text('Thêm ảnh'))
+      : SizedBox(
+          height: 96,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final (i, img) in images.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Stack(
+                    children: [
+                      Pressable(
+                        child: GestureDetector(
+                          onTap: () => bsDialog(
+                            context: context,
+                            builder: (c) => Dialog(
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(onTap: () => Navigator.pop(c), child: Image.memory(img.bytes, fit: BoxFit.contain)),
+                            ),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: Bs.radius,
+                            child: Image.memory(img.bytes, width: 96, height: 96, fit: BoxFit.cover, cacheWidth: 288, semanticLabel: 'Ảnh ${i + 1}, chạm để xem lớn'),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        right: 0,
+                        top: 0,
+                        child: IconButton.filledTonal(
+                          tooltip: 'Bỏ ảnh này',
+                          visualDensity: VisualDensity.compact,
+                          iconSize: 16,
+                          onPressed: lock ? null : () => removeImage(i),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (images.length < maxPostImages)
+                OutlinedButton(
+                  onPressed: lock ? null : pick,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [const Icon(Icons.add_photo_alternate_outlined), Text('${images.length}/$maxPostImages')],
+                  ),
+                ),
+            ],
+          ),
+        );
+
+  /// Các công tắc ít đổi, gom một khối dưới bài.
+  Widget options(bool lock) => BsGroup(
+    margin: EdgeInsets.zero,
     children: [
-      for (final (i, img) in images.indexed)
-        Stack(
-          fit: StackFit.expand,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Image.memory(img.bytes, fit: BoxFit.cover, cacheWidth: 240),
-            ),
-            Positioned(
-              right: 0,
-              top: 0,
-              child: IconButton.filledTonal(
-                tooltip: 'Bỏ ảnh này',
-                visualDensity: VisualDensity.compact,
-                iconSize: 16,
-                onPressed: lock ? null : () => removeImage(i),
-                icon: const Icon(Icons.close),
-              ),
-            ),
-          ],
+      if (!viaBs)
+        SwitchListTile(
+          value: autoComment,
+          onChanged: lock
+              ? null
+              : (v) {
+                  setState(() => autoComment = v);
+                  saveSocialChoice();
+                },
+          title: const Text('Tự bình luận sau khi đăng'),
+          subtitle: const Text('AI viết luôn bình luận, mỗi link một phần'),
         ),
+      if (!viaBs && autoComment) commentFields(lock),
+      SwitchListTile(
+        value: button,
+        onChanged: lock
+            ? null
+            : (v) {
+                setState(() => button = v);
+                saveDraftSoon();
+              },
+        title: const Text('Cho khách nhắn tin cho Page'),
+        subtitle: Text(
+          viaBs
+              // Chia sẻ sang Business Suite chỉ điền được chữ + ảnh, không bật hộ nút được.
+              ? 'Thêm link m.me cuối bài. Muốn có nút thật: bật "Gửi tin nhắn" trong Business Suite'
+              : image == null
+              ? 'Thêm link m.me cuối bài và nút "Gửi tin nhắn"'
+              : 'Thêm link m.me cuối bài. Bài có ảnh có thể không gắn được nút thật',
+        ),
+      ),
+      SwitchListTile(
+        value: viaBs,
+        onChanged: lock
+            ? null
+            : (v) {
+                if (v && chosen.length > 1) setState(() => chosen.retainAll({chosen.first}));
+                setViaBs(v);
+              },
+        title: const Text('Đăng qua Business Suite'),
+        subtitle: Text(viaBs ? 'Bấm bước 1 để mở đúng Page, quay lại bấm bước 2 để điền bài, rồi bấm Đăng trong Business Suite' : 'Soạn ở đây, bấm đăng trong app Business Suite'),
+      ),
     ],
   );
+
+  /// Thanh đăng luôn ở đáy màn: hẹn giờ + đăng, không phải cuộn tìm nút. Dòng trên nút nói rõ còn thiếu gì.
+  Widget postBar(bool lock) {
+    final hasContent = text.text.trim().isNotEmpty || image != null, places = chosen.length + extra.length;
+    final can = !lock && hasContent && (viaBs ? chosen.isNotEmpty : places > 0);
+    final note = busy && button && !viaBs
+        ? 'Facebook cần 10–60 giây để gắn nút Gửi tin nhắn. Bạn cứ qua mục khác, đăng xong app sẽ báo.'
+        : lock || can
+        ? ''
+        : (viaBs ? chosen.isEmpty : places == 0)
+        ? 'Chọn nơi đăng${hasContent ? '' : ' và nhập nội dung'} trước.'
+        : 'Nhập nội dung hoặc thêm ảnh để đăng.';
+    const small = TextStyle(color: Bs.text2, fontSize: 13);
+    const spinner = SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2));
+    return Material(
+      color: Bs.surface,
+      shape: const Border(top: BorderSide(color: Bs.divider)),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (note.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(note, textAlign: TextAlign.center, style: small)),
+              if (at != null && !viaBs)
+                Row(
+                  children: [
+                    Expanded(child: Text('Tự đăng lúc ${fmtWhen(at!)}, kể cả khi tắt điện thoại.', style: small)),
+                    TextButton(
+                      onPressed: lock
+                          ? null
+                          : () {
+                              setState(() => at = null);
+                              saveDraftSoon();
+                            },
+                      child: const Text('Bỏ hẹn'),
+                    ),
+                  ],
+                ),
+              Row(
+                children: viaBs
+                    ? [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: lock || chosen.isEmpty ? null : switchBsPage,
+                            icon: Icon(bsPage.isNotEmpty && chosen.contains(bsPage) ? Icons.check_circle : Icons.swap_horiz, size: 18),
+                            label: const Text('1. Mở Page', maxLines: 1, overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: can ? openBs : null,
+                            icon: busy ? spinner : const Icon(Icons.open_in_new, size: 18),
+                            label: const Text('2. Điền bài', maxLines: 1, overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                      ]
+                    : [
+                        OutlinedButton.icon(
+                          onPressed: lock ? null : chooseTime,
+                          style: OutlinedButton.styleFrom(minimumSize: const Size(64, 48)),
+                          icon: const Icon(Icons.schedule, size: 18),
+                          label: Text(at == null ? 'Hẹn giờ' : 'Đổi giờ'),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: can ? post : null,
+                            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                            icon: busy ? spinner : Icon(at == null ? Icons.send_rounded : Icons.schedule_send_outlined, size: 18),
+                            label: Text(
+                              busy ? (at == null ? 'Đang đăng$step…' : 'Đang hẹn$step…') : '${at == null ? 'Đăng ngay' : 'Hẹn đăng'}${places > 1 ? ' · $places nơi' : ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final lock = busy || gptBusy.isNotEmpty;
-    final hasContent = text.text.trim().isNotEmpty || image != null;
-    final can = !lock && hasContent && (viaBs || chosen.isNotEmpty || extra.isNotEmpty);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Đăng bài'),
@@ -1288,204 +1424,42 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           IconButton(tooltip: 'Bài đã đăng / đã lên lịch', onPressed: () => openPosts(), icon: const Icon(Icons.view_list_outlined)),
         ],
       ),
+      bottomNavigationBar: postBar(lock),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
         children: [
-          gptCard(),
-          const SizedBox(height: 14),
-          Text(viaBs ? 'Page đăng bài' : 'Đăng lên Page', style: const TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 6),
-          // Gọn như bản PC: một ô hiện Page đã chọn, bấm mở bảng chọn (tìm theo tên / ID, ảnh đại diện, ID để phân biệt Page trùng tên).
-          pageField(lock),
-          if (!viaBs) socialRow(lock),
-          const SizedBox(height: 12),
+          ...ideaBox(lock),
+          const SizedBox(height: 4),
+          placeRow(lock),
+          const SizedBox(height: 8),
           TextField(
             controller: text,
-            minLines: 4,
-            maxLines: 12,
+            minLines: 6,
+            maxLines: 14,
             enabled: !lock,
             onChanged: (_) => setState(() {}),
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(hintText: 'Nội dung bài viết…', border: OutlineInputBorder()),
-          ),
-          if (!viaBs) commentBox(lock),
-          const SizedBox(height: 10),
-          if (images.length == 1)
-            Stack(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    color: Bs.field,
-                    constraints: const BoxConstraints(maxHeight: 280),
-                    width: double.infinity,
-                    child: Image.memory(image!, fit: BoxFit.contain),
-                  ),
-                ),
-                Positioned(
-                  right: 6,
-                  top: 6,
-                  child: IconButton.filledTonal(onPressed: lock ? null : () => setImage(null), icon: const Icon(Icons.close)),
-                ),
-              ],
-            )
-          else if (images.length > 1)
-            imageGrid(lock),
-          if (images.length < maxPostImages)
-            Padding(
-              padding: EdgeInsets.only(top: images.isEmpty ? 0 : 6),
-              child: OutlinedButton.icon(
-                onPressed: lock ? null : pick,
-                icon: const Icon(Icons.add_photo_alternate_outlined),
-                label: Text(images.isEmpty ? 'Thêm ảnh (tối đa $maxPostImages)' : 'Thêm ảnh (${images.length}/$maxPostImages)'),
-              ),
+            decoration: InputDecoration(
+              hintText: 'Nội dung bài (AI điền vào đây, sửa thoải mái)',
+              helperText: viaBs || extra.isEmpty ? null : extra.map((n) => '${socialNets[n]} ${text.text.trim().length}/${socialTextLimit[n]}').join(' · '),
             ),
+          ),
+          const SizedBox(height: 8),
+          imageStrip(lock),
           if (viaBs && images.length > 1)
             const Padding(
               padding: EdgeInsets.only(top: 4),
-              child: Text(
-                'Business Suite chỉ nhận ảnh đầu tiên; thêm các ảnh còn lại trong khung soạn bài của Business Suite.',
-                style: TextStyle(color: Bs.amberDark, fontSize: 13),
-              ),
+              child: Text('Business Suite chỉ nhận ảnh đầu tiên, các ảnh còn lại thêm trong Business Suite.', style: TextStyle(color: Bs.amberDark, fontSize: 13)),
             ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            value: button,
-            onChanged: lock
-                ? null
-                : (v) {
-                    setState(() => button = v);
-                    saveDraftSoon();
-                  },
-            title: const Text('Cho khách nhắn tin cho Page'),
-            subtitle: Text(
-              viaBs
-                  // Chia sẻ sang Business Suite chỉ điền được chữ + ảnh, không bật hộ nút được.
-                  ? 'Thêm dòng "💬 Nhắn tin cho Page: m.me/…" ở cuối bài. Muốn có thêm nút "Gửi tin nhắn" thật: bật nút đó trong khung soạn bài của Business Suite trước khi bấm Đăng.'
-                  : image == null
-                  ? 'Thêm dòng "💬 Nhắn tin cho Page: m.me/…" ở cuối bài, kèm nút "Gửi tin nhắn" thật.'
-                  : 'Thêm dòng "💬 Nhắn tin cho Page: m.me/…" ở cuối bài. Facebook không cho app gắn nút vào bài ảnh; muốn có nút thật cho bài ảnh: chọn Cách đăng › Business Suite.',
-              style: const TextStyle(color: Bs.text2, fontSize: 13),
-            ),
-          ),
-          const SizedBox(height: 4),
-          const Text('Cách đăng', style: TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 6),
-          Pressable(child: SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: false, icon: Icon(Icons.send_rounded), label: Text('Đăng từ app')),
-              ButtonSegment(value: true, icon: Icon(Icons.business_center_outlined), label: Text('Business Suite')),
-            ],
-            selected: {viaBs},
-            onSelectionChanged: lock
-                ? null
-                : (s) {
-                    if (s.first && chosen.length > 1) setState(() => chosen.retainAll({chosen.first}));
-                    setViaBs(s.first);
-                  },
-          )),
-          if (viaBs) ...[
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text(
-                'Business Suite cần chọn Page trước khi điền bài: bước 1 mở Business Suite ở đúng Page đã chọn, '
-                'quay lại app bấm bước 2 để điền chữ + ảnh, rồi bấm Đăng (hoặc Lên lịch) trong Business Suite.',
-                style: TextStyle(color: Bs.text2, fontSize: 13),
-              ),
-            ),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: lock || chosen.isEmpty ? null : switchBsPage,
-              icon: Icon(bsPage.isNotEmpty && chosen.contains(bsPage) ? Icons.check_circle : Icons.swap_horiz),
-              label: Text('1. Mở Business Suite ở Page ${pageName.isEmpty ? '' : '"$pageName"'}', overflow: TextOverflow.ellipsis),
-            ),
-            const SizedBox(height: 6),
-            FilledButton.icon(
-              onPressed: can && chosen.isNotEmpty ? openBs : null,
-              icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.open_in_new),
-              label: const Text('2. Điền bài + ảnh vào Business Suite'),
-            ),
-            if (!lock && !(can && chosen.isNotEmpty))
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  chosen.isEmpty ? 'Chọn một Page ở trên trước.' : 'Nhập nội dung bài viết hoặc thêm ảnh để điền vào Business Suite.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Bs.text2, fontSize: 13),
-                ),
-              ),
-          ] else ...[
-            const SizedBox(height: 12),
-            const Text('Thời gian đăng', style: TextStyle(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                ChoiceChip(label: const Text('Đăng ngay'), selected: at == null, onSelected: lock ? null : (_) {
-                  setState(() => at = null);
-                  saveDraftSoon();
-                }),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: ChoiceChip(
-                    avatar: const Icon(Icons.schedule, size: 18),
-                    label: Text(at == null ? 'Hẹn giờ' : fmtWhen(at!), overflow: TextOverflow.ellipsis),
-                    selected: at != null,
-                    onSelected: lock ? null : (_) => chooseTime(),
-                  ),
-                ),
-              ],
-            ),
-            if (at != null)
-              const Padding(
-                padding: EdgeInsets.only(top: 4),
-                child: Text(
-                  'Máy chủ của app tự đăng đúng giờ, kể cả khi tắt điện thoại. Xem, đổi giờ hoặc huỷ ở Bài đã lên lịch.',
-                  style: TextStyle(color: Bs.text2, fontSize: 13),
-                ),
-              ),
-            const SizedBox(height: 10),
-            FilledButton.icon(
-              onPressed: can ? post : null,
-              icon: busy
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : Icon(at == null ? Icons.send_rounded : Icons.schedule_send_outlined),
-              label: Text(
-                busy
-                    ? (at == null ? 'Đang đăng$step…' : 'Đang hẹn giờ$step…')
-                    : '${at == null ? 'Đăng' : 'Hẹn giờ'} ${chosen.length > 1 ? 'lên ${chosen.length} Page' : 'bài'}${extra.isEmpty ? '' : ' + ${extra.map((n) => socialNets[n]).join(', ')}'}',
-              ),
-            ),
-            if (busy && button)
-              const Padding(
-                padding: EdgeInsets.only(top: 6),
-                child: Text(
-                  'Facebook cần 10–60 giây để gắn nút Gửi tin nhắn. Bạn cứ qua mục khác trong app, đăng xong app sẽ báo.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Bs.text2, fontSize: 13),
-                ),
-              ),
-            // Nút mờ: nói rõ còn thiếu gì.
-            if (!lock && !can)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  chosen.isEmpty && !hasContent
-                      ? 'Chọn Page và nhập nội dung (hoặc thêm ảnh) để đăng.'
-                      : chosen.isEmpty
-                      ? 'Chọn ít nhất một Page ở trên để đăng.'
-                      : 'Nhập nội dung bài viết hoặc thêm ảnh để đăng.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Bs.text2, fontSize: 13),
-                ),
-              ),
-          ],
+          const SizedBox(height: 12),
+          options(lock),
         ],
       ),
     );
   }
 }
 
-/// Ô chọn Page (ảnh chồng + tên / số Page), bấm mở [showPagePicker]. Dùng ở Đăng bài và Tạo nhiều bài.
+/// Ô chọn Page (ảnh chồng + tên / số Page), bấm mở [showPagePicker]. Dùng ở Tạo nhiều bài.
 class PageSelectField extends StatelessWidget {
   const PageSelectField({super.key, required this.selected, this.onTap});
   final List<FbPage> selected;
@@ -1600,7 +1574,23 @@ Future<Set<String>?> showPagePicker(
                     ),
                   ),
                 ),
-                const SizedBox(height: 6),
+                if (single)
+                  const SizedBox(height: 6)
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(left: 16, right: 8),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text('Đã chọn ${picked.length}/${pages.length}', style: const TextStyle(color: Bs.text2, fontSize: 13))),
+                        // Áp cho các Page đang hiện (đang tìm thì chỉ các Page tìm thấy).
+                        if (list.isNotEmpty)
+                          TextButton(
+                            onPressed: () => set(() => list.every((p) => picked.contains(p.id)) ? picked.removeAll(list.map((p) => p.id)) : picked.addAll(list.map((p) => p.id))),
+                            child: Text(list.every((p) => picked.contains(p.id)) ? 'Bỏ hết' : 'Chọn tất cả'),
+                          ),
+                      ],
+                    ),
+                  ),
                 Expanded(
                   child: list.isEmpty
                       ? const Center(

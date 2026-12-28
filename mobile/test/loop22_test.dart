@@ -284,7 +284,7 @@ void main() {
     nav.currentState!.push(MaterialPageRoute(builder: (_) => PostScreen(page: session.pages.first)));
     await settle();
     expect(find.text('Khai trương'), findsOneWidget);
-    final send = find.ancestor(of: find.text('Đăng bài'), matching: find.byWidgetPredicate((w) => w is FilledButton));
+    final send = find.ancestor(of: find.text('Đăng ngay'), matching: find.byWidgetPredicate((w) => w is FilledButton));
     await t.scrollUntilVisible(send, 300, scrollable: find.byType(Scrollable).first);
     await t.tap(send);
     await settle();
