@@ -171,7 +171,7 @@
               h('div', { className: 'ib-menu-pop' },
                 window.metaDesktop?.listThreads ? h('div', { className: 'ib-src', title: 'Nguồn đọc tin Messenger · Business Suite: đọc như hộp thư Meta, trả lời được cả tin quá 7 ngày. API: đọc và trả lời qua API.' },
                   h('span', {}, 'Nguồn tin'), ...['bs', 'api'].map(v => h('button', { type: 'button', className: 'ib-plat', 'aria-label': v === 'bs' ? 'Business Suite' : 'API', 'aria-pressed': String(v === 'bs' ? bsFirst() : !bsFirst()), title: v === 'bs' ? 'Đọc qua Business Suite' : 'Đọc qua API',
-                    onclick: e => { if ((v === 'bs') === bsFirst()) return; local.set('inboxSourceV2', v); e.currentTarget.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); S.convs = []; S.more.clear(); load(false, { force: true }); } }, v === 'bs' ? platLogo('bs', 18) : 'API'))) : null,
+                    onclick: e => { if ((v === 'bs') === bsFirst()) return; local.set('inboxSourceV3', v); e.currentTarget.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === e.currentTarget))); S.convs = []; S.more.clear(); load(false, { force: true }); } }, v === 'bs' ? platLogo('bs', 18) : 'API'))) : null,
                 window.metaDesktop?.openZalo ? h('button', { type: 'button', title: 'Mở Zalo Web (Zalo cá nhân) ở cột phải · Ctrl+Shift+Z', onclick: () => window.metaDesktop.openZalo() }, 'Mở Zalo') : null,
                 window.metaDesktop?.resetZalo ? h('button', { type: 'button', title: 'Zalo Web treo "Đang đăng nhập…": xoá phiên Zalo trong app rồi quét QR lại', onclick: () => { if (confirm('Đăng nhập lại Zalo?\n\nApp xoá phiên Zalo Web trong app (không ảnh hưởng Zalo trên điện thoại), bạn quét mã QR lại.')) window.metaDesktop.resetZalo(true); } }, 'Đăng nhập lại Zalo') : null,
                 window.metaDesktop?.lookupProfile ? h('button',{type:'button',textContent:'Lấy avatar khách',title:'Đọc avatar + UID khách từ Business Suite (từng khách, tối đa 30)',onclick:e=>lookupList(e.currentTarget)}) : null,
@@ -232,12 +232,12 @@
   App.onPageChange.push(() => { saveDraft(); S.conv = null; S.more.clear(); S.extra.clear(); resetThread(); });
 
   // Khoảng làm mới danh sách khi đang xem Hộp thư; Page đã nối webhook máy chủ thì thưa hơn (tin mới được báo ngay).
-  // App Windows: VNPAGE đã Live (pages_messaging, hồ sơ khách đã duyệt) nên mặc định đọc / trả lời qua Graph API, không mở
-  // Business Suite ngầm (giảm nguy cơ checkpoint tài khoản cá nhân). Chọn "Nguồn tin › Business Suite" thì đọc danh sách từ Business Suite (khung ẩn); Bấm vào hội thoại sẽ mở đúng khách trong cột Meta để đọc/trả lời,
-  // kể cả tin quá 7 ngày mà API không cho gửi. Mỗi Page đọc lại tối đa 1 lần/phút.
+  // App Windows: mặc định đọc / gửi tin qua Business Suite (khung ẩn) như gõ tay trong hộp thư Meta, gửi được cả tin quá hạn mà API
+  // không cho. Business Suite chưa đăng nhập thì dùng Graph API. Chọn "Nguồn tin › API" để không mở Business Suite ngầm
+  // (ít nguy cơ checkpoint tài khoản cá nhân hơn). Mỗi Page đọc lại tối đa 1 lần/phút.
   const bsCache = new Map(), bsNotified = new Map();
   let bsLoginWarned = false;
-  const bsFirst = () => !!window.metaDesktop?.listThreads && local.get('inboxSourceV2') === 'bs';
+  const bsFirst = () => !!window.metaDesktop?.listThreads && local.get('inboxSourceV3') !== 'api';
   // Giờ Business Suite ghi dạng chữ ("5 phút", "14:20", "Th 3", "12 thg 11") → mốc thời gian để xếp chung với Page khác.
   function bsTime(text, now = Date.now()) {
     const t = String(text || '').trim().toLowerCase();
@@ -407,7 +407,7 @@
     const hit = bsCache.get(p.id);
     if (hit && !force && Date.now() - hit.at < 60e3) return hit.list;
     const r = await window.metaDesktop.listThreads({ pageId: String(p.id), max: S.bsMax || 15, full: force && (S.bsMax || 15) > 15 });
-    if (r?.error === 'login') { if (bsLoginWarned) return null; bsLoginWarned = true; toast('Đăng nhập Business Suite trong cột Meta (menu "Hộp thư Meta") để app đọc tin khi API lỗi.', 8000); return null; }
+    if (r?.error === 'login') { if (bsLoginWarned) return null; bsLoginWarned = true; toast('Đăng nhập Business Suite trong cột Meta (menu "Hộp thư Meta") để app đọc và gửi tin bằng Meta. Trong lúc chờ, app dùng API.', 8000); return null; }
     if (r?.busy) return bsCache.get(p.id)?.list || null; // khung đang mở hội thoại bạn chọn: giữ danh sách hiện có, đọc lại lần sau
     if (r?.error) throw new Error(r.error); // báo lý do lên đầu danh sách thay vì lặng lẽ dùng danh sách API cũ
     if (!r?.rows?.length) return null;
