@@ -301,7 +301,7 @@ function askRelogin() {
     h('button', { className: 'btn btn-primary btn-sm', textContent: 'Đăng nhập lại', onclick: () => {
       bar.remove();
       const appId = local.get('appId') || App.DEFAULT_APP_ID;
-      if (window.metaDesktop?.loginFacebook) return window.metaDesktop.loginFacebook({ appId, configId: App.CONFIG_ID }); // xong thì app tự tải lại với token mới
+      if (window.metaDesktop?.loginFacebook) return window.metaDesktop.loginFacebook({ appId, configId: App.CONFIG_ID, browser: local.get('loginVia') === 'browser' }); // xong thì app tự tải lại với token mới
       try { FB.login(r => { if (r.authResponse) { tokenRefresh = null; App.refreshToken(); } }, { config_id: App.CONFIG_ID }); } catch {}
     } }),
     h('button', { className: 'btn btn-ghost btn-sm', textContent: '✕', 'aria-label': 'Đóng', onclick: () => bar.remove() }));
@@ -816,6 +816,7 @@ $('fbLogin').onclick = () => {
   local.set('autoLogin', '1');
   // App Windows: đăng nhập trong trình duyệt mặc định (đã có phiên Facebook), app tự nhận token khi xong.
   if(window.metaDesktop?.loginFacebook){
+    local.set('loginVia','');
     window.metaDesktop.loginFacebook({appId:$('appId').value.trim()||App.DEFAULT_APP_ID,configId:App.CONFIG_ID});
     $('loginStatus').textContent='Đã mở Facebook ở cột bên phải. Nhập mật khẩu Facebook nếu được hỏi (đừng chọn Google) rồi bấm Tiếp tục, xong app tự vào.';
     return;
@@ -833,6 +834,13 @@ $('fbLogin').onclick = () => {
   try{FB.login(finish,{config_id:App.CONFIG_ID});}catch(error){finish({error});}
   // Cửa sổ đăng nhập bị chặn/đóng mà SDK không gọi lại: mở khoá nút sau 20 giây để bấm lại được.
   setTimeout(()=>{if(loginPrompt){loginPrompt=false;syncLoginCooldown();if(!App.pages.length)$('loginStatus').textContent='Chưa đăng nhập xong. Bấm lại để thử.';}},20000);
+};
+// App Windows: dùng Facebook đang mở sẵn ở Chrome / Edge (không cần mật khẩu trong app). Nhớ cách này cho nút Đăng nhập lại.
+$('fbLoginBrowser').hidden=!window.metaDesktop?.canLoginBrowser;
+$('fbLoginBrowser').onclick=()=>{
+  local.set('autoLogin','1');local.set('loginVia','browser');
+  window.metaDesktop.loginFacebook({appId:$('appId').value.trim()||App.DEFAULT_APP_ID,configId:App.CONFIG_ID,browser:true});
+  $('loginStatus').textContent='Đã mở Facebook ở trình duyệt. Bấm Tiếp tục, rồi chọn Mở để quay lại app.';
 };
 $('useToken').onclick = () => start($('token').value.trim());
 // Chỉ thoát khỏi trang, không gọi FB.logout (sẽ đăng xuất luôn facebook.com).
