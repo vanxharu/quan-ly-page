@@ -1,0 +1,11 @@
+// Mọi lệnh viết bài / tạo ảnh đều kèm quy định nội dung, kể cả lệnh tự sửa; bản máy tính và Android giống hệt nhau.
+const fs=require('fs'),assert=require('assert/strict'),P=require('../chatgpt-connector/protocol.js');
+const read=f=>fs.readFileSync(__dirname+'/../../'+f,'utf8'),dart=read('mobile/lib/gpt.dart');
+const rule=n=>[...dart.match(new RegExp('const '+n+' =\\n([\\s\\S]*?);\\n\\n'))[1].matchAll(/'(.*)'/g)].map(m=>m[1]).join('').replace(/\\n/g,'\n');
+assert.equal(rule('safePostRules'),P.SAFE_POST);assert.equal(rule('safeImageRules'),P.SAFE_IMAGE);
+for(const settings of [undefined,{postPrompt:'Lệnh riêng',imagePrompt:'Ảnh riêng',reddit:false}]){
+  const input=P.validate({items:[{key:'a',pageId:'1'}],settings});
+  assert.ok(P.prompt(input).includes(P.SAFE_POST));assert.ok(P.imagePrompt({pageName:'A',text:'Bài'},settings).includes(P.SAFE_IMAGE));
+}
+assert.ok(read('js/auto.js').includes('MetaAIProtocol.SAFE_POST'));assert.ok(!read('js/auto.js').includes('(dịch vụ tăng tương tác mạng xã hội)'));
+console.log('prompt-rules ok');

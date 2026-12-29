@@ -1,0 +1,4 @@
+SỬA LỖI
+• Tạo bài và ảnh bằng ChatGPT: lệnh gửi đi có **quy định nội dung rõ ràng** của Facebook, Instagram, Threads, áp dụng cả khi bạn đã tự sửa prompt.
+Trước: bài và ảnh AI tạo ra có thể chứa lời rao bán tăng like, follow, câu cam kết kết quả hoặc câu tương tác, dễ bị Facebook báo vi phạm.
+Sau: AI được yêu cầu bỏ các nội dung này, viết về cách làm nội dung và phát triển Page tự nhiên, rồi tự rà lại trước khi trả bài.

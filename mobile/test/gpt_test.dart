@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quanlypage/gpt.dart';
 import 'package:quanlypage/post.dart';
+import 'package:quanlypage/social.dart';
 
 void main() {
   test('cleanPostText strips code fences', () {
@@ -15,6 +16,13 @@ void main() {
     expect(postMessages(s, '', ''), contains('Tự chọn một chủ đề'));
     expect(imageMessage(s, 'Nội dung'), allOf(contains('0899779488'), contains('Nội dung')));
     expect(imageMessage(s, 'Nội dung', followUp: true), contains('vừa viết ở trên'));
+  });
+  test('content rules are always sent, even with a custom prompt, and only once', () {
+    final s = GptSettings(postPrompt: 'Lệnh riêng', imagePrompt: 'Ảnh riêng');
+    expect(postMessages(s, 'x', ''), contains(safePostRules));
+    expect(imageMessage(s, 'x'), contains(safeImageRules));
+    expect(safePostRules.allMatches(fillSocialPrompt(postMessages(s, 'x', ''), nets: ['threads'])).length, 1);
+    expect(fillSocialPrompt('mẫu riêng', nets: ['facebook', 'threads'], parts: 2), contains(safePostRules));
   });
   test('image size near 5:4 when the model allows it', () {
     expect(imageSize('gpt-image-2'), '1280x1024');

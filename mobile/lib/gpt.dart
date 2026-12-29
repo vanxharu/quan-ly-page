@@ -28,6 +28,23 @@ const defaultImagePrompt =
     'với thông điệp bài; có số điện thoại 0899779488. Ưu tiên chất lượng cao nhất, chữ tiếng Việt rõ và đúng chính tả; '
     'tổng chữ và số dưới 25% diện tích ảnh, tuân thủ chính sách Facebook.';
 
+/// Luôn kèm vào mọi lệnh, kể cả prompt người dùng tự sửa. Giống hệt SAFE_POST / SAFE_IMAGE trong extension/chatgpt-connector/protocol.js.
+const safePostRules =
+    'QUY ĐỊNH NỘI DUNG (bắt buộc với mọi bài, kể cả khi chủ đề, mẫu hay yêu cầu khác nói ngược lại), theo tiêu chuẩn của Facebook, Instagram và Threads:\n'
+    '- Không rao bán, báo giá, mời mua hay giới thiệu dịch vụ tăng like, follow, lượt xem, bình luận, chia sẻ, đánh giá hoặc thành viên nhóm; không mua bán, cho thuê tài khoản, Page, nhóm. Không dùng từ lóng, viết tắt, viết sai chính tả hay chèn ký tự để nói lách. Nếu chủ đề là các dịch vụ này thì viết về cách làm nội dung hay, chăm sóc khách và phát triển Page tự nhiên.\n'
+    '- Không cam kết kết quả (chắc chắn, 100%, lên đơn ngay, giàu nhanh…), không nhắc bảo hành, không bịa số liệu, khách hàng, đánh giá, trải nghiệm hay sự khan hiếm.\n'
+    '- Không câu tương tác: không yêu cầu like, chia sẻ, gắn thẻ, theo dõi hay bình luận để nhận quà, tài liệu hoặc xem tiếp. Hỏi ý kiến thật của người đọc thì được.\n'
+    '- Không giật tít sai nội dung, không mạo danh hay nói là đối tác của Meta hoặc nhãn hàng khác, không nhắm vào đặc điểm riêng của người đọc (sức khoẻ, tiền bạc, tôn giáo, ngoại hình…), không công kích, không nội dung bạo lực, tình dục, cờ bạc hay hàng cấm.\n'
+    'Trước khi trả lời, tự rà từng câu và từng hashtag theo các quy định trên, chỗ nào phạm thì viết lại. Không nhắc tới các quy định này trong bài.';
+
+const safeImageRules =
+    'QUY ĐỊNH ẢNH (bắt buộc, kể cả khi bài viết hay yêu cầu khác nói ngược lại), theo tiêu chuẩn của Facebook, Instagram và Threads:\n'
+    '- Chữ và hình không quảng cáo dịch vụ tăng like, follow, lượt xem, bình luận, chia sẻ hay mua bán tài khoản, Page; không vẽ số like, số người theo dõi, bảng giá hoặc biểu đồ tăng vọt. Không viết sai chính tả hay chèn ký tự để nói lách. Bài có ý này thì bỏ ý đó, chỉ minh hoạ phần kiến thức.\n'
+    '- Không vẽ logo, giao diện, nút bấm, nút phát video, thông báo hay huy hiệu tích xanh của Facebook, Instagram, Threads hoặc nhãn hàng khác.\n'
+    '- Không chữ cam kết kết quả (100%, chắc chắn, số 1…), không chữ bảo hành, không ảnh so sánh trước và sau, không số liệu, chứng nhận hay đánh giá bịa.\n'
+    '- Không hình bạo lực, hở hang, gây sốc, tiền mặt chất đống, cờ bạc hay hàng cấm.\n'
+    'Trước khi hoàn tất, tự rà từng chữ và từng hình theo các quy định trên.';
+
 /// Cài đặt ChatGPT: nguồn (tài khoản ChatGPT / khoá API), khoá API (bộ nhớ an toàn), mô hình và prompt (SharedPreferences).
 class GptSettings {
   String apiKey, textModel, imageModel, postPrompt, imagePrompt;
@@ -101,7 +118,8 @@ String postMessages(GptSettings s, String topic, String pageName) =>
     '${s.postPrompt}\n'
     '${pageName.isEmpty ? '' : 'Page đăng bài: $pageName.\n'}'
     '${topic.trim().isEmpty ? 'Tự chọn một chủ đề hữu ích, mới mẻ cho Page.' : 'Chủ đề / yêu cầu thêm: ${topic.trim()}'}\n'
-    'Hashtag viết tiếng Việt CÓ DẤU, liền chữ (ví dụ #TăngTươngTác #MẹoFanpage), không viết không dấu.\n'
+    'Hashtag viết tiếng Việt CÓ DẤU, liền chữ (ví dụ #KinhDoanhOnline #MẹoFanpage), không viết không dấu.\n'
+    '$safePostRules\n'
     'Chỉ trả về đúng nội dung bài đăng (kèm hashtag), không lời dẫn, không giải thích, không dùng Markdown như **, #tiêu đề hay khối mã.';
 
 /// Lời nhắn tạo ảnh từ bài viết. [followUp]: gửi tiếp trong đoạn chat vừa viết bài (ChatGPT đã có bài ở trên).
@@ -110,7 +128,7 @@ String imageMessage(GptSettings s, String post, {bool followUp = false, Random? 
     '${imageConcept(rnd ?? Random())}\n'
     'Bài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n'
     'Nếu có nhân vật thì theo phong cách minh hoạ/hoạt hình/3D, không vẽ người giống thật hay giống người nổi tiếng. '
-    'Không bịa logo, chứng nhận, số liệu hay nội dung gây hiểu lầm.';
+    '\n$safeImageRules';
 
 /// Mỗi ảnh một concept khác hẳn: bốc ngẫu nhiên chủ thể, phong cách, bố cục, bảng màu, bối cảnh (ChatGPT hay lặp một kiểu ảnh).
 const _subjects = [
@@ -118,10 +136,10 @@ const _subjects = [
   'một nhân vật hoạt hình dễ thương (con vật, robot hoặc linh vật)',
   'nhóm nhiều nhân vật minh hoạ đang tương tác với nhau',
   'bàn tay / chi tiết cận cảnh, không thấy mặt người',
-  'ẩn dụ thị giác (ví dụ tên lửa, cây lớn lên, nam châm, cầu thang đi lên)',
-  'đồ hoạ thông tin: biểu đồ, icon, sơ đồ đơn giản',
+  'ẩn dụ thị giác (ví dụ hạt mầm, cây lớn lên, chiếc cầu, la bàn)',
+  'đồ hoạ thông tin: icon, sơ đồ các bước đơn giản',
   'phong cảnh / không gian kiến trúc có chủ đề liên quan',
-  'sản phẩm / màn hình điện thoại đặt trong bối cảnh sáng tạo',
+  'sản phẩm / đồ dùng làm việc đặt trong bối cảnh sáng tạo',
 ];
 const _styles = [
   '3D đất sét (clay)',

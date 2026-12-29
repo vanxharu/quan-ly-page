@@ -3,6 +3,7 @@
 import 'dart:typed_data';
 
 import 'api.dart';
+import 'gpt.dart';
 import 'pageapi.dart';
 import 'post.dart';
 
@@ -67,7 +68,8 @@ String fillSocialPrompt(String tpl, {String topic = '', String link = '', List<S
       : '\n\nPhong cách riêng từng nơi (chỗ nào khác yêu cầu ở trên thì làm theo phần này):\n${nets.map((n) => '- ${socialNets[n]}: ${socialStyle[n]}').join('\n')}'
             '${nets.length > 1 ? '\nViết riêng cho từng nơi, không chép lại câu chữ của nhau.' : ''}';
   final frame = 'BÀI:\n<nội dung bài>\n$cm';
-  return '$body$style\n\nTrả lời đúng mẫu dưới đây, không thêm lời dẫn hay giải thích:\n'
+  final rules = body.contains(safePostRules) ? '' : '\n\n$safePostRules'; // postMessages đã kèm sẵn
+  return '$body$style$rules\n\nTrả lời đúng mẫu dưới đây, không thêm lời dẫn hay giải thích:\n'
       '${nets.length > 1 ? nets.map((n) => '=== ${socialNets[n]!.toUpperCase()} ===\n$frame').join('\n') : frame}';
 }
 

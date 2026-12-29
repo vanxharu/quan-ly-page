@@ -29,7 +29,7 @@
       .replace(/\{nền tảng\}/g, names).replace(/\{số bình luận\}/g, String(parts));
     const style = nets.length ? '\n\nPhong cách riêng từng nơi (chỗ nào khác yêu cầu ở trên thì làm theo phần này):\n' + nets.map(n => `- ${NET[n]}: ${STYLE[n]}`).join('\n') + (nets.length > 1 ? '\nViết riêng cho từng nơi, không chép lại câu chữ của nhau.' : '') : '';
     const frame = 'BÀI:\n<nội dung bài>\n' + Array.from({ length: parts }, (_, i) => `BÌNH LUẬN ${i + 1}:\n<nội dung bình luận ${i + 1}>\n`).join('');
-    return body + style + '\n\nTrả lời đúng mẫu dưới đây, không thêm lời dẫn hay giải thích:\n' + (nets.length > 1 ? nets.map(n => `=== ${NET[n].toUpperCase()} ===\n${frame}`).join('\n') : frame);
+    return body + style + '\n\n' + MetaAIProtocol.SAFE_POST + '\n\nTrả lời đúng mẫu dưới đây, không thêm lời dẫn hay giải thích:\n' + (nets.length > 1 ? nets.map(n => `=== ${NET[n].toUpperCase()} ===\n${frame}`).join('\n') : frame);
   }
   // Tách câu trả lời của AI thành bài + các bình luận (chịu được **BÀI:**, ### Bình luận 2: …). Không có nhãn thì cả đoạn là bài.
   function parseAI(raw) {
