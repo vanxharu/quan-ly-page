@@ -1,0 +1,4 @@
+SỬA LỖI
+• AI viết nhiều bài giống nhau: mỗi bài giờ có cách viết riêng.
+Trước: tạo nhiều bài liền nhau, hoặc tạo cho nhiều Page, thì các bài gần y hệt nhau.
+Sau: app cho AI xem **các bài vừa viết** để tránh lặp, và đổi hình thức, câu mở đầu, khía cạnh cho từng bài. Viết bằng Cloudflare hoặc khoá OpenAI mà vẫn ra bài gần giống bài cũ thì app tự viết lại một lần.

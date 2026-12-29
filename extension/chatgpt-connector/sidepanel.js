@@ -141,6 +141,7 @@
         for(let attempt=0;!post;attempt++){
           await send('PROGRESS',{text:`Cloudflare đang viết ${name}…`});
           const text=await CloudImage.write(conf,P.prompt(input));
+          if(!attempt&&P.tooSimilar(text,[...(item.recentPosts||[]).map(x=>x.text),...(item.otherPosts||[])]))continue; // gần giống bài cũ: viết lại một lần
           try{post=(await send('TEXT_RESULT',{key:item.key,text})).posts.find(p=>p.key===item.key);}catch(e){if(attempt)throw Error(/ChatGPT/.test(e.message)?'Cloudflare trả về bài sai định dạng, thử tạo lại.':e.message);}
         }
         if(input.images){

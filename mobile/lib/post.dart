@@ -702,13 +702,14 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       if (ok != true) return;
     }
     if (!gpt.useApi && !gpt.cloudText && !(what == 'image' && gpt.cloudImage)) {
+      final ask = what == 'image' ? null : await freshPrompt(chainPrompt(topic.text) ?? postMessages(gpt, topic.text, pageName), vary: !withComments);
       if (!mounted) return;
       final r = await Navigator.push<GptWebResult>(
         context,
         MaterialPageRoute(
           builder: (_) => GptWebScreen(
             settings: gpt,
-            postPrompt: what == 'image' ? null : chainPrompt(topic.text) ?? postMessages(gpt, topic.text, pageName),
+            postPrompt: ask,
             makeImage: what != 'text' && !gpt.cloudImage,
             imageFor: what == 'image' ? text.text.trim() : null,
           ),
@@ -716,6 +717,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       );
       await refreshAccount();
       if (r == null) return;
+      if (r.text != null) await rememberAiPost(r.text!);
       if (!mounted) return _stash(r.text, r.image);
       if (r.text != null) applyGptText(r.text!);
       if (r.image != null) setImage(r.image, 'chatgpt.jpg');
@@ -740,7 +742,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     try {
       var body = text.text.trim(), title = topic.text; // chụp trước: rời màn giữa chừng thì ô soạn đã bị huỷ
       if (what != 'image') {
-        final t = await gptWritePost(gpt, topic: title, pageName: pageName, prompt: chainPrompt(title));
+        final t = await gptWritePost(gpt, topic: title, pageName: pageName, prompt: chainPrompt(title), vary: !withComments);
         body = _readAnswer(t).first.post.trim();
         if (mounted) {
           setState(() => applyGptText(t));
