@@ -1,0 +1,10 @@
+SỬA LỖI
+• Tin nhắn: mở khung chat **nhanh hơn, ít khi kẹt**.
+Trước: có lúc bấm vào khách chờ tới 20 giây rồi báo mất kết nối, tin không hiện.
+Sau: quá 5 giây chưa có tin thì app tự hỏi lại bằng kết nối mới. Rớt mạng thì tự thử lại sau vài giây, và có nút **Tải lại** cạnh dòng báo lỗi.
+• Tin nhắn: mở khách lần đầu thấy ngay vài tin cuối.
+Trước: chỉ hiện một dòng, phải chờ tải xong mới thấy ai nhắn gì.
+Sau: khi hộp thư đã có sẵn vài tin cuối thì hiện luôn, tin cũ hơn tải tiếp phía sau.
+• Hộp thư: hỏi Facebook nhẹ hơn khi máy chủ bot đang khoá, đỡ bị Facebook tạm giới hạn.
+Trước: mỗi 30 giây tải lại 25 hội thoại của từng Page, dễ chạm giới hạn làm tin ngừng tự cập nhật 10 phút.
+Sau: mỗi 30 giây chỉ hỏi 10 hội thoại mới nhất, 5 phút mới hỏi đủ một lần.

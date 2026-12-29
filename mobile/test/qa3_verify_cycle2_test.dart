@@ -133,7 +133,7 @@ void main() {
 
   test('QA-303: trang sau rớt mạng → không đọc trang sau của bài khác', () async {
     final now = DateTime.utc(2026, 12, 17);
-    var pagingCalls = 0;
+    final paged = <String>{}; // cùng một trang được thử lại một lần bằng kết nối mới
     Map post(String id) => {
       'id': id,
       'created_time': now.toIso8601String(),
@@ -144,13 +144,13 @@ void main() {
     };
     client = MockClient((r) async {
       if (r.url.path.contains('next_')) {
-        pagingCalls++;
+        paged.add(r.url.path);
         throw http.ClientException('down');
       }
       return j({'data': [post('1_1'), post('1_2'), post('1_3')]});
     });
     final out = await loadComments(page, now: now);
     expect(out.length, 3);
-    expect(pagingCalls, 1);
+    expect(paged, hasLength(1));
   });
 }

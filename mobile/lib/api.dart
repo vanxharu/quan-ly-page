@@ -64,9 +64,42 @@ http.Client client = http.Client();
 /// Mạng yếu làm một lời gọi treo mãi thì hộp thư không bao giờ tự tải lại: quá 20 giây là lỗi.
 const httpTimeout = Duration(seconds: 20);
 
-Future<Map<String, dynamic>> fbGet(String path, String token, [Map<String, String> q = const {}]) async {
+/// Kết nối mới tinh, không dùng lại đường truyền cũ (test thay được).
+http.Client Function() freshClient = http.Client.new;
+
+/// Đọc từ Facebook. Đường truyền cũ đã chết (vừa mở lại app, đổi Wi-Fi / 4G) → thử lại ngay bằng kết nối mới.
+/// [hedge]: quá thời gian này chưa trả lời thì hỏi thêm một lượt bằng kết nối mới, lượt nào về trước lấy lượt đó.
+Future<http.Response> _get(Uri url, Duration? hedge) {
+  final out = Completer<http.Response>();
+  Timer? timer;
+  var running = 1, second = false;
+  void done(http.Response r) {
+    timer?.cancel();
+    if (!out.isCompleted) out.complete(r);
+  }
+
+  late void Function() again;
+  void fail(Object e, StackTrace s) {
+    running--;
+    if (!second && !out.isCompleted && e is! TimeoutException) return again();
+    if (running == 0 && !out.isCompleted) out.completeError(e, s);
+  }
+
+  again = () {
+    timer?.cancel();
+    second = true;
+    running++;
+    final cl = freshClient();
+    cl.get(url).timeout(httpTimeout).whenComplete(cl.close).then(done, onError: fail);
+  };
+  if (hedge != null) timer = Timer(hedge, again);
+  client.get(url).timeout(httpTimeout).then(done, onError: fail);
+  return out.future;
+}
+
+Future<Map<String, dynamic>> fbGet(String path, String token, [Map<String, String> q = const {}, Duration? hedge]) async {
   final url = path.startsWith('http') ? Uri.parse(path) : Uri.parse('$graph$path').replace(queryParameters: {...q, 'access_token': token});
-  final r = await client.get(url).timeout(httpTimeout);
+  final r = await _get(url, hedge);
   if (fbUsage(r.headers) >= 75) _fbPausedUntil = DateTime.now().add(const Duration(minutes: 10));
   return _graphResult(r);
 }
@@ -237,6 +270,7 @@ List<Conversation> mergeConversations(Iterable<Conversation> base, Iterable<Conv
     }
     if (f.id.isNotEmpty) o.id = f.id;
     if (f.pic.isNotEmpty) o.pic = f.pic;
+    if (f.lastFew.isNotEmpty) o.lastFew = f.lastFew;
     o.lastCustomer ??= f.lastCustomer;
     if (f.lastCustomer != null) o.lastCustomer = f.lastCustomer;
     // Chỉ máy chủ bot (hàng không có mã hội thoại) biết bot đang tạm dừng hay không.
@@ -430,13 +464,18 @@ List<String> orderLinksIn(String text) {
 
 /// Một trang 40 tin (cũ trước, mới sau) + link trang cũ hơn (null: hết). [next]: link trang cũ hơn của lần tải trước.
 Future<(List<Message>, String?)> loadMessages(Conversation c, {String? next}) async {
-  if (c.id.isEmpty) c.id = (await findConversation(c.page, c.customerId))?.id ?? '';
-  if (c.id.isEmpty) return (<Message>[], null);
-  final r = await fbGet(
-    next ?? '/${c.id}/messages',
-    c.page.token,
-    {'fields': 'id,message,from,created_time,attachments{image_data,name},shares{link}', 'limit': '40'},
-  );
+  const fields = 'id,message,from,created_time,attachments{image_data,name},shares{link}', hedge = Duration(seconds: 5);
+  final Map r;
+  if (c.id.isEmpty && next == null) {
+    // Chưa biết mã hội thoại (mở từ thông báo): hỏi mã kèm luôn tin trong một lượt.
+    final j = await fbGet('/${c.page.id}/conversations', c.page.token, {'platform': 'messenger', 'user_id': c.customerId, 'fields': 'id,messages.limit(40){$fields}'}, hedge);
+    final hit = (j['data'] as List? ?? []).whereType<Map>().firstOrNull;
+    if (hit == null) return (<Message>[], null);
+    c.id = '${hit['id'] ?? ''}';
+    r = hit['messages'] as Map? ?? const {};
+  } else {
+    r = await fbGet(next ?? '/${c.id}/messages', c.page.token, {'fields': fields, 'limit': '40'}, hedge);
+  }
   final older = r['paging'] is Map ? r['paging']['next'] : null;
   final list = (r['data'] as List? ?? [])
       .map((m) {

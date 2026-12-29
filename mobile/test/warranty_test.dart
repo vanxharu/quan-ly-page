@@ -127,7 +127,7 @@ void main() {
   testWidgets('đơn bù nhớ máy chủ, link, số lượng cũ, sửa được; đơn còn hạn gửi refill miễn phí', (t) async {
     const other = 'https://www.instagram.com/hoa';
     await open(t, [
-      order('1'),
+      order('1', ago: 4), // mới hơn đơn 2 hẳn một ngày: thứ tự không phụ thuộc mili giây lúc chạy
       order('2', name: 'Follow BH 30 ngày', extra: {'link': other}),
     ], (b) => http.Response(b['action'] == 'refill' ? '{"refill": 5}' : '{"order": 99}', 200));
     expect(find.text('Chọn đơn để bảo hành'), findsOneWidget);
