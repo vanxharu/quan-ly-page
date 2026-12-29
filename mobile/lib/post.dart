@@ -16,6 +16,7 @@ import 'api.dart';
 import 'assets.dart' show AutoOwnStore, autoOrderNewPost;
 import 'bulkpost.dart';
 import 'crm.dart' show businessSuitePackage, openInFacebook;
+import 'cloudimage.dart';
 import 'gpt.dart';
 import 'gptaccounts.dart';
 import 'gptweb.dart';
@@ -681,7 +682,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   /// [what]: "text" viết bài, "image" tạo ảnh cho bài đang có, "both" viết bài rồi tạo ảnh.
   Future<void> runGpt(String what) async {
     if (gptBusy.isNotEmpty || busy) return;
-    if (gpt.useApi && gpt.apiKey.trim().isEmpty) {
+    if (gpt.useApi && gpt.apiKey.trim().isEmpty && !(what == 'image' && gpt.cloudImage)) {
       await openGptSettings();
       if (!mounted || gpt.apiKey.trim().isEmpty) return;
     }
@@ -700,7 +701,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       );
       if (ok != true) return;
     }
-    if (!gpt.useApi) {
+    if (!gpt.useApi && !(what == 'image' && gpt.cloudImage)) {
       if (!mounted) return;
       final r = await Navigator.push<GptWebResult>(
         context,
@@ -708,7 +709,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           builder: (_) => GptWebScreen(
             settings: gpt,
             postPrompt: what == 'image' ? null : chainPrompt(topic.text) ?? postMessages(gpt, topic.text, pageName),
-            makeImage: what != 'text',
+            makeImage: what != 'text' && !gpt.cloudImage,
             imageFor: what == 'image' ? text.text.trim() : null,
           ),
         ),
@@ -719,6 +720,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       if (r.text != null) applyGptText(r.text!);
       if (r.image != null) setImage(r.image, 'chatgpt.jpg');
       setState(() {});
+      // Ảnh vẽ bằng Cloudflare: ChatGPT chỉ viết bài, xong thì vẽ tiếp ngay tại đây.
+      if (what == 'both' && gpt.cloudImage && r.text != null) return runGpt('image');
       toast(
         r.image != null
             ? 'Đã có ${r.text != null ? 'bài + ' : ''}ảnh từ ChatGPT. Xem lại rồi đăng.'
@@ -800,7 +803,9 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         im = TextEditingController(text: gpt.imageModel),
         pp = TextEditingController(text: gpt.postPrompt),
         ip = TextEditingController(text: gpt.imagePrompt);
-    var show = false, useApi = gpt.useApi;
+    final cfAcc = TextEditingController(text: gpt.cfAccount), cfTok = TextEditingController(text: gpt.cfToken);
+    var show = false, useApi = gpt.useApi, cloud = gpt.cloudImage;
+    String? cfError;
     final saved = await bsDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
@@ -855,6 +860,39 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                   ),
                 ],
                 const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Vẽ ảnh miễn phí bằng Cloudflare'),
+                  subtitle: const Text('Thay cho ảnh ChatGPT, khoảng 50 ảnh mỗi ngày'),
+                  value: cloud,
+                  onChanged: (v) => set(() {
+                    cloud = v;
+                    cfError = null;
+                  }),
+                ),
+                if (cloud) ...[
+                  const Text(
+                    'AI chỉ vẽ hình; app tự viết câu đầu của bài và số điện thoại (lấy trong Prompt tạo ảnh) lên ảnh. '
+                    'Lấy mã: mở trang Workers AI, bấm Use REST API, tạo API token rồi chép token và Account ID vào đây. Mã chỉ lưu trên máy này.',
+                    style: TextStyle(color: Bs.text2, fontSize: 13),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => launchUrl(Uri.parse('https://dash.cloudflare.com/?to=/:account/ai/workers-ai'), mode: LaunchMode.externalApplication),
+                      icon: const Icon(Icons.open_in_new, size: 18),
+                      label: const Text('Mở trang Workers AI'),
+                    ),
+                  ),
+                  TextField(controller: cfAcc, autocorrect: false, decoration: const InputDecoration(labelText: 'Account ID')),
+                  TextField(
+                    controller: cfTok,
+                    obscureText: true,
+                    autocorrect: false,
+                    decoration: InputDecoration(labelText: 'Mã API Cloudflare (token)', errorText: cfError, errorMaxLines: 3),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 TextField(
                   controller: pp,
                   minLines: 3,
@@ -884,13 +922,19 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Lưu')),
+            FilledButton(
+              onPressed: () {
+                final bad = cloud ? cfConfigError(cfAcc.text, cfTok.text) : null;
+                bad == null ? Navigator.pop(c, true) : set(() => cfError = bad);
+              },
+              child: const Text('Lưu'),
+            ),
           ],
         ),
       ),
     );
     if (saved == true) {
-      final g = GptSettings(useApi: useApi, apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
+      final g = GptSettings(cloudImage: cloud, cfAccount: cfAcc.text, cfToken: cfTok.text, useApi: useApi, apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
       await g.save();
       final fresh = await GptSettings.load();
       if (mounted) setState(() => gpt = fresh);
@@ -1489,7 +1533,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           from: gptBusy == 'image' && gptWhat == 'both' ? 0.5 : 0,
           to: gptWhat == 'both' && gptBusy != 'image' ? 0.5 : 1,
           typical: gptBusy == 'image' ? const Duration(seconds: 60) : const Duration(seconds: 20),
-          label: gptBusy == 'image' ? 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…' : 'ChatGPT đang viết bài…',
+          label: gptBusy == 'image' ? (gpt.cloudImage ? 'Cloudflare đang vẽ ảnh (thường dưới 30 giây)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : 'ChatGPT đang viết bài…',
         ),
       ),
   ];

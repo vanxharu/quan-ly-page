@@ -1,4 +1,4 @@
-importScripts('protocol.js','embed-rules.js','studio-storage.js');
+importScripts('protocol.js','embed-rules.js','studio-storage.js','cloud-image.js');
 const P=MetaAIProtocol,WORKER_VERSION='2.6.2';
 let updatingExtension=false;
 
@@ -77,7 +77,8 @@ async function lookupPublicProfile(payload){
     const write=publicProfileWrites.catch(()=>{}).then(async()=>{const current=(await StudioStorage.local.get('publicProfileCacheV1')).publicProfileCacheV1||{};const {avatarData,...metadata}=profile;current[key]={ok:true,at:Date.now(),profile:metadata};const entries=Object.entries(current).sort((a,b)=>b[1].at-a[1].at).slice(0,1000);await StudioStorage.local.set({publicProfileCacheV1:Object.fromEntries(entries)});});publicProfileWrites=write;await write;return profile;
   })();publicProfileRequests.set(key,request);try{const result=await request;publicProfileFailures.delete(key);return result;}catch(error){publicProfileFailures.set(key,{at:Date.now(),error:String(error.message)});if(publicProfileFailures.size>1000)publicProfileFailures.delete(publicProfileFailures.keys().next().value);throw error;}finally{publicProfileRequests.delete(key);}
 }
-const configureInput=async input=>{input.settings=P.settings((await StudioStorage.local.get('studioSettings')).studioSettings);input.workflow=input.settings.reddit?P.WORKFLOW:'custom-post-v1';for(const item of input.items)item.brief=input.settings.postPrompt;return input;};
+const cloudConfig=async()=>(await StudioStorage.local.get('cloudImageV1')).cloudImageV1||{};
+const configureInput=async input=>{input.settings=P.settings((await StudioStorage.local.get('studioSettings')).studioSettings);input.workflow=input.settings.reddit?P.WORKFLOW:'custom-post-v1';for(const item of input.items)item.brief=input.settings.postPrompt;input.cloudImage=CloudImage.ready(await cloudConfig());return input;};
 const homeFor=async()=>P.settings((await StudioStorage.local.get('studioSettings')).studioSettings).gptHome;
 const getJob=async()=> (await StudioStorage.session.get('job')).job || null;
 const save=async job=>{await StudioStorage.session.set({job});if(job.mode==='panel')await StudioStorage.local.set({panelJob:job});};
@@ -90,7 +91,7 @@ async function rememberPosts(posts){
   for(const post of posts)history[post.pageId]=P.recentPosts([{key:post.key,topicTitle:post.topicTitle,text:post.text,createdAt:Date.now()},...(history[post.pageId]||[])]);
   await StudioStorage.local.set({marketingHistoryV1:history});
 }
-const inputFor=job=>({items:[job.input.items[job.currentIndex||0]],images:job.input.images,workflow:job.input.workflow,settings:job.input.settings});
+const inputFor=job=>({items:[job.input.items[job.currentIndex||0]],images:job.input.images,workflow:job.input.workflow,settings:job.input.settings,cloudImage:job.input.cloudImage===true});
 async function notify(job,type,extra={}) {if(job.mode==='panel')return;try{await chrome.tabs.sendMessage(job.webTab,{channel:'META_AI_EVENT',type,id:job.id,...extra});}catch{/* Kết quả vẫn giữ trong session để trang khôi phục khi tải lại. */}}
 async function finish(job,error='') {
   job.status=error?'error':'done';job.error=error;job.updatedAt=Date.now();await save(job);
@@ -135,6 +136,10 @@ async function handle(m,sender) {
   const fromWeb=P.website(sender.url),fromGPT=(()=>{try{return new URL(sender.url).origin==='https://chatgpt.com';}catch{return false;}})();
   if(panelSender(sender)){
     if(m.type==='PANEL_SAVE_SETTINGS'){const job=await getJob();if(updatingExtension||job&&['opening','running'].includes(job.status))throw Error('Chờ lượt tạo hoặc cập nhật hoàn tất trước khi đổi cài đặt.');const settings=P.settings(m.settings);await StudioStorage.local.set({studioSettings:settings});return {ok:true,settings};}
+    // Mã API Cloudflare chỉ nằm trong bộ nhớ tiện ích; bảng và trang web không đọc lại được.
+    if(m.type==='PANEL_CLOUD_GET'){const c=await cloudConfig();return {ok:true,on:c.on===true,account:c.account||'',hasToken:!!c.token};}
+    if(m.type==='PANEL_CLOUD_SAVE'){await StudioStorage.local.set({cloudImageV1:CloudImage.config(m.config,await cloudConfig())});return {ok:true};}
+    if(m.type==='PANEL_CLOUD_TEST')return {ok:true,imageData:await CloudImage.make(await cloudConfig(),'Mỗi ngày một ý tưởng nhỏ, Page lớn lên từng chút\nCách lên kế hoạch nội dung cho cả tuần.',P.settings((await StudioStorage.local.get('studioSettings')).studioSettings).imagePrompt)};
     if(m.type==='PANEL_UPDATE'){
       const job=await getJob();if(updatingExtension)throw Error('Tiện ích đang cập nhật.');
       if(job&&['opening','running'].includes(job.status))throw Error('Chờ GPT tạo xong hoặc dừng lượt tạo trước khi cập nhật.');
@@ -228,6 +233,8 @@ async function handle(m,sender) {
   if(m.type==='START'){if(job.status!=='opening')throw Error('Lượt này đã bắt đầu, không gửi lại yêu cầu.');job.status='running';job.updatedAt=Date.now();await save(job);return {ok:true};}
   if(m.type==='PROGRESS'){job.updatedAt=Date.now();job.progress=String(m.text||'').slice(0,500);if(m.diagnostic)job.diagnostic=m.diagnostic;await save(job);await notify(job,'PROGRESS',{text:job.progress});return {ok:true};}
   if(m.type==='TEXT_RESULT'){const active=job.input.items[job.currentIndex||0];if(!active||m.key!==active.key)throw Error('Chỉ nhận bài đang được giao.');const input={...job.input,items:[active]};if(!input.items.length)throw Error('Không tìm thấy bài được giao.');const posts=P.parse(m.text,input);job.posts=[...job.posts.filter(post=>!posts.some(p=>p.key===post.key)),...posts];job.updatedAt=Date.now();await save(job);await rememberPosts(posts);await notify(job,'PARTIAL',{posts:job.posts});return {ok:true,posts:job.posts};}
+  // Không ghi job ở đây: lệnh này chạy song song với hàng đợi (xem cuối tệp); ảnh được lưu qua IMAGE_RESULT.
+  if(m.type==='CLOUD_IMAGE'){const active=job.input.items[job.currentIndex||0],post=job.posts.find(x=>x.key===m.key);if(!job.input.cloudImage||!post||m.key!==active?.key)throw Error('Ảnh không thuộc bài đang tạo.');return {ok:true,data:await CloudImage.make(await cloudConfig(),post.text,P.settings(job.input.settings).imagePrompt)};}
   if(m.type==='IMAGE_RESULT'){
     const post=job.posts.find(x=>x.key===m.key);if(m.key!==job.input.items[job.currentIndex||0]?.key)throw Error('Ảnh không thuộc bài đang tạo.');if(!post)throw Error('Không tìm thấy bài để gắn ảnh.');
     if(m.data&&(!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(m.data)||m.data.length>600000))throw Error('Ảnh không hợp lệ hoặc quá lớn.');
@@ -241,5 +248,5 @@ async function handle(m,sender) {
 }
 // Tuần tự hoá để hai tab không cùng mở lượt mới hoặc ghi đè trạng thái.
 let messages=Promise.resolve();
-chrome.runtime.onMessage.addListener((message,sender,respond)=>{if(message?.type==='OPEN_PANEL'&&P.website(sender.url)){openStudio(sender.tab).then(()=>respond({ok:true}),e=>respond({ok:false,error:e.message}));return true;}const independent=['CUSTOMER_PROFILE','CUSTOMER_PROFILES','CUSTOMER_AVATAR_REPORT'].includes(message?.type)&&P.website(sender.url);const task=independent?handle(message,sender):messages.then(()=>handle(message,sender));if(!independent)messages=task.catch(()=>{});task.then(respond,e=>respond({ok:false,error:e.message}));return true;});
+chrome.runtime.onMessage.addListener((message,sender,respond)=>{if(message?.type==='OPEN_PANEL'&&P.website(sender.url)){openStudio(sender.tab).then(()=>respond({ok:true}),e=>respond({ok:false,error:e.message}));return true;}const independent=['CUSTOMER_PROFILE','CUSTOMER_PROFILES','CUSTOMER_AVATAR_REPORT'].includes(message?.type)&&P.website(sender.url)||['CLOUD_IMAGE','PANEL_CLOUD_TEST'].includes(message?.type);const task=independent?handle(message,sender):messages.then(()=>handle(message,sender));if(!independent)messages=task.catch(()=>{});task.then(respond,e=>respond({ok:false,error:e.message}));return true;});
 chrome.tabs.onRemoved.addListener(async tabId=>{bridgeChecks.delete(tabId);await StudioStorage.session.remove?.('webBridgeReloadV1:'+tabId);const job=await getJob();if(job?.gptTab===tabId&&['opening','running'].includes(job.status))await finish(job,'Tab ChatGPT đã đóng. Các bài đã nhận vẫn được giữ trên web.');});

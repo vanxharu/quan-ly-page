@@ -1,0 +1,3 @@
+TÍNH NĂNG MỚI
+• Đăng bài và Tạo nhiều bài: **vẽ ảnh miễn phí bằng Cloudflare** thay cho ChatGPT, khoảng 50 ảnh mỗi ngày. Bật ở Đăng bài › ⚙ Cài đặt ChatGPT rồi dán Account ID và mã API Cloudflare của bạn.
+• Ảnh Cloudflare có sẵn câu đầu của bài và số điện thoại, do app tự viết lên nên **không sai dấu tiếng Việt**.

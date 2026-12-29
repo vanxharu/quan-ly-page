@@ -421,15 +421,6 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         try {
           if (gpt.useApi) {
             text = await gptWritePost(gpt, topic: topic, pageName: job.page.name);
-            if (withImage && !stop) {
-              if (mounted) {
-                setState(() {
-                  working = 'Đang vẽ ảnh bài ${k + 1}/${jobs.length}…';
-                  prog = (k + 0.5) / jobs.length;
-                });
-              }
-              image = await gptMakeImage(gpt, text);
-            }
           } else {
             if (!mounted) break;
             final r = await Navigator.push<GptWebResult>(
@@ -438,7 +429,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                 builder: (_) => GptWebScreen(
                   settings: gpt,
                   postPrompt: postMessages(gpt, topic, job.page.name),
-                  makeImage: withImage,
+                  makeImage: withImage && !gpt.cloudImage,
                   batchIndex: k,
                   batchCount: jobs.length,
                 ),
@@ -463,6 +454,15 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             }
             text = r!.text;
             image = r.image;
+          }
+          if (withImage && !stop && (gpt.useApi || gpt.cloudImage) && text!.trim().isNotEmpty) {
+            if (mounted) {
+              setState(() {
+                working = 'Đang vẽ ảnh bài ${k + 1}/${jobs.length}…';
+                prog = (k + 0.5) / jobs.length;
+              });
+            }
+            image = await gptMakeImage(gpt, text);
           }
         } catch (e) {
           if (mounted) toast('Bài ${k + 1}: ${friendlyError(e)}');
