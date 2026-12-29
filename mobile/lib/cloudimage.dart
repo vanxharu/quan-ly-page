@@ -1,7 +1,7 @@
 // Tạo ảnh và viết bài miễn phí bằng Cloudflare Workers AI (tài khoản Cloudflare của người dùng).
 // Bản PC: extension/chatgpt-connector/cloud-image.js, giữ giống nhau.
-// Viết bài: Gemma, lỗi thì Llama. Ảnh hai bước: cũng hai model đó đọc bài tiếng Việt, tả cảnh bằng tiếng Anh; model ảnh người dùng chọn vẽ cảnh đó không có chữ.
-// Tiêu đề + số điện thoại do app viết lên để không sai dấu.
+// Viết bài: Gemma, lỗi thì Llama. Ảnh: gửi thẳng cả bài viết kèm yêu cầu cho model ảnh, không chữ; tiêu đề + số điện thoại do app viết lên để không sai dấu.
+// Riêng FLUX.2 Klein 4B chép cả bài lên ảnh thành chữ rối (thử 29/12/2026), nên bài được đọc và tả thành một cảnh tiếng Anh trước.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -19,7 +19,7 @@ const cfTextModel = '@cf/meta/llama-4-scout-17b-16e-instruct';
 /// id, tên, ghi chú, rộng, cao, số bước (0 = mặc định). Giá 29/12/2026: developers.cloudflare.com/workers-ai/platform/pricing;
 /// 10.000 neuron miễn phí mỗi ngày, 0,011 USD / 1.000 neuron.
 const cfImageModels = [
-  ('@cf/black-forest-labs/flux-2-klein-4b', 'FLUX.2 Klein 4B', 'Nhanh, tiết kiệm nhất · miễn phí khoảng 50 ảnh/ngày · mua thêm khoảng 40đ/ảnh', 1280, 1024, 0),
+  ('@cf/black-forest-labs/flux-2-klein-4b', 'FLUX.2 Klein 4B', 'Nhanh, tiết kiệm nhất, bám bài kém hơn bản 9B · miễn phí khoảng 50 ảnh/ngày · mua thêm khoảng 40đ/ảnh', 1280, 1024, 0),
   ('@cf/black-forest-labs/flux-2-klein-9b', 'FLUX.2 Klein 9B (nên thử)', 'Bản lớn hơn của Klein 4B · miễn phí khoảng 6 ảnh/ngày · mua thêm khoảng 400đ/ảnh', 1280, 1024, 0),
   ('@cf/leonardo/phoenix-1.0', 'Leonardo Phoenix', 'Bám sát mô tả · miễn phí khoảng 4 ảnh/ngày · mua thêm khoảng 700đ/ảnh', 1024, 832, 25),
   ('@cf/leonardo/lucid-origin', 'Leonardo Lucid Origin', 'Hợp ảnh quảng cáo · miễn phí khoảng 3 ảnh/ngày · mua thêm khoảng 800đ/ảnh', 1024, 832, 25),
@@ -42,6 +42,17 @@ bool cfIsAgnes(String model) => model.startsWith('agnes-');
 const _w = 1280, _h = 1024;
 
 const cfDirect = '\nChữ tiếng Việt trên ảnh phải đúng dấu.';
+
+const cfWholeRules =
+    'Yêu cầu:\n- Ảnh phải sát nội dung và đúng ý chính của bài viết bên dưới, tự chọn cảnh từ chính bài đó.\n- Ảnh ngang phủ kín khung, đẹp như ảnh quảng cáo chuyên nghiệp, sắc nét, một điểm nhấn rõ ràng.\n- Nhân vật (nếu có) là hoạt hình, 3D hoặc minh hoạ, không giống người thật.\n- Chỉ vẽ hình, không chép lại bài: không có chữ, số, khung chat, giao diện hay logo nào trong ảnh.';
+
+const cfWholeStyle = '\n- Phong cách theo lời dặn sau, bỏ qua phần nói về chữ và số điện thoại: ';
+
+/// Cả bài viết kèm yêu cầu, cho model vẽ không chữ.
+String cfWholePost(GptSettings s, String post) {
+  final own = s.imagePrompt.trim(), style = own.isEmpty || own == defaultImagePrompt ? '' : '$cfWholeStyle${own.length > 1500 ? own.substring(0, 1500) : own}';
+  return 'Tạo một ảnh cho bài viết Facebook bên dưới.\n$cfWholeRules$style\n\nBài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n\n$safeImageRules';
+}
 
 const cfSceneRules =
     'You are the art director for a Vietnamese Facebook page. Your picture must illustrate THIS post, not its general subject area. '
@@ -210,7 +221,7 @@ class _AgnesKeyError extends GptError {
   _AgnesKeyError() : super('Agnes không nhận mã API. Kiểm tra lại mã Agnes ở nút ⚙.');
 }
 
-/// Agnes gọi thẳng máy chủ của hãng bằng mã riêng; chỉ gửi đoạn tả cảnh tiếng Anh, không gửi bài viết.
+/// Agnes gọi thẳng máy chủ của hãng bằng mã riêng; gửi cả bài viết kèm yêu cầu.
 Future<String> _agnes(GptSettings s, String model, String prompt) async {
   final body = jsonEncode({
     'model': model,
@@ -266,13 +277,10 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
   _needConfig(s);
   var (model, _, _, width, height, steps) = cfModel(s.cfImageModel);
   final agnes = cfIsAgnes(model), paid = !agnes && !model.startsWith('@cf/');
-  // GPT và Nano Banana viết đúng chữ tiếng Việt nên nhận nguyên prompt ảnh như ChatGPT; model khác vẽ cảnh không chữ, app viết chữ lên.
+  // GPT và Nano Banana viết đúng chữ tiếng Việt nên nhận nguyên prompt ảnh như ChatGPT; model khác vẽ không chữ, app viết chữ lên.
   final direct = model.startsWith('openai/') || model.startsWith('google/');
-  final String prompt;
-  if (direct) {
-    prompt = imageMessage(s, post) + cfDirect;
-  } else {
-    final scene = cfSceneOf(await _ask(s, [
+  Future<String> scene() async {
+    final text = cfSceneOf(await _ask(s, [
       {'role': 'system', 'content': '$cfSceneRules$safeImageRules'},
       {
         'role': 'user',
@@ -282,8 +290,14 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
             'Suggested art style if the request names none: ${cfStyles[Random().nextInt(cfStyles.length)]}',
       },
     ], 900, 'Đọc bài, tả cảnh cho ảnh'));
-    prompt = '$scene$cfNoText';
+    return '$text$cfNoText';
   }
+
+  var prompt = direct
+      ? imageMessage(s, post) + cfDirect
+      : model == cfImageModels.first.$1
+      ? await scene()
+      : cfWholePost(s, post);
   http.Request json(Uri u, Map body) => http.Request('POST', u)
     ..headers['content-type'] = 'application/json'
     ..body = jsonEncode(body);
@@ -299,6 +313,7 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
       if (image != null) await cfStart('Mở ảnh Agnes trả về', model, image).done('Không mở được ảnh: $e');
     }
     (model, _, _, width, height, steps) = cfImageModels.first;
+    prompt = await scene();
   }
   final drawn = await _run(
     s,

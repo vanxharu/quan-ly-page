@@ -966,8 +966,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                   ),
                   _linkButton('Mở trang Agnes AI (lấy mã)', 'https://platform.agnes-ai.com'),
                   const Text(
-                    'Agnes chỉ vẽ ảnh. Vẫn cần mã ở tab Cloudflare để đọc bài, tả cảnh và vẽ thay khi Agnes lỗi. '
-                    'Agnes có thể dùng nội dung gửi lên để cải thiện AI của họ; app chỉ gửi đoạn tả cảnh, không gửi bài viết.',
+                    'Agnes chỉ vẽ ảnh. Vẫn cần mã ở tab Cloudflare để vẽ thay khi Agnes lỗi. '
+                    'Agnes có thể dùng nội dung gửi lên để cải thiện AI của họ; app gửi cả bài viết để ảnh bám sát bài.',
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),
                 ],

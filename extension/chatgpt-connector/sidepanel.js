@@ -117,19 +117,27 @@
     }catch(error){notice(error.message,true);}
   }
   $('saveSettings').onclick=()=>saveSettings();$('resetSettings').onclick=()=>saveSettings(true);
-  for(const [id,name,note] of CloudImage.IMAGE_MODELS)$('cloudModel').add(new Option(name+' · '+note.split(' · ')[1],id));
-  const modelNote=()=>{$('cloudModelNote').textContent=CloudImage.IMAGE_MODELS.find(m=>m[0]===$('cloudModel').value)[2]+'.';$('agnesBox').hidden=!$('cloudModel').value.startsWith('agnes-');};$('cloudModel').onchange=modelNote;
+  const providers={gpt:'ChatGPT',cf:'Cloudflare',agnes:'Agnes'},modelBox=id=>id.startsWith('agnes-')?'agnesModel':'cloudModel';let provider='gpt';
+  for(const [id,name,note] of CloudImage.IMAGE_MODELS)$(modelBox(id)).add(new Option(name+' · '+note.split(' · ')[1],id));
+  const modelNote=()=>{for(const box of ['cloudModel','agnesModel'])$(box+'Note').textContent=CloudImage.IMAGE_MODELS.find(m=>m[0]===$(box).value)?.[2]+'.';};$('cloudModel').onchange=$('agnesModel').onchange=modelNote;
+  // Mở tab chỉ để xem cài đặt của hãng đó; hãng đang dùng chọn ở hai ô phía trên.
+  function showProvider(id){
+    provider=id;for(const key in providers){$('provider-'+key).hidden=key!==id;$('tab-'+key).setAttribute('aria-selected',String(key===id));}
+    const jobs=[$('writer').value===id&&'viết bài',$('painter').value===id&&'vẽ ảnh'].filter(Boolean);$('providerUse').textContent=jobs.length?`${providers[id]} đang được chọn để ${jobs.join(' và ')}.`:`Đang không dùng ${providers[id]}.`;$('providerUse').className=jobs.length?'hint on':'hint';
+  }
+  const fixPainter=()=>{const cf=$('writer').value==='cf';$('painter').options[0].disabled=cf;if(cf&&$('painter').value==='gpt')$('painter').value='cf';}; // Cloudflare viết thì ảnh không qua ChatGPT được
+  for(const key in providers)$('tab-'+key).onclick=()=>showProvider(key);
+  $('writer').onchange=()=>{fixPainter();showProvider($('writer').value);};$('painter').onchange=()=>showProvider($('painter').value);
   const drawSync=c=>{$('cloudSync').textContent=!c.hasToken?'':c.synced?'✓ Đã chuyển mã cho app Android.':'Chưa chuyển được mã cho app Android'+(c.syncError?': '+c.syncError:'')+'. App máy tính tự gửi lại.';};
-  async function drawCloud(){const c=await call('PANEL_CLOUD_GET');$('cloudOn').checked=c.on;$('cloudText').checked=c.text;$('cloudModel').value=c.model||CloudImage.IMAGE_MODELS[0][0];modelNote();$('cloudAccount').value=c.account;$('cloudToken').value='';drawSync(c);$('agnesKey').value='';$('agnesKey').placeholder=c.hasAgnes?'Đã lưu. Để trống nếu không đổi':'Dán mã API Agnes';$('cloudToken').placeholder=c.hasToken?'Đã lưu. Để trống nếu không đổi':'Dán mã API Cloudflare';}
+  async function drawCloud(){const c=await call('PANEL_CLOUD_GET');const model=c.model||CloudImage.IMAGE_MODELS[0][0];$(modelBox(model)).value=model;$('writer').value=c.on&&c.text?'cf':'gpt';$('painter').value=!c.on?'gpt':model.startsWith('agnes-')?'agnes':'cf';fixPainter();showProvider($('painter').value);modelNote();$('cloudAccount').value=c.account;$('cloudToken').value='';drawSync(c);$('agnesKey').value='';$('agnesKey').placeholder=c.hasAgnes?'Đã lưu. Để trống nếu không đổi':'Dán mã API Agnes';$('cloudToken').placeholder=c.hasToken?'Đã lưu. Để trống nếu không đổi':'Dán mã API Cloudflare';}
   $('cloudSave').onclick=async()=>{
-    const say=(text,error=false)=>{$('cloudStatus').textContent=text;$('cloudStatus').className=error?'hint error':'hint';},on=$('cloudOn').checked||$('cloudText').checked,text=$('cloudText').checked;$('cloudSave').disabled=true;$('cloudSample').hidden=true;startLive();
-    try{await call('PANEL_CLOUD_SAVE',{config:{on,text,model:$('cloudModel').value,account:$('cloudAccount').value,token:$('cloudToken').value,agnes:$('agnesKey').value}});await drawCloud();
-      if(!on)say('Đã lưu. Ảnh tạo bằng ChatGPT.');
+    const say=(text,error=false)=>{$('cloudStatus').textContent=text;$('cloudStatus').className=error?'hint error':'hint';},text=$('writer').value==='cf',painter=$('painter').value,on=painter!=='gpt';$('cloudSave').disabled=true;$('cloudSample').hidden=true;startLive();
+    try{await saveSettings();await call('PANEL_CLOUD_SAVE',{config:{on,text,model:$(painter==='agnes'?'agnesModel':'cloudModel').value,account:$('cloudAccount').value,token:$('cloudToken').value,agnes:$('agnesKey').value}});await drawCloud();
+      if(!on)say('Đã lưu. ChatGPT viết bài và vẽ ảnh.');
       else{let wrote='';if(text){say('Đã lưu. Đang viết thử…');wrote='Câu viết thử: '+await CloudImage.write(await cloudConf(),'Viết đúng một câu tiếng Việt dưới 15 từ mời khách ghé quán cà phê sáng nay. Chỉ trả về câu đó.')+' ';}
         say(wrote+'Đang tạo ảnh thử, có thể mất tới 2 phút…');$('cloudSample').src=await CloudImage.make(await cloudConf(),'Quán vắng khách vào buổi chiều\nChủ quán ngồi nhìn ra cửa, chưa biết làm sao để khách quen quay lại.',P.settings(state.studioSettings).imagePrompt,90000);$('cloudSample').hidden=false;say(wrote+'Dùng được. Từ lượt tạo sau, app làm theo cài đặt này.');}
-    }catch(error){say(error.message,true);}finally{$('cloudSave').disabled=false;}
+    }catch(error){if(/Agnes/.test(error.message))showProvider('agnes');else if(/Cloudflare|Account ID/.test(error.message))showProvider('cf');say(error.message,true);}finally{$('cloudSave').disabled=false;}
   };
-  $('cloudText').onchange=e=>{if(e.target.checked)$('cloudOn').checked=true;};$('cloudOn').onchange=e=>{if(!e.target.checked)$('cloudText').checked=false;};
   drawCloud().catch(()=>{});
   const make=(tag,text='',cls='')=>{const x=document.createElement(tag);x.textContent=text;x.className=cls;return x;},cloudRows=async()=>(await chrome.storage.local.get('cloudLogV1')).cloudLogV1||[];
   // Khung trực tiếp: mọi lần gửi từ lúc bắt đầu lượt này, mới nhất ở trên; dòng đang chờ đếm giây.

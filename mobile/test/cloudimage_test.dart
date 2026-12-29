@@ -62,11 +62,15 @@ void main() {
     final seen = <http.Request>[], img = await _plain(1024, 832);
     gptClient = MockClient((r) async {
       seen.add(r);
-      return seen.length == 1 ? http.Response('{"result":{"response":"A shop."}}', 200) : http.Response.bytes(img, 200, headers: {'content-type': 'image/png'});
+      return http.Response.bytes(img, 200, headers: {'content-type': 'image/png'});
     });
-    final out = await cfMakeImage(GptSettings(cloudImage: true, cfAccount: s.cfAccount, cfToken: s.cfToken, cfImageModel: '@cf/leonardo/phoenix-1.0'), 'Bài mẫu');
-    expect(seen[1].url.path, endsWith('/ai/run/@cf/leonardo/phoenix-1.0'));
-    expect(jsonDecode(seen[1].body), {'prompt': 'A shop.$cfNoText', 'width': 1024, 'height': 832, 'num_steps': 25, 'negative_prompt': cfNegative});
+    final leo = GptSettings(cloudImage: true, cfAccount: s.cfAccount, cfToken: s.cfToken, cfImageModel: '@cf/leonardo/phoenix-1.0', imagePrompt: 'Màu nước');
+    final out = await cfMakeImage(leo, 'Bài mẫu');
+    expect(seen.length, 1); // gửi thẳng cả bài, không qua bước tả cảnh
+    expect(cfWholePost(leo, 'Bài mẫu'), allOf(contains(cfWholeRules), contains('${cfWholeStyle}Màu nước'), contains('Bài mẫu'), endsWith(safeImageRules)));
+    expect(cfWholePost(s, 'Bài mẫu'), isNot(contains('0899779488')));
+    expect(seen[0].url.path, endsWith('/ai/run/@cf/leonardo/phoenix-1.0'));
+    expect(jsonDecode(seen[0].body), {'prompt': cfWholePost(leo, 'Bài mẫu'), 'width': 1024, 'height': 832, 'num_steps': 25, 'negative_prompt': cfNegative});
     expect((await (await ui.instantiateImageCodec(out)).getNextFrame()).image.width, 1280);
   });
 
@@ -147,7 +151,7 @@ void main() {
     cfLive.value = [];
   });
 
-  test('Agnes: own key, scene only, no-text caption by the app; falls back to Cloudflare except on a bad key', () async {
+  test('Agnes: own key, whole post, no-text caption by the app; falls back to Cloudflare except on a bad key', () async {
     final seen = <http.Request>[];
     var img = await _plain(1152, 864);
     var status = 200;
@@ -161,15 +165,14 @@ void main() {
     final g = GptSettings(cloudImage: true, cfAccount: s.cfAccount, cfToken: s.cfToken, cfImageModel: 'agnes-image-2.5-flash', agnesKey: 'agnes_key_123456');
     Future<ui.Image> draw() async => (await (await ui.instantiateImageCodec(await cfMakeImage(g, 'Bài mẫu'))).getNextFrame()).image;
     expect((await draw()).width, 1280);
-    expect(seen.length, 2);
-    expect(seen[0].headers['authorization'], 'Bearer token_token_token_token');
-    expect(seen[1].headers['authorization'], 'Bearer agnes_key_123456');
-    expect(jsonDecode(seen[1].body), {'model': 'agnes-image-2.5-flash', 'prompt': 'A shop.$cfNoText', 'size': '2K', 'ratio': '4:3', 'return_base64': true});
+    expect(seen.length, 1);
+    expect(seen[0].headers['authorization'], 'Bearer agnes_key_123456');
+    expect(jsonDecode(seen[0].body), {'model': 'agnes-image-2.5-flash', 'prompt': cfWholePost(g, 'Bài mẫu'), 'size': '2K', 'ratio': '4:3', 'return_base64': true});
     // Ảnh 2K nặng vài MB: ghi nhật ký không được làm hỏng lượt vẽ. Ảnh hỏng thì có dòng đỏ nói lý do.
     img = Uint8List.fromList([...img, ...List.generate(6 << 20, (i) => i * i % 251)]);
     seen.clear();
     await draw();
-    expect((seen.length, cfLive.value.first.ok, cfLive.value.first.gotBrief), (2, true, 'Ảnh'));
+    expect((seen.length, cfLive.value.first.ok, cfLive.value.first.gotBrief), (1, true, 'Ảnh'));
     expect(cfLive.value.first.got, contains('KB]'));
     final good = img;
     img = Uint8List.fromList([1, 2, 3]);

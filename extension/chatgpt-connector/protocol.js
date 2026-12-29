@@ -97,7 +97,7 @@ Bài vừa viết cho các Page khác, cũng không được viết giống (d�
     }return '';
   }
   // Giống hệt imageMatchRules trong mobile/lib/gpt.dart.
-  const IMAGE_MATCH='CHỌN CẢNH (quan trọng nhất): trước khi vẽ, đọc kỹ bài và tự rút ra ý chính cùng 2-3 chi tiết cụ thể có trong bài (ai, ở đâu, làm gì, điều gì sai hoặc đúng). Vẽ đúng khoảnh khắc thể hiện ý chính đó bằng các chi tiết ấy, để người chưa đọc bài nhìn ảnh vẫn đoán được bài nói gì. Nếu bài nói chung chung thì chọn một tình huống đời thường của một nghề cụ thể có đúng ý đó. Không vẽ cảnh dùng cho bài nào cũng được như người ngồi bàn làm việc, trước laptop, xếp giấy tờ, cười nhìn điện thoại, nhóm người họp, trừ khi bài nói đúng chuyện đó. Không dùng hình tượng trưng như la bàn, bóng đèn, tên lửa, hạt mầm, bánh răng. Phong cách và bố cục chỉ quyết định cách vẽ, không được làm đổi cảnh.';
+  const IMAGE_MATCH='Yêu cầu quan trọng nhất: ảnh phải sát nội dung và đúng ý chính của bài viết trên, để người chưa đọc bài nhìn ảnh cũng đoán được bài nói gì. Tự chọn cảnh từ chính nội dung bài, không vẽ cảnh chung chung dùng cho bài nào cũng được.';
   const imagePrompt = (post,options) => `Hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh của ChatGPT cho bài viết sau.
 Bài viết vừa tạo cho Page ${clean(post.pageName,300)}:\n${post.text.slice(0,5000)}
 ${IMAGE_MATCH}

@@ -243,47 +243,17 @@ bool tooSimilar(String text, Iterable<String> others) {
 
 /// Giống hệt IMAGE_MATCH trong extension/chatgpt-connector/protocol.js.
 const imageMatchRules =
-    'CHỌN CẢNH (quan trọng nhất): trước khi vẽ, đọc kỹ bài và tự rút ra ý chính cùng 2-3 chi tiết cụ thể có trong bài (ai, ở đâu, làm gì, điều gì sai hoặc đúng). Vẽ đúng khoảnh khắc thể hiện ý chính đó bằng các chi tiết ấy, để người chưa đọc bài nhìn ảnh vẫn đoán được bài nói gì. Nếu bài nói chung chung thì chọn một tình huống đời thường của một nghề cụ thể có đúng ý đó. Không vẽ cảnh dùng cho bài nào cũng được như người ngồi bàn làm việc, trước laptop, xếp giấy tờ, cười nhìn điện thoại, nhóm người họp, trừ khi bài nói đúng chuyện đó. Không dùng hình tượng trưng như la bàn, bóng đèn, tên lửa, hạt mầm, bánh răng. Phong cách và bố cục chỉ quyết định cách vẽ, không được làm đổi cảnh.';
+    'Yêu cầu quan trọng nhất: ảnh phải sát nội dung và đúng ý chính của bài viết trên, để người chưa đọc bài nhìn ảnh cũng đoán được bài nói gì. Tự chọn cảnh từ chính nội dung bài, không vẽ cảnh chung chung dùng cho bài nào cũng được.';
 
 /// Lời nhắn tạo ảnh từ bài viết. [followUp]: gửi tiếp trong đoạn chat vừa viết bài (ChatGPT đã có bài ở trên).
-String imageMessage(GptSettings s, String post, {bool followUp = false, Random? rnd}) =>
+String imageMessage(GptSettings s, String post, {bool followUp = false}) =>
     'Hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh cho bài viết ${followUp ? 'bạn vừa viết ở trên' : 'sau'}.\n'
     'Bài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n'
     '$imageMatchRules\n'
     'Cách trình bày: ${s.imagePrompt}\n'
-    '${imageLook(rnd ?? Random())}\n'
+    'Khi phần trình bày chưa nói rõ thì tự chọn phong cách và màu hợp với bài, khác các ảnh trước.\n'
     'Nếu có nhân vật thì theo phong cách minh hoạ/hoạt hình/3D, không vẽ người giống thật hay giống người nổi tiếng. '
     '\n$safeImageRules';
-
-/// Mỗi ảnh một cách vẽ khác (ChatGPT hay lặp một kiểu). Chỉ bốc phong cách và màu: chủ thể, bối cảnh phải lấy từ bài viết.
-const _styles = [
-  '3D đất sét (clay)',
-  'isometric 3D',
-  'tranh phẳng (flat) tối giản',
-  'màu nước',
-  'cắt giấy nhiều lớp',
-  'poster retro thập niên 80',
-  'neon cyberpunk',
-  'line art nét mảnh trên nền trơn',
-  'pop art truyện tranh',
-  'ảnh tĩnh vật studio (không có người)',
-  'low-poly',
-  'phong cách sticker vui nhộn',
-];
-const _palettes = [
-  'cam – tím hoàng hôn',
-  'pastel nhẹ',
-  'đen – vàng tương phản mạnh',
-  'xanh lá – kem tự nhiên',
-  'đỏ – trắng nổi bật',
-  'xanh navy – vàng đồng sang trọng',
-  'gradient hồng – xanh ngọc',
-  'đơn sắc một màu chủ đạo',
-];
-String imageLook(Random r) {
-  T pick<T>(List<T> l) => l[r.nextInt(l.length)];
-  return 'Khi phần trình bày ở trên chưa nói rõ: phong cách ${pick(_styles)}; bảng màu ${pick(_palettes)}.';
-}
 
 /// Kích thước gần 5:4 mà mô hình nhận: gpt-image-2 nhận kích thước tự do (bội số 16), mô hình cũ chỉ có 1536x1024.
 String imageSize(String model) => model.startsWith('gpt-image-1') || model.startsWith('dall-e') ? '1536x1024' : '1280x1024';

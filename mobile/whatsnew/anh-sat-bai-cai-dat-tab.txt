@@ -1,0 +1,8 @@
+CẢI TIẾN
+• **Ảnh bám sát bài viết hơn**: app gửi thẳng cả bài viết kèm yêu cầu cho AI vẽ ảnh, không để AI khác tả lại cảnh nữa và không bốc ngẫu nhiên chủ đề ảnh. Riêng model FLUX.2 Klein 4B vẫn phải tả cảnh trước, vì gửi cả bài thì nó chép bài lên ảnh thành chữ rối.
+• **Cài đặt AI mỗi nhà cung cấp một tab**: bấm ⚙ ở tab Đăng bài, chọn ai viết bài và ai vẽ ảnh ở trên cùng, rồi mở tab ChatGPT, OpenAI, Cloudflare hoặc Agnes để điền mã và chọn model. Thiếu mã ở đâu, app mở đúng tab đó.
+
+SỬA LỖI
+• Ảnh AI không liên quan tới bài
+Trước: app tự bốc chủ đề và bối cảnh ngẫu nhiên (la bàn, hạt mầm, vũ trụ…) nên ảnh hay lạc đề.
+Sau: cảnh trong ảnh lấy từ chính bài viết.
