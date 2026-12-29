@@ -115,7 +115,7 @@ async function tellPsid(token, psid, text) {
 const PIC_MAX = 3, pics = [];
 async function sendPics() {
   for (const [pid, token, psid, draw] of pics.splice(0)) try {
-    const png = await draw(await import('./ticket.ts')), form = new FormData();
+    const T = await import('./ticket.ts'), png = await draw(T, await T.pageFace(pid, token)), form = new FormData();
     form.append('access_token', token); form.append('recipient', JSON.stringify({ id: psid })); form.append('messaging_type', 'RESPONSE');
     form.append('message', JSON.stringify({ attachment: { type: 'image', payload: {} }, metadata: 'mabot' }));
     form.append('filedata', new Blob([png], { type: 'image/png' }), 've.png');
@@ -124,10 +124,10 @@ async function sendPics() {
   } catch (e) { await db('logs', { method: 'POST', body: { page_id: pid, kind: 'error', detail: { where: 'ticket_image', message: e.message } } }).catch(() => {}); }
 }
 const picName = o => noWarranty(svcName(o)) || 'Dịch vụ', picPlat = o => `${o.displayName || ''} ${o.serviceName || ''}`;
-const drawDone = (shop, who, group) => T => T.doneTicket({ shop, who: who || 'bạn', orders: group.filter(o => o.status === 'done').map(o => {
+const drawDone = (shop, who, group) => (T, face) => T.doneTicket({ shop, face, who: who || 'bạn', orders: group.filter(o => o.status === 'done').map(o => {
   const qty = qtyOfOrder(o), rem = /^partial$/i.test(o.svcStatus || '') ? Math.min(qty, Math.max(0, Number(o.remains) || 0)) : 0, start = o.startCount != null && o.startCount !== '' ? Number(o.startCount) : NaN;
   return { name: picName(o), link: o.link, service: picPlat(o), qty, got: qty - rem, start: Number.isFinite(start) ? start : null, id: o.providerOrderId, at: Number(o.completedAt) || Date.now() }; }) });
-const drawPlaced = (q, made, now) => T => T.quoteTicket({ pageName: q.pageName, customer: q.customer, sell: Number(q.paidAmount) > 0 ? Number(q.paidAmount) : Number(q.sell || 0),
+const drawPlaced = (q, made, now) => (T, face) => T.quoteTicket({ pageName: q.pageName, face, customer: q.customer, sell: Number(q.paidAmount) > 0 ? Number(q.paidAmount) : Number(q.sell || 0),
   lines: made.map(o => ({ displayName: picName(o), serviceName: picPlat(o), link: o.link, qty: qtyOfOrder(o), sell: (o.items?.[0]?.price || 0) * qtyOfOrder(o) })) }, {}, '', { code: made.map(o => '#' + o.providerOrderId).join(', '), at: now });
 async function fb(path, token, body, method = body ? 'POST' : 'GET') {
   const url = new URL(path.startsWith('http') ? path : GRAPH + path); if (token) url.searchParams.set('access_token', token);

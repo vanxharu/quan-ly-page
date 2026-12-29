@@ -1,0 +1,2 @@
+TÍNH NĂNG MỚI
+• Đầu ảnh vé gửi khách (báo giá, đã nhận tiền, tiến độ, hoàn thành, bảo hành) luôn có **ảnh đại diện và tên Page** đang nhắn với khách. Logo Facebook, TikTok… chuyển sang bên phải, nhỏ hơn.

@@ -1595,7 +1595,9 @@
   async function ticket(o, inv, { items, tag, code, label, big, hello, main, stub }) {
     const page = App.pageById(o.pageKey), shop = page?.name || o.pageName || inv.shop || 'Cửa hàng';
     const th = tkTheme(items);
-    const [logo] = await Promise.all([th.logos.length ? null : loadImg(App.pageAvatarUrl(page) || o.pageAvatar), tkFonts()]);
+    // Link ảnh Page lưu sẵn chỉ 64px và hay hết hạn: xin Facebook bản lớn trước.
+    const face = async () => (page?.access_token && await loadImg(`${App.GRAPH}/${page.id}/picture?width=200&access_token=${encodeURIComponent(page.access_token)}`)) || loadImg(App.pageAvatarUrl(page) || o.pageAvatar);
+    const [logo] = await Promise.all([face(), tkFonts()]);
     const W = 720, M = 32, L = M + 40, R = W - L, c = document.createElement('canvas'); let x = c.getContext('2d');
     const render = draw => {
       const fit = (t, maxW, f) => { x.font = f; t = String(t ?? ''); if (x.measureText(t).width <= maxW) return t; while (t.length > 1 && x.measureText(t + '…').width > maxW) t = t.slice(0, -1); return t + '…'; };
@@ -1621,11 +1623,18 @@
       // Đầu vé
       if (draw) { x.save(); x.fillStyle = th.head; x.beginPath(); x.roundRect(M, M, W - M * 2, 254, [28, 28, 0, 0]); x.fill(); x.clip();
         x.translate(W - M - 107, M + 163); x.rotate(-Math.PI / 18); if (th.logos.length) icon(th.icon, -125, -125, 250, '#fff', .24); x.restore();
-        if (logo) { x.save(); x.beginPath(); x.arc(L + 26, M + 50, 26, 0, Math.PI * 2); x.clip(); x.drawImage(logo, L, M + 24, 52, 52); x.restore(); } }
-      const ls = th.logos.length > 2 ? 46 : 60; th.logos.forEach((pl, i) => mark(pl, L + i * (ls + 8), M + 50 - ls / 2, ls));
-      const sx = logo ? L + 66 : L + th.logos.length * (ls + 8) + (th.logos.length ? 8 : 0), tw = p.pill(tag, R, M + 59, th.c, '#fff', 24);
-      text(fit(shop, R - sx - tw - 20, tkFont(800, 28)), sx, M + 60, '#fff', 800, 28);
-      const lw = text(label, L, M + 122, '#fff', 600, 24); if (code) { text('·', L + lw + 8, M + 122, '#fff', 600, 24); text(fit(code, R - L - lw - 24, tkFont(600, 24)), L + lw + 24, M + 122, '#fff', 600, 24); }
+      }
+      // Ảnh đại diện Page (không tải được thì chữ cái đầu của tên), logo nền tảng nằm bên phải dòng dưới.
+      box(L, M + 20, 60, 60, 30, th.b);
+      if (logo) { if (draw) { x.save(); x.beginPath(); x.arc(L + 30, M + 50, 30, 0, Math.PI * 2); x.clip(); x.drawImage(logo, L, M + 20, 60, 60); x.restore(); } }
+      else text([...shop.trim()][0]?.toUpperCase() || '', L + 30, M + 61, th.c, 800, 32, 'center');
+      box(L, M + 20, 60, 60, 30, '', '#fff', 3);
+      const lx = R + 8 - th.logos.length * 48; th.logos.forEach((pl, i) => mark(pl, lx + i * 48, M + 93, 40));
+      const sx = L + 76, tw = p.pill(tag, R, M + 59, th.c, '#fff', 24);
+      // Tên Page dài: thu nhỏ chữ trước, vẫn không vừa mới cắt.
+      let ns = 28; for (x.font = tkFont(800, ns); ns > 20 && x.measureText(shop).width > R - sx - tw - 20; x.font = tkFont(800, ns)) ns--;
+      text(fit(shop, R - sx - tw - 20, tkFont(800, ns)), sx, M + 60, '#fff', 800, ns);
+      const lw = text(label, L, M + 122, '#fff', 600, 24); if (code) { text('·', L + lw + 8, M + 122, '#fff', 600, 24); text(fit(code, lx - L - lw - 40, tkFont(600, 24)), L + lw + 24, M + 122, '#fff', 600, 24); }
       p.whole(big, L, M + 212, th.a, 800, 84, R - L);
       let y = M + 254 + 20;
       for (const l of p.wrap(hello, R - L, tkFont(700, 26))) { y += 36; text(l, L, y, TK.ink, 700, 26); }
