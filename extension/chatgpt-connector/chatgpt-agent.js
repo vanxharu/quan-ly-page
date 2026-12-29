@@ -327,7 +327,8 @@
         await progress(`Đã lưu nội dung bài ${i+1}/${total} · ${item.pageName}.`);
         if(job.input.images){
           await progress(`Đang tạo ảnh ${i+1}/${total} · ${item.pageName}…`);
-          try{const count=await send(P.imagePrompt(post,job.input.settings),true);const generated=await waitAnswer(count,true);await progress(`Đã nhận ảnh ${i+1}/${total}. Đang tải ảnh về bản nháp…`);const data=await imageData(generated.images[0]);await progress(`Đang chuyển bài và ảnh ${i+1}/${total} về trang duyệt…`);await message('IMAGE_RESULT',{key:post.key,data});}
+          try{if(job.input.cloudImage){const made=await message('CLOUD_IMAGE',{key:post.key});await message('IMAGE_RESULT',{key:post.key,data:made.data});}
+          else{const count=await send(P.imagePrompt(post,job.input.settings),true);const generated=await waitAnswer(count,true);await progress(`Đã nhận ảnh ${i+1}/${total}. Đang tải ảnh về bản nháp…`);const data=await imageData(generated.images[0]);await progress(`Đang chuyển bài và ảnh ${i+1}/${total} về trang duyệt…`);await message('IMAGE_RESULT',{key:post.key,data});}}
           catch(e){await message('IMAGE_RESULT',{key:post.key,error:e.message});throw e;}
         }
         await message('COMMIT_POST',{key:item.key});

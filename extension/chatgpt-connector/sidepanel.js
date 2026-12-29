@@ -117,6 +117,15 @@
     }catch(error){notice(error.message,true);}
   }
   $('saveSettings').onclick=()=>saveSettings();$('resetSettings').onclick=()=>saveSettings(true);
+  async function drawCloud(){const c=await call('PANEL_CLOUD_GET');$('cloudOn').checked=c.on;$('cloudAccount').value=c.account;$('cloudToken').value='';$('cloudToken').placeholder=c.hasToken?'Đã lưu. Để trống nếu không đổi':'Dán mã API Cloudflare';}
+  $('cloudSave').onclick=async()=>{
+    const say=(text,error=false)=>{$('cloudStatus').textContent=text;$('cloudStatus').className=error?'hint error':'hint';},on=$('cloudOn').checked;$('cloudSave').disabled=true;$('cloudSample').hidden=true;
+    try{await call('PANEL_CLOUD_SAVE',{config:{on,account:$('cloudAccount').value,token:$('cloudToken').value}});await drawCloud();
+      if(!on)say('Đã lưu. Ảnh tạo bằng ChatGPT.');
+      else{say('Đã lưu. Đang tạo ảnh thử, khoảng 10 giây…');$('cloudSample').src=(await call('PANEL_CLOUD_TEST')).imageData;$('cloudSample').hidden=false;say('Dùng được. Từ lượt tạo sau, ảnh vẽ bằng Cloudflare.');}
+    }catch(error){say(error.message,true);}finally{$('cloudSave').disabled=false;}
+  };
+  drawCloud().catch(()=>{});
   // plan: [[page, số bài]] — nút Tạo bài (Page đã chọn × Bài/Page) hoặc nút Tạo đủ bài cho ô trống (số ô trống của từng Page).
   const run=async(plan,auto=false)=>{try{
     if(!plan.length)throw Error('Chọn ít nhất một Page.');

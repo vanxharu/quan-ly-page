@@ -9,6 +9,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cloudimage.dart';
+
 const openaiBase = 'https://api.openai.com/v1';
 
 const defaultPostPrompt =
@@ -47,7 +49,8 @@ const safeImageRules =
 
 /// Cài đặt ChatGPT: nguồn (tài khoản ChatGPT / khoá API), khoá API (bộ nhớ an toàn), mô hình và prompt (SharedPreferences).
 class GptSettings {
-  String apiKey, textModel, imageModel, postPrompt, imagePrompt;
+  String apiKey, textModel, imageModel, postPrompt, imagePrompt, cfAccount, cfToken;
+  bool cloudImage; // vẽ ảnh bằng Cloudflare (miễn phí) thay cho ChatGPT, dù bài viết bằng nguồn nào
   bool useApi; // false: tài khoản ChatGPT đăng nhập trong app (mặc định)
   GptSettings({
     this.useApi = false,
@@ -56,6 +59,9 @@ class GptSettings {
     this.imageModel = 'gpt-image-2',
     this.postPrompt = defaultPostPrompt,
     this.imagePrompt = defaultImagePrompt,
+    this.cloudImage = false,
+    this.cfAccount = '',
+    this.cfToken = '',
   });
 
   static const _secure = FlutterSecureStorage();
@@ -70,6 +76,9 @@ class GptSettings {
       imageModel: s('gptImageModel', 'gpt-image-2'),
       postPrompt: _oldPostPrompts.contains(s('gptPostPrompt', defaultPostPrompt)) ? defaultPostPrompt : s('gptPostPrompt', defaultPostPrompt),
       imagePrompt: s('gptImagePrompt', defaultImagePrompt),
+      cloudImage: p.getBool('cfImageOn') ?? false,
+      cfAccount: s('cfAccount', ''),
+      cfToken: (await _secure.read(key: 'cfToken')) ?? '',
     );
   }
 
@@ -77,6 +86,10 @@ class GptSettings {
     final p = await SharedPreferences.getInstance();
     final key = apiKey.trim();
     key.isEmpty ? await _secure.delete(key: 'openaiKey') : await _secure.write(key: 'openaiKey', value: key);
+    final cf = cfToken.trim();
+    cf.isEmpty ? await _secure.delete(key: 'cfToken') : await _secure.write(key: 'cfToken', value: cf);
+    await p.setBool('cfImageOn', cloudImage);
+    await p.setString('cfAccount', cfAccount.trim());
     await p.setBool('gptUseApi', useApi);
     await p.setString('gptTextModel', textModel.trim());
     await p.setString('gptImageModel', imageModel.trim());
@@ -227,8 +240,9 @@ Future<String> gptWritePost(GptSettings s, {String topic = '', String pageName =
   return text;
 }
 
-/// Tạo ảnh cho bài viết bằng ChatGPT. Trả về bytes PNG.
+/// Tạo ảnh cho bài viết bằng ChatGPT, hoặc Cloudflare khi bật trong cài đặt. Trả về bytes PNG / JPEG.
 Future<Uint8List> gptMakeImage(GptSettings s, String post) async {
+  if (s.cloudImage) return cfMakeImage(s, post);
   _needKey(s);
   var jpeg = s.imageModel.startsWith('gpt-image');
   Future<http.Response> call(String size) => gptClient

@@ -8,4 +8,9 @@ for(const settings of [undefined,{postPrompt:'Lệnh riêng',imagePrompt:'Ảnh 
   assert.ok(P.prompt(input).includes(P.SAFE_POST));assert.ok(P.imagePrompt({pageName:'A',text:'Bài'},settings).includes(P.SAFE_IMAGE));
 }
 assert.ok(read('js/auto.js').includes('MetaAIProtocol.SAFE_POST'));assert.ok(!read('js/auto.js').includes('(dịch vụ tăng tương tác mạng xã hội)'));
+// Ảnh Cloudflare: lệnh tả cảnh cũng kèm quy định, và giống nhau giữa máy tính và Android.
+const C=require('../chatgpt-connector/cloud-image.js'),cdart=read('mobile/lib/cloudimage.dart');
+assert.ok(C.sceneMessages('Bài','Ảnh riêng')[0].content.endsWith(P.SAFE_IMAGE));assert.ok(cdart.includes("'$cfSceneRules$safeImageRules'"));
+const joined=[...cdart.match(/const cfSceneRules =\n([\s\S]*?);\n\n/)[1].matchAll(/'(.*)'/g)].map(m=>m[1]).join('').replace(/\\n/g,'\n');
+assert.equal(joined,C.SCENE_RULES);for(const x of [C.TEXT_MODEL,C.IMAGE_MODEL,C.NO_TEXT])assert.ok(cdart.includes(`'${x}'`));
 console.log('prompt-rules ok');
