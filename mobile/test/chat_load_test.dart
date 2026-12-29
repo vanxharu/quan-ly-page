@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
+import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/inbox.dart';
 import 'package:quanlypage/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -48,6 +49,22 @@ void main() {
     client = MockClient((_) async => ok({'data': []}));
     await loadMessages(conv());
     expect(fresh, 1);
+  });
+
+  test('Nhãn dán like: chỉ hiện hình, không in link, không thành link đặt đơn hay ảnh chuyển khoản', () async {
+    const pic = 'https://scontent.fsgn5-2.fna.fbcdn.net/v/t39.1997-6/39178562_n.png?stp=cp0_dst-png&oe=6B397C8B', post = 'https://www.facebook.com/reel/123';
+    Map share(String id, String link, [List atts = const []]) => {
+      ...msg(id),
+      'message': '',
+      'shares': {'data': [{'link': link}]},
+      'attachments': {'data': atts},
+    };
+    client = MockClient((_) async => ok({'data': [share('c', post), share('b', pic), share('a', pic, [{'image_data': {'url': '$pic&x=1'}}])]}));
+    final (list, _) = await loadMessages(conv());
+    expect(list.map((m) => m.text), ['', '', post]); // bài khách chia sẻ vẫn giữ link
+    expect(list.map((m) => m.images), [['$pic&x=1'], [pic], <String>[]]);
+    expect(customerSaysPaid({'sentAt': 1}, list), isFalse);
+    expect(customerSaysPaid({'sentAt': 1}, [Message('', 'u', DateTime(2026, 12, 29), ['https://scontent.fbcdn.net/v/t1.15752-9/bill.jpg'])]), isTrue);
   });
 
   test('Chưa biết mã hội thoại: một lượt hỏi lấy cả mã và tin, giữ link tin cũ hơn', () async {
