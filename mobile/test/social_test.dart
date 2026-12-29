@@ -22,6 +22,22 @@ void main() {
     expect(r.comments, isEmpty);
     expect(parseSocialAnswer('Chỉ có chữ').post, 'Chỉ có chữ');
   });
+  test('viết riêng từng nơi: phong cách riêng, tách theo nhãn nơi, Instagram không còn địa chỉ link', () {
+    const nets = ['facebook', 'threads', 'instagram'];
+    final q = fillSocialPrompt('x', nets: nets, parts: 1);
+    for (final n in nets) {
+      expect(q, contains('=== ${n.toUpperCase()} ===\nBÀI:'));
+      expect(q, contains(socialStyle[n]!));
+    }
+    expect(fillSocialPrompt('x', nets: ['threads']), isNot(contains('===')));
+    final o = parseSocialNets('Đây nhé\n**=== FACEBOOK ===**\nBÀI:\nA\n#threads\nBÌNH LUẬN 1:\nhttps://a.vn\n### Threads:\nBÀI:\nB\nINSTAGRAM\nBÀI:\nC https://a.vn/x', nets);
+    expect(o['facebook']!.post, 'A\n#threads');
+    expect(o['facebook']!.comments, ['https://a.vn']);
+    expect(o['threads']!.post, 'B');
+    expect(o['instagram']!.post, 'C link ở trang cá nhân');
+    expect(parseSocialNets('BÀI:\nchung', nets), isEmpty);
+    expect(parseSocialNets('BÀI:\nmột', ['threads'])['threads']!.post, 'một');
+  });
   test('checkSocialPost: giới hạn từng nền tảng', () {
     final now = DateTime(2026, 12, 27, 9);
     final jpg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]), png = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0]);

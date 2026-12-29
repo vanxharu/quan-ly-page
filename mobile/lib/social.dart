@@ -18,6 +18,16 @@ class SocialPrompt {
   Map<String, String> toJson() => {'id': id, 'name': name, 'text': text};
 }
 
+/// Kịch bản riêng từng nơi: thêm vào mọi mẫu, giống js/social.js.
+const socialStyle = {
+  'facebook':
+      'bài 4 đến 8 dòng, câu đầu gây tò mò, kể một tình huống thật hoặc nêu lợi ích cụ thể, cuối bài mời bình luận hoặc nhắn tin. Không đặt link trong bài: mọi link nằm trong bình luận, bắt đầu từ bình luận 1, kèm một câu giới thiệu (nếu không có bình luận nào thì đặt link ở cuối bài).',
+  'threads':
+      'câu ngắn, giọng trò chuyện như nhắn cho bạn bè, bài và từng bình luận dưới 450 ký tự, tối đa 1 hashtag. Link đặt ngay trong bài trên một dòng riêng; các bình luận là phần viết tiếp của bài, mỗi phần một ý hoặc một link.',
+  'instagram':
+      'câu đầu thật ngắn, bắt mắt, gợi tới hình ảnh của bài; các dòng sau ngắn, cách dòng cho dễ đọc; cuối bài 3 đến 5 hashtag. Không ghi địa chỉ link ở bài hay bình luận (Instagram không bấm được link), có link thì nói "link ở trang cá nhân". Bình luận là câu hỏi hoặc lời mời tương tác, không lặp lại bài.',
+};
+
 const defaultSocialPrompts = [
   SocialPrompt(
     'tang',
@@ -52,7 +62,13 @@ String fillSocialPrompt(String tpl, {String topic = '', String link = '', List<S
       .replaceAll('{nền tảng}', names)
       .replaceAll('{số bình luận}', '$parts');
   final cm = [for (var i = 1; i <= parts; i++) 'BÌNH LUẬN $i:\n<nội dung bình luận $i>\n'].join();
-  return '$body\n\nTrả lời đúng mẫu dưới đây, không thêm lời dẫn hay giải thích:\nBÀI:\n<nội dung bài>\n$cm';
+  final style = nets.isEmpty
+      ? ''
+      : '\n\nPhong cách riêng từng nơi (chỗ nào khác yêu cầu ở trên thì làm theo phần này):\n${nets.map((n) => '- ${socialNets[n]}: ${socialStyle[n]}').join('\n')}'
+            '${nets.length > 1 ? '\nViết riêng cho từng nơi, không chép lại câu chữ của nhau.' : ''}';
+  final frame = 'BÀI:\n<nội dung bài>\n$cm';
+  return '$body$style\n\nTrả lời đúng mẫu dưới đây, không thêm lời dẫn hay giải thích:\n'
+      '${nets.length > 1 ? nets.map((n) => '=== ${socialNets[n]!.toUpperCase()} ===\n$frame').join('\n') : frame}';
 }
 
 final _label = RegExp(r'^\s*[#*_>\s]*(BÀI(?:\s*(?:ĐĂNG|CHÍNH))?|BÌNH\s*LUẬN(?:\s*\d+)?)\s*[*_]*\s*[:：]\s*[*_]*\s?(.*)$', caseSensitive: false, unicode: true);
@@ -86,6 +102,33 @@ final _label = RegExp(r'^\s*[#*_>\s]*(BÀI(?:\s*(?:ĐĂNG|CHÍNH))?|BÌNH\s*LU�
   flush();
   if (post.isEmpty && comments.isEmpty) post = raw.trim();
   return (post: post, comments: comments);
+}
+
+typedef SocialText = ({String post, List<String> comments});
+final _netLabel = RegExp(r'^[\s=*_>-]*(?:#+\s+)?[\s=*_]*(FACEBOOK|THREADS|INSTAGRAM)[\s=*_:：-]*$', caseSensitive: false);
+
+/// Câu trả lời viết riêng từng nơi (=== THREADS === …) → bài của từng nơi trong [nets]. Nhiều nơi mà không có nhãn nơi nào → rỗng.
+Map<String, SocialText> parseSocialNets(String raw, List<String> nets) {
+  final buf = <String, List<String>>{};
+  var cur = '';
+  for (final line in raw.replaceAll('\r', '').split('\n')) {
+    final m = _netLabel.firstMatch(line);
+    if (m != null) {
+      buf[cur = m[1]!.toLowerCase()] = [];
+    } else if (cur.isNotEmpty) {
+      buf[cur]!.add(line);
+    }
+  }
+  if (cur.isEmpty && nets.length == 1) buf[nets.first] = [raw];
+  // Link trên Instagram không bấm được: AI lỡ ghi thì đổi thành lời dẫn về trang cá nhân.
+  String bio(String t) => t.replaceAll(RegExp(r'(?:link\s*:?\s*)?https?://\S+', caseSensitive: false), 'link ở trang cá nhân');
+  final out = <String, SocialText>{};
+  for (final n in nets) {
+    if (buf[n] == null) continue;
+    final r = parseSocialAnswer(buf[n]!.join('\n'));
+    out[n] = n == 'instagram' ? (post: bio(r.post), comments: [for (final c in r.comments) bio(c)]) : r;
+  }
+  return out;
 }
 
 /// Ô ý tưởng: tách link (nếu có) khỏi chủ đề.
