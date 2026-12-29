@@ -1333,7 +1333,7 @@
       catch (e) { toast('Chưa gửi được: ' + e.message, 8000); go.disabled = false; } } });
     const dlg = App.dialog('Gửi kịch bản', h('label', { className: 'field' }, 'Kịch bản', flow), h('label', { className: 'field' }, 'Gửi phần nào', step), h('div', { className: 'row', style: 'justify-content:flex-end;margin-top:10px' }, go));
   }
-  async function sendBs(c, text) {
+  async function sendBs(c, text, sig) {
     const image = S.image, tpl = S.tpl, reply = S.reply?.id === c.id && text ? S.reply : null;
     S.sending = true; updateSendState();
     // Xoá ô nhập + hiện tin (chữ, ảnh) "Đang gửi…" ngay, không chờ Business Suite xác nhận; lỗi thì trả chữ / ảnh lại ô nhập.
@@ -1354,6 +1354,9 @@
       // Chữ đã đi, chỉ thiếu ảnh: xoá chữ khỏi ô nhập (giữ ảnh) để bấm gửi lại không lặp tin.
       if (r.error && /^Chữ đã gửi/.test(r.error) && S.conv === c && $('ibText').value.trim() === text) { $('ibText').value = ''; await saveDraft(); updateSendState(); }
       if (r.error && /^Chữ đã gửi/.test(r.error) && pending) { pending.remove(); pending = null; if (S.conv === c && !S.image) { S.image = image; drawAttach(); saveDraft(); } }
+      // Lỗi mà tin có thể đã đi (cả tin hoặc phần chữ): nhớ lại để không gửi trùng; lỗi chắc chắn chưa đi thì cho gửi lại ngay.
+      const unsure = /^(Đã bấm gửi|Chữ đã gửi)/.test(r.error || '');
+      if (!r.error || unsure) S.lastSent = { sig, at: Date.now(), unsure };
       if (r.error) throw new Error(r.error === 'login' ? (c.zalo ? 'Chưa đăng nhập Zalo trong app.' : 'Chưa đăng nhập Business Suite trong app.') : r.error);
       if (tpl) await App.recordTemplateUse(tpl, c.key);
       c.fromCustomer = false;
@@ -1424,7 +1427,7 @@
     const fresh = S.conv && S.convs.find(c => c.id === S.conv.id);
     if (fresh && (fresh.bs ? fresh.snippet !== S.conv.snippet : fresh.updated_time !== S.conv.updated_time)) { fresh.unread_count = 0; fresh.bs ? openBs(fresh, { silent: true }) : openConv(fresh, { silent: true }); }
     queuePics(S.convs);
-    if (S.pending) { $('ibSearch').value = S.pending; const hit = S.convs.find(c => norm(c.other.name) === norm(S.pending)); S.pending = ''; if (hit) openConv(hit); }
+    if (S.pending) { $('ibSearch').value = S.pending; const hit = S.convs.find(c => norm(c.other.name) === norm(S.pending)); S.pending = ''; if (hit) (hit.bs ? openBs(hit) : openConv(hit)).catch(() => {}); }
     drawList();
     App.inbox.zaloLoad(!S.zconvs.length).catch(() => {});
     } finally { if (run === S.loading) S.listBusy = false; }
@@ -1984,8 +1987,10 @@
     const image = S.image, tpl = S.tpl;
     // Cùng nội dung vừa gửi cho khách này < 60 giây: gõ tay thì hỏi lại, tự động thì bỏ qua (chặn gửi 2 lần).
     const sig = c.key + '|' + text + '|' + String(image || '').length;
-    if (S.lastSent?.sig === sig && Date.now() - S.lastSent.at < 60e3 && (S.autoSending || !confirm('Tin này vừa gửi cho khách xong. Gửi thêm lần nữa?'))) { if (S.autoSending) { $('ibText').value = ''; S.image = ''; drawAttach(); } return; }
-    if (c.bs) { S.lastSent = { sig, at: Date.now() }; return sendBs(c, text); }
+    const again = S.lastSent?.sig === sig && Date.now() - S.lastSent.at < 60e3;
+    if (again && S.lastSent.unsure && S.autoSending) { S.sendError = 'Tin vừa rồi có thể đã tới khách. Xem lại hội thoại, chưa có thì 1 phút sau gửi lại.'; return; }
+    if (again && (S.autoSending || !confirm(S.lastSent.unsure ? 'Tin này có thể đã tới khách. Vẫn gửi lại?' : 'Tin này vừa gửi cho khách xong. Gửi thêm lần nữa?'))) { if (S.autoSending) { $('ibText').value = ''; S.image = ''; drawAttach(); } return; }
+    if (c.bs) return sendBs(c, text, sig);
     S.sending = true; updateSendState();
     try {
       const sent = await App.sendMessage(c.page, c.other.id, text, image, { humanAgent: !S.autoSending, lastCustomerAt: c.lastCustomerAt });
@@ -2039,7 +2044,7 @@
     let notified = {}; try { notified = JSON.parse(local.get(NOTIFIED) || '{}'); } catch {}
     let unread = 0;
     await pool(pages, 3, async p => {
-      const convs = (bsFirst() && await bsThreads(p).catch(() => null)) || await convsFor(p, { maxAge: Math.max(30e3, pollEvery(st, App.pages) - 10e3), low: true }).catch(e => e.cache || []);
+      const convs = (bsFirst() && App.isSelected(p.id) && await bsThreads(p).catch(() => null)) || await convsFor(p, { maxAge: Math.max(30e3, pollEvery(st, App.pages) - 10e3), low: true }).catch(e => e.cache || []);
       for (const c of convs) {
         unread += c.unread_count ? 1 : 0;
         const prev = seen.get(c.id);
