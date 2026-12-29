@@ -373,15 +373,19 @@ app.whenReady().then(async () => {
     u.searchParams.set('redirect_uri', back.replace('//web.', '//www.')); done({ redirectURL: u.href });
   });
   // Google vẫn từ chối (trong cột Meta hoặc cửa sổ bật ra từ cột): rời trang lỗi và mời đăng nhập bằng trình duyệt.
-  // Ghi địa chỉ quay về mà Google từ chối (không ghi tài khoản) để chẩn đoán.
+  // Trang nhận kết quả Google của Facebook (/oauth2/redirect/) trao kết quả cho cửa sổ đã mở nó; mở ngay trong cột thì không có → đứng trắng.
+  // Ghi các trang đã qua và địa chỉ quay về mà Google từ chối (chỉ tên miền + đường dẫn, không ghi tài khoản / mã) để chẩn đoán.
+  const loginSteps = [];
   const watchGoogle = (wc, popup) => wc.on('did-navigate', async (_e, url) => {
     let u; try { u = new URL(url); } catch { return; }
-    if (u.hostname !== 'accounts.google.com' || !/oauth.*error/.test(u.pathname)) return;
+    loginSteps.push(`${new Date().toISOString()} ${popup ? 'cửa sổ' : 'cột'} ${u.hostname}${u.pathname}`); if (loginSteps.length > 40) loginSteps.shift();
     const bad = Buffer.from(u.searchParams.get('authError') || '', 'base64').toString('latin1').match(/redirect_uri=(https:\/\/[\w.\/-]+)/)?.[1] || '';
     try { const dir = path.join(app.getPath('downloads'), 'GetHelps-debug'); require('fs').mkdirSync(dir, { recursive: true });
-      require('fs').writeFileSync(path.join(dir, 'google-tu-choi.json'), JSON.stringify({ at: new Date().toISOString(), redirect: bad })); } catch {}
+      require('fs').writeFileSync(path.join(dir, 'google-tu-choi.json'), JSON.stringify({ at: new Date().toISOString(), redirect: bad, steps: loginSteps }, null, 1)); } catch {}
+    if (/(^|\.)facebook\.com$/.test(u.hostname) && u.pathname.startsWith('/oauth2/redirect')) { await sleep(5000); if (wc.isDestroyed() || wc.getURL() !== url) return; }
+    else if (u.hostname !== 'accounts.google.com' || !/oauth.*error/.test(u.pathname)) return;
     if (popup) popup.close(); else metaView.webContents.loadURL(loginState && loginUrl ? loginUrl : 'https://business.facebook.com/latest/inbox/all').catch(() => {});
-    const { response } = await dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Đăng nhập Facebook', message: 'Google từ chối cách đăng nhập này.',
+    const { response } = await dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Đăng nhập Facebook', message: 'Chưa đăng nhập được bằng Google.',
       detail: 'Không nhớ mật khẩu Facebook: chọn Đăng nhập bằng trình duyệt, dùng Facebook bạn đang mở sẵn ở Chrome / Edge.\n\nNhớ mật khẩu: nhập ở cột bên phải.', buttons: ['Đăng nhập bằng trình duyệt', 'Nhập mật khẩu'], defaultId: 0, cancelId: 1 }).catch(() => ({}));
     if (response === 0) pageView.webContents.executeJavaScript("document.getElementById('fbLoginBrowser')?.click()").catch(() => {});
   });
