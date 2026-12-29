@@ -848,8 +848,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   /// Trả "ok" / "nolink" / "missing" / "error"; "ok" thì nhớ Page để lần sau vào thẳng khung soạn bài.
   Future<String> openBsPage(FbPage page) async {
     final id = Uri.encodeComponent(page.id);
-    var r = await openInApp('https://business.facebook.com/latest/posts/published_posts?asset_id=$id', businessSuitePackage, bounce: true);
-    if (r == 'nolink') r = await openInApp('https://business.facebook.com/latest/home?asset_id=$id', businessSuitePackage, bounce: true);
+    var r = await openInApp('https://business.facebook.com/latest/posts/published_posts?asset_id=$id', businessSuitePackage);
+    if (r == 'nolink') r = await openInApp('https://business.facebook.com/latest/home?asset_id=$id', businessSuitePackage);
     if (r == 'ok') await (await SharedPreferences.getInstance()).setString(bsPageKey, page.id);
     return r;
   }
@@ -871,18 +871,28 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     // Bài nào cũng ghi thêm dòng link nhắn tin; Business Suite còn bật được nút "Gửi tin nhắn" thật trong khung soạn bài.
     final page = session.pages.where((p) => chosen.contains(p.id)).firstOrNull;
     if (page == null) return toast('Chọn Page cần đăng trước.');
-    setState(() => busy = true);
+    // Android chặn app ở nền tự mở tiếp màn hình khác, nên không thể vừa đổi Page vừa mở khung soạn bài trong một lần bấm.
     // shortcut: nhớ Page app mở lần cuối; tự đổi Page bằng tay trong Business Suite thì app không biết, bấm ⇄ để đổi lại.
-    if ((await SharedPreferences.getInstance()).getString(bsPageKey) != page.id) {
-      if (mounted) toast('Đang chuyển Business Suite sang Page "${page.name}", khung soạn bài sẽ tự mở. Chưa thấy mở thì quay lại bấm Điền bài lần nữa.');
-      final r = await openBsPage(page);
-      if (r == 'ok') await Future.delayed(const Duration(seconds: 3)); // chờ Business Suite đổi Page xong
+    final prefs = await SharedPreferences.getInstance();
+    if (session.pages.length > 1 && prefs.getString(bsPageKey) != page.id) {
       if (!mounted) return;
-      if (r == 'missing') {
-        setState(() => busy = false);
-        return bsMissing();
-      }
+      final direct = await bsDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text('Business Suite đang ở Page "${page.name}"?'),
+          content: const Text('Bài sẽ lên Page đang mở trong Business Suite. Đang ở Page khác thì bấm Đổi Page, rồi quay lại bấm Điền bài.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Đổi Page')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Đúng rồi, soạn bài')),
+          ],
+        ),
+      );
+      if (direct == null || !mounted) return;
+      if (!direct) return switchBsPage();
+      await prefs.setString(bsPageKey, page.id);
+      if (!mounted) return;
     }
+    setState(() => busy = true);
     final body = button ? withMessengerLine(page.id, t) : t;
     // Bài sẽ lên từ Business Suite: ghi lại để khi quay lại app tìm bài trên Page rồi bỏ nháp.
     (await SharedPreferences.getInstance()).setString(bsSentKey, jsonEncode({'page': page.id, 'at': DateTime.now().millisecondsSinceEpoch, 'text': t}));

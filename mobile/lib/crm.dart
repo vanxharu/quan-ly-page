@@ -314,10 +314,9 @@ const bsPageKey = 'bsPageNow'; // Page app đã mở lần cuối trong Business
 const _main = MethodChannel('quanlypage/update');
 
 /// Mở link bằng đúng một app Android: "ok" / "nolink" (có cài, không nhận link này) / "missing" (chưa cài) / "error".
-/// [bounce]: sau khi mở, app còn được mở tiếp một màn hình khác trong khoảng 10 giây dù đã ở nền (xem BounceActivity).
-Future<String> openInApp(String url, String package, {bool bounce = false}) async {
+Future<String> openInApp(String url, String package) async {
   try {
-    final r = '${await _main.invokeMethod('openIn', {'url': url, 'package': package, 'bounce': bounce})}';
+    final r = '${await _main.invokeMethod('openIn', {'url': url, 'package': package})}';
     // Link vừa mở có thể đổi Page trong Business Suite: bỏ Page đã nhớ, ai mở đúng Page thì tự ghi lại.
     if (r == 'ok' && package == businessSuitePackage) await (await SharedPreferences.getInstance()).remove(bsPageKey);
     return r;

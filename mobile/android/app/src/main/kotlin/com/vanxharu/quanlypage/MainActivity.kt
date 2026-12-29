@@ -133,7 +133,7 @@ class MainActivity : FlutterActivity() {
                     if (packageManager.getLaunchIntentForPackage(pkg) == null) result.success("missing")
                     else if (view.resolveActivity(packageManager) == null) result.success("nolink")
                     else try {
-                        startActivity(if (call.argument<Boolean>("bounce") == true) Intent(this, BounceActivity::class.java).putExtra("view", view) else view)
+                        startActivity(view)
                         result.success("ok")
                     } catch (e: Exception) {
                         result.success("nolink")
