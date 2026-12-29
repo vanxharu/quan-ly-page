@@ -83,7 +83,8 @@
       return api(`/${page.id}/photo_stories`, { photo_id: photo.id }, 'POST', t);
     }
     if (!file.type.startsWith('video/')) throw Error('Chọn tệp video.');
-    if (kind === 'video') { const form = new FormData(); form.append('source', file); if (text) form.append('description', text); return api(`https://graph-video.facebook.com/${App.VERSION}/${page.id}/videos`, form, 'POST', t); }
+    if (kind !== 'story') text = App.withMessengerLine(page, text);
+    if (kind === 'video') { const form = new FormData(); form.append('source', file); form.append('description', text); return api(`https://graph-video.facebook.com/${App.VERSION}/${page.id}/videos`, form, 'POST', t); }
     const edge = `/${page.id}/${kind === 'reel' ? 'video_reels' : 'video_stories'}`;
     const { video_id: id } = await api(edge, { upload_phase: 'start' }, 'POST', t); if (!id) throw Error('Facebook chưa nhận video.');
     const up = await fetch(`https://rupload.facebook.com/video-upload/${App.VERSION}/${id}`, { method: 'POST', headers: { Authorization: 'OAuth ' + t, offset: '0', file_size: String(file.size) }, body: file }).then(r => r.json()).catch(() => ({}));

@@ -243,8 +243,8 @@
     metaCache.set(page.id, { at: Date.now(), list });
     return list;
   }
-  // Cùng nội dung: bỏ link/khoảng trắng, so 160 ký tự đầu (hoặc một bài là phần đầu của bài kia, đủ dài để không nhầm).
-  const textKey = t => norm(t).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  // Cùng nội dung: bỏ dòng link nhắn tin app tự thêm (App.withMessengerLine; bài ngắn cũng phải khớp), bỏ link/khoảng trắng, so 160 ký tự đầu (hoặc một bài là phần đầu của bài kia, đủ dài để không nhầm).
+  const textKey = t => norm(String(t || '').replace(/\s*💬 Nhắn tin cho Page: \S+/g, '')).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
   const sameText = (a, b) => { const x = textKey(a), y = textKey(b); return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 40 && (x.startsWith(y) || y.startsWith(x)))); };
   App.planner.sameText = sameText;
   // Bài trong danh sách khớp bài nào trên Meta (chưa bị bài khác trong danh sách nhận).

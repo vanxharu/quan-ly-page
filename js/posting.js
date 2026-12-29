@@ -54,7 +54,7 @@
           h('label',{className:'field'},'Ảnh (tối đa 10) hoặc 1 video (tuỳ chọn)',h('input',{type:'file',id:'poImage',accept:'image/*,video/*',multiple:true})),
           h('label',{className:'field'},'Hẹn giờ (tuỳ chọn)',h('input',{type:'datetime-local',id:'poAt'}))),
         h('label',{className:'row',style:'gap:8px;margin:6px 0'},h('input',{type:'checkbox',id:'poMsgBtn'}),h('span',{},'Thêm nút ',h('strong',{textContent:'Gửi tin nhắn'})),
-          h('span',{className:'hint',textContent:'· Bài có ảnh: tạo qua tài khoản quảng cáo (không tốn tiền) để giữ ảnh + nút; bài hẹn giờ do máy chủ bot đăng.'})),
+          h('span',{className:'hint',textContent:'· Tắt: bài có link m.me của Page ở cuối. Bài có ảnh: tạo qua tài khoản quảng cáo (không tốn tiền) để giữ ảnh + nút; bài hẹn giờ do máy chủ bot đăng.'})),
         window.metaDesktop?.composePost?h('label',{className:'row',style:'gap:8px;margin:6px 0'},h('input',{type:'checkbox',id:'poViaWeb',checked:App.postVia()==='web',onchange:e=>App.setPostVia(e.target.checked?'web':'api')}),
           h('span',{},'Đăng / lên lịch qua ',h('strong',{textContent:'facebook.com'})),h('span',{className:'hint',textContent:'· Tắt (mặc định) = đăng bằng Graph API qua app VNPAGE. Bật = soạn như trên web (Tạo bài viết › Lên lịch) với tư cách Page, chưa được thì Business Suite rồi Graph API. Áp dụng cho cả Lịch đăng.'})):'',
         h('div',{className:'row',id:'poPreview'}),

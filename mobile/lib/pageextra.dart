@@ -11,6 +11,7 @@ import 'baostar.dart' show money;
 import 'main.dart';
 import 'msgbutton.dart' show adAccount;
 import 'pageapi.dart' show uploadUnpublishedPhoto;
+import 'post.dart' show withMessengerLine;
 
 typedef Review = ({String text, String who, bool positive, int? stars, DateTime at, String story});
 
@@ -114,7 +115,7 @@ Future<List<Reel>> loadReels(FbPage p) async {
 
 /// Đăng reel (video dọc 3–90 giây) lên Page: khởi tạo, tải tệp lên rupload, rồi đăng. Trả mã video.
 Future<String> publishReel(FbPage p, Uint8List bytes, String text) =>
-    _uploadVideo(p, 'video_reels', bytes, {'video_state': 'PUBLISHED', 'description': text});
+    _uploadVideo(p, 'video_reels', bytes, {'video_state': 'PUBLISHED', 'description': withMessengerLine(p.id, text)});
 
 /// Đăng tin (story) video lên Page: video dọc, 3–60 giây. Cùng cách tải lên như reel.
 Future<String> publishVideoStory(FbPage p, Uint8List bytes) => _uploadVideo(p, 'video_stories', bytes, const {});
@@ -204,7 +205,7 @@ Future<void> setPageCover(FbPage p, List<int> bytes, String filename) async {
 /// Đăng video thường (dài, không phải reel) lên Page; đọc tệp thẳng từ máy, không nạp cả video vào bộ nhớ. Trả mã video.
 Future<String> publishVideo(FbPage p, String path, String text) async {
   final req = http.MultipartRequest('POST', Uri.parse('${graph.replaceFirst('graph.', 'graph-video.')}/${p.id}/videos').replace(queryParameters: {'access_token': p.token}))
-    ..fields['description'] = text
+    ..fields['description'] = withMessengerLine(p.id, text)
     ..files.add(await http.MultipartFile.fromPath('source', path));
   final j = graphResult(await http.Response.fromStream(await client.send(req).timeout(const Duration(minutes: 15))));
   return '${j['id'] ?? ''}';

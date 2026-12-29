@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Đăng bài, Tạo nhiều bài: bài Facebook không gắn nút "Gửi tin nhắn" nay **tự có link Messenger của Page** ở cuối, kể cả khi tắt nút, bài nhiều ảnh, video và reel. Bài đã có sẵn link của Page đó thì không thêm lần nữa.

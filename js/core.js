@@ -427,7 +427,7 @@ App.recordTemplateUse = async (tpl, customerKey) => {
 // Nút "Gửi tin nhắn": bài chữ gắn nút Messenger thật (call_to_action MESSAGE_PAGE). Bài có ảnh: Facebook bỏ mất ảnh khi
 // gắn nút qua API, nên thay bằng link m.me ở cuối nội dung (khách bấm vẫn mở Messenger của Page).
 App.messengerLink = page => `https://m.me/${encodeURIComponent(String(page.id))}`;
-App.withMessengerLine = (page, text) => { const link = App.messengerLink(page); return String(text || '').includes(link) ? String(text || '') : `${String(text || '').trimEnd()}${text ? '\n\n' : ''}💬 Nhắn tin cho Page: ${link}`; };
+App.withMessengerLine = (page, text) => { const link = App.messengerLink(page); return String(text || '').includes(link.replace('https://', '')) ? String(text || '') : `${String(text || '').trimEnd()}${text ? '\n\n' : ''}💬 Nhắn tin cho Page: ${link}`; };
 // Bài có ảnh + nút "Gửi tin nhắn" thật: Graph API đăng bài thường xoá ảnh khi gắn nút, nên làm như Business Suite:
 // tạo mẫu quảng cáo (không chạy quảng cáo, không tốn tiền) → Facebook sinh một bài ẩn của Page có ảnh + nút →
 // đăng bài ẩn đó lên Page (ngay, hoặc máy chủ bot đăng đúng giờ hẹn). Cần quyền ads_management và một tài khoản quảng cáo.
@@ -651,11 +651,14 @@ async function graphMessengerPost(page, text, imageData, when, go) {
   App.composeProgress({ id: 'publish', state: 'ok' });
   return when ? { id: story, post_id: story, viaServer: true } : { id: story, post_id: story };
 }
-// Đăng (hoặc hẹn) một bài lên Page. when: giây Unix, 0 = đăng ngay. options.messageButton: thêm nút/link Gửi tin nhắn.
+// Đăng (hoặc hẹn) một bài lên Page. when: giây Unix, 0 = đăng ngay. options.messageButton: gắn nút Gửi tin nhắn.
+// Bài không có nút (tắt nút, nhiều ảnh, video) thì luôn có dòng link m.me của Page ở cuối.
 App.publish = async (page, text, imageData, when = 0, options = {}) => {
   const sched = when ? { published: false, scheduled_publish_time: when, unpublished_content_type:'SCHEDULED' } : {};
   // Nhiều ảnh (2–10): tải từng ảnh ẩn rồi đăng 1 bài. Facebook không cho nút trên bài nhiều ảnh → thêm dòng link m.me.
   if (Array.isArray(imageData) && imageData.length < 2) imageData = imageData[0] || '';
+  const isVideo = typeof imageData === 'string' ? imageData.startsWith('data:video/') : !!imageData?.type?.startsWith('video/');
+  if (!options.messageButton || Array.isArray(imageData) || isVideo) text = App.withMessengerLine(page, text);
   if (Array.isArray(imageData)) {
     const ids = [];
     for (const src of imageData.slice(0, 10)) {
@@ -664,13 +667,13 @@ App.publish = async (page, text, imageData, when = 0, options = {}) => {
       const form = new FormData(); form.append('source', image, 'bai-viet.' + (image.type.split('/')[1] || 'jpg')); form.append('published', 'false'); if (when) form.append('temporary', 'true');
       ids.push((await api(`/${page.id}/photos`, form, 'POST', page.access_token)).id);
     }
-    return api(`/${page.id}/feed`, { message: options.messageButton ? App.withMessengerLine(page, text) : text || '', attached_media: ids.map(id => ({ media_fbid: String(id) })), ...sched }, 'POST', page.access_token);
+    return api(`/${page.id}/feed`, { message: text, attached_media: ids.map(id => ({ media_fbid: String(id) })), ...sched }, 'POST', page.access_token);
   }
   // Video: đăng / hẹn qua /{page}/videos (nút Gửi tin nhắn không áp cho video).
-  if (typeof imageData === 'string' ? imageData.startsWith('data:video/') : imageData?.type?.startsWith('video/')) {
+  if (isVideo) {
     const video = imageData instanceof Blob ? imageData : await (await fetch(imageData)).blob();
     const form = new FormData(); form.append('source', video, 'video.' + (video.type.split('/')[1] || 'mp4'));
-    if (text) form.append('description', text);
+    form.append('description', text);
     if (when) { form.append('published', 'false'); form.append('scheduled_publish_time', String(when)); }
     return api(`/${page.id}/videos`, form, 'POST', page.access_token);
   }
