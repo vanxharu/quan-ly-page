@@ -95,7 +95,7 @@
     $('gptMode').disabled=!!locked;$('reloadFrame').disabled=!!locked;progressVisibility();$('progressBox').dataset.state=job?.status||'';
     $('progressTitle').textContent=active?'Đang tạo nội dung':job?.status==='error'?'Lượt tạo trước cần kiểm tra':'Bản nháp đã lưu';const total=job?.input.items.length||1,complete=job?.completedKeys?.length||0;$('progress').value=Math.round(100*complete/total);$('loading').hidden=!active;$('progressCount').textContent=`${complete}/${job?.input.items.length||0}`;
     const label=state.externalRunning?'Có lượt đang chạy từ web. Bấm Dừng để chuyển sang Studio AI.':job?.error||job?.progress||'';$('progressText').textContent=label;$('progressText').title=label;
-    const currentMode=active&&job?.transport?job.transport:transport;$('gptMode').value=currentMode;$('frameWrap').hidden=currentMode==='tab';$('tabModeHint').hidden=currentMode!=='tab';drawResults();footer();
+    const currentMode=active&&job?.transport&&job.transport!=='cloud'?job.transport:transport;$('gptMode').value=currentMode;$('frameWrap').hidden=currentMode==='tab';$('tabModeHint').hidden=currentMode!=='tab';drawResults();footer();
   }
   function fillSettings(config){
     $('gptHome').value=config.gptHome;$('customPostPrompt').value=config.postPrompt;$('customImagePrompt').value=config.imagePrompt;$('useReddit').checked=config.reddit;
@@ -103,7 +103,7 @@
   function drawSettings(){
     const config=P.settings(state.studioSettings),key=JSON.stringify(config);
     if(key!==settingsKey){settingsKey=key;fillSettings(config);}
-    $('composeIntro').textContent=config.reddit?'Chọn Page. AI tìm ý tưởng marketing từ Reddit và viết bài mới cho bạn.':'Chọn Page. AI viết bài mới theo prompt bạn đã lưu trong Cài đặt.';$('workflowSteps').textContent=(config.reddit?'Reddit → ':'')+'bài mới → ảnh → bản nháp';
+    const reddit=config.reddit&&!state.cloudText;$('composeIntro').textContent=state.cloudText?'Chọn Page. Cloudflare viết bài mới theo prompt bạn đã lưu trong Cài đặt.':reddit?'Chọn Page. AI tìm ý tưởng marketing từ Reddit và viết bài mới cho bạn.':'Chọn Page. AI viết bài mới theo prompt bạn đã lưu trong Cài đặt.';$('workflowSteps').textContent=(reddit?'Reddit → ':'')+'bài mới → ảnh → bản nháp';
     $('postPrompt').textContent=config.postPrompt;$('imagePrompt').textContent=config.imagePrompt;
     const ratio=config.imagePrompt.match(/\b(\d{1,2})\s*[:/x×*]\s*(\d{1,2})\b/);
     $('imageFormat').textContent=ratio?ratio[1]+':'+ratio[2]+' · '+(Number(ratio[1])>Number(ratio[2])?'Ảnh ngang':Number(ratio[1])===Number(ratio[2])?'Ảnh vuông':'Ảnh dọc'):'Ảnh theo prompt';
@@ -117,22 +117,48 @@
     }catch(error){notice(error.message,true);}
   }
   $('saveSettings').onclick=()=>saveSettings();$('resetSettings').onclick=()=>saveSettings(true);
-  async function drawCloud(){const c=await call('PANEL_CLOUD_GET');$('cloudOn').checked=c.on;$('cloudAccount').value=c.account;$('cloudToken').value='';$('cloudToken').placeholder=c.hasToken?'Đã lưu. Để trống nếu không đổi':'Dán mã API Cloudflare';}
+  async function drawCloud(){const c=await call('PANEL_CLOUD_GET');$('cloudOn').checked=c.on;$('cloudText').checked=c.text;$('cloudAccount').value=c.account;$('cloudToken').value='';$('cloudToken').placeholder=c.hasToken?'Đã lưu. Để trống nếu không đổi':'Dán mã API Cloudflare';}
   $('cloudSave').onclick=async()=>{
-    const say=(text,error=false)=>{$('cloudStatus').textContent=text;$('cloudStatus').className=error?'hint error':'hint';},on=$('cloudOn').checked;$('cloudSave').disabled=true;$('cloudSample').hidden=true;
-    try{await call('PANEL_CLOUD_SAVE',{config:{on,account:$('cloudAccount').value,token:$('cloudToken').value}});await drawCloud();
+    const say=(text,error=false)=>{$('cloudStatus').textContent=text;$('cloudStatus').className=error?'hint error':'hint';},on=$('cloudOn').checked||$('cloudText').checked,text=$('cloudText').checked;$('cloudSave').disabled=true;$('cloudSample').hidden=true;
+    try{await call('PANEL_CLOUD_SAVE',{config:{on,text,account:$('cloudAccount').value,token:$('cloudToken').value}});await drawCloud();
       if(!on)say('Đã lưu. Ảnh tạo bằng ChatGPT.');
-      else{say('Đã lưu. Đang tạo ảnh thử, khoảng 10 giây…');$('cloudSample').src=(await call('PANEL_CLOUD_TEST')).imageData;$('cloudSample').hidden=false;say('Dùng được. Từ lượt tạo sau, ảnh vẽ bằng Cloudflare.');}
+      else{let wrote='';if(text){say('Đã lưu. Đang viết thử…');wrote='Câu viết thử: '+await CloudImage.write(await cloudConf(),'Viết đúng một câu tiếng Việt dưới 15 từ mời khách ghé quán cà phê sáng nay. Chỉ trả về câu đó.')+' ';}
+        say(wrote+'Đang tạo ảnh thử, khoảng 10 giây…');$('cloudSample').src=(await call('PANEL_CLOUD_TEST')).imageData;$('cloudSample').hidden=false;say(wrote+(text?'Dùng được. Từ lượt tạo sau, bài và ảnh làm bằng Cloudflare.':'Dùng được. Từ lượt tạo sau, ảnh vẽ bằng Cloudflare.'));}
     }catch(error){say(error.message,true);}finally{$('cloudSave').disabled=false;}
   };
+  $('cloudText').onchange=e=>{if(e.target.checked)$('cloudOn').checked=true;};$('cloudOn').onchange=e=>{if(!e.target.checked)$('cloudText').checked=false;};
   drawCloud().catch(()=>{});
+  const cloudConf=async()=>(await chrome.storage.local.get('cloudImageV1')).cloudImageV1;
+  // Viết bài bằng Cloudflare: chạy ngay trong bảng này, từng bước vẫn lưu qua bộ nền như lượt ChatGPT.
+  async function runCloud(job){
+    const send=async(step,extra={})=>{const r=await call('CLOUD_JOB',{step,id:job.id,nonce:job.nonce,...extra});if(r.cancelled)throw Error('Đã dừng lượt tạo.');return r;};
+    try{
+      const conf=await cloudConf();await send('START');
+      for(let input=job.input,index=0;input;){
+        const item=input.items[0],name=`bài ${index+1}/${job.total} · ${item.pageName}`;let post;
+        for(let attempt=0;!post;attempt++){
+          await send('PROGRESS',{text:`Cloudflare đang viết ${name}…`});
+          const text=await CloudImage.write(conf,P.prompt(input));
+          try{post=(await send('TEXT_RESULT',{key:item.key,text})).posts.find(p=>p.key===item.key);}catch(e){if(attempt)throw Error(/ChatGPT/.test(e.message)?'Cloudflare trả về bài sai định dạng, thử tạo lại.':e.message);}
+        }
+        if(input.images){
+          await send('PROGRESS',{text:`Cloudflare đang vẽ ảnh ${name}…`});
+          try{await send('IMAGE_RESULT',{key:item.key,data:await CloudImage.make(conf,post.text,input.settings.imagePrompt)});}
+          catch(e){await send('IMAGE_RESULT',{key:item.key,error:e.message});throw e;}
+        }
+        await send('COMMIT_POST',{key:item.key});({input,index}=await send('NEXT_ITEM',{key:item.key}));
+      }
+      await send('DONE');
+    }catch(e){await send('FAILED',{error:e.message}).catch(()=>{});}
+    await load().catch(()=>{});
+  }
   // plan: [[page, số bài]] — nút Tạo bài (Page đã chọn × Bài/Page) hoặc nút Tạo đủ bài cho ô trống (số ô trống của từng Page).
   const run=async(plan,auto=false)=>{try{
     if(!plan.length)throw Error('Chọn ít nhất một Page.');
     const items=[];for(const [page,n] of plan)for(let i=0;i<n;i++)items.push({key:'post-'+crypto.randomUUID(),pageId:page.id,pageName:page.name});
     if(!items.length||items.length>500)throw Error('Số bài phải là số nguyên dương hợp lệ.');
     if(versionMismatch)throw Error('Cần tải lại toàn bộ tiện ích để nạp bộ nền 2.6.2.');
-    $('generate').disabled=true;const result=await call('PANEL_GENERATE',{payload:{items,images:auto?autoImages:$('images').checked},transport,panelId,auto});notice('');if(transport==='embedded'){if(!result.runJob)throw Error('Bộ nền chưa trả lệnh cho khung nhúng. Cần tải lại tiện ích.');await mountFrame(result.runJob);}switchView('gpt');await load();
+    $('generate').disabled=true;const result=await call('PANEL_GENERATE',{payload:{items,images:auto?autoImages:$('images').checked},transport,panelId,auto});notice('');if(result.cloud){runCloud(result.runJob);switchView('drafts');await load();return;}if(transport==='embedded'){if(!result.runJob)throw Error('Bộ nền chưa trả lệnh cho khung nhúng. Cần tải lại tiện ích.');await mountFrame(result.runJob);}switchView('gpt');await load();
   }catch(e){notice(e.message,true);await load().catch(()=>{});}};
   $('generate').onclick=()=>{const pages=selected(),n=count();if(!Number.isSafeInteger(n)||!Number.isSafeInteger(pages.length*n))return notice('Số bài phải là số nguyên dương hợp lệ.',true);return run(pages.map(page=>[page,n]));};
   // Lịch đăng có ô trống (Dò bài thiếu): tạo đúng số bài còn thiếu cho từng Page; khi đưa sang web bài tự điền vào các ô đó.

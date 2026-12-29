@@ -46,6 +46,21 @@ void main() {
     expect((got.width, got.height), (1280, 1024));
   });
 
+  test('writes the post; a cut-off answer is written again by the second model', () async {
+    final seen = <http.Request>[], cf = GptSettings(cloudText: true, cfAccount: 'a' * 32, cfToken: 'token_token_token_token');
+    expect(cf.cloudImage, isTrue);
+    gptClient = MockClient((r) async {
+      seen.add(r);
+      final result = seen.length == 1
+          ? {'choices': [{'message': {'content': 'Bài dở'}, 'finish_reason': 'length'}]}
+          : {'response': '```\nBài đủ dấu\n```'};
+      return http.Response.bytes(utf8.encode(jsonEncode({'success': true, 'result': result})), 200);
+    });
+    expect(await gptWritePost(cf, topic: 'Quán vắng'), 'Bài đủ dấu');
+    expect(seen.map((r) => r.url.path.split('/ai/run/').last), [cfWriteModel, cfTextModel]);
+    expect(jsonDecode(seen[0].body)['messages'][0]['content'], allOf(contains('Quán vắng'), contains(safePostRules), endsWith(cfNoWeb)));
+  });
+
   test('daily quota is not retried, busy is', () async {
     var n = 0;
     gptClient = MockClient((_) async => http.Response('{"success":false,"errors":[{"code":3036,"message":"daily"}]}', (n++, 429).$2));

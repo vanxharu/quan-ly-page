@@ -1,0 +1,2 @@
+TÍNH NĂNG MỚI
+• Đăng bài và Tạo nhiều bài: **viết bài bằng Cloudflare miễn phí**, không cần đăng nhập ChatGPT. Vào Đăng bài › ⚙, chọn "Cloudflare" ở đầu bảng rồi Lưu. Mã Cloudflare đã dán được dùng lại, ảnh cũng vẽ bằng Cloudflare.

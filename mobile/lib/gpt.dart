@@ -50,6 +50,7 @@ const safeImageRules =
 /// Cài đặt ChatGPT: nguồn (tài khoản ChatGPT / khoá API), khoá API (bộ nhớ an toàn), mô hình và prompt (SharedPreferences).
 class GptSettings {
   String apiKey, textModel, imageModel, postPrompt, imagePrompt, cfAccount, cfToken;
+  bool cloudText; // viết bài bằng Cloudflare; khi bật thì ảnh cũng vẽ bằng Cloudflare
   bool cloudImage; // vẽ ảnh bằng Cloudflare (miễn phí) thay cho ChatGPT, dù bài viết bằng nguồn nào
   bool useApi; // false: tài khoản ChatGPT đăng nhập trong app (mặc định)
   GptSettings({
@@ -59,10 +60,11 @@ class GptSettings {
     this.imageModel = 'gpt-image-2',
     this.postPrompt = defaultPostPrompt,
     this.imagePrompt = defaultImagePrompt,
-    this.cloudImage = false,
+    this.cloudText = false,
+    bool cloudImage = false,
     this.cfAccount = '',
     this.cfToken = '',
-  });
+  }) : cloudImage = cloudImage || cloudText;
 
   static const _secure = FlutterSecureStorage();
 
@@ -76,6 +78,7 @@ class GptSettings {
       imageModel: s('gptImageModel', 'gpt-image-2'),
       postPrompt: _oldPostPrompts.contains(s('gptPostPrompt', defaultPostPrompt)) ? defaultPostPrompt : s('gptPostPrompt', defaultPostPrompt),
       imagePrompt: s('gptImagePrompt', defaultImagePrompt),
+      cloudText: p.getBool('cfTextOn') ?? false,
       cloudImage: p.getBool('cfImageOn') ?? false,
       cfAccount: s('cfAccount', ''),
       cfToken: (await _secure.read(key: 'cfToken')) ?? '',
@@ -88,6 +91,7 @@ class GptSettings {
     key.isEmpty ? await _secure.delete(key: 'openaiKey') : await _secure.write(key: 'openaiKey', value: key);
     final cf = cfToken.trim();
     cf.isEmpty ? await _secure.delete(key: 'cfToken') : await _secure.write(key: 'cfToken', value: cf);
+    await p.setBool('cfTextOn', cloudText);
     await p.setBool('cfImageOn', cloudImage);
     await p.setString('cfAccount', cfAccount.trim());
     await p.setBool('gptUseApi', useApi);
@@ -219,6 +223,7 @@ void _needKey(GptSettings s) {
 /// Viết bài bằng ChatGPT.
 /// [prompt]: gửi đúng lời nhắn này thay lời nhắc viết bài của Page (màn Đăng 3 nền tảng).
 Future<String> gptWritePost(GptSettings s, {String topic = '', String pageName = '', String? prompt}) async {
+  if (s.cloudText) return cleanPostText(await cfWritePost(s, prompt ?? postMessages(s, topic, pageName)));
   _needKey(s);
   final r = await gptClient
       .post(
