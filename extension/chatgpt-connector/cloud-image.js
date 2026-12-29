@@ -11,6 +11,10 @@ const CloudImage=(()=>{
     ['@cf/leonardo/phoenix-1.0', 'Leonardo Phoenix', 'Bám sát mô tả · miễn phí khoảng 4 ảnh/ngày · mua thêm khoảng 700đ/ảnh', 1024, 832, 25],
     ['@cf/leonardo/lucid-origin', 'Leonardo Lucid Origin', 'Hợp ảnh quảng cáo · miễn phí khoảng 3 ảnh/ngày · mua thêm khoảng 800đ/ảnh', 1024, 832, 25],
     ['@cf/black-forest-labs/flux-2-dev', 'FLUX.2 Dev', 'Nhiều chi tiết, vẽ lâu nhất · miễn phí khoảng 3 ảnh/ngày · mua thêm khoảng 900đ/ảnh', 1024, 832, 20],
+    // Agnes AI (wiki.agnes-ai.com/en/docs/pricing): đang 0đ, giá niêm yết 0,010-0,018 USD/ảnh, có thể thu tiền bất cứ lúc nào.
+    ['agnes-image-2.5-flash', 'Agnes Image 2.5 Flash', 'Bản mới nhất của Agnes AI · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0],
+    ['agnes-image-2.1-flash', 'Agnes Image 2.1 Flash', 'Bản trước, hợp ảnh nhiều chi tiết · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0],
+    ['agnes-image-2.0-flash', 'Agnes Image 2.0 Flash', 'Bản cũ, ảnh nhỏ hơn · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0],
     // Model hãng khác qua Cloudflare (developers.cloudflare.com/ai/models): trừ tiền nạp trước. Giá GPT và Nano Banana tính theo token nên chỉ là ước tính.
     ['meta/muse-image-2.0', 'Meta Muse Image 2', 'Rẻ nhất trong nhóm trả phí · trả phí khoảng 270đ/ảnh · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0],
     ['google/nano-banana-3', 'Google Nano Banana 3', 'AI tự viết chữ lên ảnh · trả phí khoảng 1.000đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0],
@@ -23,13 +27,16 @@ const CloudImage=(()=>{
   const NO_TEXT=' High quality, sharp details, no text, no letters, no numbers, no logos.';
   const STYLES=['high-end 3D animated film look with soft studio lighting','detailed isometric 3D diorama','polished editorial illustration','modern flat illustration with bold shapes','cinematic digital painting with warm light','layered paper cut with real shadows'];
   const NEGATIVE='text, letters, numbers, watermark, logo, blurry, low quality, deformed hands, extra fingers';
+  const isAgnes=model=>model.startsWith('agnes-');
   const ready=c=>c?.on===true&&!!c.account&&!!c.token,writes=c=>ready(c)&&c.text===true;
   function config(value,old){
     const on=value?.on===true||value?.text===true; // viết bài bằng Cloudflare thì ảnh cũng vẽ bằng Cloudflare
     const account=String(value?.account||'').trim(),token=String(value?.token||'').trim()||(account===old?.account?old?.token:'')||'';
     if(on&&!/^[a-f0-9]{32}$/i.test(account))throw Error('Account ID Cloudflare gồm 32 ký tự (chữ a-f và số). Kiểm tra lại.');
     if(on&&!/^[\w-]{20,200}$/.test(token))throw Error('Chưa có mã API Cloudflare, hoặc mã dán bị thừa/thiếu ký tự.');
-    return {on,text:value?.text===true,account,token,model:imageModel(value?.model)[0]};
+    const agnes=String(value?.agnes||'').trim()||old?.agnes||'',model=imageModel(value?.model)[0];
+    if(on&&isAgnes(model)&&!/^[\x21-\x7e]{10,300}$/.test(agnes))throw Error('Model Agnes cần mã API Agnes. Dán mã, hoặc chọn model khác.');
+    return {on,text:value?.text===true,account,token,model,agnes};
   }
   function errorText(status,body){
     const e=body?.errors?.[0]||{},code=Number(e.code)||0;
@@ -42,7 +49,7 @@ const CloudImage=(()=>{
   // Mặc định 28 giây vì bộ nền bị Chrome dừng khi chờ quá 30 giây; viết bài chạy trong bảng Studio nên chờ lâu hơn được.
   // Nhật ký gửi / nhận, xem ở Cài đặt. Mã API nằm ở header nên không bao giờ được ghi. Android: mobile/lib/cflog.dart.
   const logText=v=>{const t=(typeof v==='string'?v:JSON.stringify(v,null,2)||'').replace(/"(data:image\/[^"]{200,}|[A-Za-z0-9+/=]{2000,})"/g,(_,x)=>`[ảnh ${Math.floor(x.length*3/4096)} KB]`).replace(/\\n/g,'\n').replace(/\\"/g,'"');return t.length>12000?t.slice(0,12000)+'\n… (cắt bớt)':t;};
-  const brief=v=>String(v?.messages?.at(-1)?.content||v?.input?.prompt||v?.prompt||v?.result?.response||v?.result?.choices?.[0]?.message?.content||v?.errors?.[0]?.message||(v?.result?.image?'Ảnh':'')||(typeof v==='string'?v:'')).replace(/\s+/g,' ').trim().slice(0,160);
+  const brief=v=>String(v?.messages?.at(-1)?.content||v?.input?.prompt||v?.prompt||v?.result?.response||v?.result?.choices?.[0]?.message?.content||v?.errors?.[0]?.message||v?.error?.message||(v?.result?.image||v?.data?.[0]?'Ảnh':'')||(typeof v==='string'?v:'')).replace(/\s+/g,' ').trim().slice(0,160);
   // Ghi ngay khi gửi (ok = null: đang chờ) để bảng Studio hiện trực tiếp, có kết quả thì ghi đè đúng dòng đó.
   async function addLog(step,model,body){
     const at=Date.now(),id=at+'-'+Math.random(),put=async row=>{try{const old=(await chrome.storage.local.get('cloudLogV1')).cloudLogV1||[];await chrome.storage.local.set({cloudLogV1:row.ok===null?[row,...old].slice(0,20):old.map(x=>x.id===id?row:x)});}catch{/* ghi nhật ký hỏng thì việc viết bài, vẽ ảnh vẫn chạy */}};
@@ -99,7 +106,8 @@ const CloudImage=(()=>{
   }
   async function render(bytes,title,tel){
     const bitmap=await createImageBitmap(new Blob([bytes])),canvas=new OffscreenCanvas(W,H),ctx=canvas.getContext('2d');
-    ctx.drawImage(bitmap,0,0,W,H);bitmap.close();caption(ctx,title,tel);
+    const k=Math.max(W/bitmap.width,H/bitmap.height),w=bitmap.width*k,h=bitmap.height*k;ctx.drawImage(bitmap,(W-w)/2,(H-h)/2,w,h);bitmap.close(); // khác tỉ lệ thì cắt bớt mép, không kéo méo
+    caption(ctx,title,tel);
     for(const quality of [.92,.86,.8,.72,.6,.45]){
       const out=new Uint8Array(await (await canvas.convertToBlob({type:'image/jpeg',quality})).arrayBuffer());
       if(out.length>440000)continue; // web chỉ nhận ảnh tới 600.000 ký tự base64
@@ -114,19 +122,35 @@ const CloudImage=(()=>{
     try{const r=await fetch(image,{signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error();const bytes=new Uint8Array(await r.arrayBuffer());await done(`Ảnh ${Math.floor(bytes.length/1024)} KB`,true);return bytes;}
     catch{await done('Không tải được ảnh.');throw Error('Ảnh đã vẽ xong nhưng không tải về được từ '+new URL(image).hostname+'. Chụp dòng này gửi người làm app.');}
   }
+  // Agnes gọi thẳng máy chủ của hãng bằng mã riêng; chỉ gửi đoạn tả cảnh tiếng Anh, không gửi bài viết.
+  async function agnes(c,model,prompt,ms){
+    const body=JSON.stringify({model,prompt,...(model.includes('-2.0-')?{size:'1024x768'}:{size:'2K',ratio:'4:3'}),return_base64:true}),done=await addLog((c.job||'')+'Vẽ ảnh bằng Agnes',model,body);let r,j;
+    try{r=await fetch('https://apihub.agnes-ai.com/v1/images/generations',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+c.agnes},body,signal:AbortSignal.timeout(ms)});j=await r.json().catch(()=>null);}
+    catch(e){await done(e?.name==='TimeoutError'?`Agnes quá ${ms/1000} giây không trả lời.`:'Không kết nối được Agnes.');throw e;}
+    const image=j?.data?.[0]?.b64_json||j?.data?.[0]?.url,ok=r.ok&&!!image;
+    await done(ok?j:`HTTP ${r.status} ${brief(j)}\n${JSON.stringify(j,null,2)}`,ok);
+    if(r.status===401)throw Object.assign(Error('Agnes không nhận mã API. Kiểm tra lại mã Agnes trong cài đặt.'),{badKey:true});
+    if(!ok)throw Error('Agnes lỗi HTTP '+r.status);
+    return bytesOf(image,c.job);
+  }
   // GPT và Nano Banana viết đúng chữ tiếng Việt nên nhận nguyên prompt ảnh như ChatGPT; model khác vẽ cảnh không chữ, app viết chữ lên.
   function partner(model,prompt,width,height){
     const input=model.startsWith('google/')?{prompt,aspect_ratio:'5:4',resolution:'1K',output_format:'jpg'}:{prompt,size:`${width}x${height}`,output_format:'jpeg',...(model.startsWith('openai/')?{quality:model.endsWith('sunburst')?'high':'medium'}:{n:1})};
     return {headers:{'Content-Type':'application/json'},body:JSON.stringify({model,input})};
   }
   async function make(c,text,imagePrompt,ms){
-    const [model,,,width,height,steps]=imageModel(c.model),paid=!model.startsWith('@cf/'),direct=/^(openai|google)\//.test(model);
+    let [model,,,width,height,steps]=imageModel(c.model);const useAgnes=isAgnes(model),paid=!useAgnes&&!model.startsWith('@cf/'),direct=/^(openai|google)\//.test(model);
     const prompt=direct?P.imagePrompt({text:String(text)},{imagePrompt})+DIRECT:(await ask(c,sceneMessages(text,imagePrompt),400,ms,'Đọc bài, tả cảnh cho ảnh')).slice(0,1500)+NO_TEXT;
+    if(useAgnes){
+      // Hết lượt, nghẽn hay mất mạng: vẽ bằng model Cloudflare đầu danh sách. Mã sai thì báo để sửa.
+      try{return await render(await agnes(c,model,prompt,ms?180000:28000),headline(text),phone(imagePrompt));}catch(e){if(e.badKey)throw e;}
+      [model,,,width,height,steps]=IMAGE_MODELS[0];
+    }
     const drawn=await run(c,paid?'':model,()=>{
       if(paid)return partner(model,prompt,width,height);
       if(model.startsWith('@cf/leonardo/'))return {headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,width,height,num_steps:steps,...(model.includes('phoenix')&&{negative_prompt:NEGATIVE})})};
       const f=new FormData();f.append('prompt',prompt);f.append('width',String(width));f.append('height',String(height));if(steps)f.append('steps',String(steps));return {body:f};
-    },ms&&paid?180000:ms,'Vẽ ảnh');
+    },ms&&paid?180000:ms,useAgnes?'Agnes lỗi, vẽ bằng Cloudflare':'Vẽ ảnh');
     if(!drawn?.bytes&&(typeof drawn?.image!=='string'||!drawn.image))throw Error('Cloudflare không trả về ảnh, thử lại.');
     return render(drawn.bytes||await bytesOf(drawn.image,c.job),direct?'':headline(text),direct?'':phone(imagePrompt));
   }

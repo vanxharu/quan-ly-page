@@ -1,0 +1,2 @@
+TÍNH NĂNG MỚI
+• Vẽ ảnh bằng **Agnes AI**, hiện đang miễn phí. Vào Đăng bài › ⚙, ô Model vẽ ảnh có 3 model Agnes để chọn, rồi dán mã API Agnes. Agnes hết lượt hoặc lỗi thì app tự vẽ bằng Cloudflare.

@@ -24,6 +24,10 @@ const cfImageModels = [
   ('@cf/leonardo/phoenix-1.0', 'Leonardo Phoenix', 'Bám sát mô tả · miễn phí khoảng 4 ảnh/ngày · mua thêm khoảng 700đ/ảnh', 1024, 832, 25),
   ('@cf/leonardo/lucid-origin', 'Leonardo Lucid Origin', 'Hợp ảnh quảng cáo · miễn phí khoảng 3 ảnh/ngày · mua thêm khoảng 800đ/ảnh', 1024, 832, 25),
   ('@cf/black-forest-labs/flux-2-dev', 'FLUX.2 Dev', 'Nhiều chi tiết, vẽ lâu nhất · miễn phí khoảng 3 ảnh/ngày · mua thêm khoảng 900đ/ảnh', 1024, 832, 20),
+  // Agnes AI (wiki.agnes-ai.com/en/docs/pricing): đang 0đ, giá niêm yết 0,010-0,018 USD/ảnh, có thể thu tiền bất cứ lúc nào.
+  ('agnes-image-2.5-flash', 'Agnes Image 2.5 Flash', 'Bản mới nhất của Agnes AI · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0),
+  ('agnes-image-2.1-flash', 'Agnes Image 2.1 Flash', 'Bản trước, hợp ảnh nhiều chi tiết · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0),
+  ('agnes-image-2.0-flash', 'Agnes Image 2.0 Flash', 'Bản cũ, ảnh nhỏ hơn · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0),
   // Model hãng khác qua Cloudflare (developers.cloudflare.com/ai/models): trừ tiền nạp trước. Giá GPT và Nano Banana tính theo token nên chỉ là ước tính.
   ('meta/muse-image-2.0', 'Meta Muse Image 2', 'Rẻ nhất trong nhóm trả phí · trả phí khoảng 270đ/ảnh · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
   ('google/nano-banana-3', 'Google Nano Banana 3', 'AI tự viết chữ lên ảnh · trả phí khoảng 1.000đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
@@ -31,6 +35,8 @@ const cfImageModels = [
   ('openai/gpt-image-2.6-sunburst', 'GPT Image 2.6 Sunburst', 'Bản GPT mạnh nhất, chất lượng cao · trả phí khoảng 5.000đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
 ];
 (String, String, String, int, int, int) cfModel(String id) => cfImageModels.firstWhere((m) => m.$1 == id, orElse: () => cfImageModels.first);
+
+bool cfIsAgnes(String model) => model.startsWith('agnes-');
 
 const _w = 1280, _h = 1024;
 
@@ -67,6 +73,10 @@ String? cfConfigError(String account, String token) {
   if (!RegExp(r'^[\w-]{20,200}$').hasMatch(token.trim())) return 'Chưa có mã API Cloudflare, hoặc mã dán bị thừa/thiếu ký tự.';
   return null;
 }
+
+/// Model đang chọn có cần mã Agnes mà chưa có không; null là dùng được.
+String? agnesKeyError(String model, String key) =>
+    cfIsAgnes(model) && !RegExp(r'^[\x21-\x7e]{10,300}$').hasMatch(key.trim()) ? 'Model Agnes cần mã API Agnes. Dán mã, hoặc chọn model khác.' : null;
 
 (int, String) _cfError(String body) {
   try {
@@ -159,7 +169,7 @@ Future<String> _chat(GptSettings s, String model, Map body, String step) async {
 }
 
 void _needConfig(GptSettings s) {
-  final bad = cfConfigError(s.cfAccount, s.cfToken);
+  final bad = cfConfigError(s.cfAccount, s.cfToken) ?? (s.cloudImage ? agnesKeyError(s.cfImageModel, s.agnesKey) : null);
   if (bad != null) throw GptError('$bad Sửa ở nút ⚙.');
 }
 
@@ -185,11 +195,66 @@ Future<String> cfWritePost(GptSettings s, String prompt) async {
   ], 4096, 'Viết bài');
 }
 
+class _AgnesKeyError extends GptError {
+  _AgnesKeyError() : super('Agnes không nhận mã API. Kiểm tra lại mã Agnes ở nút ⚙.');
+}
+
+/// Agnes gọi thẳng máy chủ của hãng bằng mã riêng; chỉ gửi đoạn tả cảnh tiếng Anh, không gửi bài viết.
+Future<Uint8List> _agnes(GptSettings s, String model, String prompt) async {
+  final body = jsonEncode({
+    'model': model,
+    'prompt': prompt,
+    if (model.contains('-2.0-')) 'size': '1024x768' else ...{'size': '2K', 'ratio': '4:3'},
+    'return_base64': true,
+  });
+  final log = cfStart('Vẽ ảnh bằng Agnes', model, body);
+  final http.Response r;
+  try {
+    r = await gptClient
+        .post(
+          Uri.parse('https://apihub.agnes-ai.com/v1/images/generations'),
+          headers: {'content-type': 'application/json', 'authorization': 'Bearer ${s.agnesKey.trim()}'},
+          body: body,
+        )
+        .timeout(const Duration(seconds: 180));
+  } catch (e) {
+    await log.done(e is TimeoutException ? 'Agnes quá 180 giây không trả lời.' : 'Lỗi mạng: $e');
+    rethrow;
+  }
+  final text = utf8.decode(r.bodyBytes, allowMalformed: true);
+  String? image;
+  try {
+    final d = ((jsonDecode(text) as Map)['data'] as List).first as Map;
+    image = (d['b64_json'] ?? d['url']) as String?;
+  } catch (_) {}
+  final ok = r.statusCode < 400 && (image ?? '').isNotEmpty;
+  await log.done(ok ? text : 'HTTP ${r.statusCode}\n$text', ok: ok);
+  if (r.statusCode == 401) throw _AgnesKeyError();
+  if (!ok) throw GptError('Agnes lỗi HTTP ${r.statusCode}');
+  return _bytesOf(image!);
+}
+
+/// Ảnh trả về dạng link hoặc base64.
+Future<Uint8List> _bytesOf(String image) async {
+  if (!image.startsWith('https:')) return base64Decode(image.replaceFirst(RegExp(r'^data:[^,]*,'), ''));
+  final log = cfStart('Tải ảnh về', Uri.parse(image).host, image);
+  final http.Response r;
+  try {
+    r = await gptClient.get(Uri.parse(image)).timeout(const Duration(seconds: 60));
+  } catch (e) {
+    await log.done('Lỗi mạng: $e');
+    rethrow;
+  }
+  await log.done(r.statusCode < 400 ? 'Ảnh ${r.bodyBytes.length ~/ 1024} KB' : 'HTTP ${r.statusCode}', ok: r.statusCode < 400);
+  if (r.statusCode >= 400) throw GptError('Ảnh đã vẽ xong nhưng không tải về được (HTTP ${r.statusCode}), thử lại.');
+  return r.bodyBytes;
+}
+
 /// Tạo ảnh cho bài viết. Trả về bytes PNG đã có tiêu đề + số điện thoại.
 Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
   _needConfig(s);
-  final (model, _, _, width, height, steps) = cfModel(s.cfImageModel);
-  final paid = !model.startsWith('@cf/');
+  var (model, _, _, width, height, steps) = cfModel(s.cfImageModel);
+  final agnes = cfIsAgnes(model), paid = !agnes && !model.startsWith('@cf/');
   // GPT và Nano Banana viết đúng chữ tiếng Việt nên nhận nguyên prompt ảnh như ChatGPT; model khác vẽ cảnh không chữ, app viết chữ lên.
   final direct = model.startsWith('openai/') || model.startsWith('google/');
   final String prompt;
@@ -211,11 +276,20 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
   http.Request json(Uri u, Map body) => http.Request('POST', u)
     ..headers['content-type'] = 'application/json'
     ..body = jsonEncode(body);
+  if (agnes) {
+    // Hết lượt, nghẽn hay mất mạng: vẽ bằng model Cloudflare đầu danh sách. Mã sai thì báo để sửa.
+    try {
+      return await captionImage(await _agnes(s, model, prompt), imageHeadline(post), imagePhone(s.imagePrompt));
+    } on _AgnesKeyError {
+      rethrow;
+    } catch (_) {}
+    (model, _, _, width, height, steps) = cfImageModels.first;
+  }
   final drawn = await _run(
     s,
     paid ? '' : model,
     seconds: paid ? 180 : 90,
-    step: 'Vẽ ảnh',
+    step: agnes ? 'Agnes lỗi, vẽ bằng Cloudflare' : 'Vẽ ảnh',
     (u) {
       if (paid) {
         return json(u, {
@@ -240,20 +314,8 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
     bytes = drawn;
   } else if (image is! String || image.isEmpty) {
     throw GptError('Cloudflare không trả về ảnh, thử lại.');
-  } else if (image.startsWith('https:')) {
-    final log = cfStart('Tải ảnh về', Uri.parse(image).host, image);
-    final http.Response r;
-    try {
-      r = await gptClient.get(Uri.parse(image)).timeout(const Duration(seconds: 60));
-    } catch (e) {
-      await log.done('Lỗi mạng: $e');
-      rethrow;
-    }
-    await log.done(r.statusCode < 400 ? 'Ảnh ${r.bodyBytes.length ~/ 1024} KB' : 'HTTP ${r.statusCode}', ok: r.statusCode < 400);
-    if (r.statusCode >= 400) throw GptError('Ảnh đã vẽ xong nhưng không tải về được (HTTP ${r.statusCode}), thử lại.');
-    bytes = r.bodyBytes;
   } else {
-    bytes = base64Decode(image.replaceFirst(RegExp(r'^data:[^,]*,'), ''));
+    bytes = await _bytesOf(image);
   }
   return captionImage(bytes, direct ? '' : imageHeadline(post), direct ? '' : imagePhone(s.imagePrompt));
 }
@@ -262,7 +324,10 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
 Future<Uint8List> captionImage(Uint8List bytes, String title, String phone) async {
   final img = (await (await ui.instantiateImageCodec(bytes)).getNextFrame()).image;
   final rec = ui.PictureRecorder(), c = ui.Canvas(rec), w = _w.toDouble(), h = _h.toDouble();
-  c.drawImageRect(img, ui.Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), ui.Rect.fromLTWH(0, 0, w, h), ui.Paint()..filterQuality = ui.FilterQuality.high);
+  // Khác tỉ lệ thì cắt bớt mép, không kéo méo.
+  final k = min(img.width / w, img.height / h);
+  final src = ui.Rect.fromCenter(center: ui.Offset(img.width / 2, img.height / 2), width: w * k, height: h * k);
+  c.drawImageRect(img, src, ui.Rect.fromLTWH(0, 0, w, h), ui.Paint()..filterQuality = ui.FilterQuality.high);
   ui.Paragraph text(String t, double size, ui.Color color) {
     final b = ui.ParagraphBuilder(ui.ParagraphStyle(fontFamily: 'Be Vietnam Pro', fontWeight: ui.FontWeight.w800, fontSize: size, height: 1.27))
       ..pushStyle(ui.TextStyle(color: color))

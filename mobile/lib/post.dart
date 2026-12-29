@@ -808,7 +808,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         im = TextEditingController(text: gpt.imageModel),
         pp = TextEditingController(text: gpt.postPrompt),
         ip = TextEditingController(text: gpt.imagePrompt);
-    final cfAcc = TextEditingController(text: gpt.cfAccount), cfTok = TextEditingController(text: gpt.cfToken);
+    final cfAcc = TextEditingController(text: gpt.cfAccount), cfTok = TextEditingController(text: gpt.cfToken), agKey = TextEditingController(text: gpt.agnesKey);
     var show = false, source = gpt.cloudText ? 'cf' : gpt.useApi ? 'api' : 'gpt', cloud = gpt.cloudImage, cfImg = cfModel(gpt.cfImageModel);
     const noKey = 'Đang chọn "Khoá API" nhưng chưa có khoá OpenAI để viết bài. Dán khoá, hoặc chọn "ChatGPT" hay "Cloudflare" ở trên (miễn phí).';
     String? error = needKey ? noKey : null;
@@ -916,6 +916,28 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                     ],
                     onChanged: (v) => set(() => cfImg = cfModel(v ?? '')),
                   ),
+                  if (cfIsAgnes(cfImg.$1)) ...[
+                    TextField(
+                      controller: agKey,
+                      obscureText: true,
+                      autocorrect: false,
+                      decoration: const InputDecoration(labelText: 'Mã API Agnes'),
+                    ),
+                    const Text(
+                      'Lấy mã: mở trang Agnes AI, đăng ký hoặc đăng nhập, vào mục API Key, tạo mã rồi chép ngay (mã chỉ hiện một lần). '
+                      'Vẫn cần mã Cloudflare bên dưới để đọc bài, tả cảnh và vẽ thay khi Agnes lỗi. '
+                      'Agnes có thể dùng nội dung gửi lên để cải thiện AI của họ; app chỉ gửi đoạn tả cảnh, không gửi bài viết.',
+                      style: TextStyle(color: Bs.text2, fontSize: 13),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => launchUrl(Uri.parse('https://platform.agnes-ai.com'), mode: LaunchMode.externalApplication),
+                        icon: const Icon(Icons.open_in_new, size: 18),
+                        label: const Text('Mở trang Agnes AI (lấy mã)'),
+                      ),
+                    ),
+                  ],
                   const Text(
                     'Hết phần miễn phí thì Cloudflare dừng tới 7 giờ sáng hôm sau. Muốn tạo thêm phải tự nâng gói trả phí (5 USD/tháng). '
                     'Model ghi "trả phí" (Muse, Nano Banana, GPT) trừ vào tiền nạp trước: mở trang AI Gateway, mục Credits, nạp bằng thẻ (Cloudflare thu thêm 5% khi nạp).',
@@ -985,7 +1007,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
             FilledButton(
               onPressed: () {
-                final bad = source == 'api' && key.text.trim().isEmpty ? noKey : cloud || source == 'cf' ? cfConfigError(cfAcc.text, cfTok.text) : null;
+                final bad = source == 'api' && key.text.trim().isEmpty ? noKey : cloud || source == 'cf' ? cfConfigError(cfAcc.text, cfTok.text) ?? agnesKeyError(cfImg.$1, agKey.text) : null;
                 bad == null ? Navigator.pop(c, true) : set(() => error = bad);
               },
               child: const Text('Lưu'),
@@ -995,7 +1017,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       ),
     );
     if (saved == true) {
-      final g = GptSettings(cloudText: source == 'cf', cloudImage: cloud, cfAccount: cfAcc.text, cfToken: cfTok.text, cfImageModel: cfImg.$1, useApi: source == 'api', apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
+      final g = GptSettings(cloudText: source == 'cf', cloudImage: cloud, cfAccount: cfAcc.text, cfToken: cfTok.text, cfImageModel: cfImg.$1, agnesKey: agKey.text, useApi: source == 'api', apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
       await g.save();
       final fresh = await GptSettings.load();
       if (mounted) setState(() => gpt = fresh);
@@ -1596,7 +1618,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           from: gptBusy == 'image' && gptWhat == 'both' ? 0.5 : 0,
           to: gptWhat == 'both' && gptBusy != 'image' ? 0.5 : 1,
           typical: gptBusy == 'image' ? const Duration(seconds: 60) : const Duration(seconds: 20),
-          label: gptBusy == 'image' ? (gpt.cloudImage ? 'Cloudflare đang vẽ ảnh (có thể tới 2 phút)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : '${gpt.cloudText ? 'Cloudflare' : 'ChatGPT'} đang viết bài…',
+          label: gptBusy == 'image' ? (gpt.cloudImage ? 'Đang vẽ ảnh (có thể tới 2 phút)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : '${gpt.cloudText ? 'Cloudflare' : 'ChatGPT'} đang viết bài…',
         ),
       ),
     const CfLivePanel(),

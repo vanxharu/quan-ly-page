@@ -135,8 +135,40 @@ void main() {
     expect(find.text('Nhận: Bài xong'), findsOneWidget);
     await t.tap(find.text('Nhận: Bài xong'));
     await t.pumpAndSettle();
-    expect(find.text('Cloudflare trả về'), findsOneWidget);
+    expect(find.text('AI trả về'), findsOneWidget);
     expect(find.textContaining('Lời nhắc riêng'), findsOneWidget);
+    cfLive.value = [];
+  });
+
+  test('Agnes: own key, scene only, no-text caption by the app; falls back to Cloudflare except on a bad key', () async {
+    final seen = <http.Request>[], img = await _plain(1152, 864);
+    var status = 200;
+    gptClient = MockClient((r) async {
+      seen.add(r);
+      if (r.url.host == 'apihub.agnes-ai.com') {
+        return http.Response(status == 200 ? jsonEncode({'data': [{'url': null, 'b64_json': base64Encode(img)}]}) : '{"error":{"message":"x"}}', status);
+      }
+      return http.Response(jsonEncode({'result': r.url.path.endsWith(cfWriteModel) ? {'response': 'A shop.'} : {'image': base64Encode(img)}}), 200);
+    });
+    final g = GptSettings(cloudImage: true, cfAccount: s.cfAccount, cfToken: s.cfToken, cfImageModel: 'agnes-image-2.5-flash', agnesKey: 'agnes_key_123456');
+    Future<ui.Image> draw() async => (await (await ui.instantiateImageCodec(await cfMakeImage(g, 'Bài mẫu'))).getNextFrame()).image;
+    expect((await draw()).width, 1280);
+    expect(seen.length, 2);
+    expect(seen[0].headers['authorization'], 'Bearer token_token_token_token');
+    expect(seen[1].headers['authorization'], 'Bearer agnes_key_123456');
+    expect(jsonDecode(seen[1].body), {'model': 'agnes-image-2.5-flash', 'prompt': 'A shop.$cfNoText', 'size': '2K', 'ratio': '4:3', 'return_base64': true});
+    status = 429;
+    seen.clear();
+    expect((await draw()).width, 1280);
+    expect(seen.last.url.path, endsWith(cfImageModels.first.$1));
+    expect(cfLive.value.first.step, 'Agnes lỗi, vẽ bằng Cloudflare');
+    status = 401;
+    await expectLater(draw(), throwsA(isA<GptError>().having((e) => e.message, 'message', contains('Agnes không nhận mã'))));
+    expect((await SharedPreferences.getInstance()).getStringList('cfLog')!.join(), isNot(contains('agnes_key_123456')));
+    g.agnesKey = '';
+    seen.clear();
+    await expectLater(draw(), throwsA(isA<GptError>().having((e) => e.message, 'message', contains('cần mã API Agnes'))));
+    expect(seen, isEmpty);
     cfLive.value = [];
   });
 

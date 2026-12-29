@@ -1,4 +1,4 @@
-// Nhật ký gửi / nhận với Cloudflare (Đăng bài › ⚙). Mã API nằm ở header nên không bao giờ được ghi. Bản PC: addLog trong cloud-image.js.
+// Nhật ký gửi / nhận với Cloudflare, Agnes (Đăng bài › ⚙). Mã API nằm ở header nên không bao giờ được ghi. Bản PC: addLog trong cloud-image.js.
 import 'dart:async';
 import 'dart:convert';
 
@@ -36,6 +36,7 @@ String _brief(Object? v) {
     t = (v['messages'] as List?)?.lastOrNull?['content'] ?? (v['input'] as Map?)?['prompt'] ?? v['prompt'];
     if (t == null && res is Map) t = res['response'] ?? (res['choices'] as List?)?.firstOrNull?['message']?['content'] ?? (res['image'] == null ? null : 'Ảnh');
     if (t == null && err is List && err.isNotEmpty) t = (err.first as Map)['message'];
+    if (t == null && v['data'] is List) t = 'Ảnh'; // Agnes
   }
   final s = '${t ?? ''}'.replaceAll(RegExp(r'\s+'), ' ').trim();
   return s.length > 160 ? s.substring(0, 160) : s;
@@ -123,7 +124,7 @@ class _CfLivePanelState extends State<CfLivePanel> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [_LogPart('App gửi đi', s.sent), _LogPart('Cloudflare trả về', s.ok == null ? 'Đang chờ…' : s.got)],
+            children: [_LogPart('App gửi đi', s.sent), _LogPart('AI trả về', s.ok == null ? 'Đang chờ…' : s.got)],
           ),
         ),
         actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Đóng'))],
@@ -144,7 +145,7 @@ class _CfLivePanelState extends State<CfLivePanel> {
           children: [
             Row(
               children: [
-                const Expanded(child: Text('App đang làm gì với Cloudflare', style: TextStyle(fontWeight: FontWeight.w700))),
+                const Expanded(child: Text('App đang làm gì với AI', style: TextStyle(fontWeight: FontWeight.w700))),
                 IconButton(tooltip: 'Đóng', onPressed: () => cfLive.value = [], icon: const Icon(Icons.close, size: 20)),
               ],
             ),
@@ -242,7 +243,7 @@ class _CfLogScreenState extends State<CfLogScreen> {
     final list = rows;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Nhật ký Cloudflare'),
+        title: const Text('Nhật ký AI'),
         actions: [
           IconButton(tooltip: 'Tải lại', onPressed: load, icon: const Icon(Icons.refresh)),
           IconButton(
@@ -275,7 +276,7 @@ class _CfLogScreenState extends State<CfLogScreen> {
                   title: Text('${r['step'] ?? 'Gửi Cloudflare'} · ${two(at.hour)}:${two(at.minute)} ${two(at.day)}/${two(at.month)}${r['ok'] == true ? '' : ' · lỗi'}'),
                   subtitle: Text('${'${r['model']}'.split('/').last} · ${((r['ms'] as int) / 1000).toStringAsFixed(1)} giây'),
                   childrenPadding: const EdgeInsets.symmetric(horizontal: 16),
-                  children: [_LogPart('App gửi đi', '${r['sent']}'), _LogPart('Cloudflare trả về', '${r['got']}')],
+                  children: [_LogPart('App gửi đi', '${r['sent']}'), _LogPart('AI trả về', '${r['got']}')],
                 );
               },
             ),
