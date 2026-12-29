@@ -15,7 +15,7 @@ import 'activity.dart';
 import 'api.dart';
 import 'assets.dart' show AutoOwnStore, autoOrderNewPost;
 import 'bulkpost.dart';
-import 'crm.dart' show businessSuitePackage, openInApp, openInFacebook;
+import 'crm.dart' show bsPageKey, businessSuitePackage, openInApp, openInFacebook;
 import 'gpt.dart';
 import 'gptaccounts.dart';
 import 'gptweb.dart';
@@ -241,7 +241,6 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   bool button = true, busy = false, viaBs = false;
   String step = ''; // đăng nhiều Page: "2/4" trên nút đăng
   DateTime? at; // hẹn giờ đăng (Đăng từ app), null = đăng ngay
-  String bsPage = ''; // Page đã chuyển Business Suite sang (bước 1), '' = chưa
   String gptBusy = ''; // "" | "text" | "image" | "both"
   String gptWhat = ''; // việc đã bấm (gptBusy đổi sang "image" khi tới bước vẽ ảnh)
   GptSettings gpt = GptSettings();
@@ -397,7 +396,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     comments = [for (final c in l.isEmpty ? const [''] : l.take(maxSocialComments)) TextEditingController(text: c)];
   }
 
-  /// Đã gửi bài sang Business Suite (bước 2): tìm bài trên Page, thấy thì bỏ nháp; chưa thấy thì hỏi một lần "đã đăng chưa".
+  /// Đã gửi bài sang Business Suite: tìm bài trên Page, thấy thì bỏ nháp; chưa thấy thì hỏi một lần "đã đăng chưa".
   Future<void> checkBsPosted() async {
     if (_bsChecking || !_draftLoaded || busy) return;
     _bsChecking = true;
@@ -845,46 +844,55 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// Bước 1: mở Business Suite ở đúng Page đã chọn (Business Suite đổi Page thì xoá bài đang soạn, nên chọn Page trước khi điền).
+  /// Mở Business Suite ở đúng Page đã chọn (đổi Page trong Business Suite thì mất bài đang soạn, nên đổi trước khi điền).
+  /// Trả "ok" / "nolink" / "missing" / "error"; "ok" thì nhớ Page để lần sau vào thẳng khung soạn bài.
+  Future<String> openBsPage(FbPage page) async {
+    final id = Uri.encodeComponent(page.id);
+    var r = await openInApp('https://business.facebook.com/latest/posts/published_posts?asset_id=$id', businessSuitePackage, bounce: true);
+    if (r == 'nolink') r = await openInApp('https://business.facebook.com/latest/home?asset_id=$id', businessSuitePackage, bounce: true);
+    if (r == 'ok') await (await SharedPreferences.getInstance()).setString(bsPageKey, page.id);
+    return r;
+  }
+
+  /// Nút ⇄: chỉ đổi Page trong Business Suite (khi thấy Business Suite đang ở nhầm Page).
   Future<void> switchBsPage() async {
     final page = session.pages.where((p) => chosen.contains(p.id)).firstOrNull;
     if (page == null) return toast('Chọn Page cần đăng trước.');
-    final id = Uri.encodeComponent(page.id);
-    var r = await openInApp('https://business.facebook.com/latest/posts/published_posts?asset_id=$id', businessSuitePackage);
-    if (r == 'nolink') r = await openInApp('https://business.facebook.com/latest/home?asset_id=$id', businessSuitePackage);
+    final r = await openBsPage(page);
     if (!mounted) return;
     if (r == 'missing') return bsMissing();
-    if (r != 'ok') {
-      // Business Suite không nhận link: mở app, người dùng tự chọn Page.
-      final opened = await _native.invokeMethod('launchApp', businessSuitePackage).catchError((_) => false);
-      if (!mounted) return;
-      if (opened != true) return toast('Không mở được Business Suite.');
-      toast('Trong Business Suite, chọn Page "${page.name}" rồi quay lại app bấm bước 2.');
-    } else {
-      toast('Kiểm tra Business Suite đang ở Page "${page.name}", rồi quay lại app bấm bước 2.');
-    }
-    setState(() => bsPage = page.id);
+    toast(r == 'ok' ? 'Business Suite đã ở Page "${page.name}", bấm Điền bài để soạn.' : 'Không đổi được Page. Mở Business Suite, tự chọn Page "${page.name}" rồi quay lại bấm Điền bài.');
   }
 
-  /// Bước 2: gửi bài + ảnh sang Meta Business Suite (đã ở đúng Page) để tự điền.
+  /// Gửi bài + ảnh sang khung soạn bài của Business Suite. Business Suite đang ở Page khác (hoặc chưa rõ) thì tự đổi Page trước.
   Future<void> openBs() async {
     final t = text.text.trim();
     if (t.isEmpty && image == null) return;
     // Bài nào cũng ghi thêm dòng link nhắn tin; Business Suite còn bật được nút "Gửi tin nhắn" thật trong khung soạn bài.
     final page = session.pages.where((p) => chosen.contains(p.id)).firstOrNull;
-    final body = button && page != null ? withMessengerLine(page.id, t) : t;
-    // Bài sẽ lên từ Business Suite: ghi lại để khi quay lại app tìm bài trên Page rồi bỏ nháp.
-    if (page != null) {
-      (await SharedPreferences.getInstance()).setString(bsSentKey, jsonEncode({'page': page.id, 'at': DateTime.now().millisecondsSinceEpoch, 'text': t}));
-    }
+    if (page == null) return toast('Chọn Page cần đăng trước.');
     setState(() => busy = true);
+    // shortcut: nhớ Page app mở lần cuối; tự đổi Page bằng tay trong Business Suite thì app không biết, bấm ⇄ để đổi lại.
+    if ((await SharedPreferences.getInstance()).getString(bsPageKey) != page.id) {
+      if (mounted) toast('Đang chuyển Business Suite sang Page "${page.name}", khung soạn bài sẽ tự mở. Chưa thấy mở thì quay lại bấm Điền bài lần nữa.');
+      final r = await openBsPage(page);
+      if (r == 'ok') await Future.delayed(const Duration(seconds: 3)); // chờ Business Suite đổi Page xong
+      if (!mounted) return;
+      if (r == 'missing') {
+        setState(() => busy = false);
+        return bsMissing();
+      }
+    }
+    final body = button ? withMessengerLine(page.id, t) : t;
+    // Bài sẽ lên từ Business Suite: ghi lại để khi quay lại app tìm bài trên Page rồi bỏ nháp.
+    (await SharedPreferences.getInstance()).setString(bsSentKey, jsonEncode({'page': page.id, 'at': DateTime.now().millisecondsSinceEpoch, 'text': t}));
     final r = await shareToBusinessSuite(body, image);
     if (!mounted) return;
     setState(() => busy = false);
     switch (r) {
       case 'ok':
         final paste = image != null ? 'Nếu ô chữ trống: nhấn giữ › Dán (nội dung đã được chép). Ảnh cũng đã lưu vào Thư viện ảnh, thư mục QuanLyPage.' : 'Nếu ô chữ trống: nhấn giữ › Dán (nội dung đã được chép).';
-        toast(button ? 'Đã mở Business Suite. Nhớ bật nút "Gửi tin nhắn" trong khung soạn bài. $paste' : 'Đã mở Business Suite. $paste');
+        toast('Đã mở khung soạn bài. Xem đúng Page "${page.name}" chưa rồi hãy Đăng.${button ? ' Nhớ bật nút "Gửi tin nhắn".' : ''} $paste');
       case 'chooser':
         toast('Business Suite không nhận chia sẻ, chọn app để đăng. Nội dung đã được chép.');
       case 'missing':
@@ -1407,7 +1415,6 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     final picked = await showPagePicker(context, pages: session.pages, initial: chosen, single: viaBs, title: viaBs ? 'Chọn Page đăng bài' : 'Đăng lên Page');
     if (!mounted || picked == null) return;
     setState(() {
-      if (!(chosen.length == picked.length && chosen.containsAll(picked))) bsPage = '';
       chosen
         ..clear()
         ..addAll(picked);
@@ -1513,7 +1520,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                 setViaBs(v);
               },
         title: const Text('Đăng qua Business Suite'),
-        subtitle: Text(viaBs ? 'Bấm bước 1 để mở đúng Page, quay lại bấm bước 2 để điền bài, rồi bấm Đăng trong Business Suite' : 'Chỉ đăng Facebook: soạn ở đây, bấm đăng trong app Business Suite'),
+        subtitle: Text(viaBs ? 'Bấm Điền bài để vào thẳng khung soạn bài, rồi bấm Đăng trong Business Suite' : 'Chỉ đăng Facebook: soạn ở đây, bấm đăng trong app Business Suite'),
       ),
     ],
   );
@@ -1560,19 +1567,17 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
               Row(
                 children: viaBs
                     ? [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: lock || chosen.isEmpty ? null : switchBsPage,
-                            icon: Icon(bsPage.isNotEmpty && chosen.contains(bsPage) ? Icons.check_circle : Icons.swap_horiz, size: 18),
-                            label: const Text('1. Mở Page', maxLines: 1, overflow: TextOverflow.ellipsis),
-                          ),
+                        IconButton.outlined(
+                          onPressed: lock || chosen.isEmpty ? null : switchBsPage,
+                          tooltip: 'Đổi Business Suite sang Page này',
+                          icon: const Icon(Icons.swap_horiz, size: 20),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: FilledButton.icon(
                             onPressed: can ? openBs : null,
                             icon: busy ? spinner : const Icon(Icons.open_in_new, size: 18),
-                            label: const Text('2. Điền bài', maxLines: 1, overflow: TextOverflow.ellipsis),
+                            label: const Text('Điền bài vào Business Suite', maxLines: 1, overflow: TextOverflow.ellipsis),
                           ),
                         ),
                       ]

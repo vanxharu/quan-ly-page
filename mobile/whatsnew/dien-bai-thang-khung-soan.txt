@@ -1,0 +1,3 @@
+CẢI TIẾN
+• Đăng bài qua Business Suite: gộp 2 bước thành một nút **Điền bài vào Business Suite**, bấm là vào **thẳng khung soạn bài**. Chỉ khi đổi sang Page khác (hoặc lần đầu dùng), app mới tự chuyển Business Suite sang đúng Page rồi mở khung soạn bài sau khoảng 3 giây.
+• Thấy Business Suite đang ở nhầm Page: bấm nút **⇄** bên cạnh để chuyển lại đúng Page, rồi bấm Điền bài.

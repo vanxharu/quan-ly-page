@@ -14,6 +14,7 @@ import 'baostar.dart';
 import 'bank.dart';
 import 'botsettings.dart';
 import 'cloud.dart';
+import 'crm.dart' show bsPageKey;
 import 'automation.dart' show AutomationScreen, automationKey;
 import 'comments.dart';
 import 'goldtime.dart' show resyncPostReminders;
@@ -215,7 +216,7 @@ final session = Session();
 bool isCachePrefKey(String k) => k == 'convCache' || k.startsWith('msgs_') || k.startsWith('testTo_');
 
 bool isAccountPrefKey(String k) =>
-    const {'convCache', 'postDraft', 'postDraftMeta', 'postBsSent', 'socialDraft', bankLogKey, 'gptAccount', 'adAccountId', ActivityLog.prefsKey}.contains(k) ||
+    const {'convCache', 'postDraft', 'postDraftMeta', 'postBsSent', bsPageKey, 'socialDraft', bankLogKey, 'gptAccount', 'adAccountId', ActivityLog.prefsKey}.contains(k) ||
     k.startsWith('msgs_') ||
     k.startsWith('chatx_') ||
     k.startsWith(orderUnsavedKey) ||

@@ -48,7 +48,7 @@ void main() {
     await t.tap(find.text('Threads'));
     await settle();
     expect(find.textContaining('Chưa đăng được lên Threads'), findsOneWidget);
-    expect(find.text('2. Điền bài'), findsOneWidget);
+    expect(find.text('Điền bài vào Business Suite'), findsOneWidget);
 
     locked = false;
     await t.tap(find.text('Threads'));
