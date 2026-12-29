@@ -3,6 +3,7 @@
 const assert=require('assert/strict'),fs=require('fs'),path=require('path'),root=path.join(__dirname,'../..');
 process.env.SUPABASE_URL='https://db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';
 const QR=process.env.TICKET_QR?fs.readFileSync(process.env.TICKET_QR):Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==','base64');
+const FACE=process.env.TICKET_FACE?fs.readFileSync(process.env.TICKET_FACE):QR;let face=true,faces=[];
 let site=true,uploads=[],sent=[],logs=[],qrUrl='';
 const now=Date.now(),cfg=new Map([['od-start:77',String(now-36e5)]]);
 const conv={page_id:'1',psid:'9',name:'Lan 𝓐𝓷𝓱 🌸',last_customer_at:new Date(now).toISOString(),flow:null};
@@ -12,6 +13,7 @@ let vault={svc:{at:1,value:{apiKey:'',invoice:{bin:'970416',acc:'83301',holder:'
 global.fetch=async(url,o={})=>{url=String(url);const m=o.method||'GET',ok=x=>({ok:true,status:200,text:async()=>JSON.stringify(x),json:async()=>x}),bin=b=>({ok:true,status:200,arrayBuffer:async()=>new Uint8Array(b).buffer});
   if(url.startsWith('https://vanxharu.github.io/quan-ly-page/'))return site?bin(fs.readFileSync(path.join(root,url.split('/quan-ly-page/')[1]))):{ok:false,status:404};
   if(url.includes('vietqr')){qrUrl=url;return bin(QR);}
+  if(/\/picture\?/.test(url)){faces.push(url);if(!face)throw Error('mất mạng');return bin(FACE);}
   if(url.includes('graph.facebook.com')){if(o.body instanceof FormData){const f=o.body.get('filedata');uploads.push({url,to:o.body.get('recipient'),message:JSON.parse(o.body.get('message')),png:Buffer.from(await f.arrayBuffer())});return ok({attachment_id:'T1',message_id:'x'});}
     if(url.includes('messages')&&o.body)sent.push(JSON.parse(o.body).message);return ok({message_id:'m'});}
   const t=new URL(url).pathname.split('/').pop(),q=new URL(url).searchParams;
@@ -37,6 +39,9 @@ const quote=async()=>{sent=[];uploads=[];logs=[];conv.flow={order:{cart:[{pkg:'a
   assert.deepEqual(sent.map(m=>m.attachment?.payload.attachment_id||m.attachment?.type||'text'),['text','T1','template'],'chữ, ảnh vé, nút');
   assert.match(qrUrl,/amount=70000&addInfo=DV\w{6}&/,'QR đúng số tiền và mã');
   isPng(uploads[0].png);out('bao-gia',uploads[0].png);
+  assert.match(faces.at(-1),/\/1\/picture\?width=200&access_token=pt$/,'ảnh đại diện đúng Page');
+  // Không tải được ảnh đại diện: vẫn có vé (chữ cái đầu của tên Page).
+  face=false;await quote();assert.equal(sent[1].attachment.payload.attachment_id,'T1');isPng(uploads[0].png);out('khong-avatar',uploads[0].png);face=true;
   // Đơn xong: tin chữ trước, ảnh sau; mỗi khách một ảnh.
   sent=[];uploads=[];logs=[];const r=await ad.orderWatch(now);assert.equal(r.notified,1);assert.match(sent[0].text,/HOÀN THÀNH/);assert.equal(uploads.length,0,'ảnh vẽ sau cùng');await ad.sendPics();
   assert.equal(uploads.length,1);assert.equal(uploads[0].to,'{"id":"9"}');assert.equal(uploads[0].message.metadata,'mabot','bot nhận ra tin của mình, không tự tạm dừng');isPng(uploads[0].png);out('hoan-thanh',uploads[0].png);

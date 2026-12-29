@@ -6,6 +6,12 @@ import { initWasm, Resvg } from './resvg/resvg.mjs';
 
 const SITE = 'https://vanxharu.github.io/quan-ly-page/';
 const get = async url => { const r = await fetch(url, { signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error(`Không tải được ${url.split('?')[0]} (${r.status})`); return new Uint8Array(await r.arrayBuffer()); };
+const b64 = b => { let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
+// Ảnh đại diện Page (JPEG / PNG) → data URL; lỗi gì cũng trả '' để vé hiện chữ cái đầu của tên Page.
+export const pageFace = async (pageId, token) => { try {
+  const b = await get(`https://graph.facebook.com/v25.0/${pageId}/picture?width=200&access_token=${encodeURIComponent(token)}`), type = b[0] === 0xFF && b[1] === 0xD8 ? 'jpeg' : b[0] === 0x89 && b[1] === 0x50 ? 'png' : '';
+  return type ? `data:image/${type};base64,${b64(b)}` : '';
+} catch { return ''; } };
 let kit = null, wasmOn = false;
 const loadKit = () => kit ||= (async () => {
   const [wasm, ...ttf] = await Promise.all(['server/resvg/resvg.wasm', ...['SemiBold', 'Bold', 'ExtraBold'].map(w => `mobile/fonts/BeVietnamPro-${w}.ttf`)].map(p => get(SITE + p)));
@@ -72,7 +78,7 @@ const tkPlat = it => [it.link, it.name, it.service].map(s => platformOf(String(s
 const vn = n => Math.round(Number(n) || 0).toLocaleString('vi-VN').replace(/,/g, '.'), money = v => vn(v) + 'đ';
 const time = t => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }).formatToParts(new Date(Number(t))).map(x => [x.type, x.value])); return `${p.hour}:${p.minute} ${p.day}/${p.month}/${p.year}`; };
 
-async function ticket({ shop, items, tag, code, label, big, hello, main, stub }) {
+async function ticket({ shop, face, items, tag, code, label, big, hello, main, stub }) {
   const { ttf, glyphs: G } = await loadKit(), th = tkTheme(items), out = [];
   const W = 720, M = 32, L = M + 40, R = W - L;
   const esc = t => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -95,13 +101,18 @@ async function ticket({ shop, items, tag, code, label, big, hello, main, stub })
   const pill = (t, rx, y, col, bg, sz = 22) => { const w = width(t, 800, sz) + 32; box(rx - w, y - sz - 5, w, sz + 18, 20, bg); text(t, rx - w / 2, y, col, 800, sz, 'center'); return w; };
   const row = (k, v, y) => { const w = text(k, L, y, TK.gray, 600, 24); text(fit(v, R - L - w - 20, 800, 24), R, y, TK.ink, 800, 24, 'right'); return y; };
   const p = { th, L, R, out, width, fit, text, whole, wrap, box, icon, badge, pill, row };
-  // Đầu vé (shortcut: vé không rõ nền tảng không có ảnh đại diện Page như bản PC, thêm khi Văn cần)
+  // Đầu vé: ảnh đại diện Page (không có thì chữ cái đầu của tên), logo nền tảng bên phải dòng dưới
   out.push(`<path d="M${M} ${M + 254}V${M + 28}a28 28 0 0 1 28 -28H${W - M - 28}a28 28 0 0 1 28 28V${M + 254}Z" fill="${th.head}"/>`);
   if (th.logos.length && th.icon) { out.push('<g clip-path="url(#head)" opacity=".24">'); icon(th.icon, -125, -125, 250, '#fff', `translate(${W - M - 107} ${M + 163}) rotate(-10) `); out.push('</g>'); }
-  const ls = th.logos.length > 2 ? 46 : 60; th.logos.forEach((pl, i) => mark(pl, L + i * (ls + 8), M + 50 - ls / 2, ls));
-  const sx = L + th.logos.length * (ls + 8) + (th.logos.length ? 8 : 0), tw = pill(tag, R, M + 59, th.c, '#fff', 24);
-  text(fit(shop || 'Cửa hàng', R - sx - tw - 20, 800, 28), sx, M + 60, '#fff', 800, 28);
-  const lw = text(label, L, M + 122, '#fff', 600, 24); if (code) { text('·', L + lw + 8, M + 122, '#fff', 600, 24); text(fit(code, R - L - lw - 24, 600, 24), L + lw + 24, M + 122, '#fff', 600, 24); }
+  shop = clean(shop, 800) || 'Cửa hàng'; box(L, M + 20, 60, 60, 30, th.b);
+  if (face) out.push(`<image x="${L}" y="${M + 20}" width="60" height="60" preserveAspectRatio="xMidYMid slice" clip-path="url(#face)" xlink:href="${face}"/>`);
+  else text([...shop][0].toUpperCase(), L + 30, M + 61, th.c, 800, 32, 'center');
+  box(L, M + 20, 60, 60, 30, '', '#fff', 3);
+  const lx = R + 8 - th.logos.length * 48; th.logos.forEach((pl, i) => mark(pl, lx + i * 48, M + 93, 40));
+  const sx = L + 76, tw = pill(tag, R, M + 59, th.c, '#fff', 24);
+  let ns = 28; while (ns > 20 && width(shop, 800, ns) > R - sx - tw - 20) ns--; // tên dài: thu nhỏ chữ trước, vẫn không vừa mới cắt
+  text(fit(shop, R - sx - tw - 20, 800, ns), sx, M + 60, '#fff', 800, ns);
+  const lw = text(label, L, M + 122, '#fff', 600, 24); if (code) { text('·', L + lw + 8, M + 122, '#fff', 600, 24); text(fit(code, lx - L - lw - 40, 600, 24), L + lw + 24, M + 122, '#fff', 600, 24); }
   whole(big, L, M + 212, th.a, 800, 84, R - L);
   let y = M + 254 + 20;
   for (const l of wrap(hello, R - L, 700, 26)) { y += 36; text(l, L, y, TK.ink, 700, 26); }
@@ -109,7 +120,7 @@ async function ticket({ shop, items, tag, code, label, big, hello, main, stub })
   const bg = th.stops ? 'url(#bg)' : th.bg;
   out.push(`<path d="M${M + 44} ${y + 24}H${W - M - 44}" stroke="${th.c}" stroke-width="4" stroke-dasharray="12 8" opacity=".35"/>`, ...[M, W - M].map(x => `<circle cx="${x}" cy="${y + 24}" r="24" fill="${bg}"/>`));
   const H = Math.ceil(stub(p, y + 60) + 34), stops = a => a.map((k, i) => `<stop offset="${i / (a.length - 1)}" stop-color="${k}"/>`).join('');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H + M}" font-family="Be Vietnam Pro"><defs><clipPath id="head"><rect x="${M}" y="${M}" width="${W - M * 2}" height="254"/></clipPath>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H + M}" font-family="Be Vietnam Pro"><defs><clipPath id="head"><rect x="${M}" y="${M}" width="${W - M * 2}" height="254"/></clipPath><clipPath id="face"><circle cx="${L + 30}" cy="${M + 50}" r="30"/></clipPath>`
     + `<linearGradient id="logo" x1="1" y1="0" x2="0" y2="1">${stops(TKP.instagram.logo)}</linearGradient>${th.stops ? `<linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${H + M}">${stops(th.stops)}</linearGradient>` : ''}</defs>`
     + `<rect width="${W}" height="${H + M}" fill="${bg}"/><rect x="${M}" y="${M}" width="${W - M * 2}" height="${H - M}" rx="28" fill="#fff"/>${out.join('')}</svg>`;
   const r = new Resvg(svg, { fitTo: { mode: 'zoom', value: 1.5 }, font: { fontBuffers: ttf, defaultFontFamily: 'Be Vietnam Pro' } });
@@ -123,8 +134,8 @@ export async function quoteTicket(q, inv, note = '', paid = null) {
   let qr = '';
   if (pay) { const b = await get(`https://img.vietqr.io/image/${inv.bin}-${encodeURIComponent(inv.acc)}-qr_only.png?amount=${Math.round(q.sell)}&addInfo=${encodeURIComponent(q.payCode)}&accountName=${encodeURIComponent(inv.holder || '')}`);
     if (b[0] !== 0x89 || b[1] !== 0x50) throw new Error('VietQR không trả ảnh PNG');
-    let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); qr = btoa(s); }
-  return ticket({ shop: q.pageName || inv.shop, items, tag: paid ? 'Đã nhận tiền' : 'Báo giá', code: paid ? paid.code : '#' + q.payCode, label: paid ? 'Đã thanh toán' : 'Tổng cần thanh toán', big: money(q.sell),
+    qr = b64(b); }
+  return ticket({ shop: q.pageName || inv.shop, face: q.face, items, tag: paid ? 'Đã nhận tiền' : 'Báo giá', code: paid ? paid.code : '#' + q.payCode, label: paid ? 'Đã thanh toán' : 'Tổng cần thanh toán', big: money(q.sell),
     hello: paid ? `Shop nhận được tiền rồi nha ${who}, đơn đang chạy!` : `Chào ${who}, shop gửi bạn báo giá nè!`,
     main: ({ th, L, R, text, wrap, fit, box, badge }, y) => {
       lines.slice(0, 12).forEach((l, i) => { const tx = badge(items[i], y + 16); y += 46; const pw = text(money(l.sell), R, y, TK.ink, 800, 28, 'right');
@@ -148,10 +159,10 @@ export async function quoteTicket(q, inv, note = '', paid = null) {
 }
 
 // Báo hoàn thành. orders: [{ name, link, service, qty, got (đã lên), start, id, at (lúc xong) }]; đơn chạy một phần (got < qty) hiện đúng số đã lên, không ghi 100%.
-export async function doneTicket({ shop, who = 'bạn', orders }) {
+export async function doneTicket({ shop, face, who = 'bạn', orders }) {
   const all = orders.map(o => ({ ...o, pct: o.qty ? Math.floor(o.got / o.qty * 100) : 100, full: o.got >= o.qty })), one = all.length === 1, full = all.every(m => m.full);
   const ids = [...new Set(all.map(o => o.id).filter(Boolean))], shown = all.slice(0, 12);
-  return ticket({ shop, items: all, tag: 'Hoàn thành', code: ids.slice(0, 4).map(i => '#' + i).join(', ') + (ids.length > 4 ? ` +${ids.length - 4}` : ''), label: full ? 'Đã chạy đủ' : 'Đã chạy được',
+  return ticket({ shop, face, items: all, tag: 'Hoàn thành', code: ids.slice(0, 4).map(i => '#' + i).join(', ') + (ids.length > 4 ? ` +${ids.length - 4}` : ''), label: full ? 'Đã chạy đủ' : 'Đã chạy được',
     big: Math.floor(all.reduce((t, m) => t + m.pct, 0) / all.length) + '%', hello: `Đơn của ${who} chạy xong rồi nha!`,
     main: ({ th, L, R, out, text, wrap, fit, box, icon, badge, pill }, y) => {
       for (const m of shown) { const mt = tkPlat(m) ? TKP[tkPlat(m)] : th, sz = one ? 32 : 26, tx = one ? L : badge(m, y + 12);

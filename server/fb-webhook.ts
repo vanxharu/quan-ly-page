@@ -495,8 +495,8 @@ async function makeBotQuote(ctx, order, uid, invoice) {
   await setFlow(ctx, null);
   await send(ctx, { text: quoteTextOf(q, invoice) });
   // Ảnh vé (cùng mẫu PC/app); vẽ hoặc tải lên lỗi thì gửi ảnh QR trơn để khách vẫn chuyển khoản được.
-  const pic = await (async () => { const { quoteTicket } = await import('./ticket.ts');
-    return uploadImage(ctx, await quoteTicket({ ...q, lines: lines.map(l => ({ ...l, displayName: noWarranty(l.displayName) || 'Dịch vụ' })) }, invoice, noWarranty(invoice.note || '')), 'image/png');
+  const pic = await (async () => { const { quoteTicket, pageFace } = await import('./ticket.ts');
+    return uploadImage(ctx, await quoteTicket({ ...q, face: await pageFace(ctx.pageId, ctx.token), lines: lines.map(l => ({ ...l, displayName: noWarranty(l.displayName) || 'Dịch vụ' })) }, invoice, noWarranty(invoice.note || '')), 'image/png');
   })().catch(e => { log(ctx.pageId, 'error', { where: 'quote_image', message: e.message }); return ''; });
   if (pic) await send(ctx, { attachment: { type: 'image', payload: { attachment_id: pic } } });
   else { const img = qrOf(invoice, q); if (img) await sendImage(ctx, img); }
