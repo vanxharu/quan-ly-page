@@ -37,6 +37,11 @@ void main() {
     expect(imagePhone('mã 10899779488123'), '');
   });
 
+  test('only the SCENE part is drawn', () {
+    expect(cfSceneOf('IDEA: Trả lời chậm mất khách\nDETAILS: quán phở\n**SCENE:** A noodle stall.'), 'A noodle stall.');
+    expect(cfSceneOf('A plain answer.'), 'A plain answer.');
+  });
+
   test('describes the scene with the content rules, then draws without text', () async {
     final seen = <http.Request>[], img = await _plain(1280, 1024);
     gptClient = MockClient((r) async {
@@ -76,7 +81,7 @@ void main() {
     expect(seen[0].url.path, endsWith('/ai/run'));
     final body = jsonDecode(seen[0].body);
     expect((body['model'], body['input']['size'], body['input']['quality']), ('openai/gpt-image-2.6-flare', '1280x1024', 'medium'));
-    expect(body['input']['prompt'], allOf(contains('Bài mẫu'), contains(safeImageRules), endsWith(cfDirect), isNot(contains('Concept bắt buộc'))));
+    expect(body['input']['prompt'], allOf(contains('Bài mẫu'), contains(safeImageRules), contains(imageMatchRules), endsWith(cfDirect)));
     expect(seen[1].headers['authorization'], isNull); // không gửi mã cho nơi chứa ảnh
     expect((await out.toByteData())!.getUint32((1010 * 1280 + 640) * 4), 0x3388CCFF); // app không viết chữ đè lên
     gptClient = MockClient((_) async => http.Response('{"errors":[{"code":2052,"message":"Insufficient"}]}', 402));

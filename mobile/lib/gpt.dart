@@ -241,25 +241,21 @@ bool tooSimilar(String text, Iterable<String> others) {
   });
 }
 
+/// Giống hệt IMAGE_MATCH trong extension/chatgpt-connector/protocol.js.
+const imageMatchRules =
+    'CHỌN CẢNH (quan trọng nhất): trước khi vẽ, đọc kỹ bài và tự rút ra ý chính cùng 2-3 chi tiết cụ thể có trong bài (ai, ở đâu, làm gì, điều gì sai hoặc đúng). Vẽ đúng khoảnh khắc thể hiện ý chính đó bằng các chi tiết ấy, để người chưa đọc bài nhìn ảnh vẫn đoán được bài nói gì. Nếu bài nói chung chung thì chọn một tình huống đời thường của một nghề cụ thể có đúng ý đó. Không vẽ cảnh dùng cho bài nào cũng được như người ngồi bàn làm việc, trước laptop, xếp giấy tờ, cười nhìn điện thoại, nhóm người họp, trừ khi bài nói đúng chuyện đó. Không dùng hình tượng trưng như la bàn, bóng đèn, tên lửa, hạt mầm, bánh răng. Phong cách và bố cục chỉ quyết định cách vẽ, không được làm đổi cảnh.';
+
 /// Lời nhắn tạo ảnh từ bài viết. [followUp]: gửi tiếp trong đoạn chat vừa viết bài (ChatGPT đã có bài ở trên).
-String imageMessage(GptSettings s, String post, {bool followUp = false, bool concept = true, Random? rnd}) =>
-    '${followUp ? 'Bây giờ hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh cho bài viết bạn vừa viết ở trên. ' : 'Hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh. '}${s.imagePrompt}\n'
-    '${concept ? '${imageConcept(rnd ?? Random())}\n' : ''}'
+String imageMessage(GptSettings s, String post, {bool followUp = false, Random? rnd}) =>
+    'Hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh cho bài viết ${followUp ? 'bạn vừa viết ở trên' : 'sau'}.\n'
     'Bài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n'
+    '$imageMatchRules\n'
+    'Cách trình bày: ${s.imagePrompt}\n'
+    '${imageLook(rnd ?? Random())}\n'
     'Nếu có nhân vật thì theo phong cách minh hoạ/hoạt hình/3D, không vẽ người giống thật hay giống người nổi tiếng. '
     '\n$safeImageRules';
 
-/// Mỗi ảnh một concept khác hẳn: bốc ngẫu nhiên chủ thể, phong cách, bố cục, bảng màu, bối cảnh (ChatGPT hay lặp một kiểu ảnh).
-const _subjects = [
-  'không có người: chỉ đồ vật / biểu tượng tượng trưng cho thông điệp',
-  'một nhân vật hoạt hình dễ thương (con vật, robot hoặc linh vật)',
-  'nhóm nhiều nhân vật minh hoạ đang tương tác với nhau',
-  'bàn tay / chi tiết cận cảnh, không thấy mặt người',
-  'ẩn dụ thị giác (ví dụ hạt mầm, cây lớn lên, chiếc cầu, la bàn)',
-  'đồ hoạ thông tin: icon, sơ đồ các bước đơn giản',
-  'phong cảnh / không gian kiến trúc có chủ đề liên quan',
-  'sản phẩm / đồ dùng làm việc đặt trong bối cảnh sáng tạo',
-];
+/// Mỗi ảnh một cách vẽ khác (ChatGPT hay lặp một kiểu). Chỉ bốc phong cách và màu: chủ thể, bối cảnh phải lấy từ bài viết.
 const _styles = [
   '3D đất sét (clay)',
   'isometric 3D',
@@ -274,15 +270,6 @@ const _styles = [
   'low-poly',
   'phong cách sticker vui nhộn',
 ];
-const _layouts = [
-  'chủ thể lớn ở giữa, nền đơn giản',
-  'chia đôi trái / phải',
-  'góc nhìn từ trên xuống',
-  'cận cảnh sát, chiều sâu mạnh',
-  'bố cục chéo năng động',
-  'nhiều ô nhỏ dạng lưới',
-  'chủ thể lệch một bên, khoảng trống lớn cho chữ',
-];
 const _palettes = [
   'cam – tím hoàng hôn',
   'pastel nhẹ',
@@ -293,22 +280,9 @@ const _palettes = [
   'gradient hồng – xanh ngọc',
   'đơn sắc một màu chủ đạo',
 ];
-const _settings = [
-  'văn phòng sáng tạo',
-  'đường phố đô thị về đêm',
-  'thiên nhiên ngoài trời',
-  'không gian vũ trụ',
-  'quán cà phê',
-  'sân khấu có đèn rọi',
-  'nền trơn trừu tượng',
-  'chợ / cửa hàng nhộn nhịp',
-];
-
-String imageConcept(Random r) {
+String imageLook(Random r) {
   T pick<T>(List<T> l) => l[r.nextInt(l.length)];
-  return 'Concept bắt buộc cho ảnh này (mỗi ảnh phải khác hẳn ảnh trước về chủ thể, phong cách, bố cục, màu và bối cảnh): '
-      'chủ thể: ${pick(_subjects)}; phong cách: ${pick(_styles)}; bố cục: ${pick(_layouts)}; bảng màu: ${pick(_palettes)}; '
-      'bối cảnh: ${pick(_settings)}. Tránh kiểu ảnh quen thuộc như cô gái ngồi trước laptop.';
+  return 'Khi phần trình bày ở trên chưa nói rõ: phong cách ${pick(_styles)}; bảng màu ${pick(_palettes)}.';
 }
 
 /// Kích thước gần 5:4 mà mô hình nhận: gpt-image-2 nhận kích thước tự do (bội số 16), mô hình cũ chỉ có 1536x1024.
