@@ -277,15 +277,16 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         return await _pull(full: n % 20 == 0);
       } catch (_) {}
     }
-    if (n.isEven) await _direct();
+    // Lượt thường chỉ hỏi 10 hội thoại mới nhất cho nhẹ (đỡ chạm giới hạn của Facebook), 5 phút một lần hỏi đủ.
+    if (n.isEven) await _direct(limit: n % 20 == 0 ? 25 : 10);
   }
 
   bool _asking = false;
-  Future<void> _direct() async {
+  Future<void> _direct({int limit = 25}) async {
     if (_asking || fbPaused || !mounted) return;
     _asking = true;
     try {
-      await Future.wait(session.pages.map((p) => _fromGraph(p).catchError((_) {})));
+      await Future.wait(session.pages.map((p) => _fromGraph(p, limit: limit).catchError((_) {})));
       _saveCache();
     } finally {
       _asking = false;
@@ -293,8 +294,8 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   }
 
   /// Hội thoại mới nhất của một Page, thẳng từ Facebook. Máy chủ khoá: báo luôn tin khách mới (không còn thông báo đẩy).
-  Future<void> _fromGraph(FbPage p) async {
-    final list = await loadConversations(p, messages: true);
+  Future<void> _fromGraph(FbPage p, {int limit = 25}) async {
+    final list = await loadConversations(p, limit: limit, messages: true);
     _merge(list);
     if (!serverLocked.value) return;
     for (final d in await takeFresh(p, list)) {
@@ -962,7 +963,13 @@ class _ChatScreenState extends State<ChatScreen> {
   bool loaded = false;
   Future<void> _fromCache() async {
     // Tin cuối trong danh sách: chưa biết ai gửi (có thể là tin shop) → fromId rỗng, không tính là tin khách khi tạo đơn.
-    if (c.snippet.isNotEmpty) msgs = [Message(c.snippet, '', c.updated, const [])];
+    // Hộp thư hỏi thẳng Facebook thì đã có sẵn vài tin cuối kèm người gửi: hiện luôn các tin đó.
+    final few = c.lastFew.where((m) => m.text.isNotEmpty).toList();
+    if (few.isNotEmpty) {
+      msgs = few;
+    } else if (c.snippet.isNotEmpty) {
+      msgs = [Message(c.snippet, '', c.updated, const [])];
+    }
     final prefs = await SharedPreferences.getInstance();
     try {
       final x = jsonDecode(prefs.getString('chatx_${c.key}') ?? '{}') as Map;
@@ -973,7 +980,8 @@ class _ChatScreenState extends State<ChatScreen> {
     if (mounted) setState(() {});
     if (raw == null || !mounted || loaded) return;
     try {
-      setState(() => msgs = [for (final j in jsonDecode(raw) as List) Message.fromJson(j as Map)]);
+      final had = [for (final j in jsonDecode(raw) as List) Message.fromJson(j as Map)];
+      setState(() => msgs = [...had, ...few.where((m) => had.isEmpty || m.at.isAfter(had.last.at))]);
     } catch (_) {}
   }
 
@@ -1099,6 +1107,7 @@ class _ChatScreenState extends State<ChatScreen> {
     Push.incoming.removeListener(_onIncoming);
     _life?.dispose();
     _poll?.cancel();
+    _retry?.cancel();
     _orderPoll?.cancel();
     if (ChatOpen.key == c.key) ChatOpen.key = _below;
     ChatOpen.changed.removeListener(_onUnsent);
@@ -1113,8 +1122,13 @@ class _ChatScreenState extends State<ChatScreen> {
   // nhưng tải chồng liên tục vẫn hiện được kết quả, không bỏ hết).
   int _loadGen = 0, _srvApplied = 0, _graphApplied = 0;
 
+  // Rớt mạng lúc tải tin: tự thử lại sau 2, 5, 10 giây, không bắt chờ lượt hỏi định kỳ.
+  Timer? _retry;
+  int _tries = 0;
+
   Future<void> load() async {
     final gen = ++_loadGen;
+    _retry?.cancel();
     // Báo giá bot vừa tạo cho khách nằm ở kho chung: tải lại để hiện thanh "Đã nhận tiền".
     if (session.token != null) Cloud.load(session.token!).then((_) => mounted ? setState(() {}) : null).catchError((_) {});
     // Máy chủ bot trả nhanh (chỉ chữ) → hiện trước; Facebook có đủ ảnh/tệp → thay vào khi về.
@@ -1146,6 +1160,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final m = withBotText(page, srv, c.page.id);
       if (gen < _graphApplied) return; // đã áp kết quả của lần tải mới hơn
       _graphApplied = gen;
+      _tries = 0;
       if (mounted)
         setState(() {
           _settleUnsure(m);
@@ -1162,6 +1177,7 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (e) {
       if (gen < _graphApplied) return;
       if (mounted) setState(() => error = friendlyError(e));
+      if (mounted && e is! ApiError && _tries < 3) _retry = Timer(Duration(seconds: const [2, 5, 10][_tries++]), load);
       _settle();
     }
   }
@@ -2286,7 +2302,12 @@ class _ChatScreenState extends State<ChatScreen> {
           if (error.isNotEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Text(error, style: const TextStyle(color: Bs.red)),
+              child: Row(
+                children: [
+                  Expanded(child: Text(error, style: const TextStyle(color: Bs.red))),
+                  TextButton(onPressed: load, child: const Text('Tải lại')),
+                ],
+              ),
             ),
           // Gõ phím chỉ vẽ lại gợi ý mẫu + nút gửi, không vẽ lại cả khung chat.
           ValueListenableBuilder(
