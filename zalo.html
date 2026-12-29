@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="vi">
+<!-- Trang chuyển sang app Zalo: zalo.html?p=0899779488. Trình duyệt trong app Facebook / Threads có thể giữ link zalo.me lại, trang này gọi thẳng app. -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Nhắn tin Zalo</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;box-sizing:border-box;font:17px/1.5 system-ui,sans-serif;color:#1c1e21;background:#fff;text-align:center}
+  a{display:block;padding:14px 28px;border-radius:10px;background:#0068ff;color:#fff;font-weight:600;text-decoration:none}
+  p{margin:0}
+</style>
+</head>
+<body>
+<p id="msg">Đang mở Zalo…</p>
+<a id="open" hidden>Mở Zalo</a>
+<p id="num"></p>
+<script>
+  const p = new URLSearchParams(location.search).get('p') || '', $ = id => document.getElementById(id);
+  if (!/^0\d{9}$/.test(p)) $('msg').textContent = 'Link Zalo không đúng.';
+  else {
+    const web = 'https://zalo.me/' + p, ua = navigator.userAgent, android = /android/i.test(ua), ios = /iphone|ipad|ipod/i.test(ua);
+    // Android: chỉ định đúng app Zalo (com.zing.zalo nhận mọi link zalo.me); chưa cài thì về trang zalo.me.
+    const app = android ? `intent://zalo.me/${p}#Intent;scheme=https;package=com.zing.zalo;S.browser_fallback_url=${encodeURIComponent(web)};end`
+      : ios ? 'zalo://conversation?phone=' + p : web;
+    $('open').href = app; $('open').hidden = false; $('num').textContent = 'Số Zalo: ' + p;
+    setTimeout(() => { $('msg').textContent = 'Chưa thấy Zalo mở? Bấm nút bên dưới.'; }, 1500);
+    addEventListener('load', () => setTimeout(() => { location.href = app; }, 50));
+  }
+</script>
+</body>
+</html>
