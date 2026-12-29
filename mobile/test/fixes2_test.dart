@@ -289,7 +289,7 @@ void main() {
     for (final k in ['convCache', 'msgs_P_1', 'chatx_P_1', 'testTo_P', 'postDraft', 'bankLog', 'gptAccount', 'activity_log_v1']) {
       expect(isAccountPrefKey(k), true, reason: k);
     }
-    for (final k in ['goldenHours', 'postRemind', 'gptUseApi', 'gptTextModel', 'seenNotes', 'skipUpdate', 'askedBattery', 'postViaBs', 'postsCompact']) {
+    for (final k in ['goldenHours', 'postRemind', 'gptUseApi', 'gptTextModel', 'seenNotes', 'skipUpdate', 'askedBattery', 'postsCompact']) {
       expect(isAccountPrefKey(k), false, reason: k);
     }
   });

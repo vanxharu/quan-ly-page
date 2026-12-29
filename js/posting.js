@@ -86,6 +86,14 @@
     if(at&&!Number.isFinite(new Date(at).getTime()))throw Error('Giờ hẹn không hợp lệ.');
     const first=await pendingImage,file=first&&moreImages.length?[first,...moreImages]:first;return {text,file,when:at?new Date(at).getTime():0,targets:list,messageButton:$('poMsgBtn').checked};
   }
+  // Bài nhiều ảnh không gắn được nút: hỏi từng bài. Trả 'link' (đăng thẳng kèm link) / 'bs' / '' (huỷ).
+  const askManyPhotos=(n,pages)=>new Promise(done=>{
+    const pick=v=>{done(v);dlg.close();},btn=(cls,textContent,v)=>h('button',{type:'button',className:'btn '+cls,textContent,onclick:()=>pick(v)});
+    const dlg=App.dialog('Bài nhiều ảnh không gắn được nút',h('p',{textContent:`Đăng thẳng: đủ ${n} ảnh, có link Messenger ở cuối bài.`}),
+      h('p',{textContent:`Qua Business Suite: app chép sẵn nội dung và đưa link mở khung soạn bài${pages>1?' của từng Page':''}. Bạn dán chữ, thêm ảnh, bật nút Gửi tin nhắn nếu có, rồi bấm Đăng.`}),
+      h('div',{className:'row',style:'justify-content:flex-end'},btn('btn-ghost','Huỷ',''),btn('btn-ghost','Qua Business Suite','bs'),btn('btn-primary','Đăng thẳng kèm link','link')));
+    dlg.addEventListener('close',()=>done(''));
+  });
   let sent={ids:new Set(),unsure:new Set()};
   async function go(){
     if(active())return;publishing=true;refresh();$('poLog').replaceChildren();
@@ -94,6 +102,15 @@
       if(!text&&!file)return log('err','Chưa có nội dung hoặc ảnh.');
       if(!list.length)return log('err','Chưa chọn Page hoặc Page của bản nháp chưa kết nối.');
       if(when&&(!Number.isFinite(when)||when<Date.now()+600e3))return log('err','Giờ hẹn phải sau hiện tại ít nhất 10 phút.');
+      if(messageButton&&Array.isArray(file)){
+        const how=await askManyPhotos(file.length,list.length);if(!how)return;
+        if(how==='bs'){
+          const copied=await navigator.clipboard.writeText(text).then(()=>true,()=>false);
+          log('pending',`Chưa đăng bài nào. ${copied?'Đã chép nội dung, mở':'Chưa chép được nội dung, hãy tự chép rồi mở'} khung soạn bài để dán:`);
+          for(const page of list)$('poLog').append(h('div',{className:'row'},App.metaLink(`https://business.facebook.com/latest/composer/?asset_id=${encodeURIComponent(page.id)}`,`Soạn bài cho ${page.name} ↗`)));
+          return;
+        }
+      }
       // Bấm lại sau khi vài Page lỗi: chỉ gửi Page còn thiếu, Page đã lên bài không bị đăng 2 lần.
       if(!(sent.text===text&&String(sent.file)===String(file)&&sent.when===when))sent={text,file,when,ids:new Set(),unsure:new Set()};
       let todo=list.filter(page=>!sent.ids.has(page.id));

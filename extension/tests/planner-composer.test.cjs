@@ -50,6 +50,18 @@ function setup(draft={},lateDraft=null){
   await d.$('poGo').onclick();await flush();assert.deepEqual(d.published,['p1','p2']);assert.equal(d.$('poText').value,'Bài hai Page');
   const e=setup(d.data.postDraftV1);await flush();e.App.posting.open();e.App.publish=async page=>{e.published.push(page.id);return {id:'x'};};let asked=0;e.ctx.confirm=()=>{asked++;return asked>1;};
   await e.$('poGo').onclick();assert.deepEqual(e.published,[],'chưa đồng ý thì không gửi lại');await e.$('poGo').onclick();assert.deepEqual(e.published,['p2']);assert.equal(asked,2);
+  // Bài nhiều ảnh bật nút: bài lẻ hỏi cách đăng, cả loạt hỏi một lần; không trả lời thì không đăng gì.
+  const f=setup({text:'Nhiều ảnh',image,images:[image],pageId:'p1',messageButton:true});await flush();f.App.posting.open();let asks=0,answer='';
+  f.App.dialog=(title,...body)=>{asks++;const el=f.ctx.h('div',{},...body),on=[];el.addEventListener=(_,fn)=>on.push(fn);el.close=()=>on.forEach(fn=>fn());setImmediate(()=>answer?[...el.querySelectorAll('button')].find(b=>b.textContent===answer).onclick():el.close());return el;};
+  await f.$('poGo').onclick();assert.equal(asks,1);assert.equal(f.published.length,0);
+  answer='Qua Business Suite';f.ctx.navigator={clipboard:{writeText:async()=>{}}};await f.$('poGo').onclick();assert.equal(f.published.length,0);assert.ok(f.$('poLog').textContent.includes('Chưa đăng bài nào'));
+  answer='Đăng thẳng kèm link';await f.$('poGo').onclick();assert.equal(f.published.length,1,f.$('poLog').textContent);
+  const soon=Date.now()+864e5,row=(id,o)=>({id,pageKey:'p1',text:'Bài '+id,imageData:image,status:'approved',at:soon,messageButton:true,...o}),load=()=>{f.data.fbScheduleQueueV1=[row('many',{images:[image]}),row('one',{at:soon+9e6})];f.published.length=0;asks=0;};
+  const ran=()=>f.published.map(a=>a[1]);
+  load();answer='';await f.$('plGo').onclick();assert.equal(asks,1);assert.deepEqual(ran(),[]);
+  load();answer='Để lại chưa đăng';await f.$('plGo').onclick();assert.equal(asks,1);assert.deepEqual(ran(),['Bài one'],f.$('plLog').textContent);assert.equal(f.data.fbScheduleQueueV1.find(x=>x.id==='many').status,'approved');
+  load();answer='Đăng kèm link';await f.$('plGo').onclick();assert.equal(asks,1);assert.deepEqual(ran().sort(),['Bài many','Bài one'],f.$('plLog').textContent);
+  load();await f.App.planner.scheduleAll();assert.equal(asks,0,'Telegram / tự động không hỏi');assert.equal(ran().length,2);
   let restore;const late=new Promise(resolve=>{restore=resolve;});const c=setup({},late);c.$('poText').value='Typing before old restore';await c.$('poText').oninput();restore({text:'Old value',image});await flush();assert.equal(c.$('poText').value,'Typing before old restore');
   console.log('PASS: manual composer merged into planner; old draft/image/time/Page restored; page assignment preserved across filters; drafts do not publish; delayed image saved for both Pages; no duplicate sends; publishing uses target snapshot; scheduling lead time checked; late restore preserves new edits.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -70,7 +70,7 @@
             h('button', { className: 'btn btn-soft', onclick: () => autoTime() }, icon('i-cal'), 'Xếp giờ tự động'),
             h('button', { className: 'btn btn-ghost', onclick: () => approveAll() }, '✓ Duyệt tất cả (nháp + lỗi)'),
             h('button', { className: 'btn btn-danger', id: 'plDeleteAll', onclick: () => deleteAll() }, 'Xoá tất cả bài'),
-            h('button', { className: 'btn btn-primary', id: 'plGo', onclick: () => scheduleAll() }, icon('i-send'), 'Lên lịch tất cả bài đã duyệt')),
+            h('button', { className: 'btn btn-primary', id: 'plGo', onclick: () => scheduleAll(null, true) }, icon('i-send'), 'Lên lịch tất cả bài đã duyệt')),
           h('div', { className: 'log', id: 'plLog' }),
           h('div', { id: 'plList', className: 'section-gap' })));
       App.posting?.mount($('plComposer'));
@@ -166,7 +166,7 @@
       h('div', { className: 'acts' },
         !i.aiGenerating&&!(i.slot&&!String(i.text||'').trim())&&(!i.imageRequired||!!i.imageData)&&['draft', 'error', 'missed'].includes(i.status) ? h('button', { className: 'btn btn-soft btn-sm', textContent: '✓ Duyệt', onclick: () => patch(i.id, { status: 'approved', error: '' }).then(refresh) }) : null,
         i.status === 'approved' ? h('button', { className: 'btn btn-ghost btn-sm', textContent: 'Bỏ duyệt', onclick: () => patch(i.id, { status: 'draft' }).then(refresh) }) : null,
-        i.status === 'approved' ? h('button', { className: 'btn btn-primary btn-sm', textContent: 'Lên lịch', onclick: e => { e.target.disabled = true; e.target.textContent = 'Đang lên lịch…'; return scheduleOne(i).then(refresh); } }) : null,
+        i.status === 'approved' ? h('button', { className: 'btn btn-primary btn-sm', textContent: 'Lên lịch', onclick: async e => { const b = e.target; b.disabled = true; if (i.images?.length && wantsButton(i) && await askManyPhotos(1, 1) !== 'link') { b.disabled = false; return; } b.textContent = 'Đang lên lịch…'; return scheduleOne(i).then(refresh); } }) : null,
         i.status === 'scheduled' && page ? App.metaLink(App.metaScheduledUrl(page.id)) : null,
         i.status === 'posted' && i.fbPostId ? App.metaLink(App.metaPostUrl(i.fbPostId), 'Xem bài ↗') : null,
         h('button', { className: 'btn btn-danger btn-sm', textContent: 'Xoá', onclick: () => askDelete([i]) })));
@@ -390,7 +390,7 @@
     await patch(i.id, { status: 'scheduling' });
     App.plannerRunning?.add(i.id);
     try {
-      const res = await App.publish(page, i.text, i.images?.length ? [i.imageData, ...i.images] : i.imageData, Math.floor(i.at / 1000), { messageButton: i.messageButton ?? !!App.planner?.messageButtonDefault });
+      const res = await App.publish(page, i.text, i.images?.length ? [i.imageData, ...i.images] : i.imageData, Math.floor(i.at / 1000), { messageButton: wantsButton(i) });
       await patch(i.id, { status: 'scheduled', fbPostId: res.post_id || res.id, viaBusinessSuite: !!res.viaBusinessSuite, viaServer: !!res.viaServer, pageKey: page.id, pageName: page.name, error: '' });
       metaCache.delete(page.id);
       return true;
@@ -403,17 +403,39 @@
   App.planner.addItems = async items => { const q = await DB.get(QUEUE, []); for (const it of items) q.push({ id: uid('fs'), at: 0, createdAt: Date.now(), ...it }); await DB.set(QUEUE, q); if (App.current() === 'planner') App.tabs.planner?.refresh?.(); };
   App.planner.scheduleAll = async pageIds => { if (!$('plLog')) document.body.append(h('div', { id: 'plLog', hidden: true })); await scheduleAll(pageIds); return [...$('plLog').children].map(e => e.textContent).join(' · '); };
   let batchOn = false;
-  async function scheduleAll(pageIds) {
+  const wantsButton = i => i.messageButton ?? !!App.planner?.messageButtonDefault;
+  // Bài nhiều ảnh không gắn được nút: hỏi một lần cho cả loạt. Trả 'link' / 'leave' / '' (huỷ cả loạt).
+  const askManyPhotos = (n, total) => new Promise(done => {
+    const btn = (cls, textContent, v) => h('button', { type: 'button', className: 'btn ' + cls, textContent, onclick: () => { done(v); dlg.close(); } });
+    const dlg = App.dialog(`${n} bài nhiều ảnh không gắn được nút`,
+      h('p', { textContent: `${total > 1 ? `Trong ${total} bài sắp hẹn có ${n} bài nhiều ảnh` : 'Bài này có nhiều ảnh và'} đang bật nút Gửi tin nhắn. Hẹn kèm link Messenger ở cuối bài, hay để lại chưa đăng?` }),
+      h('div', { className: 'row', style: 'justify-content:flex-end' }, btn('btn-ghost', 'Huỷ', ''), btn('btn-ghost', 'Để lại chưa đăng', 'leave'), btn('btn-primary', 'Đăng kèm link', 'link')));
+    dlg.addEventListener('close', () => done(''));
+  });
+  // ask: bấm trên máy thì hỏi; Telegram / Kế hoạch tự động không có ai bấm nên đăng kèm link.
+  async function scheduleAll(pageIds, ask = false) {
     if (batchOn) return log('pending', 'Đang lên lịch một đợt khác, đợi xong rồi bấm lại.');
     batchOn = true; if ($('plGo')) $('plGo').disabled = true;
-    try { await runBatch(pageIds); } finally { batchOn = false; if ($('plGo')) $('plGo').disabled = false; }
+    try { await runBatch(pageIds, ask); } finally { batchOn = false; if ($('plGo')) $('plGo').disabled = false; }
   }
-  async function runBatch(pageIds) {
+  async function runBatch(pageIds, ask) {
     $('plLog').replaceChildren();
     const only = Array.isArray(pageIds) && pageIds.length ? new Set(pageIds.map(String)) : null;
-    const wanted = async () => (await DB.get(QUEUE, [])).filter(i => i.status === 'approved' && (only ? only.has(String(pageOf(i)?.id)) : inSel(i)));
+    const left = new Set(); // bài nhiều ảnh được chọn để lại, vẫn ở trạng thái đã duyệt
+    const wanted = async () => (await DB.get(QUEUE, [])).filter(i => i.status === 'approved' && !left.has(i.id) && (only ? only.has(String(pageOf(i)?.id)) : inSel(i)));
     let list = await wanted();
     if (!list.length) return log('err', 'Không có bài đã duyệt.');
+    const many = ask ? list.filter(i => i.images?.length && wantsButton(i)) : [];
+    if (many.length) {
+      const how = await askManyPhotos(many.length, list.length);
+      if (!how) return log('pending', 'Đã huỷ, chưa hẹn bài nào.');
+      if (how === 'leave') {
+        for (const i of many) left.add(i.id);
+        log('pending', `Để lại ${many.length} bài nhiều ảnh, chưa đăng.`);
+        list = await wanted();
+        if (!list.length) return;
+      }
+    }
     // Bài chưa có giờ, giờ đã qua / sắp tới dưới 10 phút, hoặc ngày đó Page đã đủ số bài/ngày (tính cả bài hẹn trên Meta
     // và bài đã đăng hôm nay): tự xếp sang giờ/ngày trống tiếp theo thay vì báo lỗi hay đăng dồn.
     const stale = new Set(list.filter(i => pageOf(i) && (!i.at || i.at < Date.now() + 11 * 60e3)).map(i => i.id));

@@ -15,7 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets('đang bật Business Suite vẫn chọn được Threads', (t) async {
-    SharedPreferences.setMockInitialValues({'postViaBs': true, 'postDraft': 'Bài thử', 'postExtraNets': ['instagram']});
+    SharedPreferences.setMockInitialValues({'postDraft': 'Bài thử', 'postDraftMeta': '{"viaBs":true}', 'postExtraNets': ['instagram']});
     FlutterSecureStorage.setMockInitialValues({});
     final dir = Directory.systemTemp.createTempSync('postnets'), old = client;
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => dir.path);
@@ -56,7 +56,7 @@ void main() {
     expect(on('Threads'), true);
     expect(on('Instagram'), false); // chỉ bật nơi vừa chạm
     expect(find.text('Đăng ngay · 2 nơi'), findsOneWidget);
-    expect((await SharedPreferences.getInstance()).getBool('postViaBs'), false);
+    expect(find.text('Điền bài vào Business Suite'), findsNothing);
     await t.pumpWidget(const SizedBox());
     await settle();
   });

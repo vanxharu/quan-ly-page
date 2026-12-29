@@ -282,7 +282,6 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     if (widget.page ?? session.pages.firstOrNull case final p?) chosen.add(p.id);
     GptSettings.load().then((g) => mounted ? setState(() => gpt = g) : null);
     refreshAccount();
-    SharedPreferences.getInstance().then((p) => mounted ? setState(() => viaBs = p.getBool('postViaBs') ?? false) : null);
     loadDraft();
     loadCmLeft();
     loadSocial();
@@ -332,7 +331,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     if (!socialOn(n)) return connectSocial(n);
     if (viaBs) {
       setState(() => extra = {n});
-      await setViaBs(false);
+      setViaBs(false);
       if (mounted) toast('Đã tắt Đăng qua Business Suite: app đăng thẳng lên Facebook và ${socialNets[n]}.');
     } else {
       setState(() => extra.contains(n) ? extra.remove(n) : extra.add(n));
@@ -499,6 +498,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         final when = m['at'] is int ? DateTime.fromMillisecondsSinceEpoch(m['at'] as int) : null;
         if (when != null && when.isAfter(DateTime.now())) at = when;
         if (m['button'] is bool) button = m['button'] as bool;
+        viaBs = m['viaBs'] == true && (t.isNotEmpty || imgs.isNotEmpty);
         final cm = [for (final c in (m['comments'] as List?) ?? const []) '$c'];
         if (cm.isNotEmpty && comments.every((c) => c.text.isEmpty)) setComments(cm);
         if (m['by'] case final Map b when b.isNotEmpty && text.text == t) {
@@ -522,7 +522,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   Future<void> saveDraft() async {
     if (!_draftLoaded) return;
     final t = text.text, cur = images; // chụp trước khi chờ: dispose() cũng gọi hàm này
-    final meta = jsonEncode({'topic': topic.text, 'pages': chosen.toList(), 'at': at?.millisecondsSinceEpoch, 'button': button, 'comments': [for (final c in comments) c.text], ..._byMeta(by, this.cur)});
+    final meta = jsonEncode({'topic': topic.text, 'pages': chosen.toList(), 'at': at?.millisecondsSinceEpoch, 'button': button, 'viaBs': viaBs, 'comments': [for (final c in comments) c.text], ..._byMeta(by, this.cur)});
     final p = await SharedPreferences.getInstance();
     await p.setString('postDraft', t);
     await p.setString('postDraftMeta', meta);
@@ -542,6 +542,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     text.clear();
     setState(() {
       images = [];
+      viaBs = false;
       setComments(const []); // không để bình luận của bài này dính sang bài sau
     });
     await saveDraft();
@@ -818,9 +819,10 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> setViaBs(bool v) async {
+  /// Chỉ cho bài đang soạn (nằm trong nháp): bài mới luôn về đăng thẳng.
+  void setViaBs(bool v) {
     setState(() => viaBs = v);
-    (await SharedPreferences.getInstance()).setBool('postViaBs', v);
+    saveDraftSoon();
   }
 
   /// Máy chưa cài Meta Business Suite: mời mở CH Play.
@@ -915,6 +917,31 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         .map((n) => checkSocialPost(nets: {n}, text: out[n]!.post, comments: out[n]!.comments, images: [for (final i in images) i.bytes], fbPages: pages.length, at: when))
         .firstWhere((e) => e.isNotEmpty, orElse: () => '');
     if (bad.isNotEmpty) return toast(bad);
+    // Bài nhiều ảnh không gắn được nút: hỏi từng bài muốn đăng cách nào.
+    if (button && images.length > 1 && pages.isNotEmpty) {
+      final lose = [if (pages.length > 1) 'chỉ đăng Page "${pages.first.name}"', if (extra.isNotEmpty) 'không đăng ${extra.map((n) => socialNets[n]).join(', ')}', if (when != null) 'tự đặt lại giờ hẹn'];
+      final bs = await bsDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Bài nhiều ảnh không gắn được nút'),
+          content: Text(
+            '• Đăng thẳng: đủ ${images.length} ảnh, có link Messenger ở cuối bài.\n\n'
+            '• Qua Business Suite: tự bật nút "Gửi tin nhắn" nếu Business Suite cho phép. App chỉ điền được chữ và ảnh đầu, các ảnh còn lại thêm trong đó${lose.isEmpty ? '' : '; ${lose.join(', ')}'}.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+            TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Qua Business Suite')),
+            FilledButton(onPressed: () => Navigator.pop(c, false), child: const Text('Đăng thẳng kèm link')),
+          ],
+        ),
+      );
+      if (bs == null || !mounted || busy) return;
+      if (bs) {
+        chosen.retainAll({pages.first.id});
+        setViaBs(true);
+        return openBs();
+      }
+    }
     // Đăng lên nhiều Page là việc công khai, không tự gỡ được: hỏi lại một lần.
     if (pages.length > 1) {
       final go = await bsDialog<bool>(
@@ -1482,7 +1509,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
               : image == null
               ? 'Thêm link m.me cuối bài và nút "Gửi tin nhắn"'
               : images.length > 1
-              ? 'Bài nhiều ảnh không gắn được nút, app thêm link m.me cuối bài'
+              ? 'Bài nhiều ảnh không gắn được nút: bấm Đăng, app hỏi muốn đăng cách nào'
               : 'Bài một ảnh gắn nút qua tài khoản quảng cáo. Không được thì thêm link m.me cuối bài',
         ),
       ),
