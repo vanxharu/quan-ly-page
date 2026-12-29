@@ -13,7 +13,7 @@
   const EN = {
     // Đăng nhập, thanh trên, chọn Page
     'Quản lý Page bằng Graph API: Hộp thư, mẫu tin, khách hàng, đăng & hẹn lịch bài, bình luận, số liệu, bán hàng.': 'Manage your Facebook Pages with the Graph API: inbox, saved replies, customers, publishing & scheduling posts, comments, insights and sales.',
-    'Đăng nhập bằng Facebook': 'Log in with Facebook', 'Đang tải Facebook SDK…': 'Loading Facebook SDK…', 'Tuỳ chọn khác': 'More options',
+    'Đăng nhập bằng Facebook': 'Log in with Facebook', 'Đăng nhập bằng trình duyệt': 'Log in with your browser', 'Đã mở Facebook ở trình duyệt. Bấm Tiếp tục, rồi chọn Mở để quay lại app.': 'Facebook opened in your browser. Click Continue, then choose Open to return to the app.', 'Đang tải Facebook SDK…': 'Loading Facebook SDK…', 'Tuỳ chọn khác': 'More options',
     'Lưu App ID': 'Save App ID', 'Dùng token': 'Use token', 'Chưa đăng nhập': 'Not logged in', 'Dán User Access Token (Graph API Explorer)': 'Paste a User Access Token (Graph API Explorer)',
     'Đang kiểm tra phiên Facebook…': 'Checking Facebook session…', 'Bấm nút để đăng nhập.': 'Click the button to log in.',
     'Không tải được Facebook SDK. Dùng "Tuỳ chọn khác" để dán token.': 'Could not load the Facebook SDK. Use "More options" to paste a token.',

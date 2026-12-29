@@ -40,11 +40,14 @@ const inApp = url => url === 'about:blank' || url.startsWith(WEB) || IN_APP.test
 const LOGIN_PAGE = WEB + 'desktop-login.html', PROTOCOL = 'metaassistant';
 let loginState = '';
 let openLoginPane = () => {}, afterLogin = () => {};
-function loginInBrowser(sdkUrl) {
+function loginInBrowser(sdkUrl, external = false) {
   const u = new URL(sdkUrl), q = new URLSearchParams({ client_id: u.searchParams.get('client_id') || u.searchParams.get('app_id'), redirect_uri: LOGIN_PAGE,
     response_type: 'token', state: loginState = crypto.randomBytes(16).toString('hex') });
   for (const k of ['config_id', 'scope']) if (u.searchParams.get(k)) q.set(k, u.searchParams.get(k));
-  openLoginPane(`https://www.facebook.com/v25.0/dialog/oauth?${q}`);
+  const url = `https://www.facebook.com/v25.0/dialog/oauth?${q}`;
+  if (!external) return openLoginPane(url);
+  app.setAsDefaultProtocolClient(PROTOCOL); // desktop-login.html trả token về app qua metaassistant://
+  shell.openExternal(url);
 }
 function handleDeepLink(link) {
   let u; try { u = new URL(link); } catch { return; }
@@ -58,7 +61,7 @@ function handleDeepLink(link) {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.focus();
 }
-// Bản cũ (1.0.1–1.0.12) đăng ký metaassistant:// với Windows để đăng nhập qua Chrome; giờ không dùng nữa.
+// metaassistant:// chỉ đăng ký với Windows lúc bấm Đăng nhập bằng trình duyệt; mở app lại thì gỡ.
 app.removeAsDefaultProtocolClient(PROTOCOL);
 
 let extensions, mainWindow, pageView, panelView, metaView, zaloView, svcView, side = 'studio', group = '', studio; // side: cột phải 'studio' | 'meta' | ''; group: nhóm tab đang mở trên trang
@@ -120,7 +123,8 @@ app.on('web-contents-created', (_e, wc) => {
 function cleanUrl(u) {
   try { const url = new URL(u); if (!/^https?:$/.test(url.protocol)) return ''; for (const k of ['access_token', 'token']) url.searchParams.delete(k); url.hash = /access_token/.test(url.hash) ? '' : url.hash; return url.href; } catch { return ''; }
 }
-app.on('second-instance', () => {
+app.on('second-instance', (_e, argv) => {
+  const link = argv.find(a => a.startsWith(PROTOCOL + '://')); if (link) handleDeepLink(link);
   if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
 });
 
@@ -361,18 +365,28 @@ app.whenReady().then(async () => {
   };
   let loginUrl = '';
   openLoginPane = url => { loginUrl = url; afterLogin = showMetaTemp(); metaView.webContents.loadURL(url).catch(() => {}); mainWindow.focus(); };
-  // Đăng nhập / lấy lại mật khẩu Facebook bằng Google trong cột Meta có thể bị Google từ chối (redirect_uri_mismatch) và kẹt ở trang lỗi:
-  // tự quay về trang đăng nhập Facebook và chỉ cách vào khác. Ghi địa chỉ quay về mà Google từ chối (không ghi tài khoản) để chẩn đoán.
-  metaView.webContents.on('did-navigate', (_e, url) => {
+  // Facebook chuyển một số mạng sang web.facebook.com, nhưng Google chỉ nhận địa chỉ quay về ở www.facebook.com (lỗi redirect_uri_mismatch):
+  // đổi về www khi gửi sang Google; Facebook tự chuyển trang quay về đó sang web.facebook.com như mọi trang khác.
+  metaSes.webRequest.onBeforeRequest({ urls: ['https://accounts.google.com/o/oauth2/*'] }, (d, done) => {
+    const u = new URL(d.url), back = u.searchParams.get('redirect_uri') || '';
+    if (!back.startsWith('https://web.facebook.com/')) return done({});
+    u.searchParams.set('redirect_uri', back.replace('//web.', '//www.')); done({ redirectURL: u.href });
+  });
+  // Google vẫn từ chối (trong cột Meta hoặc cửa sổ bật ra từ cột): rời trang lỗi và mời đăng nhập bằng trình duyệt.
+  // Ghi địa chỉ quay về mà Google từ chối (không ghi tài khoản) để chẩn đoán.
+  const watchGoogle = (wc, popup) => wc.on('did-navigate', async (_e, url) => {
     let u; try { u = new URL(url); } catch { return; }
     if (u.hostname !== 'accounts.google.com' || !/oauth.*error/.test(u.pathname)) return;
     const bad = Buffer.from(u.searchParams.get('authError') || '', 'base64').toString('latin1').match(/redirect_uri=(https:\/\/[\w.\/-]+)/)?.[1] || '';
     try { const dir = path.join(app.getPath('downloads'), 'GetHelps-debug'); require('fs').mkdirSync(dir, { recursive: true });
       require('fs').writeFileSync(path.join(dir, 'google-tu-choi.json'), JSON.stringify({ at: new Date().toISOString(), redirect: bad })); } catch {}
-    metaView.webContents.loadURL(loginState && loginUrl ? loginUrl : 'https://business.facebook.com/latest/inbox/all').catch(() => {});
-    dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Đăng nhập Facebook', message: 'Google từ chối cách đăng nhập này.',
-      detail: 'Hãy nhập mật khẩu Facebook ở cột bên phải.\n\nQuên mật khẩu: đặt lại trong app Facebook trên điện thoại (nhận mã qua SMS hoặc email), rồi nhập mật khẩu mới ở đây.', buttons: ['Đã hiểu'] }).catch(() => {});
+    if (popup) popup.close(); else metaView.webContents.loadURL(loginState && loginUrl ? loginUrl : 'https://business.facebook.com/latest/inbox/all').catch(() => {});
+    const { response } = await dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Đăng nhập Facebook', message: 'Google từ chối cách đăng nhập này.',
+      detail: 'Không nhớ mật khẩu Facebook: chọn Đăng nhập bằng trình duyệt, dùng Facebook bạn đang mở sẵn ở Chrome / Edge.\n\nNhớ mật khẩu: nhập ở cột bên phải.', buttons: ['Đăng nhập bằng trình duyệt', 'Nhập mật khẩu'], defaultId: 0, cancelId: 1 }).catch(() => ({}));
+    if (response === 0) pageView.webContents.executeJavaScript("document.getElementById('fbLoginBrowser')?.click()").catch(() => {});
   });
+  watchGoogle(metaView.webContents);
+  metaView.webContents.on('did-create-window', child => watchGoogle(child.webContents, child));
   // Chưa đăng nhập Facebook trong app: mở trang đăng nhập Business Suite ở cột phải ngay khi khởi động.
   metaSes.cookies.get({ url: 'https://www.facebook.com', name: 'c_user' }).then(c => {
     if (c.length) return;
@@ -873,7 +887,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('meta-compose', (e, args) => fromPage(e) ? auto.composePost(args || {}) : { error: 'denied' });
   ipcMain.on('fb-login', (e, a) => {
     if (!fromPage(e) || !/^\d+$/.test(String(a?.appId))) return;
-    loginInBrowser(`https://www.facebook.com/dialog/oauth?client_id=${a.appId}${/^\d+$/.test(String(a.configId)) ? `&config_id=${a.configId}` : ''}`);
+    loginInBrowser(`https://www.facebook.com/dialog/oauth?client_id=${a.appId}${/^\d+$/.test(String(a.configId)) ? `&config_id=${a.configId}` : ''}`, a.browser === true);
   });
   // Token Facebook trong app chỉ sống ~1–2 giờ. Xin token mới ngầm: mở hộp thoại đăng nhập trong khung ẩn dùng phiên Facebook
   // của cột Meta; app đã được cấp quyền thì Facebook chuyển thẳng về kèm token. Hỏi lại (cần bấm Tiếp tục) → trả rỗng sau 20 giây.
