@@ -140,9 +140,8 @@ async function handle(m,sender) {
   if(panelSender(sender)&&!cloudRun){
     if(m.type==='PANEL_SAVE_SETTINGS'){const job=await getJob();if(updatingExtension||job&&['opening','running'].includes(job.status))throw Error('Chờ lượt tạo hoặc cập nhật hoàn tất trước khi đổi cài đặt.');const settings=P.settings(m.settings);await StudioStorage.local.set({studioSettings:settings});return {ok:true,settings};}
     // Mã API Cloudflare chỉ nằm trong bộ nhớ tiện ích; bảng và trang web không đọc lại được.
-    if(m.type==='PANEL_CLOUD_GET'){const c=await cloudConfig();return {ok:true,on:c.on===true,text:c.text===true,account:c.account||'',hasToken:!!c.token};}
+    if(m.type==='PANEL_CLOUD_GET'){const c=await cloudConfig();return {ok:true,on:c.on===true,text:c.text===true,model:c.model||'',account:c.account||'',hasToken:!!c.token};}
     if(m.type==='PANEL_CLOUD_SAVE'){await StudioStorage.local.set({cloudImageV1:CloudImage.config(m.config,await cloudConfig())});return {ok:true};}
-    if(m.type==='PANEL_CLOUD_TEST')return {ok:true,imageData:await CloudImage.make(await cloudConfig(),'Mỗi ngày một ý tưởng nhỏ, Page lớn lên từng chút\nCách lên kế hoạch nội dung cho cả tuần.',P.settings((await StudioStorage.local.get('studioSettings')).studioSettings).imagePrompt)};
     if(m.type==='PANEL_UPDATE'){
       const job=await getJob();if(updatingExtension)throw Error('Tiện ích đang cập nhật.');
       if(job&&['opening','running'].includes(job.status))throw Error('Chờ GPT tạo xong hoặc dừng lượt tạo trước khi cập nhật.');
@@ -252,5 +251,5 @@ async function handle(m,sender) {
 }
 // Tuần tự hoá để hai tab không cùng mở lượt mới hoặc ghi đè trạng thái.
 let messages=Promise.resolve();
-chrome.runtime.onMessage.addListener((message,sender,respond)=>{if(message?.type==='OPEN_PANEL'&&P.website(sender.url)){openStudio(sender.tab).then(()=>respond({ok:true}),e=>respond({ok:false,error:e.message}));return true;}const independent=['CUSTOMER_PROFILE','CUSTOMER_PROFILES','CUSTOMER_AVATAR_REPORT'].includes(message?.type)&&P.website(sender.url)||['CLOUD_IMAGE','PANEL_CLOUD_TEST'].includes(message?.type);const task=independent?handle(message,sender):messages.then(()=>handle(message,sender));if(!independent)messages=task.catch(()=>{});task.then(respond,e=>respond({ok:false,error:e.message}));return true;});
+chrome.runtime.onMessage.addListener((message,sender,respond)=>{if(message?.type==='OPEN_PANEL'&&P.website(sender.url)){openStudio(sender.tab).then(()=>respond({ok:true}),e=>respond({ok:false,error:e.message}));return true;}const independent=['CUSTOMER_PROFILE','CUSTOMER_PROFILES','CUSTOMER_AVATAR_REPORT'].includes(message?.type)&&P.website(sender.url)||message?.type==='CLOUD_IMAGE';const task=independent?handle(message,sender):messages.then(()=>handle(message,sender));if(!independent)messages=task.catch(()=>{});task.then(respond,e=>respond({ok:false,error:e.message}));return true;});
 chrome.tabs.onRemoved.addListener(async tabId=>{bridgeChecks.delete(tabId);await StudioStorage.session.remove?.('webBridgeReloadV1:'+tabId);const job=await getJob();if(job?.gptTab===tabId&&['opening','running'].includes(job.status))await finish(job,'Tab ChatGPT đã đóng. Các bài đã nhận vẫn được giữ trên web.');});

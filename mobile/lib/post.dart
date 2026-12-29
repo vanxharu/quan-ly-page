@@ -805,7 +805,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         pp = TextEditingController(text: gpt.postPrompt),
         ip = TextEditingController(text: gpt.imagePrompt);
     final cfAcc = TextEditingController(text: gpt.cfAccount), cfTok = TextEditingController(text: gpt.cfToken);
-    var show = false, source = gpt.cloudText ? 'cf' : gpt.useApi ? 'api' : 'gpt', cloud = gpt.cloudImage;
+    var show = false, source = gpt.cloudText ? 'cf' : gpt.useApi ? 'api' : 'gpt', cloud = gpt.cloudImage, cfImg = cfModel(gpt.cfImageModel);
     const noKey = 'Đang chọn "Khoá API" nhưng chưa có khoá OpenAI để viết bài. Dán khoá, hoặc chọn "ChatGPT" hay "Cloudflare" ở trên (miễn phí).';
     String? error = needKey ? noKey : null;
     final saved = await bsDialog<bool>(
@@ -873,14 +873,14 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                 ],
                 if (source == 'cf')
                   const Text(
-                    'Cloudflare viết bài và vẽ ảnh, không cần ChatGPT. Miễn phí khoảng 40 bài kèm ảnh mỗi ngày.',
+                    'Cloudflare viết bài và vẽ ảnh, không cần ChatGPT. Viết bài chỉ tốn rất ít phần miễn phí mỗi ngày, chủ yếu là ảnh.',
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   )
                 else
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Vẽ ảnh miễn phí bằng Cloudflare'),
-                    subtitle: const Text('Thay cho ảnh ChatGPT, khoảng 50 ảnh mỗi ngày'),
+                    subtitle: const Text('Thay cho ảnh ChatGPT'),
                     value: cloud,
                     onChanged: (v) => set(() {
                       cloud = v;
@@ -888,6 +888,34 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                     }),
                   ),
                 if (cloud || source == 'cf') ...[
+                  DropdownButtonFormField<String>(
+                    initialValue: cfImg.$1,
+                    isExpanded: true,
+                    itemHeight: null,
+                    decoration: InputDecoration(labelText: 'Model vẽ ảnh', helperText: cfImg.$3, helperMaxLines: 3),
+                    selectedItemBuilder: (_) => [for (final m in cfImageModels) Text(m.$2)],
+                    items: [
+                      for (final m in cfImageModels)
+                        DropdownMenuItem(
+                          value: m.$1,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(m.$2, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                Text(m.$3, style: const TextStyle(color: Bs.text2, fontSize: 13)),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) => set(() => cfImg = cfModel(v ?? '')),
+                  ),
+                  const Text(
+                    'Hết phần miễn phí thì Cloudflare dừng tới 7 giờ sáng hôm sau. Muốn tạo thêm phải tự nâng gói trả phí (5 USD/tháng).',
+                    style: TextStyle(color: Bs.text2, fontSize: 13),
+                  ),
                   const Text(
                     'AI chỉ vẽ hình; app tự viết câu đầu của bài và số điện thoại (lấy trong Prompt tạo ảnh) lên ảnh. '
                     'Lấy mã: mở trang Workers AI, bấm Use REST API, tạo API token rồi chép token và Account ID vào đây. Mã chỉ lưu trên máy này.',
@@ -953,7 +981,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       ),
     );
     if (saved == true) {
-      final g = GptSettings(cloudText: source == 'cf', cloudImage: cloud, cfAccount: cfAcc.text, cfToken: cfTok.text, useApi: source == 'api', apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
+      final g = GptSettings(cloudText: source == 'cf', cloudImage: cloud, cfAccount: cfAcc.text, cfToken: cfTok.text, cfImageModel: cfImg.$1, useApi: source == 'api', apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
       await g.save();
       final fresh = await GptSettings.load();
       if (mounted) setState(() => gpt = fresh);
@@ -1554,7 +1582,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           from: gptBusy == 'image' && gptWhat == 'both' ? 0.5 : 0,
           to: gptWhat == 'both' && gptBusy != 'image' ? 0.5 : 1,
           typical: gptBusy == 'image' ? const Duration(seconds: 60) : const Duration(seconds: 20),
-          label: gptBusy == 'image' ? (gpt.cloudImage ? 'Cloudflare đang vẽ ảnh (thường dưới 30 giây)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : '${gpt.cloudText ? 'Cloudflare' : 'ChatGPT'} đang viết bài…',
+          label: gptBusy == 'image' ? (gpt.cloudImage ? 'Cloudflare đang vẽ ảnh (có thể tới 1 phút)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : '${gpt.cloudText ? 'Cloudflare' : 'ChatGPT'} đang viết bài…',
         ),
       ),
   ];

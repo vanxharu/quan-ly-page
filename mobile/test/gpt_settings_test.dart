@@ -57,11 +57,16 @@ void main() {
     expect(why, findsNothing);
     expect(find.text('Vẽ ảnh miễn phí bằng Cloudflare'), findsNothing);
     expect(find.text('Account ID'), findsOneWidget);
+    await t.tap(find.text('FLUX.2 Klein 4B'));
+    await settle();
+    await t.tap(find.text('Leonardo Phoenix').last);
+    await settle();
+    expect(find.textContaining('khoảng 4 ảnh/ngày').hitTestable(), findsOneWidget);
     await t.tap(find.text('Lưu'));
     await settle();
     expect(find.text('Thay nội dung đang soạn?'), findsOneWidget); // tạo bài tiếp, không phải bấm lại
     final p = await SharedPreferences.getInstance();
-    expect((p.getBool('cfTextOn'), p.getBool('gptUseApi')), (true, false));
+    expect((p.getBool('cfTextOn'), p.getBool('gptUseApi'), p.getString('cfImageModel')), (true, false, '@cf/leonardo/phoenix-1.0'));
     await t.pumpWidget(const SizedBox());
   });
 }

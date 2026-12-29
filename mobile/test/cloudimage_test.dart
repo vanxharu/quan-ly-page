@@ -37,13 +37,25 @@ void main() {
       return http.Response(jsonEncode({'success': true, 'result': seen.length == 1 ? {'response': 'A clay shop.'} : {'image': base64Encode(img)}}), 200);
     });
     final out = await gptMakeImage(s, 'Bài mẫu');
-    expect(seen.map((r) => r.url.path.split('/ai/run/').last), [cfTextModel, cfImageModel]);
+    expect(seen.map((r) => r.url.path.split('/ai/run/').last), [cfWriteModel, cfImageModels.first.$1]);
     expect(seen.every((r) => r.headers['authorization'] == 'Bearer token_token_token_token'), isTrue);
     expect(jsonDecode(seen[0].body)['messages'][0]['content'], contains(safeImageRules));
     expect(seen[1].headers['content-type'], startsWith('multipart/form-data'));
     expect(seen[1].body, allOf(contains('A clay shop.$cfNoText'), contains('name="width"')));
     final got = (await (await ui.instantiateImageCodec(out)).getNextFrame()).image;
     expect((got.width, got.height), (1280, 1024));
+  });
+
+  test('chosen model: JSON body, raw image bytes accepted', () async {
+    final seen = <http.Request>[], img = await _plain(1024, 832);
+    gptClient = MockClient((r) async {
+      seen.add(r);
+      return seen.length == 1 ? http.Response('{"result":{"response":"A shop."}}', 200) : http.Response.bytes(img, 200, headers: {'content-type': 'image/png'});
+    });
+    final out = await cfMakeImage(GptSettings(cloudImage: true, cfAccount: s.cfAccount, cfToken: s.cfToken, cfImageModel: '@cf/leonardo/phoenix-1.0'), 'Bài mẫu');
+    expect(seen[1].url.path, endsWith('/ai/run/@cf/leonardo/phoenix-1.0'));
+    expect(jsonDecode(seen[1].body), {'prompt': 'A shop.$cfNoText', 'width': 1024, 'height': 832, 'num_steps': 25, 'negative_prompt': cfNegative});
+    expect((await (await ui.instantiateImageCodec(out)).getNextFrame()).image.width, 1280);
   });
 
   test('writes the post; a cut-off answer is written again by the second model', () async {
