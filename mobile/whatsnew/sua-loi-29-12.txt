@@ -1,0 +1,7 @@
+SỬA LỖI
+• Đăng bài: bình luận chưa gửi được không còn bị mất
+Trước: bài đã lên nhưng bình luận Facebook bị lỗi thì **bình luận đã soạn biến mất**, phải gõ lại.
+Sau: phần bình luận chưa gửi nằm ở đầu màn Đăng bài, bấm **Gửi lại** là chỉ gửi bình luận, không đăng lại bài.
+• Tạo nhiều bài: hết tràn chữ khi để cỡ chữ lớn
+Trước: điện thoại để chữ to thì hàng tên Page và giờ đăng bị tràn ra ngoài, khó đọc.
+Sau: giờ đăng tự xuống dòng dưới tên Page.

@@ -260,6 +260,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     refreshAccount();
     SharedPreferences.getInstance().then((p) => mounted ? setState(() => viaBs = p.getBool('postViaBs') ?? false) : null);
     loadDraft();
+    loadCmLeft();
     loadSocial();
     text.addListener(saveDraftSoon);
     topic.addListener(saveDraftSoon);
@@ -1045,13 +1046,17 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
 
   /// Bình luận nối tiếp dưới bài Facebook: đăng ngay thì bình luận luôn; hẹn giờ thì máy chủ bình luận khi bài lên.
   Future<String> fbComments(FbPage p, String postId, List<String> cm, DateTime? when) async {
-    if (postId.isEmpty) return '⚠️ Facebook không trả mã bài nên chưa bình luận';
+    if (postId.isEmpty) {
+      await keepComments(p.id, postId, cm);
+      return '⚠️ Facebook không trả mã bài nên chưa bình luận. Bình luận được giữ ở đầu màn Đăng bài';
+    }
     if (when != null) {
       try {
         await server('fb_comment_later', {'userToken': session.token ?? '', 'pageId': p.id, 'postId': postId, 'at': when.toUtc().toIso8601String(), 'comments': cm});
         return '💬 Bình luận sẽ lên khi bài lên';
       } catch (e) {
-        return '⚠️ Chưa giữ được bình luận: ${friendlyError(e)}';
+        await keepComments(p.id, postId, cm, when);
+        return '⚠️ Máy chủ chưa nhận bình luận: ${friendlyError(e)}. Bấm Gửi lại ở đầu màn Đăng bài';
       }
     }
     var n = 0;
@@ -1062,9 +1067,67 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       }
       return '💬 Đã bình luận $n phần';
     } catch (e) {
-      return '⚠️ Bình luận ${n + 1} lỗi: ${friendlyError(e)}';
+      await keepComments(p.id, postId, cm.sublist(n));
+      return '⚠️ Bình luận ${n + 1} lỗi: ${friendlyError(e)}. Bấm Gửi lại ở đầu màn Đăng bài';
     }
   }
+
+  // Bình luận Facebook chưa gửi được dù bài đã lên: lưu trên máy, gửi lại riêng phần này (không đăng lại bài).
+  static const cmLeftKey = 'postCmLeft';
+  List<Map> cmLeft = [];
+
+  Future<void> loadCmLeft() async {
+    final p = await SharedPreferences.getInstance();
+    if (mounted) setState(() => cmLeft = [for (final s in p.getStringList(cmLeftKey) ?? const <String>[]) jsonDecode(s) as Map]);
+  }
+
+  Future<void> keepComments(String pageId, String postId, List<String> cm, [DateTime? when]) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList(cmLeftKey, [...?p.getStringList(cmLeftKey), jsonEncode({'page': pageId, 'post': postId, 'at': when?.millisecondsSinceEpoch, 'comments': cm})]);
+    await loadCmLeft();
+  }
+
+  Future<void> dropCmLeft(Map m) async {
+    final p = await SharedPreferences.getInstance(), s = jsonEncode(m);
+    await p.setStringList(cmLeftKey, [...?p.getStringList(cmLeftKey)]..remove(s));
+    await loadCmLeft();
+  }
+
+  Future<void> resendComments(FbPage page, Map m) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final at = m['at'] is int ? DateTime.fromMillisecondsSinceEpoch(m['at'] as int) : null;
+      final note = await fbComments(page, '${m['post']}', [for (final c in m['comments'] as List) '$c'], at != null && at.isAfter(DateTime.now()) ? at : null);
+      await dropCmLeft(m); // phần vẫn lỗi đã được fbComments cất lại thành mục mới
+      if (mounted) toast(note);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Widget cmLeftCard(FbPage page, Map m, bool lock) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: BsGroup(
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+      children: [
+        Text('Bình luận chưa gửi · ${page.name}', style: const TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 4),
+        SelectableText((m['comments'] as List).join('\n\n'), maxLines: 6),
+        OverflowBar(
+          alignment: MainAxisAlignment.end,
+          children: [
+            TextButton(onPressed: lock ? null : () => dropCmLeft(m), child: const Text('Bỏ')),
+            if ('${m['post']}'.isNotEmpty) ...[
+              TextButton(onPressed: () => openInFacebook(postLink('${m['post']}')), child: const Text('Xem bài')),
+              FilledButton(onPressed: lock ? null : () => resendComments(page, m), child: const Text('Gửi lại')),
+            ],
+          ],
+        ),
+      ],
+    ),
+  );
 
   /// Nơi đăng gọn trên một hàng: chạm Facebook để chọn Page; Threads / Instagram bật tắt, chưa kết nối thì chạm để kết nối.
   Widget placeRow(bool lock) {
@@ -1428,6 +1491,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
         children: [
+          for (final m in cmLeft)
+            if (session.pageById('${m['page']}') case final p?) cmLeftCard(p, m, lock),
           ...ideaBox(lock),
           const SizedBox(height: 4),
           placeRow(lock),

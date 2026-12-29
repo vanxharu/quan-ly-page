@@ -715,45 +715,52 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                 Text('${n + 1}.', style: const TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: PopupMenuButton<FbPage>(
-                    enabled: !lock,
-                    tooltip: 'Đổi Page',
-                    onSelected: (p) {
-                      setState(() => i.page = p);
-                      saveDraft();
-                    },
-                    itemBuilder: (_) => [for (final p in pages) PopupMenuItem(value: p, child: Text(pageLabel(p, pages)))],
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        avatar(i.page.picture, i.page.name, r: 10),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            pageLabel(i.page, pages),
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        const Icon(Icons.arrow_drop_down, color: Bs.text2),
-                      ],
-                    ),
-                  ),
-                ),
-                ActionChip(
-                  avatar: const Icon(Icons.schedule, size: 16),
-                  label: Text(i.at == null ? 'Chọn giờ' : slotLabel(i.at!)),
-                  onPressed: lock
-                      ? null
-                      : () async {
-                          final t = await pickPostTime(context, i.at, pageIds: {i.page.id});
-                          if (t == null || !mounted) return;
-                          setState(() {
-                            i.at = t;
-                            i.error = '';
-                          });
+                  // Cỡ chữ lớn / tên Page dài: ô giờ xuống dòng thay vì tràn khỏi thẻ.
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      PopupMenuButton<FbPage>(
+                        enabled: !lock,
+                        tooltip: 'Đổi Page',
+                        onSelected: (p) {
+                          setState(() => i.page = p);
                           saveDraft();
                         },
+                        itemBuilder: (_) => [for (final p in pages) PopupMenuItem(value: p, child: Text(pageLabel(p, pages)))],
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            avatar(i.page.picture, i.page.name, r: 10),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                pageLabel(i.page, pages),
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            const Icon(Icons.arrow_drop_down, color: Bs.text2),
+                          ],
+                        ),
+                      ),
+                      ActionChip(
+                        avatar: const Icon(Icons.schedule, size: 16),
+                        label: Text(i.at == null ? 'Chọn giờ' : slotLabel(i.at!)),
+                        onPressed: lock
+                            ? null
+                            : () async {
+                                final t = await pickPostTime(context, i.at, pageIds: {i.page.id});
+                                if (t == null || !mounted) return;
+                                setState(() {
+                                  i.at = t;
+                                  i.error = '';
+                                });
+                                saveDraft();
+                              },
+                      ),
+                    ],
+                  ),
                 ),
                 IconButton(
                   tooltip: 'Bỏ bài này',

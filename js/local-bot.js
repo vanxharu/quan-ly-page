@@ -20,12 +20,12 @@
   const started = Date.now();
 
   // ── Dữ liệu từ máy chủ bot (quy tắc, kịch bản, cài đặt Page), đọc lại tối đa 1 lần / 60 giây ──
-  let cache = { at: 0, rules: [], flows: [], settings: [] };
+  let cache = { at: 0, rules: [], flows: [], settings: [], live: new Set() };
   const load = async () => {
     if (!S()?.user) throw Error('chưa đăng nhập máy chủ bot (Quản lý › Cài đặt)');
     if (Date.now() - cache.at < 60e3) return cache;
-    const [rules, flows, settings] = await Promise.all([q(sb().from('rules').select('*').eq('enabled', true)), q(sb().from('flows').select('*')), q(sb().from('page_settings').select('*'))]);
-    return cache = { at: Date.now(), rules: rules || [], flows: flows || [], settings: settings || [] };
+    const [rules, flows, settings, pages] = await Promise.all([q(sb().from('rules').select('*').eq('enabled', true)), q(sb().from('flows').select('*')), q(sb().from('page_settings').select('*')), q(sb().from('pages').select('id'))]);
+    return cache = { at: Date.now(), rules: rules || [], flows: flows || [], settings: settings || [], live: new Set((pages || []).map(p => String(p.id))) };
   };
   const settingsOf = (c, pageId) => c.settings.find(s => String(s.page_id) === String(pageId)) || {};
   const enabledFor = (c, pageId) => settingsOf(c, pageId).bot_enabled !== false; // chưa có cài đặt = bật (như ô "Bật bot")
@@ -106,6 +106,8 @@
       return;
     }
     const c = await load();
+    // livePages trống khi mất kênh realtime dù máy chủ vẫn trả lời khách: hỏi thẳng danh sách Page của máy chủ.
+    if (c.live.has(pageId)) return;
     if (!enabledFor(c, pageId) || (st.pausedUntil || 0) > Date.now() || !text || /^Đã gửi một ảnh/.test(text)) return;
     const s = settingsOf(c, pageId), d = { name: st.name, first: firstName(st.name) };
     // 1) Đang chờ trả lời câu hỏi / chọn nút của kịch bản
@@ -160,7 +162,7 @@
     if (!B.on || !S()?.user || typeof api !== 'function') return;
     const c = await load().catch(() => null); if (!c) return;
     for (const p of App.selected()) {
-      if (!p.access_token || App.server?.livePages?.has?.(String(p.id))) continue; // máy chủ bot xử lý bình luận qua webhook
+      if (!p.access_token || c.live.has(String(p.id))) continue; // máy chủ bot xử lý bình luận qua webhook
       const s = settingsOf(c, p.id), hasRules = enabledFor(c, p.id) && c.rules.some(r => r.kind === 'comment' && (!r.page_id || String(r.page_id) === String(p.id)));
       if (!hasRules && !s.hide_phone && !s.hide_link && !s.like_comments) continue;
       let posts = [];
