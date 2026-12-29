@@ -32,10 +32,88 @@ import 'ticket.dart' show NetLogo;
 /// Link mở Messenger của Page (khách bấm là nhắn được ngay).
 String messengerLink(String pageId) => 'https://m.me/${Uri.encodeComponent(pageId)}';
 
-/// Bài Facebook nào không gắn được / không bật nút Gửi tin nhắn cũng có dòng link m.me ở cuối (giống bản PC, App.withMessengerLine).
+/// Số Zalo ghi ở cuối mọi bài đăng, sửa ở [ZaloTile] ('' = không ghi). Giống App.zaloPhone bên PC, mỗi máy nhớ riêng.
+String zaloPhone = defaultZaloPhone;
+const defaultZaloPhone = '0899779488', zaloPhoneKey = 'postZaloPhone';
+
+Future<void> loadZaloPhone() async => zaloPhone = (await SharedPreferences.getInstance()).getString(zaloPhoneKey) ?? defaultZaloPhone;
+
+/// Số người dùng gõ → dạng 0xxxxxxxxx; '' = để trống; null = sai số.
+String? cleanZaloPhone(String s) {
+  if (s.trim().isEmpty) return '';
+  final d = s.replaceAll(RegExp(r'[\s.\-()+]'), '').replaceFirst(RegExp(r'^84'), '0');
+  return RegExp(r'^0\d{9}$').hasMatch(d) ? d : null;
+}
+
+/// Thêm dòng Zalo cuối bài. [link] = false: chỉ ghi số (Instagram không bấm được link trong bài).
+String withZaloLine(String text, {bool link = true}) {
+  final t = text.trimRight();
+  if (zaloPhone.isEmpty || t.contains(link ? 'zalo.me/$zaloPhone' : zaloPhone)) return text;
+  final gap = t.isEmpty ? '' : RegExp(r'https://m\.me/\S+$').hasMatch(t) ? '\n' : '\n\n';
+  return '$t$gap📱 Zalo: ${link ? 'https://zalo.me/' : ''}$zaloPhone';
+}
+
+/// Dòng cài đặt số Zalo cuối bài (màn Đăng bài và Tạo nhiều bài).
+class ZaloTile extends StatefulWidget {
+  const ZaloTile({super.key, this.enabled = true, this.padding, this.onChanged});
+  final EdgeInsets? padding;
+  final bool enabled;
+  final VoidCallback? onChanged;
+  @override
+  State<ZaloTile> createState() => _ZaloTileState();
+}
+
+class _ZaloTileState extends State<ZaloTile> {
+  Future<void> edit() async {
+    final box = TextEditingController(text: zaloPhone);
+    String? error;
+    final v = await bsDialog<String>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: const Text('Số Zalo ở cuối bài'),
+          content: TextField(
+            controller: box,
+            autofocus: true,
+            keyboardType: TextInputType.phone,
+            decoration: InputDecoration(labelText: 'Số Zalo', helperText: 'Để trống nếu không muốn ghi Zalo.', errorText: error),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+            FilledButton(
+              onPressed: () {
+                final n = cleanZaloPhone(box.text);
+                n == null ? set(() => error = 'Số Zalo gồm 10 số, bắt đầu bằng 0.') : Navigator.pop(c, n);
+              },
+              child: const Text('Lưu'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (v == null) return;
+    zaloPhone = v;
+    await (await SharedPreferences.getInstance()).setString(zaloPhoneKey, v);
+    if (!mounted) return;
+    setState(() {});
+    widget.onChanged?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: widget.padding,
+    enabled: widget.enabled,
+    onTap: edit,
+    title: const Text('Link Zalo ở cuối bài'),
+    subtitle: Text(zaloPhone.isEmpty ? 'Đang tắt. Chạm để nhập số Zalo' : '$zaloPhone, thêm vào mọi bài đăng'),
+    trailing: const Icon(Icons.edit_outlined, size: 20),
+  );
+}
+
+/// Bài Facebook nào không gắn được / không bật nút Gửi tin nhắn cũng có dòng link m.me ở cuối, kèm dòng Zalo (giống bản PC, App.withMessengerLine).
 String withMessengerLine(String pageId, String text) {
   final link = messengerLink(pageId), t = text.trimRight();
-  return t.contains('m.me/${Uri.encodeComponent(pageId)}') ? t : '$t${t.isEmpty ? '' : '\n\n'}💬 Nhắn tin cho Page: $link';
+  return withZaloLine(t.contains('m.me/${Uri.encodeComponent(pageId)}') ? t : '$t${t.isEmpty ? '' : '\n\n'}💬 Nhắn tin cho Page: $link');
 }
 
 /// Lỗi thiếu quyền đăng bài (token cũ chưa có pages_manage_posts) → câu dễ hiểu.
@@ -64,7 +142,7 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
   // Bài ảnh / bài hẹn giờ + nút: Graph bỏ nút, nên tạo bài qua tài khoản quảng cáo (như bản PC). Không được thì đăng cách cũ + dòng m.me.
   if (button && (image != null || at != null)) {
     try {
-      return await publishWithButton(p, session.token ?? '', text, image: image, filename: filename, at: at);
+      return await publishWithButton(p, session.token ?? '', withZaloLine(text), image: image, filename: filename, at: at);
     } on ButtonUnavailable catch (e) {
       buttonNote = 'Chưa gắn được nút Gửi tin nhắn, đã thêm dòng link nhắn tin: ${e.message}';
     }
@@ -896,6 +974,14 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Nội dung sẽ gửi lên [n]. Threads / Instagram: thêm sẵn dòng Zalo để đếm đúng giới hạn chữ; Facebook thì publishPost tự thêm.
+  String netText(String n) {
+    final t = content(n).post.trim();
+    if (n == 'facebook' || t.isEmpty && images.isEmpty) return t;
+    // Chung một bài với Threads thì cùng một chữ; Instagram đăng riêng chỉ ghi số.
+    return withZaloLine(t, link: n == 'threads' || by == null && extra.contains('threads'));
+  }
+
   Future<void> _post() async {
     // Mỗi Page một lần (danh sách Page có thể lặp một Page).
     final seen = <String>{};
@@ -910,7 +996,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     final to = [if (pages.isNotEmpty) 'facebook', ...extra];
     final out = {
       for (final n in to)
-        n: (post: content(n).post.trim(), comments: autoComment ? [for (final c in content(n).comments) if (c.trim().isNotEmpty) c.trim()] : const <String>[]),
+        n: (post: netText(n), comments: autoComment ? [for (final c in content(n).comments) if (c.trim().isNotEmpty) c.trim()] : const <String>[]),
     };
     // Threads / Instagram / bình luận: kiểm tra giới hạn từng nơi trước khi đăng gì.
     final bad = to
@@ -1513,6 +1599,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
               : 'Bài một ảnh gắn nút qua tài khoản quảng cáo. Không được thì thêm link m.me cuối bài',
         ),
       ),
+      ZaloTile(enabled: !lock, onChanged: () => setState(() {})),
       SwitchListTile(
         value: viaBs,
         onChanged: lock
@@ -1647,7 +1734,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
             textCapitalization: TextCapitalization.sentences,
             decoration: InputDecoration(
               hintText: 'Nội dung bài (AI điền vào đây, sửa thoải mái)',
-              helperText: viaBs || extra.isEmpty ? null : extra.map((n) => '${socialNets[n]} ${content(n).post.trim().length}/${socialTextLimit[n]}').join(' · '),
+              helperText: viaBs || extra.isEmpty ? null : extra.map((n) => '${socialNets[n]} ${netText(n).length}/${socialTextLimit[n]}').join(' · '),
             ),
           ),
           const SizedBox(height: 8),

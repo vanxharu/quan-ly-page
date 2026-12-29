@@ -54,14 +54,14 @@ void main() {
 
     await t.tap(fill);
     await settle();
-    expect(calls, ['Bài thử\n\n💬 Nhắn tin cho Page: https://m.me/111 | Trùng tên, nhìn đúng logo. Chọn Page: Page A']);
+    expect(calls, ['Bài thử\n\n💬 Nhắn tin cho Page: https://m.me/111\n📱 Zalo: https://zalo.me/0899779488 | Trùng tên, nhìn đúng logo. Chọn Page: Page A']);
 
     session.allPages = [session.pages.first];
     installed = false;
     calls.clear();
     await t.tap(fill);
     await settle();
-    expect(calls, ['Bài thử\n\n💬 Nhắn tin cho Page: https://m.me/111 | Chọn Page: Page A']);
+    expect(calls, ['Bài thử\n\n💬 Nhắn tin cho Page: https://m.me/111\n📱 Zalo: https://zalo.me/0899779488 | Chọn Page: Page A']);
     expect(find.text('Chưa cài Meta Business Suite'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
     await settle();
@@ -132,7 +132,7 @@ void main() {
     await settle();
     await t.tap(find.text('Đăng thẳng kèm link'));
     await settle();
-    expect(feeds.single, 'Bài thử\n\n💬 Nhắn tin cho Page: https://m.me/111');
+    expect(feeds.single, 'Bài thử\n\n💬 Nhắn tin cho Page: https://m.me/111\n📱 Zalo: https://zalo.me/0899779488');
     await t.pumpWidget(const SizedBox());
     await settle();
   });

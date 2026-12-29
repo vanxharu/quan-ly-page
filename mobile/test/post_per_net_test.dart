@@ -106,7 +106,7 @@ void main() {
     await settle();
     await t.tap(find.text('Đăng ngay · 3 nơi'));
     await settle(find.text('Đã đăng bài'));
-    expect(sent, ['FB Bài thử', '[instagram] Bài IG [cm IG] https://x/1.jpg', '[threads] Bài TH sửa [cm TH] https://x/2.jpg']);
+    expect(sent, ['FB Bài thử', '[instagram] Bài IG\n\n📱 Zalo: 0899779488 [cm IG] https://x/1.jpg', '[threads] Bài TH sửa\n\n📱 Zalo: https://zalo.me/0899779488 [cm TH] https://x/2.jpg']);
     expect(comments, ['Bình luận nháp']);
     await t.tap(find.text('Đóng'));
     await settle();

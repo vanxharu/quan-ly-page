@@ -120,7 +120,7 @@
             h('select', { id: 'soKind', style: 'width:auto', 'aria-label': 'Loại bài Instagram', hidden: true, onchange: () => this.form() }, h('option', { value: 'feed', textContent: 'Instagram: bài / Reels' }), h('option', { value: 'story', textContent: 'Instagram: Story (không có bình luận)' }))),
           h('div', { className: 'hint', id: 'soPages' }),
           h('div', { id: 'soTabs', className: 'row', style: 'gap:6px;flex-wrap:wrap;margin-top:8px' }),
-          h('textarea', { id: 'soText', rows: 6, placeholder: 'Nội dung bài…', 'aria-label': 'Nội dung bài', style: 'margin-top:8px', oninput: () => this.form() }), h('div', { className: 'hint', id: 'soCount' }),
+          h('textarea', { id: 'soText', rows: 6, placeholder: 'Nội dung bài…', 'aria-label': 'Nội dung bài', style: 'margin-top:8px', oninput: () => this.form() }), h('div', { className: 'hint', id: 'soCount' }), App.zaloField(() => this.form()),
           h('label', { className: 'row', style: 'gap:6px;margin-top:10px' }, h('input', { type: 'checkbox', id: 'soAuto', onchange: () => this.form() }), h('strong', { textContent: 'Tự bình luận sau khi đăng' })),
           h('p', { className: 'hint', textContent: 'Mỗi ô là một bình luận, đăng theo thứ tự ngay khi bài lên (bài hẹn giờ cũng vậy). Threads: trả lời nối tiếp thành chuỗi 1/2, 2/2… và link hiện ảnh xem trước. Facebook / Instagram: bình luận dưới bài. Instagram không bấm được link, kể cả trong bình luận.' }),
           h('div', { id: 'soCm' }), h('div', { className: 'row', style: 'margin-top:4px' }, btn('+ Thêm phần nối tiếp', () => { if (S.comments.length >= MAX_CM) return toast(`Tối đa ${MAX_CM} phần.`); S.comments.push(''); this.drawComments(); }, 'btn-ghost', 'soAddCm')),
@@ -277,7 +277,7 @@
       const pages = App.selected?.() || [];
       $('soPages').textContent = nets.includes('facebook') ? (pages.length ? `Facebook: ${pages.length} Page đang chọn (${pages.map(p => p.name).join(', ').slice(0, 120)})` : 'Facebook: chưa chọn Page nào ở thanh trên cùng.') : '';
       const longCm = on ? nets.filter(p => this.content(p).comments.some(t => t.trim().length > CLIMIT[p])).map(p => `${NET[p]}: có bình luận quá ${CLIMIT[p]} ký tự`) : [];
-      $('soCount').textContent = [...nets.map(p => `${NET[p]}: ${this.content(p).text.length}/${LIMIT[p]}`), ...longCm, story && on ? 'Story Instagram không có bình luận' : ''].filter(Boolean).join(' · ');
+      $('soCount').textContent = [...nets.map(p => `${NET[p]}: ${this.netText(p, nets).length}/${LIMIT[p]}`), ...longCm, story && on ? 'Story Instagram không có bình luận' : ''].filter(Boolean).join(' · ');
       $('soFiles').replaceChildren(...S.files.map((f, i) => h('span', { className: 'chip' }, (isVideo(f) ? '🎬 ' : '🖼 ') + f.name.slice(0, 30) + ' ',
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Bỏ file', textContent: '×', onclick: () => { S.files.splice(i, 1); this.form(); } }))));
       $('soGo').textContent = ($('soAt').value ? 'Hẹn giờ' : 'Đăng ngay') + (nets.length > 1 ? ` lên ${nets.length} nơi` : '');
@@ -315,10 +315,16 @@
       const before = S.accounts.find(a => a.provider === p)?.expires_at;
       for (let i = 0; i < 45 && S.accounts.find(a => a.provider === p)?.expires_at === before; i++) { await sleep(4000); if (App.current() === 'social') await this.refresh(); }
     },
+    // Chữ sẽ gửi lên p. Threads / Instagram: thêm sẵn dòng Zalo để đếm đúng giới hạn; Facebook thì App.publish tự thêm. Story không có chữ.
+    netText(p, nets) {
+      const t = this.content(p).text.trim();
+      if (p === 'facebook' || !t && !S.files.length || p === 'instagram' && $('soKind').value === 'story') return t;
+      return App.withZaloLine(t, p === 'threads' || !S.by && nets.includes('threads'));
+    },
     async send(btn) {
       const nets = this.picked(), at = $('soAt').value ? new Date($('soAt').value).toISOString() : '';
       // Chụp bài của từng nơi trước khi gửi.
-      const body = Object.fromEntries(nets.map(p => { const c = this.content(p); return [p, { text: c.text.trim(), comments: $('soAuto').checked ? c.comments.map(t => t.trim()).filter(Boolean) : [] }]; }));
+      const body = Object.fromEntries(nets.map(p => { const c = this.content(p); return [p, { text: this.netText(p, nets), comments: $('soAuto').checked ? c.comments.map(t => t.trim()).filter(Boolean) : [] }]; }));
       const bad = nets.length ? nets.map(p => this.check([p], body[p].text, body[p].comments, at)).find(Boolean) : 'Chọn ít nhất một nơi đăng.'; if (bad) return toast(bad, 8000);
       btn.disabled = true; $('soLog').replaceChildren();
       const log = (cls, msg, link) => $('soLog').append(h('div', { className: 'status ' + cls, textContent: msg }), link || '');

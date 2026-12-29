@@ -43,7 +43,7 @@ console.log('social-links ok');}
 (async()=>{const els={},$=id=>els[id]||={value:'',checked:false,disabled:false,textContent:'',replaceChildren(){this.log=[];},append(x){(this.log||=[]).push(x.textContent);}};
 let tab,published=0,srv=0,lost=false;
 const c={URL,Blob,Date,Promise,Set,Array,Object,$,toast(){},h:(t,p)=>p||{},fmtTime:String,DB:{del:async()=>{},set:async()=>{},get:async()=>null},fileToDataUrl:async()=>'',api:async()=>({}),
-  App:{tab:(n,t)=>{tab=t;},userToken:'T',selected:()=>[{id:'1',name:'A',access_token:'x'}],publish:async()=>({id:'1_'+ ++published}),metaLink:()=>null,metaPostUrl:String,
+  App:{withZaloLine:(t,link=true)=>`${t}|${link?'link':'số'}`,tab:(n,t)=>{tab=t;},userToken:'T',selected:()=>[{id:'1',name:'A',access_token:'x'}],publish:async()=>({id:'1_'+ ++published}),metaLink:()=>null,metaPostUrl:String,
     server:{call:async()=>{srv++;if(lost)throw new Error('Failed to send a request to the Edge Function');return{posts:[{provider:'threads',status:'published'}]};}}}};
 vm.createContext(c);vm.runInContext(fs.readFileSync(__dirname+'/../../js/social.js','utf8'),c);
 Object.assign(tab,{form(){},refresh(){},applyDefaults(){}});
@@ -62,5 +62,6 @@ assert.equal($('soText').value,'Bài FB');tab.stash();tab.load('threads');$('soT
 assert.match((await (async()=>{let m='';c.toast=x=>{m=x;};await tab.send($('soGo'));return m;})()),/Instagram bắt buộc có ảnh/);
 assert.equal(calls.length,0,'nothing is sent when one place is not ready');
 $('soOninstagram').checked=false;await tab.send($('soGo'));
-assert.deepEqual(calls.map(x=>[x.providers.join(),x.text,x.comments.join()]),[['threads','Bài TH https://a.vn sửa','cm TH']]);assert.deepEqual(fb,['Bài FB','https://a.vn']);
+assert.deepEqual(calls.map(x=>[x.providers.join(),x.text,x.comments.join()]),[['threads','Bài TH https://a.vn sửa|link','cm TH']]);assert.deepEqual(fb,['Bài FB','https://a.vn']);
+$('soText').value='X';assert.equal(tab.netText('threads',['threads']),'X|link');assert.equal(tab.netText('instagram',['instagram']),'X|số');$('soKind').value='story';assert.equal(tab.netText('instagram',['instagram']),'X','story không có dòng Zalo');
 console.log('social-send ok');})().catch(e=>{console.error(e);process.exit(1);});

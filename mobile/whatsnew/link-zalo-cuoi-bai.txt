@@ -1,0 +1,3 @@
+TÍNH NĂNG MỚI
+• Đăng bài, Tạo nhiều bài: mọi bài đăng lên Facebook, Threads, Instagram **tự có link Zalo** ở cuối, kể cả bài có nút "Gửi tin nhắn", video và reel. Bài Instagram đăng riêng chỉ ghi số Zalo vì không bấm được link.
+• **Đổi số Zalo**: chạm mục Link Zalo ở cuối bài trong màn Đăng bài hoặc Tạo nhiều bài. Để trống là tắt.

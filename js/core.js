@@ -427,7 +427,19 @@ App.recordTemplateUse = async (tpl, customerKey) => {
 // Nút "Gửi tin nhắn": bài chữ gắn nút Messenger thật (call_to_action MESSAGE_PAGE). Bài có ảnh: Facebook bỏ mất ảnh khi
 // gắn nút qua API, nên thay bằng link m.me ở cuối nội dung (khách bấm vẫn mở Messenger của Page).
 App.messengerLink = page => `https://m.me/${encodeURIComponent(String(page.id))}`;
-App.withMessengerLine = (page, text) => { const link = App.messengerLink(page); return String(text || '').includes(link.replace('https://', '')) ? String(text || '') : `${String(text || '').trimEnd()}${text ? '\n\n' : ''}💬 Nhắn tin cho Page: ${link}`; };
+App.withMessengerLine = (page, text) => { const link = App.messengerLink(page); return App.withZaloLine(String(text || '').includes(link.replace('https://', '')) ? String(text || '') : `${String(text || '').trimEnd()}${text ? '\n\n' : ''}💬 Nhắn tin cho Page: ${link}`); };
+// Số Zalo ghi ở cuối mọi bài đăng ('' = không ghi), mỗi máy nhớ riêng; giống withZaloLine bên app Android.
+App.zaloPhone = () => local.get('postZaloPhone') ?? '0899779488';
+// link = false: chỉ ghi số (Instagram không bấm được link trong bài).
+App.withZaloLine = (text, link = true) => { const p = App.zaloPhone(), t = String(text || '').trimEnd(); if (!p || t.includes(link ? 'zalo.me/' + p : p)) return String(text || '');
+  return `${t}${!t ? '' : /https:\/\/m\.me\/\S+$/.test(t) ? '\n' : '\n\n'}📱 Zalo: ${link ? 'https://zalo.me/' : ''}${p}`; };
+// '' = để trống, null = sai số.
+App.cleanZaloPhone = s => { const d = String(s || '').replace(/[\s.\-()+]/g, '').replace(/^84/, '0'); return !d ? '' : /^0\d{9}$/.test(d) ? d : null; };
+// Ô sửa số Zalo, dùng ở trình soạn bài, Đăng 3 nền tảng và Cài đặt.
+App.zaloField = onchange => h('label', { className: 'row', style: 'gap:8px;margin:6px 0' }, 'Link Zalo ở cuối mọi bài:',
+  h('input', { type: 'tel', className: 'zalo-phone', style: 'width:150px', value: App.zaloPhone(), placeholder: 'Để trống = tắt', 'aria-label': 'Số Zalo ở cuối bài', onchange: e => {
+    const p = App.cleanZaloPhone(e.target.value); if (p === null) { e.target.value = App.zaloPhone(); return toast('Số Zalo gồm 10 số, bắt đầu bằng 0. Chưa lưu.', 5000); }
+    local.set('postZaloPhone', p); document.querySelectorAll('.zalo-phone').forEach(x => { x.value = p; }); toast(p ? 'Đã lưu số Zalo ' + p : 'Đã tắt dòng Zalo.'); onchange?.(); } }));
 // Bài có ảnh + nút "Gửi tin nhắn" thật: Graph API đăng bài thường xoá ảnh khi gắn nút, nên làm như Business Suite:
 // tạo mẫu quảng cáo (không chạy quảng cáo, không tốn tiền) → Facebook sinh một bài ẩn của Page có ảnh + nút →
 // đăng bài ẩn đó lên Page (ngay, hoặc máy chủ bot đăng đúng giờ hẹn). Cần quyền ads_management và một tài khoản quảng cáo.
@@ -658,7 +670,7 @@ App.publish = async (page, text, imageData, when = 0, options = {}) => {
   // Nhiều ảnh (2–10): tải từng ảnh ẩn rồi đăng 1 bài. Facebook không cho nút trên bài nhiều ảnh → thêm dòng link m.me.
   if (Array.isArray(imageData) && imageData.length < 2) imageData = imageData[0] || '';
   const isVideo = typeof imageData === 'string' ? imageData.startsWith('data:video/') : !!imageData?.type?.startsWith('video/');
-  if (!options.messageButton || Array.isArray(imageData) || isVideo) text = App.withMessengerLine(page, text);
+  if (!options.messageButton || Array.isArray(imageData) || isVideo) text = App.withMessengerLine(page, text); else text = App.withZaloLine(text);
   if (Array.isArray(imageData)) {
     const ids = [];
     for (const src of imageData.slice(0, 10)) {

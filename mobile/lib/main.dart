@@ -20,7 +20,7 @@ import 'goldtime.dart' show resyncPostReminders;
 import 'more.dart';
 import 'assets.dart' show AssetsScreen, orderAskedPost;
 import 'notify.dart' show initNotify, launchData, launchNewPost, onBankTap, onNewPostTap, onPostReminderTap;
-import 'post.dart' show PostScreen;
+import 'post.dart' show PostScreen, loadZaloPhone;
 import 'posts.dart' show PostsScreen, postsKey;
 import 'pricelist.dart';
 import 'inbox.dart';
@@ -262,6 +262,7 @@ void main() {
   };
   onPostReminderTap = () => navKey.currentState?.push(MaterialPageRoute(builder: (_) => const PostScreen()));
   Watch.init(() => session.token);
+  loadZaloPhone();
   onBankTap = () => navKey.currentState?.push(MaterialPageRoute(builder: (_) => const BankLogScreen()));
   onNewPostTap = (d, order) =>
       order ? orderAskedPost(d).catchError((_) {}) : navKey.currentState?.push(MaterialPageRoute(builder: (_) => const AssetsScreen()));
