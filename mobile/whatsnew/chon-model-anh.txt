@@ -1,0 +1,6 @@
+TÍNH NĂNG MỚI
+• Đăng bài › ⚙ › Cloudflare: **chọn được model vẽ ảnh**. Mỗi model ghi rõ số ảnh miễn phí mỗi ngày và giá nếu mua thêm.
+SỬA LỖI
+• Ảnh Cloudflare: không liên quan tới bài
+Trước: Ảnh hay vẽ hình tượng trưng như la bàn, không liên quan tới bài.
+Sau: AI vẽ đúng tình huống trong bài, màu sắc và ánh sáng chăm chút hơn.

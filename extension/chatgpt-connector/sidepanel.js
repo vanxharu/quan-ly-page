@@ -117,13 +117,15 @@
     }catch(error){notice(error.message,true);}
   }
   $('saveSettings').onclick=()=>saveSettings();$('resetSettings').onclick=()=>saveSettings(true);
-  async function drawCloud(){const c=await call('PANEL_CLOUD_GET');$('cloudOn').checked=c.on;$('cloudText').checked=c.text;$('cloudAccount').value=c.account;$('cloudToken').value='';$('cloudToken').placeholder=c.hasToken?'Đã lưu. Để trống nếu không đổi':'Dán mã API Cloudflare';}
+  for(const [id,name,note] of CloudImage.IMAGE_MODELS)$('cloudModel').add(new Option(name+' · '+note.split(' · ')[1],id));
+  const modelNote=()=>{$('cloudModelNote').textContent=CloudImage.IMAGE_MODELS.find(m=>m[0]===$('cloudModel').value)[2]+'.';};$('cloudModel').onchange=modelNote;
+  async function drawCloud(){const c=await call('PANEL_CLOUD_GET');$('cloudOn').checked=c.on;$('cloudText').checked=c.text;$('cloudModel').value=c.model||CloudImage.IMAGE_MODELS[0][0];modelNote();$('cloudAccount').value=c.account;$('cloudToken').value='';$('cloudToken').placeholder=c.hasToken?'Đã lưu. Để trống nếu không đổi':'Dán mã API Cloudflare';}
   $('cloudSave').onclick=async()=>{
     const say=(text,error=false)=>{$('cloudStatus').textContent=text;$('cloudStatus').className=error?'hint error':'hint';},on=$('cloudOn').checked||$('cloudText').checked,text=$('cloudText').checked;$('cloudSave').disabled=true;$('cloudSample').hidden=true;
-    try{await call('PANEL_CLOUD_SAVE',{config:{on,text,account:$('cloudAccount').value,token:$('cloudToken').value}});await drawCloud();
+    try{await call('PANEL_CLOUD_SAVE',{config:{on,text,model:$('cloudModel').value,account:$('cloudAccount').value,token:$('cloudToken').value}});await drawCloud();
       if(!on)say('Đã lưu. Ảnh tạo bằng ChatGPT.');
       else{let wrote='';if(text){say('Đã lưu. Đang viết thử…');wrote='Câu viết thử: '+await CloudImage.write(await cloudConf(),'Viết đúng một câu tiếng Việt dưới 15 từ mời khách ghé quán cà phê sáng nay. Chỉ trả về câu đó.')+' ';}
-        say(wrote+'Đang tạo ảnh thử, khoảng 10 giây…');$('cloudSample').src=(await call('PANEL_CLOUD_TEST')).imageData;$('cloudSample').hidden=false;say(wrote+(text?'Dùng được. Từ lượt tạo sau, bài và ảnh làm bằng Cloudflare.':'Dùng được. Từ lượt tạo sau, ảnh vẽ bằng Cloudflare.'));}
+        say(wrote+'Đang tạo ảnh thử, có thể mất tới 1 phút…');$('cloudSample').src=await CloudImage.make(await cloudConf(),'Quán vắng khách vào buổi chiều\nChủ quán ngồi nhìn ra cửa, chưa biết làm sao để khách quen quay lại.',P.settings(state.studioSettings).imagePrompt,90000);$('cloudSample').hidden=false;say(wrote+(text?'Dùng được. Từ lượt tạo sau, bài và ảnh làm bằng Cloudflare.':'Dùng được. Từ lượt tạo sau, ảnh vẽ bằng Cloudflare.'));}
     }catch(error){say(error.message,true);}finally{$('cloudSave').disabled=false;}
   };
   $('cloudText').onchange=e=>{if(e.target.checked)$('cloudOn').checked=true;};$('cloudOn').onchange=e=>{if(!e.target.checked)$('cloudText').checked=false;};
@@ -143,7 +145,7 @@
         }
         if(input.images){
           await send('PROGRESS',{text:`Cloudflare đang vẽ ảnh ${name}…`});
-          try{await send('IMAGE_RESULT',{key:item.key,data:await CloudImage.make(conf,post.text,input.settings.imagePrompt)});}
+          try{await send('IMAGE_RESULT',{key:item.key,data:await CloudImage.make(conf,post.text,input.settings.imagePrompt,90000)});}
           catch(e){await send('IMAGE_RESULT',{key:item.key,error:e.message});throw e;}
         }
         await send('COMMIT_POST',{key:item.key});({input,index}=await send('NEXT_ITEM',{key:item.key}));

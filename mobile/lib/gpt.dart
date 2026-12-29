@@ -49,7 +49,7 @@ const safeImageRules =
 
 /// Cài đặt ChatGPT: nguồn (tài khoản ChatGPT / khoá API), khoá API (bộ nhớ an toàn), mô hình và prompt (SharedPreferences).
 class GptSettings {
-  String apiKey, textModel, imageModel, postPrompt, imagePrompt, cfAccount, cfToken;
+  String apiKey, textModel, imageModel, postPrompt, imagePrompt, cfAccount, cfToken, cfImageModel;
   bool cloudText; // viết bài bằng Cloudflare; khi bật thì ảnh cũng vẽ bằng Cloudflare
   bool cloudImage; // vẽ ảnh bằng Cloudflare (miễn phí) thay cho ChatGPT, dù bài viết bằng nguồn nào
   bool useApi; // false: tài khoản ChatGPT đăng nhập trong app (mặc định)
@@ -64,6 +64,7 @@ class GptSettings {
     bool cloudImage = false,
     this.cfAccount = '',
     this.cfToken = '',
+    this.cfImageModel = '',
   }) : cloudImage = cloudImage || cloudText;
 
   static const _secure = FlutterSecureStorage();
@@ -81,6 +82,7 @@ class GptSettings {
       cloudText: p.getBool('cfTextOn') ?? false,
       cloudImage: p.getBool('cfImageOn') ?? false,
       cfAccount: s('cfAccount', ''),
+      cfImageModel: s('cfImageModel', ''),
       cfToken: (await _secure.read(key: 'cfToken')) ?? '',
     );
   }
@@ -94,6 +96,7 @@ class GptSettings {
     await p.setBool('cfTextOn', cloudText);
     await p.setBool('cfImageOn', cloudImage);
     await p.setString('cfAccount', cfAccount.trim());
+    await p.setString('cfImageModel', cfImageModel);
     await p.setBool('gptUseApi', useApi);
     await p.setString('gptTextModel', textModel.trim());
     await p.setString('gptImageModel', imageModel.trim());
