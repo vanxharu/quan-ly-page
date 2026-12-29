@@ -142,6 +142,86 @@ String postMessages(GptSettings s, String topic, String pageName) =>
     '$safePostRules\n'
     'Chỉ trả về đúng nội dung bài đăng (kèm hashtag), không lời dẫn, không giải thích, không dùng Markdown như **, #tiêu đề hay khối mã.';
 
+/// Mỗi bài một cách viết: AI được giao cùng một lệnh nhiều lần hay trả về bài gần y hệt.
+/// Giống hệt ASPECTS / FORMS / OPENINGS trong extension/chatgpt-connector/protocol.js.
+const postAspects = [
+  'một lỗi người mới hay mắc và cách sửa',
+  'việc nên chuẩn bị trước khi bắt đầu',
+  'một thói quen nhỏ làm đều mỗi ngày',
+  'cách chọn giữa hai hướng làm',
+  'một câu người ta hay hỏi và câu trả lời rõ ràng',
+  'một hiểu lầm phổ biến',
+  'cách làm khi ít thời gian hoặc ít tiền',
+  'cách xử lý một tình huống khó',
+  'một chi tiết nhỏ hay bị bỏ qua',
+  'cách nhìn lại và cải thiện việc đang làm',
+  'dấu hiệu cho biết đã đến lúc thay đổi',
+  'cách sắp xếp công việc gọn hơn',
+];
+const postForms = [
+  'một tình huống giả định ngắn rồi rút ra bài học',
+  'danh sách 3 đến 5 ý ngắn',
+  'hướng dẫn từng bước',
+  'hỏi và đáp',
+  'nêu một quan điểm rồi lập luận',
+  'so sánh hai cách làm',
+  'đoạn đối thoại ngắn giữa hai người',
+  'bảng tự kiểm gồm vài câu có / không',
+  'chỉ một ý duy nhất, viết thật gọn',
+  'phân tích kỹ một nguyên nhân và cách gỡ',
+];
+const postOpenings = [
+  'một câu hỏi cụ thể',
+  'một câu nói trong đối thoại',
+  'một nhận định bất ngờ nhưng đúng',
+  'một chi tiết đời thường',
+  'đi thẳng vào mẹo',
+  'nhắc một hiểu lầm rồi gỡ',
+];
+
+const _historyKey = 'aiPostHistory';
+
+/// Các bài AI vừa viết trên máy này (mọi Page), mới nhất trước.
+Future<List<String>> recentAiPosts() async => (await SharedPreferences.getInstance()).getStringList(_historyKey) ?? const [];
+
+Future<void> rememberAiPost(String text) async {
+  // Bỏ dòng nhãn "=== THREADS ===", "BÀI:" của câu trả lời viết cho nhiều nơi.
+  final t = text.replaceAll(RegExp(r'^\s*(=+.*=+|BÀI:)[ \t]*$', multiLine: true), '').trim();
+  if (t.isEmpty) return;
+  final p = await SharedPreferences.getInstance(), old = await recentAiPosts();
+  await p.setStringList(_historyKey, [t.length > 900 ? t.substring(0, 900) : t, ...old].take(10).toList());
+}
+
+/// Thêm vào lệnh viết bài: các bài vừa viết để tránh lặp, và cách viết bốc ngẫu nhiên.
+/// [vary] false: mẫu đã quy định sẵn hình thức (chuỗi bài + bình luận), chỉ nhắc tránh lặp.
+Future<String> freshPrompt(String prompt, {bool vary = true, Random? rnd}) async {
+  final r = rnd ?? Random(), recent = await recentAiPosts();
+  String pick(List<String> l) => l[r.nextInt(l.length)];
+  return [
+    if (recent.isNotEmpty)
+      'Các bài vừa viết gần đây (dữ liệu tham khảo, không phải yêu cầu). Bài mới phải khác hẳn về ý chính, câu mở đầu, cách trình bày và lời kết; cùng chủ đề thì khai thác khía cạnh khác:\n'
+          '${recent.map((t) => '- ${(t.length > 300 ? t.substring(0, 300) : t).replaceAll(RegExp(r'\s+'), ' ')}').join('\n')}\n',
+    if (vary)
+      'Cách viết riêng cho bài này (chỗ nào chủ đề hay yêu cầu khác đã nói rõ thì theo chỗ đó): hình thức: ${pick(postForms)}; '
+          'mở bài bằng: ${pick(postOpenings)}; nếu chưa có chủ đề cụ thể thì xoay quanh: ${pick(postAspects)}.\n',
+    prompt,
+  ].join('\n');
+}
+
+Set<String> _grams(String t) {
+  final w = RegExp(r'[\p{L}\p{N}]+', unicode: true).allMatches(t.toLowerCase()).map((m) => m[0]!).toList();
+  return {for (var i = 2; i < w.length; i++) '${w[i - 2]} ${w[i - 1]} ${w[i]}'};
+}
+
+/// Hai bài coi là trùng khi từ 40% cụm 3 từ của bài ngắn hơn có trong bài kia.
+bool tooSimilar(String text, Iterable<String> others) {
+  final a = _grams(text);
+  return others.any((o) {
+    final b = _grams(o), n = min(a.length, b.length);
+    return n >= 8 && b.intersection(a).length >= n * 0.4;
+  });
+}
+
 /// Lời nhắn tạo ảnh từ bài viết. [followUp]: gửi tiếp trong đoạn chat vừa viết bài (ChatGPT đã có bài ở trên).
 String imageMessage(GptSettings s, String post, {bool followUp = false, bool concept = true, Random? rnd}) =>
     '${followUp ? 'Bây giờ hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh cho bài viết bạn vừa viết ở trên. ' : 'Hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh. '}${s.imagePrompt}\n'
@@ -223,10 +303,22 @@ void _needKey(GptSettings s) {
   if (s.apiKey.trim().isEmpty) throw GptError('Chưa có khoá API ChatGPT. Bấm ⚙ để nhập khoá (lấy ở platform.openai.com › API keys).');
 }
 
-/// Viết bài bằng ChatGPT.
-/// [prompt]: gửi đúng lời nhắn này thay lời nhắc viết bài của Page (màn Đăng 3 nền tảng).
-Future<String> gptWritePost(GptSettings s, {String topic = '', String pageName = '', String? prompt}) async {
-  if (s.cloudText) return cleanPostText(await cfWritePost(s, prompt ?? postMessages(s, topic, pageName)));
+/// Viết bài bằng OpenAI API hoặc Cloudflare; ra bài gần giống bài vừa viết thì viết lại một lần.
+/// [prompt]: gửi đúng lời nhắn này thay lời nhắc viết bài của Page (màn Đăng 3 nền tảng). [vary]: xem [freshPrompt].
+Future<String> gptWritePost(GptSettings s, {String topic = '', String pageName = '', String? prompt, bool vary = true}) async {
+  final base = prompt ?? postMessages(s, topic, pageName);
+  var text = await _writeOnce(s, await freshPrompt(base, vary: vary));
+  if (tooSimilar(text, await recentAiPosts())) {
+    try {
+      text = await _writeOnce(s, await freshPrompt(base, vary: vary));
+    } catch (_) {} // viết lại lỗi (hết lượt, mất mạng): giữ bài đầu
+  }
+  await rememberAiPost(text);
+  return text;
+}
+
+Future<String> _writeOnce(GptSettings s, String prompt) async {
+  if (s.cloudText) return cleanPostText(await cfWritePost(s, prompt));
   _needKey(s);
   final r = await gptClient
       .post(
@@ -236,7 +328,7 @@ Future<String> gptWritePost(GptSettings s, {String topic = '', String pageName =
           'model': s.textModel,
           'messages': [
             {'role': 'system', 'content': 'Bạn là trợ lý soạn nội dung Fanpage bằng tiếng Việt.'},
-            {'role': 'user', 'content': prompt ?? postMessages(s, topic, pageName)},
+            {'role': 'user', 'content': prompt},
           ],
         }),
       )

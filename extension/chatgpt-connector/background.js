@@ -84,7 +84,8 @@ const getJob=async()=> (await StudioStorage.session.get('job')).job || null;
 const save=async job=>{await StudioStorage.session.set({job});if(job.mode==='panel')await StudioStorage.local.set({panelJob:job});};
 async function attachHistory(input,catalog){
   const history=(await StudioStorage.local.get('marketingHistoryV1')).marketingHistoryV1||{};
-  for(const item of input.items){const page=catalog?.pages.find(p=>p.id===item.pageId);item.recentPosts=P.recentPosts([...(history[item.pageId]||[]),...(page?.recentPosts||[]),...(item.recentPosts||[])]);}
+  for(const item of input.items){const page=catalog?.pages.find(p=>p.id===item.pageId);item.recentPosts=P.recentPosts([...(history[item.pageId]||[]),...(page?.recentPosts||[]),...(item.recentPosts||[])]);
+    item.otherPosts=P.recentPosts(Object.entries(history).filter(([id])=>id!==item.pageId).flatMap(([,list])=>list)).map(x=>x.text.slice(0,300));}
 }
 async function rememberPosts(posts){
   const history=(await StudioStorage.local.get('marketingHistoryV1')).marketingHistoryV1||{};
