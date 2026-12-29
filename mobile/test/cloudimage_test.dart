@@ -128,7 +128,7 @@ void main() {
     final run = gptWritePost(GptSettings(cloudText: true, cfAccount: 'a' * 32, cfToken: 'token_token_token_token'), prompt: 'Lời nhắc riêng');
     await t.pump(const Duration(seconds: 1));
     expect(find.textContaining('Viết bài: đang chờ'), findsOneWidget);
-    expect(find.textContaining('Gửi: Lời nhắc riêng'), findsOneWidget);
+    expect(find.textContaining('Gửi: Cách viết riêng cho bài này'), findsOneWidget);
     answer.complete(http.Response.bytes(utf8.encode('{"result":{"response":"Bài xong"}}'), 200));
     await run;
     await t.pump();
@@ -136,6 +136,7 @@ void main() {
     await t.tap(find.text('Nhận: Bài xong'));
     await t.pumpAndSettle();
     expect(find.text('Cloudflare trả về'), findsOneWidget);
+    expect(find.textContaining('Lời nhắc riêng'), findsOneWidget);
     cfLive.value = [];
   });
 
