@@ -6,7 +6,7 @@ assert.equal(C.headline('Đừng vội giảm giá khi quán vắng. '+'Hãy h�
 assert.ok(C.headline('chữ tiếng Việt '.repeat(20)).length<=91);assert.equal(C.headline('#mot #hai'),'');
 assert.equal(C.phone(P.IMAGE_PROMPT),'0899779488');assert.equal(C.phone('mã 10899779488123'),'');
 assert.deepEqual(C.wrap(t=>t.length,'một hai ba bốn',7),['một hai','ba bốn']);
-const account='a'.repeat(32),token='token_token_token_token',conf={on:true,text:false,account,token,model:C.IMAGE_MODELS[0][0]};
+const account='a'.repeat(32),token='token_token_token_token',conf={on:true,text:false,account,token,model:C.IMAGE_MODELS[0][0],agnes:''};
 assert.deepEqual(C.config({on:true,account:' '+account+' ',token:''},conf),conf); // để trống mã = giữ mã cũ
 assert.throws(()=>C.config({on:true,account:'b'.repeat(32),token:''},conf),/mã API/); // đổi tài khoản thì phải dán mã mới
 assert.throws(()=>C.config({on:true,account:'../x',token}),/32 ký tự/);assert.equal(C.config({on:false},conf).on,false);
@@ -31,10 +31,16 @@ assert.equal(C.ready({...conf,on:false}),false);
   for(const x of [P.SAFE_IMAGE,'Bài mẫu','Ảnh riêng',C.DIRECT])assert.ok(gpt.input.prompt.includes(x));
   calls.length=0;answers=[json(200,{result:{response:'A shop.'}}),json(200,{result:{image:'https://x.example/a.jpg'}}),{ok:false}];await assert.rejects(C.make({...conf,model:'meta/muse-image-2.0'},'Bài',''),/x\.example/);
   assert.deepEqual(JSON.parse(calls[1].o.body).input,{prompt:'A shop.'+C.NO_TEXT,size:'1280x1024',output_format:'jpeg',n:1});
+  // Agnes: mã riêng, chỉ nhận đoạn tả cảnh; lỗi thì về Cloudflare, sai mã thì báo.
+  const ag=C.config({...conf,model:'agnes-image-2.5-flash',agnes:'agnes_key_123456'});assert.equal(C.config({...ag,agnes:''},ag).agnes,ag.agnes);assert.throws(()=>C.config({...ag,agnes:''}),/mã API Agnes/);
+  const scene=json(200,{result:{response:'A shop.'}});calls.length=0;answers=[scene,json(429,{error:{message:'busy'}}),json(429,{errors:[{code:3036}]})];await assert.rejects(C.make(ag,'Bài',''),/7 giờ sáng/);
+  assert.equal(calls[1].url,'https://apihub.agnes-ai.com/v1/images/generations');assert.equal(calls[1].o.headers.Authorization,'Bearer agnes_key_123456');
+  assert.deepEqual(JSON.parse(calls[1].o.body),{model:'agnes-image-2.5-flash',prompt:'A shop.'+C.NO_TEXT,size:'2K',ratio:'4:3',return_base64:true});assert.ok(calls[2].url.endsWith(C.IMAGE_MODELS[0][0])&&calls[2].o.headers.Authorization==='Bearer '+token);
+  answers=[scene,json(401,{})];await assert.rejects(C.make(ag,'Bài',''),/Agnes không nhận mã/);
   // Nhật ký có nội dung gửi và nhận, ảnh thay bằng dung lượng, không có mã API.
-  const saved={};globalThis.chrome={storage:{local:{get:async k=>({[k]:saved[k]}),set:async o=>void Object.assign(saved,o)}}};
+  const saved={};globalThis.chrome={storage:{local:{get:async k=>({[k]:saved[k]}),set:async o=>{(saved.states??=[]).push(o.cloudLogV1[0].ok);Object.assign(saved,o);}}}};
   answers=[json(200,{result:{response:'Dòng một\nDòng hai',image:'A'.repeat(4096)}})];await C.write(conf,'Lời nhắc riêng');
-  const [row]=saved.cloudLogV1;assert.ok(row.ok&&row.sent.includes('Lời nhắc riêng')&&row.got.includes('Dòng một\nDòng hai')&&row.got.includes('[ảnh 3 KB]')&&!JSON.stringify(row).includes(token));delete globalThis.chrome;
+  const [row]=saved.cloudLogV1;assert.ok(row.ok&&row.step==='Viết bài'&&row.sentBrief.startsWith('Lời nhắc riêng')&&row.gotBrief==='Dòng một Dòng hai'&&saved.cloudLogV1.length===1&&row.sent.includes('Lời nhắc riêng')&&row.got.includes('Dòng một\nDòng hai')&&row.got.includes('[ảnh 3 KB]')&&!JSON.stringify(row).includes(token));assert.deepEqual(saved.states,[null,true]);delete globalThis.chrome; // hiện ngay lúc gửi, rồi mới có kết quả
   // Viết bài: Gemma cắt giữa chừng thì Llama viết lại; luôn dặn không bịa nguồn.
   calls.length=0;answers=[json(200,{success:true,result:{choices:[{message:{content:'Bài dở'},finish_reason:'length'}]}}),json(200,{success:true,result:{response:'Bài đủ'}})];
   assert.equal(await C.write(conf,'Viết bài'),'Bài đủ');

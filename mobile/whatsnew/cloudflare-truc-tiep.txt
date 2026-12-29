@@ -1,0 +1,2 @@
+TÍNH NĂNG MỚI
+• Đăng bài và Tạo nhiều bài: khung **App đang làm gì với Cloudflare** hiện ngay lúc chạy. Thấy đang ở bước nào, bài thứ mấy, vừa gửi gì, chờ bao nhiêu giây, vừa nhận về gì. Chạm một dòng để xem đầy đủ.

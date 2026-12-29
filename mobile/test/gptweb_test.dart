@@ -242,7 +242,8 @@ void main() {
           return true;
         }
         if (e.contains("return 'sent'")) return typed ? 'typed' : 'empty';
-        if (e.contains('data-message-complete')) return {'t': '', 'busy': false, 'err': '', 'page': 'đoạn chat cũ ⟦/GH9030⟧', 'ans': ''};
+        // Mã thật là số ngẫu nhiên từ 1000: GH0030 không bao giờ trùng.
+        if (e.contains('data-message-complete')) return {'t': '', 'busy': false, 'err': '', 'page': 'đoạn chat cũ ⟦/GH0030⟧', 'ans': ''};
         return null;
       },
     )..pace = 0;

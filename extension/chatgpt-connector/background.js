@@ -141,7 +141,7 @@ async function handle(m,sender) {
   if(panelSender(sender)&&!cloudRun){
     if(m.type==='PANEL_SAVE_SETTINGS'){const job=await getJob();if(updatingExtension||job&&['opening','running'].includes(job.status))throw Error('Chờ lượt tạo hoặc cập nhật hoàn tất trước khi đổi cài đặt.');const settings=P.settings(m.settings);await StudioStorage.local.set({studioSettings:settings});return {ok:true,settings};}
     // Mã API Cloudflare chỉ nằm trong bộ nhớ tiện ích; bảng và trang web không đọc lại được.
-    if(m.type==='PANEL_CLOUD_GET'){const c=await cloudConfig();return {ok:true,on:c.on===true,text:c.text===true,model:c.model||'',account:c.account||'',hasToken:!!c.token};}
+    if(m.type==='PANEL_CLOUD_GET'){const c=await cloudConfig();return {ok:true,on:c.on===true,text:c.text===true,model:c.model||'',account:c.account||'',hasToken:!!c.token,hasAgnes:!!c.agnes};}
     if(m.type==='PANEL_CLOUD_SAVE'){await StudioStorage.local.set({cloudImageV1:CloudImage.config(m.config,await cloudConfig())});return {ok:true};}
     if(m.type==='PANEL_UPDATE'){
       const job=await getJob();if(updatingExtension)throw Error('Tiện ích đang cập nhật.');

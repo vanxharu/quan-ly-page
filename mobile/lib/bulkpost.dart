@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'api.dart';
 import 'assets.dart' show autoOrderNewPost;
 import 'baostar.dart' show BaostarStore, usdRate;
+import 'cflog.dart';
 import 'goldtime.dart';
 import 'gpt.dart';
 import 'gptweb.dart';
@@ -402,6 +403,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         for (final p in sel) (page: p, nth: nth),
     ];
     stop = false;
+    cfLive.value = [];
     var made = 0;
     // Chạy tiếp khi ra ngoài app / tắt màn hình (thông báo "Đang tạo…"), báo một lần khi xong cả lượt.
     await GptWebScreenBg.start('Đang tạo ${jobs.length} bài…');
@@ -414,6 +416,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
           working = 'Đang tạo bài ${k + 1}/${jobs.length} cho ${job.page.name}…';
           prog = k / jobs.length;
         });
+        cfJob = 'Bài ${k + 1}/${jobs.length} · ';
         await GptWebScreenBg.update(working);
         final topic = bulkTopic(list, k, job.nth, perPage);
         String? text;
@@ -488,6 +491,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         saveDraft();
       }
     } finally {
+      cfJob = '';
       _generating = null;
       run.complete();
       await GptWebScreenBg.stop(made > 0 ? 'Đã tạo xong $made bài. Bấm để mở app.' : '');
@@ -920,7 +924,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             textCapitalization: TextCapitalization.sentences,
             decoration: const InputDecoration(
               labelText: 'Chủ đề (mỗi dòng một chủ đề)',
-              hintText: 'Để trống: ChatGPT tự chọn chủ đề khác nhau cho từng bài',
+              hintText: 'Để trống: AI tự chọn chủ đề khác nhau cho từng bài',
               border: OutlineInputBorder(),
             ),
           ),
@@ -928,7 +932,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             contentPadding: EdgeInsets.zero,
             value: withImage,
             onChanged: lock ? null : (v) => setState(() => withImage = v),
-            title: const Text('Kèm ảnh ChatGPT cho mỗi bài'),
+            title: const Text('Kèm ảnh AI cho mỗi bài'),
             subtitle: const Text('Tắt để tạo nhanh hơn (chỉ chữ), thêm ảnh sau.', style: TextStyle(color: Bs.text2, fontSize: 13)),
           ),
           Text(
@@ -940,7 +944,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
           FilledButton.icon(
             onPressed: lock || sel == 0 ? null : generate,
             icon: const Icon(Icons.auto_awesome),
-            label: Text('Tạo ${sel * perPage} bài bằng ChatGPT'),
+            label: Text('Tạo ${sel * perPage} bài bằng AI'),
           ),
           if (lock)
             Padding(
@@ -955,6 +959,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                 ],
               ),
             ),
+          const CfLivePanel(),
           const SizedBox(height: 16),
           Row(
             children: [
