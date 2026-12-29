@@ -96,16 +96,20 @@ Bài vừa viết cho các Page khác, cũng không được viết giống (d�
       }
     }return '';
   }
-  const imagePrompt = (post,options) => `Hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh của ChatGPT. ${settings(options).imagePrompt}
+  // Giống hệt imageMatchRules trong mobile/lib/gpt.dart.
+  const IMAGE_MATCH='Yêu cầu quan trọng nhất: ảnh phải sát nội dung và đúng ý chính của bài viết trên, để người chưa đọc bài nhìn ảnh cũng đoán được bài nói gì. Tự chọn cảnh từ chính nội dung bài, không vẽ cảnh chung chung dùng cho bài nào cũng được.';
+  const imagePrompt = (post,options) => `Hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh của ChatGPT cho bài viết sau.
 Bài viết vừa tạo cho Page ${clean(post.pageName,300)}:\n${post.text.slice(0,5000)}
-Làm theo tỉ lệ và phong cách được yêu cầu ở trên. Khi chưa quy định cụ thể, tự chọn ngôn ngữ thị giác phù hợp: hình ảnh ẩn dụ, minh hoạ, đồ hoạ, 3D hoặc cách kết hợp sáng tạo. Tự quyết định có thêm tiêu đề hay không và bố trí ra sao; mỗi bài có thể mang một ngôn ngữ hình ảnh riêng. Đạt chất lượng cao nhất công cụ hỗ trợ, sắc nét và thể hiện đúng thông điệp bài viết bằng hình ảnh nguyên bản.
+${IMAGE_MATCH}
+Cách trình bày: ${settings(options).imagePrompt}
+Làm theo tỉ lệ và phong cách được yêu cầu ở trên. Khi chưa quy định cụ thể, tự chọn cách vẽ phù hợp: minh hoạ, đồ hoạ, 3D hoặc cách kết hợp sáng tạo. Tự quyết định có thêm tiêu đề hay không và bố trí ra sao; mỗi bài có thể mang một ngôn ngữ hình ảnh riêng. Đạt chất lượng cao nhất công cụ hỗ trợ, sắc nét và thể hiện đúng thông điệp bài viết bằng hình ảnh nguyên bản.
 Giữ chính xác số điện thoại 0899779488 trong ảnh. Nếu dùng thêm chữ, hãy viết đúng tiếng Việt, chọn kiểu chữ dễ đọc và kiểm tra chính tả, dấu, từng chữ số trước khi hoàn tất. Để chữ nằm trọn trong ảnh, rõ ràng trên điện thoại. Tổng toàn bộ chữ và số bắt buộc DƯỚI 25% diện tích ảnh.
-NHÂN VẬT: có thể không có nhân vật (chỉ đồ vật, biểu tượng, đồ hoạ). Nếu có nhân vật thì BẮT BUỘC theo phong cách rõ ràng không phải ảnh chụp: hoạt hình, minh hoạ phẳng, 3D kiểu đồ chơi/chibi, linh vật, con vật cách điệu hoặc tranh vẽ — TUYỆT ĐỐI không vẽ người giống thật, không theo kiểu ảnh chụp, không giống người nổi tiếng. Mỗi ảnh một nhân vật mới khác hẳn ảnh trước (ngoại hình, màu sắc, phong cách), không lặp lại nhân vật cũ.
+NHÂN VẬT: có thể không có nhân vật (chỉ đồ vật có trong tình huống của bài). Nếu có nhân vật thì BẮT BUỘC theo phong cách rõ ràng không phải ảnh chụp: hoạt hình, minh hoạ phẳng, 3D kiểu đồ chơi/chibi, linh vật, con vật cách điệu hoặc tranh vẽ — TUYỆT ĐỐI không vẽ người giống thật, không theo kiểu ảnh chụp, không giống người nổi tiếng. Mỗi ảnh một nhân vật mới khác hẳn ảnh trước (ngoại hình, màu sắc, phong cách), không lặp lại nhân vật cũ.
 ${SAFE_IMAGE}
 Chỉ tạo đúng MỘT ảnh cho bài này, không tạo ảnh cho các bài khác.`;
   const sourceIssue=text=>/"error"\s*:\s*"reddit_unavailable"/.test(String(text||''));
   // ChatGPT báo hết lượt / đạt giới hạn (tạo ảnh hoặc nhắn tin). Chỉ xét câu ngắn, không xét bài viết dài. Giống isGptLimit của app Android.
   const isLimit=text=>{const t=String(text||'').trim();return !!t&&t.length<=800&&/(hit|reached|exceeded) (the |your |our )?(free plan |daily |usage )?limit|usage cap|limit for (image|message)|you'?ve hit|upgrade to (chatgpt )?(plus|go|pro) to (keep|continue|create)|try again (tomorrow|after|in \d)|đạt (đến )?giới hạn|hết lượt|vượt (quá )?giới hạn|hạn mức (tạo|sử dụng)|thử lại (vào |sau )*(\d|ngày mai)/i.test(t);};
-  return {website,imageURL,validate,prompt,parse,findResponse,imagePrompt,POST_PROMPT,IMAGE_PROMPT,SAFE_POST,SAFE_IMAGE,WORKFLOW,recentPosts,sources,sourceIssue,vary,tooSimilar,ASPECTS,FORMS,OPENINGS,isLimit,settings,gptHomeURL};
+  return {website,imageURL,validate,prompt,parse,findResponse,imagePrompt,POST_PROMPT,IMAGE_PROMPT,IMAGE_MATCH,SAFE_POST,SAFE_IMAGE,WORKFLOW,recentPosts,sources,sourceIssue,vary,tooSimilar,ASPECTS,FORMS,OPENINGS,isLimit,settings,gptHomeURL};
 })();
 if(typeof module!=='undefined') module.exports=MetaAIProtocol;

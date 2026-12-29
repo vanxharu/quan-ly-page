@@ -903,7 +903,7 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
           setState(
             () => error =
                 'Tài khoản ChatGPT ${cur.isEmpty ? '' : '$cur '}hết hạn mức (${e.message.split('\n').first.trim()}). '
-                'Không còn tài khoản nào khác chưa hết hạn mức: thêm tài khoản ở Đăng bài › ⚙ Cài đặt ChatGPT, hoặc thử lại sau.',
+                'Không còn tài khoản nào khác chưa hết hạn mức: thêm tài khoản ở Đăng bài › ⚙ Cài đặt AI, hoặc thử lại sau.',
           );
         }
         done = 'Tài khoản ChatGPT hết hạn mức. Bấm để mở app.';

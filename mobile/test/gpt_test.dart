@@ -1,4 +1,3 @@
-import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quanlypage/gpt.dart';
@@ -51,12 +50,10 @@ void main() {
     expect(samePostId(feed, 'Bài B', now), isNull);
     expect(samePostId(feed.sublist(0, 1), 'Bài A #x', now), isNull);
   });
-  test('hashtags with Vietnamese accents; each image gets a different concept', () {
+  test('hashtags with Vietnamese accents; the image prompt carries the post, never a random subject', () {
     final s = GptSettings();
     expect(s.postPrompt, contains('có dấu'));
     expect(postMessages(s, '', ''), contains('CÓ DẤU'));
-    final a = {for (var i = 0; i < 20; i++) imageMessage(s, 'Bài', rnd: Random(i))};
-    expect(a.length, greaterThan(15));
-    expect(imageMessage(s, 'Bài'), contains('Concept bắt buộc'));
+    expect(imageMessage(s, 'Bài mẫu'), allOf(contains('Bài mẫu'), contains(imageMatchRules), isNot(contains('chủ thể:')), isNot(contains('bối cảnh:'))));
   });
 }

@@ -43,7 +43,7 @@ void main() {
     final why = find.textContaining('chưa có khoá OpenAI');
     await t.tap(find.text('Viết bài + ảnh bằng AI'));
     await settle();
-    expect(find.text('Cài đặt ChatGPT'), findsOneWidget);
+    expect(find.text('Cài đặt AI'), findsOneWidget);
     expect(why.hitTestable(), findsOneWidget);
     await t.tap(find.text('Lưu')); // vẫn thiếu: không đóng bảng
     await settle();
@@ -52,16 +52,33 @@ void main() {
     Rect field(String l) => t.getRect(find.ancestor(of: find.text(l), matching: find.byType(TextField)));
     expect(field('Mô hình tạo ảnh').top - field('Mô hình viết bài').bottom, greaterThanOrEqualTo(12));
 
-    await t.tap(find.text('Cloudflare')); // có mã Cloudflare: viết bài luôn, không cần ChatGPT
+    await t.tap(find.text('Agnes')); // xem tab không đổi hãng đang dùng
+    await settle();
+    expect(find.text('Đang không dùng Agnes.'), findsOneWidget);
+    expect(find.text('Account ID'), findsNothing);
+    Future<void> choose(String label, String name) async {
+      await t.tap(find.ancestor(of: find.text(label), matching: find.byType(DropdownButtonFormField<String>)));
+      await settle();
+      await t.tap(find.text(name).last);
+      await settle();
+    }
+
+    await choose('Ai viết bài', 'Cloudflare'); // có mã Cloudflare: viết bài luôn, không cần ChatGPT
     await settle();
     expect(why, findsNothing);
-    expect(find.text('Vẽ ảnh miễn phí bằng Cloudflare'), findsNothing);
+    expect(find.text('Cloudflare đang được chọn để viết bài và vẽ ảnh.'), findsOneWidget);
     expect(find.text('Account ID'), findsOneWidget);
     await t.tap(find.text('FLUX.2 Klein 4B'));
     await settle();
     await t.tap(find.text('Leonardo Phoenix').last);
     await settle();
     expect(find.textContaining('khoảng 4 ảnh/ngày').hitTestable(), findsOneWidget);
+    await choose('Ai vẽ ảnh', 'Agnes'); // chưa có mã Agnes: Lưu báo thiếu ở đúng tab
+    await t.tap(find.text('Lưu'));
+    await settle();
+    expect(find.textContaining('cần mã API Agnes. Dán mã').hitTestable(), findsOneWidget);
+    expect(find.text('Agnes đang được chọn để vẽ ảnh.'), findsOneWidget);
+    await choose('Ai vẽ ảnh', 'Cloudflare');
     await t.tap(find.text('Lưu'));
     await settle();
     expect(find.text('Thay nội dung đang soạn?'), findsOneWidget); // tạo bài tiếp, không phải bấm lại

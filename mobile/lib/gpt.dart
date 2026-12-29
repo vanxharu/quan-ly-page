@@ -137,7 +137,7 @@ String gptErrorText(int status, String body) {
   try {
     msg = '${(jsonDecode(body) as Map)['error']?['message'] ?? ''}';
   } catch (_) {}
-  if (status == 401) return 'Khoá API ChatGPT sai hoặc đã bị thu hồi. Sửa ở nút ⚙ (Cài đặt ChatGPT).';
+  if (status == 401) return 'Khoá API ChatGPT sai hoặc đã bị thu hồi. Sửa ở nút ⚙ (tab OpenAI).';
   if (status == 429) {
     return RegExp(r'quota|billing', caseSensitive: false).hasMatch(msg)
         ? 'Tài khoản OpenAI hết hạn mức / chưa nạp tiền (platform.openai.com › Billing).'
@@ -241,75 +241,19 @@ bool tooSimilar(String text, Iterable<String> others) {
   });
 }
 
+/// Giống hệt IMAGE_MATCH trong extension/chatgpt-connector/protocol.js.
+const imageMatchRules =
+    'Yêu cầu quan trọng nhất: ảnh phải sát nội dung và đúng ý chính của bài viết trên, để người chưa đọc bài nhìn ảnh cũng đoán được bài nói gì. Tự chọn cảnh từ chính nội dung bài, không vẽ cảnh chung chung dùng cho bài nào cũng được.';
+
 /// Lời nhắn tạo ảnh từ bài viết. [followUp]: gửi tiếp trong đoạn chat vừa viết bài (ChatGPT đã có bài ở trên).
-String imageMessage(GptSettings s, String post, {bool followUp = false, bool concept = true, Random? rnd}) =>
-    '${followUp ? 'Bây giờ hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh cho bài viết bạn vừa viết ở trên. ' : 'Hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh. '}${s.imagePrompt}\n'
-    '${concept ? '${imageConcept(rnd ?? Random())}\n' : ''}'
+String imageMessage(GptSettings s, String post, {bool followUp = false}) =>
+    'Hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh cho bài viết ${followUp ? 'bạn vừa viết ở trên' : 'sau'}.\n'
     'Bài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n'
+    '$imageMatchRules\n'
+    'Cách trình bày: ${s.imagePrompt}\n'
+    'Khi phần trình bày chưa nói rõ thì tự chọn phong cách và màu hợp với bài, khác các ảnh trước.\n'
     'Nếu có nhân vật thì theo phong cách minh hoạ/hoạt hình/3D, không vẽ người giống thật hay giống người nổi tiếng. '
     '\n$safeImageRules';
-
-/// Mỗi ảnh một concept khác hẳn: bốc ngẫu nhiên chủ thể, phong cách, bố cục, bảng màu, bối cảnh (ChatGPT hay lặp một kiểu ảnh).
-const _subjects = [
-  'không có người: chỉ đồ vật / biểu tượng tượng trưng cho thông điệp',
-  'một nhân vật hoạt hình dễ thương (con vật, robot hoặc linh vật)',
-  'nhóm nhiều nhân vật minh hoạ đang tương tác với nhau',
-  'bàn tay / chi tiết cận cảnh, không thấy mặt người',
-  'ẩn dụ thị giác (ví dụ hạt mầm, cây lớn lên, chiếc cầu, la bàn)',
-  'đồ hoạ thông tin: icon, sơ đồ các bước đơn giản',
-  'phong cảnh / không gian kiến trúc có chủ đề liên quan',
-  'sản phẩm / đồ dùng làm việc đặt trong bối cảnh sáng tạo',
-];
-const _styles = [
-  '3D đất sét (clay)',
-  'isometric 3D',
-  'tranh phẳng (flat) tối giản',
-  'màu nước',
-  'cắt giấy nhiều lớp',
-  'poster retro thập niên 80',
-  'neon cyberpunk',
-  'line art nét mảnh trên nền trơn',
-  'pop art truyện tranh',
-  'ảnh tĩnh vật studio (không có người)',
-  'low-poly',
-  'phong cách sticker vui nhộn',
-];
-const _layouts = [
-  'chủ thể lớn ở giữa, nền đơn giản',
-  'chia đôi trái / phải',
-  'góc nhìn từ trên xuống',
-  'cận cảnh sát, chiều sâu mạnh',
-  'bố cục chéo năng động',
-  'nhiều ô nhỏ dạng lưới',
-  'chủ thể lệch một bên, khoảng trống lớn cho chữ',
-];
-const _palettes = [
-  'cam – tím hoàng hôn',
-  'pastel nhẹ',
-  'đen – vàng tương phản mạnh',
-  'xanh lá – kem tự nhiên',
-  'đỏ – trắng nổi bật',
-  'xanh navy – vàng đồng sang trọng',
-  'gradient hồng – xanh ngọc',
-  'đơn sắc một màu chủ đạo',
-];
-const _settings = [
-  'văn phòng sáng tạo',
-  'đường phố đô thị về đêm',
-  'thiên nhiên ngoài trời',
-  'không gian vũ trụ',
-  'quán cà phê',
-  'sân khấu có đèn rọi',
-  'nền trơn trừu tượng',
-  'chợ / cửa hàng nhộn nhịp',
-];
-
-String imageConcept(Random r) {
-  T pick<T>(List<T> l) => l[r.nextInt(l.length)];
-  return 'Concept bắt buộc cho ảnh này (mỗi ảnh phải khác hẳn ảnh trước về chủ thể, phong cách, bố cục, màu và bối cảnh): '
-      'chủ thể: ${pick(_subjects)}; phong cách: ${pick(_styles)}; bố cục: ${pick(_layouts)}; bảng màu: ${pick(_palettes)}; '
-      'bối cảnh: ${pick(_settings)}. Tránh kiểu ảnh quen thuộc như cô gái ngồi trước laptop.';
-}
 
 /// Kích thước gần 5:4 mà mô hình nhận: gpt-image-2 nhận kích thước tự do (bội số 16), mô hình cũ chỉ có 1536x1024.
 String imageSize(String model) => model.startsWith('gpt-image-1') || model.startsWith('dall-e') ? '1536x1024' : '1280x1024';
