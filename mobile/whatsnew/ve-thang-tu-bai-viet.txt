@@ -1,0 +1,4 @@
+SỬA LỖI
+• Ảnh Cloudflare vẫn không sát bài viết
+Trước: model FLUX.2 Klein 4B không đọc được cả bài, nên app nhờ AI khác tả cảnh rồi mới vẽ. Bài nói về Fanpage lại ra ảnh nấu ăn.
+Sau: bỏ hẳn bước tả cảnh và bỏ model 4B. Mọi model đều nhận **cả bài viết kèm yêu cầu**. Ai đang chọn 4B sẽ tự chuyển sang **FLUX.2 Klein 9B**, miễn phí khoảng 6 ảnh mỗi ngày. Cần nhiều hơn thì bấm ⚙, chọn Agnes ở ô Ai vẽ ảnh.

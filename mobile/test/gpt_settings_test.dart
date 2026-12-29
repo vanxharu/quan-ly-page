@@ -68,7 +68,7 @@ void main() {
     expect(why, findsNothing);
     expect(find.text('Cloudflare đang được chọn để viết bài và vẽ ảnh.'), findsOneWidget);
     expect(find.text('Account ID'), findsOneWidget);
-    await t.tap(find.text('FLUX.2 Klein 4B'));
+    await t.tap(find.text('FLUX.2 Klein 9B'));
     await settle();
     await t.tap(find.text('Leonardo Phoenix').last);
     await settle();
