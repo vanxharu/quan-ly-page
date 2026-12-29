@@ -37,23 +37,17 @@ void main() {
     expect(imagePhone('mã 10899779488123'), '');
   });
 
-  test('only the SCENE part is drawn', () {
-    expect(cfSceneOf('IDEA: Trả lời chậm mất khách\nDETAILS: quán phở\n**SCENE:** A noodle stall.'), 'A noodle stall.');
-    expect(cfSceneOf('A plain answer.'), 'A plain answer.');
-  });
-
-  test('describes the scene with the content rules, then draws without text', () async {
+  test('sends the whole post with the content rules straight to the image model', () async {
     final seen = <http.Request>[], img = await _plain(1280, 1024);
     gptClient = MockClient((r) async {
       seen.add(r);
-      return http.Response(jsonEncode({'success': true, 'result': seen.length == 1 ? {'response': 'A clay shop.'} : {'image': base64Encode(img)}}), 200);
+      return http.Response(jsonEncode({'success': true, 'result': {'image': base64Encode(img)}}), 200);
     });
     final out = await gptMakeImage(s, 'Bài mẫu');
-    expect(seen.map((r) => r.url.path.split('/ai/run/').last), [cfWriteModel, cfImageModels.first.$1]);
+    expect(seen.map((r) => r.url.path.split('/ai/run/').last), [cfImageModels.first.$1]);
     expect(seen.every((r) => r.headers['authorization'] == 'Bearer token_token_token_token'), isTrue);
-    expect(jsonDecode(seen[0].body)['messages'][0]['content'], contains(safeImageRules));
-    expect(seen[1].headers['content-type'], startsWith('multipart/form-data'));
-    expect(seen[1].body, allOf(contains('A clay shop.$cfNoText'), contains('name="width"')));
+    expect(seen[0].headers['content-type'], startsWith('multipart/form-data'));
+    expect(utf8.decode(seen[0].bodyBytes), allOf(contains('Bài mẫu'), contains(cfWholeRules), contains(safeImageRules), contains('name="width"')));
     final got = (await (await ui.instantiateImageCodec(out)).getNextFrame()).image;
     expect((got.width, got.height), (1280, 1024));
   });
