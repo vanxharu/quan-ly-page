@@ -223,9 +223,9 @@ bool tooSimilar(String text, Iterable<String> others) {
 }
 
 /// Lời nhắn tạo ảnh từ bài viết. [followUp]: gửi tiếp trong đoạn chat vừa viết bài (ChatGPT đã có bài ở trên).
-String imageMessage(GptSettings s, String post, {bool followUp = false, Random? rnd}) =>
+String imageMessage(GptSettings s, String post, {bool followUp = false, bool concept = true, Random? rnd}) =>
     '${followUp ? 'Bây giờ hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh cho bài viết bạn vừa viết ở trên. ' : 'Hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh. '}${s.imagePrompt}\n'
-    '${imageConcept(rnd ?? Random())}\n'
+    '${concept ? '${imageConcept(rnd ?? Random())}\n' : ''}'
     'Bài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n'
     'Nếu có nhân vật thì theo phong cách minh hoạ/hoạt hình/3D, không vẽ người giống thật hay giống người nổi tiếng. '
     '\n$safeImageRules';

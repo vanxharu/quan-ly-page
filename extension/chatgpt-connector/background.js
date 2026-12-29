@@ -238,7 +238,10 @@ async function handle(m,sender) {
   if(m.type==='PROGRESS'){job.updatedAt=Date.now();job.progress=String(m.text||'').slice(0,500);if(m.diagnostic)job.diagnostic=m.diagnostic;await save(job);await notify(job,'PROGRESS',{text:job.progress});return {ok:true};}
   if(m.type==='TEXT_RESULT'){const active=job.input.items[job.currentIndex||0];if(!active||m.key!==active.key)throw Error('Chỉ nhận bài đang được giao.');const input={...job.input,items:[active]};if(!input.items.length)throw Error('Không tìm thấy bài được giao.');const posts=P.parse(m.text,input);if(cloudRun)for(const post of posts)post.sources=[];job.posts=[...job.posts.filter(post=>!posts.some(p=>p.key===post.key)),...posts];job.updatedAt=Date.now();await save(job);await rememberPosts(posts);await notify(job,'PARTIAL',{posts:job.posts});return {ok:true,posts:job.posts};}
   // Không ghi job ở đây: lệnh này chạy song song với hàng đợi (xem cuối tệp); ảnh được lưu qua IMAGE_RESULT.
-  if(m.type==='CLOUD_IMAGE'){const active=job.input.items[job.currentIndex||0],post=job.posts.find(x=>x.key===m.key);if(!job.input.cloudImage||!post||m.key!==active?.key)throw Error('Ảnh không thuộc bài đang tạo.');return {ok:true,data:await CloudImage.make(await cloudConfig(),post.text,P.settings(job.input.settings).imagePrompt)};}
+  if(m.type==='CLOUD_IMAGE'){const active=job.input.items[job.currentIndex||0],post=job.posts.find(x=>x.key===m.key);if(!job.input.cloudImage||!post||m.key!==active?.key)throw Error('Ảnh không thuộc bài đang tạo.');const imagePrompt=P.settings(job.input.settings).imagePrompt;
+    // Bảng Studio đang mở thì vẽ ở đó: model lớn có thể quá 30 giây, bộ nền sẽ bị Chrome dừng.
+    const drawn=await chrome.runtime.sendMessage({channel:'STUDIO_DRAW',panelId:job.ownerPanelId,text:post.text,imagePrompt}).catch(()=>null);if(drawn?.error)throw Error(drawn.error);
+    return {ok:true,data:drawn?.data||await CloudImage.make(await cloudConfig(),post.text,imagePrompt)};}
   if(m.type==='IMAGE_RESULT'){
     const post=job.posts.find(x=>x.key===m.key);if(m.key!==job.input.items[job.currentIndex||0]?.key)throw Error('Ảnh không thuộc bài đang tạo.');if(!post)throw Error('Không tìm thấy bài để gắn ảnh.');
     if(m.data&&(!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(m.data)||m.data.length>600000))throw Error('Ảnh không hợp lệ hoặc quá lớn.');

@@ -12,7 +12,9 @@
   "host_permissions": [
     "https://chatgpt.com/*",
     "https://*.oaiusercontent.com/*",
-    "https://api.cloudflare.com/*",
+    "https://*.cloudflare.com/*",
+    "https://*.r2.cloudflarestorage.com/*",
+    "https://*.r2.dev/*",
     "https://vanxharu.github.io/quan-ly-page/*"
   ],
   "background": {

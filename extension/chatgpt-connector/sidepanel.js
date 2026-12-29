@@ -125,11 +125,22 @@
     try{await call('PANEL_CLOUD_SAVE',{config:{on,text,model:$('cloudModel').value,account:$('cloudAccount').value,token:$('cloudToken').value}});await drawCloud();
       if(!on)say('Đã lưu. Ảnh tạo bằng ChatGPT.');
       else{let wrote='';if(text){say('Đã lưu. Đang viết thử…');wrote='Câu viết thử: '+await CloudImage.write(await cloudConf(),'Viết đúng một câu tiếng Việt dưới 15 từ mời khách ghé quán cà phê sáng nay. Chỉ trả về câu đó.')+' ';}
-        say(wrote+'Đang tạo ảnh thử, có thể mất tới 1 phút…');$('cloudSample').src=await CloudImage.make(await cloudConf(),'Quán vắng khách vào buổi chiều\nChủ quán ngồi nhìn ra cửa, chưa biết làm sao để khách quen quay lại.',P.settings(state.studioSettings).imagePrompt,90000);$('cloudSample').hidden=false;say(wrote+(text?'Dùng được. Từ lượt tạo sau, bài và ảnh làm bằng Cloudflare.':'Dùng được. Từ lượt tạo sau, ảnh vẽ bằng Cloudflare.'));}
+        say(wrote+'Đang tạo ảnh thử, có thể mất tới 2 phút…');$('cloudSample').src=await CloudImage.make(await cloudConf(),'Quán vắng khách vào buổi chiều\nChủ quán ngồi nhìn ra cửa, chưa biết làm sao để khách quen quay lại.',P.settings(state.studioSettings).imagePrompt,90000);$('cloudSample').hidden=false;say(wrote+(text?'Dùng được. Từ lượt tạo sau, bài và ảnh làm bằng Cloudflare.':'Dùng được. Từ lượt tạo sau, ảnh vẽ bằng Cloudflare.'));}
     }catch(error){say(error.message,true);}finally{$('cloudSave').disabled=false;}
   };
   $('cloudText').onchange=e=>{if(e.target.checked)$('cloudOn').checked=true;};$('cloudOn').onchange=e=>{if(!e.target.checked)$('cloudText').checked=false;};
   drawCloud().catch(()=>{});
+  async function drawLog(){
+    const rows=(await chrome.storage.local.get('cloudLogV1')).cloudLogV1||[],make=(tag,text='',cls='')=>{const x=document.createElement(tag);x.textContent=text;x.className=cls;return x;};
+    $('cloudLog').replaceChildren(...rows.map(r=>{
+      const box=make('details','','extra'),draw=CloudImage.IMAGE_MODELS.some(m=>m[0]===r.model),head=make('summary',`${draw?'Vẽ ảnh':'Viết chữ'} · ${new Date(r.at).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})}${r.ok?'':' · lỗi'}`,r.ok?'':'error');
+      head.append(make('span',`${r.model.split('/').pop()} · ${(r.ms/1000).toFixed(1)} giây`));
+      for(const [name,text] of [['App gửi đi',r.sent],['Cloudflare trả về',r.got]]){const copy=make('button','Chép','text-btn');copy.onclick=()=>navigator.clipboard.writeText(text).then(()=>copy.textContent='Đã chép',()=>notice('Không chép được, hãy bôi đen rồi chép tay.',true));const title=make('div','','selection-row');title.append(make('strong',name),copy);box.append(title,make('div',text,'log-text'));}
+      box.prepend(head);return box;
+    }));
+    if(!rows.length)$('cloudLog').textContent='Chưa có lần gửi nào.';
+  }
+  $('cloudLogBox').ontoggle=()=>{if($('cloudLogBox').open)drawLog();};$('cloudLogClear').onclick=async()=>{await chrome.storage.local.remove('cloudLogV1');await drawLog();};
   const cloudConf=async()=>(await chrome.storage.local.get('cloudImageV1')).cloudImageV1;
   // Viết bài bằng Cloudflare: chạy ngay trong bảng này, từng bước vẫn lưu qua bộ nền như lượt ChatGPT.
   async function runCloud(job){
@@ -222,7 +233,7 @@
       autoImages=req.images!==false;notice(`🤖 Lịch tự động: tạo ${req.count} bài cho ${pages.length} Page…`);await run(pages.map(p=>[p,req.count]),true);
     }catch(e){notice('Lịch tự động: '+e.message,true);call('PANEL_AUTO_SEEN',{error:e.message}).catch(()=>{});}finally{autoBusy=false;}
   }
-  chrome.runtime.onMessage.addListener(m=>{if(m?.channel==='STUDIO_AUTO')load().then(autoTick).catch(()=>{});});
+  chrome.runtime.onMessage.addListener((m,_sender,respond)=>{if(m?.channel==='STUDIO_DRAW'&&m.panelId===panelId){cloudConf().then(c=>CloudImage.make(c,m.text,m.imagePrompt,90000)).then(data=>respond({data}),e=>respond({error:e.message}));return true;}if(m?.channel==='STUDIO_AUTO')load().then(autoTick).catch(()=>{});});
   setInterval(()=>load().then(autoTick).catch(()=>{}),15000);
   (async()=>{const prefs=await chrome.storage.local.get(['studioChoices','studioTransport','studioPostCount','studioImages']);if(prefs.studioPostCount)$('count').value=Math.max(1,Math.trunc(Number(prefs.studioPostCount))||1);if(typeof prefs.studioImages==='boolean')$('images').checked=prefs.studioImages;choices=prefs.studioChoices||{};transport=prefs.studioTransport==='tab'?'tab':'embedded';await call('PANEL_ATTACH',{panelId}).catch(()=>{});await load();switchView('compose');})().catch(e=>notice(e.message,true));
 })();

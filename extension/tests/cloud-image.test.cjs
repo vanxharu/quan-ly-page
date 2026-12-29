@@ -25,6 +25,16 @@ assert.equal(C.ready({...conf,on:false}),false);
   calls.length=0;answers=[json(200,{result:{response:'A shop.'}}),json(429,{errors:[{code:3036}]})];await assert.rejects(C.make({...conf,model:'@cf/leonardo/phoenix-1.0'},'Bài',''),/7 giờ sáng/);
   const sent=JSON.parse(calls[1].o.body);assert.ok(calls[1].url.endsWith('phoenix-1.0'));assert.deepEqual([sent.width,sent.height,sent.num_steps,sent.negative_prompt],[1024,832,25,C.NEGATIVE]);
   assert.equal(C.config({...conf,model:'@cf/x/y'}).model,conf.model);
+  // Model trả phí: GPT nhận thẳng prompt ảnh (kèm quy định), hết tiền thì nói rõ.
+  calls.length=0;answers=[json(402,{errors:[{code:2052,message:'Insufficient'}]})];await assert.rejects(C.make({...conf,model:'openai/gpt-image-2.6-flare'},'Bài mẫu','Ảnh riêng'),/nạp tiền/);
+  const gpt=JSON.parse(calls[0].o.body);assert.ok(calls[0].url.endsWith('/ai/run'));assert.deepEqual([gpt.model,gpt.input.size,gpt.input.quality],['openai/gpt-image-2.6-flare','1280x1024','medium']);
+  for(const x of [P.SAFE_IMAGE,'Bài mẫu','Ảnh riêng',C.DIRECT])assert.ok(gpt.input.prompt.includes(x));
+  calls.length=0;answers=[json(200,{result:{response:'A shop.'}}),json(200,{result:{image:'https://x.example/a.jpg'}}),{ok:false}];await assert.rejects(C.make({...conf,model:'meta/muse-image-2.0'},'Bài',''),/x\.example/);
+  assert.deepEqual(JSON.parse(calls[1].o.body).input,{prompt:'A shop.'+C.NO_TEXT,size:'1280x1024',output_format:'jpeg',n:1});
+  // Nhật ký có nội dung gửi và nhận, ảnh thay bằng dung lượng, không có mã API.
+  const saved={};globalThis.chrome={storage:{local:{get:async k=>({[k]:saved[k]}),set:async o=>void Object.assign(saved,o)}}};
+  answers=[json(200,{result:{response:'Dòng một\nDòng hai',image:'A'.repeat(4096)}})];await C.write(conf,'Lời nhắc riêng');
+  const [row]=saved.cloudLogV1;assert.ok(row.ok&&row.sent.includes('Lời nhắc riêng')&&row.got.includes('Dòng một\nDòng hai')&&row.got.includes('[ảnh 3 KB]')&&!JSON.stringify(row).includes(token));delete globalThis.chrome;
   // Viết bài: Gemma cắt giữa chừng thì Llama viết lại; luôn dặn không bịa nguồn.
   calls.length=0;answers=[json(200,{success:true,result:{choices:[{message:{content:'Bài dở'},finish_reason:'length'}]}}),json(200,{success:true,result:{response:'Bài đủ'}})];
   assert.equal(await C.write(conf,'Viết bài'),'Bài đủ');

@@ -1,12 +1,15 @@
 import 'dart:convert';
 import 'dart:ui' as ui;
 
+import 'package:flutter/material.dart' show MaterialApp;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:quanlypage/cflog.dart';
 import 'package:quanlypage/cloudimage.dart';
 import 'package:quanlypage/gpt.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Future<Uint8List> _plain(int w, int h) async {
   final rec = ui.PictureRecorder();
@@ -16,6 +19,7 @@ Future<Uint8List> _plain(int w, int h) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   final s = GptSettings(cloudImage: true, cfAccount: 'a' * 32, cfToken: 'token_token_token_token');
   tearDown(() => gptClient = http.Client());
 
@@ -58,6 +62,24 @@ void main() {
     expect((await (await ui.instantiateImageCodec(out)).getNextFrame()).image.width, 1280);
   });
 
+  test('paid model: GPT gets the full image prompt, the picture is downloaded from the returned link', () async {
+    final seen = <http.Request>[], img = await _plain(1280, 1024);
+    gptClient = MockClient((r) async {
+      seen.add(r);
+      return seen.length == 1 ? http.Response('{"result":{"image":"https://x.example/a.jpg"},"state":"Completed"}', 200) : http.Response.bytes(img, 200);
+    });
+    final gpt = GptSettings(cloudImage: true, cfAccount: s.cfAccount, cfToken: s.cfToken, cfImageModel: 'openai/gpt-image-2.6-flare');
+    final out = (await (await ui.instantiateImageCodec(await cfMakeImage(gpt, 'Bài mẫu'))).getNextFrame()).image;
+    expect(seen[0].url.path, endsWith('/ai/run'));
+    final body = jsonDecode(seen[0].body);
+    expect((body['model'], body['input']['size'], body['input']['quality']), ('openai/gpt-image-2.6-flare', '1280x1024', 'medium'));
+    expect(body['input']['prompt'], allOf(contains('Bài mẫu'), contains(safeImageRules), endsWith(cfDirect), isNot(contains('Concept bắt buộc'))));
+    expect(seen[1].headers['authorization'], isNull); // không gửi mã cho nơi chứa ảnh
+    expect((await out.toByteData())!.getUint32((1010 * 1280 + 640) * 4), 0x3388CCFF); // app không viết chữ đè lên
+    gptClient = MockClient((_) async => http.Response('{"errors":[{"code":2052,"message":"Insufficient"}]}', 402));
+    await expectLater(cfMakeImage(gpt, 'x'), throwsA(isA<GptError>().having((e) => e.message, 'message', contains('nạp tiền'))));
+  });
+
   test('writes the post; a cut-off answer is written again by the second model', () async {
     final seen = <http.Request>[], cf = GptSettings(cloudText: true, cfAccount: 'a' * 32, cfToken: 'token_token_token_token');
     expect(cf.cloudImage, isTrue);
@@ -82,6 +104,19 @@ void main() {
     gptClient = MockClient((_) async => ++n == 1 ? http.Response('{"errors":[{"code":3040}]}', 429) : http.Response('{"errors":[{"code":10000,"message":"Authentication error"}]}', 401));
     await expectLater(cfMakeImage(s, 'x'), throwsA(isA<GptError>().having((e) => e.message, 'message', contains('mã API'))));
     expect(n, 2);
+  });
+
+  testWidgets('log shows what was sent and received, never the token', (t) async {
+    final cf = GptSettings(cloudText: true, cfAccount: 'a' * 32, cfToken: 'token_token_token_token');
+    gptClient = MockClient((_) async => http.Response.bytes(utf8.encode('{"result":{"response":"Dòng một\\nDòng hai","image":"${'A' * 4096}"}}'), 200));
+    await gptWritePost(cf, topic: 'Quán vắng');
+    final saved = (await SharedPreferences.getInstance()).getStringList('cfLog')!;
+    expect(saved.single, allOf(contains('Quán vắng'), contains('[ảnh 3 KB]'), isNot(contains('token_token')), isNot(contains('AAAAAAAA'))));
+    await t.pumpWidget(const MaterialApp(home: CfLogScreen()));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Viết chữ'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Dòng một\nDòng hai'), findsOneWidget);
   });
 
   test('bad keys never reach the network', () async {
