@@ -133,7 +133,7 @@ class MainActivity : FlutterActivity() {
                     if (packageManager.getLaunchIntentForPackage(pkg) == null) result.success("missing")
                     else if (view.resolveActivity(packageManager) == null) result.success("nolink")
                     else try {
-                        startActivity(view)
+                        startActivity(if (call.argument<Boolean>("bounce") == true) Intent(this, BounceActivity::class.java).putExtra("view", view) else view)
                         result.success("ok")
                     } catch (e: Exception) {
                         result.success("nolink")
@@ -229,7 +229,7 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Lưu ảnh vào Thư viện ảnh (Pictures/QuanLyPage) và trả địa chỉ MediaStore của nó; Android 9 trở xuống hoặc lỗi thì null. */
-    // shortcut: mỗi lần bấm bước 2 thêm một ảnh vào Thư viện, chưa dọn ảnh cũ; dọn nếu người dùng thấy rối.
+    // shortcut: mỗi lần bấm Điền bài thêm một ảnh vào Thư viện, chưa dọn ảnh cũ; dọn nếu người dùng thấy rối.
     private fun galleryUri(file: File, mime: String): Uri? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val values = ContentValues().apply {
