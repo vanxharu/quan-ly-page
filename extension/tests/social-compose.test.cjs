@@ -1,6 +1,6 @@
 // Đăng 3 nền tảng: mẫu prompt luôn kèm khung BÀI / BÌNH LUẬN n, và câu trả lời của AI tách đúng thành bài + các bình luận.
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
-const ctx={App:{tab(){}}};vm.createContext(ctx);vm.runInContext(fs.readFileSync(__dirname+'/../../js/social.js','utf8'),ctx);
+const ctx={App:{tab(){}}};vm.createContext(ctx);vm.runInContext(fs.readFileSync(__dirname+'/../chatgpt-connector/protocol.js','utf8'),ctx);vm.runInContext(fs.readFileSync(__dirname+'/../../js/social.js','utf8'),ctx);
 const {fillPrompt,parseAI,PROMPTS}=ctx.App.social;
 const p=fillPrompt(PROMPTS[0].text,{topic:'đề N5',link:'https://drive.google.com/x',nets:['threads','facebook'],parts:2});
 assert.match(p,/về: đề N5/);assert.match(p,/https:\/\/drive\.google\.com\/x/);assert.match(p,/Threads, Facebook/);assert.match(p,/Viết 2 bình luận/);
@@ -11,6 +11,7 @@ assert.equal(r.post,'Tặng mn đề N5 nha\nhttps://drive.google.com/x');assert
 r=parseAI('Bài đăng: một dòng\nBÌNH LUẬN:\n');assert.equal(r.post,'một dòng');assert.equal(r.comments.length,0,'empty comment dropped');
 r=parseAI('Chỉ có chữ, không nhãn');assert.equal(r.post,'Chỉ có chữ, không nhãn');
 r=parseAI('Đây là bài viết cho bạn:\nBÀI:\nNội dung');assert.equal(r.post,'Nội dung','lead-in line ignored');
+assert.ok(fillPrompt('mẫu tự sửa',{nets:['threads']}).includes(vm.runInContext('MetaAIProtocol.SAFE_POST',ctx)));
 console.log('social-compose ok');
 // Viết riêng từng nơi: phong cách riêng + tách theo nhãn nơi; Instagram không còn địa chỉ link.
 {const {parseNets,fillPrompt}=ctx.App.social,nets=['facebook','threads','instagram'],q=fillPrompt('x',{nets,parts:1});
