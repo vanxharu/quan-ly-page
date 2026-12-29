@@ -292,7 +292,28 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         socialLoaded = true;
         if (socialOn(_linking)) _linking = '';
       });
-    } catch (_) {}
+    } catch (e) {
+      _socialError = friendlyError(e);
+    }
+  }
+
+  String _socialError = ''; // vì sao chưa đọc được tài khoản Threads / Instagram (máy chủ khoá, mất mạng)
+
+  /// Chạm nút Threads / Instagram: chưa đọc được tài khoản thì thử lại và nói lý do; chưa kết nối thì mở kết nối;
+  /// đang đăng qua Business Suite (chỉ đăng Facebook) thì chuyển về đăng từ app.
+  Future<void> tapNet(String n) async {
+    if (!socialLoaded) await loadSocial();
+    if (!mounted) return;
+    if (!socialLoaded) return toast('Chưa đăng được lên ${socialNets[n]}: $_socialError');
+    if (!socialOn(n)) return connectSocial(n);
+    if (viaBs) {
+      setState(() => extra = {n});
+      await setViaBs(false);
+      if (mounted) toast('Đã tắt Đăng qua Business Suite: app đăng thẳng lên Facebook và ${socialNets[n]}.');
+    } else {
+      setState(() => extra.contains(n) ? extra.remove(n) : extra.add(n));
+    }
+    await saveSocialChoice();
   }
 
   Future<void> saveSocialChoice() async {
@@ -1163,22 +1184,16 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           ),
           onSelected: lock ? null : (_) => pickPages(),
         ),
-        if (!viaBs)
-          for (final n in ['threads', 'instagram'])
-            !socialLoaded || socialOn(n)
-                ? FilterChip(
-                    visualDensity: VisualDensity.compact,
-                    side: edge(extra.contains(n)),
-                    label: Text(socialNets[n]!),
-                    selected: extra.contains(n),
-                    onSelected: lock || !socialLoaded
-                        ? null
-                        : (v) {
-                            setState(() => v ? extra.add(n) : extra.remove(n));
-                            saveSocialChoice();
-                          },
-                  )
-                : ActionChip(visualDensity: VisualDensity.compact, avatar: const Icon(Icons.link, size: 16), label: Text('Nối ${socialNets[n]}'), onPressed: lock ? null : () => connectSocial(n)),
+        for (final n in ['threads', 'instagram'])
+          !socialLoaded || socialOn(n)
+              ? FilterChip(
+                  visualDensity: VisualDensity.compact,
+                  side: edge(!viaBs && extra.contains(n)),
+                  label: Text(socialNets[n]!),
+                  selected: !viaBs && extra.contains(n),
+                  onSelected: lock ? null : (_) => tapNet(n),
+                )
+              : ActionChip(visualDensity: VisualDensity.compact, avatar: const Icon(Icons.link, size: 16), label: Text('Nối ${socialNets[n]}'), onPressed: lock ? null : () => tapNet(n)),
       ],
     );
   }
@@ -1380,7 +1395,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                 setViaBs(v);
               },
         title: const Text('Đăng qua Business Suite'),
-        subtitle: Text(viaBs ? 'Bấm bước 1 để mở đúng Page, quay lại bấm bước 2 để điền bài, rồi bấm Đăng trong Business Suite' : 'Soạn ở đây, bấm đăng trong app Business Suite'),
+        subtitle: Text(viaBs ? 'Bấm bước 1 để mở đúng Page, quay lại bấm bước 2 để điền bài, rồi bấm Đăng trong Business Suite' : 'Chỉ đăng Facebook: soạn ở đây, bấm đăng trong app Business Suite'),
       ),
     ],
   );
