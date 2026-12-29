@@ -42,15 +42,16 @@ const _w = 1280, _h = 1024;
 
 const cfDirect = '\nChữ tiếng Việt trên ảnh phải đúng dấu.';
 
+// Viết yêu cầu theo hướng nên vẽ gì: thử 30/12/2026, dặn "không có bóng đèn, bong bóng chat" thì model vẽ đúng những thứ đó.
 const cfWholeRules =
-    'Yêu cầu:\n- Ảnh phải sát nội dung và đúng ý chính của bài viết bên dưới, tự chọn cảnh từ chính bài đó.\n- Ảnh ngang phủ kín khung, đẹp như ảnh quảng cáo chuyên nghiệp, sắc nét, một điểm nhấn rõ ràng.\n- Nhân vật (nếu có) là hoạt hình, 3D hoặc minh hoạ, không giống người thật.\n- Chỉ vẽ hình, không chép lại bài: không có chữ, số, khung chat, giao diện hay logo nào trong ảnh.';
+    'Yêu cầu:\n- Nhân vật đang làm đúng việc mà câu mở đầu nói tới. Hành động và đồ vật kể được câu chuyện, người chưa đọc bài nhìn ảnh cũng đoán ra.\n- Nét mặt, dáng người và ánh sáng đúng cảm xúc của câu mở đầu: chuyện mệt mỏi, thất bại thì nhân vật trông mệt, buồn; chuyện vui thì trông vui.\n- Nhân vật là người Việt bình thường, mặc đồ thường ngày, ở đúng nơi làm việc của nghề trong bài. Bài không nói nghề nào thì đó là chủ một tiệm nhỏ, xung quanh là hàng hoá của tiệm.\n- Ảnh ngang phủ kín khung, sắc nét, có chiều sâu, một điểm nhấn. Mặt và tay nhân vật nằm ở nửa trên, phần dưới ít chi tiết.\n- Ảnh thuần hình, hoàn toàn không có chữ và số.';
 
 const cfWholeStyle = '\n- Phong cách theo lời dặn sau, bỏ qua phần nói về chữ và số điện thoại: ';
 
 /// Cả bài viết kèm yêu cầu, cho model vẽ không chữ.
 String cfWholePost(GptSettings s, String post) {
   final own = s.imagePrompt.trim(), style = own.isEmpty || own == defaultImagePrompt ? '' : '$cfWholeStyle${own.length > 1500 ? own.substring(0, 1500) : own}';
-  return 'Tạo một ảnh cho bài viết Facebook bên dưới.\n$cfWholeRules$style\n\nBài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n\n$safeImageRules';
+  return 'Vẽ một cảnh phim hoạt hình 3D chiếu rạp minh hoạ bài viết bên dưới. Đọc cả bài để hiểu, rồi vẽ đúng tình huống mà câu mở đầu nói tới.\n$cfWholeRules$style\n\nBài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n\n$safeImageRules';
 }
 
 const cfNegative = 'text, letters, numbers, watermark, logo, blurry, low quality, deformed hands, extra fingers';
@@ -96,9 +97,9 @@ String imageHeadline(String text) {
   for (final line in text.split('\n')) {
     final t = line.replaceAll(RegExp(r'#[\p{L}\p{N}_]+', unicode: true), '').replaceAll(junk, '').replaceAll(RegExp(r'\s+'), ' ').trim();
     if (!RegExp(r'\p{L}', unicode: true).hasMatch(t)) continue;
-    if (t.length <= 90) return t;
-    final first = RegExp(r'^.{15,90}?[.!?…](?=\s)', unicode: true).firstMatch(t);
-    return first?[0] ?? '${t.substring(0, 90).replaceFirst(RegExp(r'\s+\S*$'), '')}…';
+    if (t.length <= 120) return t;
+    final first = RegExp(r'^.{15,120}?[.!?…](?=\s)', unicode: true).firstMatch(t);
+    return first?[0] ?? '${t.substring(0, 120).replaceFirst(RegExp(r'\s+\S*$'), '')}…';
   }
   return '';
 }

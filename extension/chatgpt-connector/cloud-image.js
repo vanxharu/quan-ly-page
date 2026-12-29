@@ -23,8 +23,9 @@ const CloudImage=(()=>{
   ];
   const imageModel=id=>IMAGE_MODELS.find(m=>m[0]===id)||IMAGE_MODELS[0];
   const DIRECT='\nChữ tiếng Việt trên ảnh phải đúng dấu.';
-  const WHOLE_RULES='Yêu cầu:\n- Ảnh phải sát nội dung và đúng ý chính của bài viết bên dưới, tự chọn cảnh từ chính bài đó.\n- Ảnh ngang phủ kín khung, đẹp như ảnh quảng cáo chuyên nghiệp, sắc nét, một điểm nhấn rõ ràng.\n- Nhân vật (nếu có) là hoạt hình, 3D hoặc minh hoạ, không giống người thật.\n- Chỉ vẽ hình, không chép lại bài: không có chữ, số, khung chat, giao diện hay logo nào trong ảnh.',WHOLE_STYLE='\n- Phong cách theo lời dặn sau, bỏ qua phần nói về chữ và số điện thoại: ';
-  const wholePost=(text,imagePrompt)=>'Tạo một ảnh cho bài viết Facebook bên dưới.\n'+WHOLE_RULES+(imagePrompt&&imagePrompt!==P.IMAGE_PROMPT?WHOLE_STYLE+String(imagePrompt).slice(0,1500):'')+'\n\nBài viết:\n'+String(text).slice(0,3000)+'\n\n'+P.SAFE_IMAGE;
+  // Viết yêu cầu theo hướng nên vẽ gì: thử 30/12/2026, dặn "không có bóng đèn, bong bóng chat" thì model vẽ đúng những thứ đó.
+  const WHOLE_RULES='Yêu cầu:\n- Nhân vật đang làm đúng việc mà câu mở đầu nói tới. Hành động và đồ vật kể được câu chuyện, người chưa đọc bài nhìn ảnh cũng đoán ra.\n- Nét mặt, dáng người và ánh sáng đúng cảm xúc của câu mở đầu: chuyện mệt mỏi, thất bại thì nhân vật trông mệt, buồn; chuyện vui thì trông vui.\n- Nhân vật là người Việt bình thường, mặc đồ thường ngày, ở đúng nơi làm việc của nghề trong bài. Bài không nói nghề nào thì đó là chủ một tiệm nhỏ, xung quanh là hàng hoá của tiệm.\n- Ảnh ngang phủ kín khung, sắc nét, có chiều sâu, một điểm nhấn. Mặt và tay nhân vật nằm ở nửa trên, phần dưới ít chi tiết.\n- Ảnh thuần hình, hoàn toàn không có chữ và số.',WHOLE_STYLE='\n- Phong cách theo lời dặn sau, bỏ qua phần nói về chữ và số điện thoại: ';
+  const wholePost=(text,imagePrompt)=>'Vẽ một cảnh phim hoạt hình 3D chiếu rạp minh hoạ bài viết bên dưới. Đọc cả bài để hiểu, rồi vẽ đúng tình huống mà câu mở đầu nói tới.\n'+WHOLE_RULES+(imagePrompt&&imagePrompt!==P.IMAGE_PROMPT?WHOLE_STYLE+String(imagePrompt).slice(0,1500):'')+'\n\nBài viết:\n'+String(text).slice(0,3000)+'\n\n'+P.SAFE_IMAGE;
   const NEGATIVE='text, letters, numbers, watermark, logo, blurry, low quality, deformed hands, extra fingers';
   const isAgnes=model=>model.startsWith('agnes-');
   const ready=c=>c?.on===true&&!!c.account&&!!c.token,writes=c=>ready(c)&&c.text===true;
@@ -87,9 +88,9 @@ const CloudImage=(()=>{
     for(const line of String(text||'').split('\n')){
       const t=line.replace(/#[\p{L}\p{N}_]+/gu,'').replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}\u200D\uFE0F*_#`]/gu,'').replace(/\s+/g,' ').trim();
       if(!/\p{L}/u.test(t))continue;
-      if(t.length<=90)return t;
-      const first=t.match(/^.{15,90}?[.!?…](?=\s)/u);if(first)return first[0];
-      return t.slice(0,90).replace(/\s+\S*$/,'')+'…';
+      if(t.length<=120)return t;
+      const first=t.match(/^.{15,120}?[.!?…](?=\s)/u);if(first)return first[0];
+      return t.slice(0,120).replace(/\s+\S*$/,'')+'…';
     }
     return '';
   }

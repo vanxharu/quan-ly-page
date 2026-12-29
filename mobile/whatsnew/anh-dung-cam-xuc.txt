@@ -1,0 +1,10 @@
+CẢI TIẾN
+• **Ảnh AI đúng cảm xúc của bài**: app dặn AI vẽ đúng tình huống trong câu mở đầu, nét mặt hợp với chuyện đang kể, nhân vật là chủ tiệm, người bán hàng bình thường ở đúng nơi làm việc.
+
+SỬA LỖI
+• Ảnh sai không khí của bài
+Trước: bài nói doanh số dậm chân tại chỗ mà ảnh vẽ người mặc vest ngồi văn phòng cười tươi.
+Sau: chuyện mệt mỏi, ế khách thì app yêu cầu nhân vật trông mệt, buồn; chuyện vui thì trông vui.
+• Câu ghi trên ảnh bị cắt giữa chừng
+Trước: câu dài hơn 90 ký tự bị cắt thành “doanh số vẫn dậm…”.
+Sau: câu dài tới 120 ký tự vẫn ghi đủ.

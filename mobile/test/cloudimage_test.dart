@@ -30,7 +30,7 @@ void main() {
     expect(imageHeadline('🔥 #MẹoHay\n✨ **Ba cách giữ khách quen** 🎉 #KinhDoanh\nNội dung'), 'Ba cách giữ khách quen');
     expect(imageHeadline('Đừng vội giảm giá khi quán vắng. ${'Hãy hỏi khách trước. ' * 6}'), 'Đừng vội giảm giá khi quán vắng.');
     final long = imageHeadline('chữ tiếng Việt ' * 20);
-    expect(long.length, lessThanOrEqualTo(91));
+    expect(long.length, lessThanOrEqualTo(121));
     expect(long, endsWith('…'));
     expect(imageHeadline('#mot #hai'), '');
     expect(imagePhone(defaultImagePrompt), '0899779488');

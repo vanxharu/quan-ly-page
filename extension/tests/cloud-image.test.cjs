@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),path=require('node:path'),{execFileSy
 const C=require('../chatgpt-connector/cloud-image.js'),P=require('../chatgpt-connector/protocol.js');
 assert.equal(C.headline('🔥 #MẹoHay\n✨ **Ba cách giữ khách quen** 🎉 #KinhDoanh\nNội dung'),'Ba cách giữ khách quen');
 assert.equal(C.headline('Đừng vội giảm giá khi quán vắng. '+'Hãy hỏi khách trước. '.repeat(6)),'Đừng vội giảm giá khi quán vắng.');
-assert.ok(C.headline('chữ tiếng Việt '.repeat(20)).length<=91);assert.equal(C.headline('#mot #hai'),'');
+assert.ok(C.headline('chữ tiếng Việt '.repeat(20)).length<=121);assert.equal(C.headline('#mot #hai'),'');
 assert.equal(C.phone(P.IMAGE_PROMPT),'0899779488');assert.equal(C.phone('mã 10899779488123'),'');
 assert.deepEqual(C.wrap(t=>t.length,'một hai ba bốn',7),['một hai','ba bốn']);
 const account='a'.repeat(32),token='token_token_token_token',conf={on:true,text:false,account,token,model:C.IMAGE_MODELS[0][0],agnes:''};
