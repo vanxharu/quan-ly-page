@@ -395,7 +395,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
   Future<void> generate() async {
     final sel = pages.where((p) => chosen.contains(p.id)).toList();
     if (sel.isEmpty || working.isNotEmpty) return;
-    if (gpt.useApi && gpt.apiKey.trim().isEmpty) return toast('Chưa có khoá API: vào Đăng bài › ⚙ Cài đặt ChatGPT.');
+    if (gpt.useApi && gpt.apiKey.trim().isEmpty) return toast('Chưa có khoá OpenAI để viết bài: vào Đăng bài › ⚙, dán khoá hoặc chọn "Tài khoản ChatGPT".');
     final list = topics.text.split('\n').map((t) => t.trim()).where((t) => t.isNotEmpty).toList();
     final jobs = [
       for (var nth = 0; nth < perPage; nth++)

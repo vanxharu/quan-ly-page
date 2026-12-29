@@ -1,0 +1,7 @@
+SỬA LỖI
+• Đăng bài: bấm tạo bài lại mở bảng Cài đặt ChatGPT mà **không nói lý do**
+Trước: Chọn "Khoá API" nhưng để trống khoá OpenAI thì bấm tạo bài chỉ thấy bảng cài đặt mở ra, dù đã dán mã Cloudflare.
+Sau: Bảng ghi rõ đang thiếu gì. Chọn "Tài khoản ChatGPT" rồi bấm Lưu là app tạo bài tiếp luôn.
+• Bảng Cài đặt ChatGPT: các ô dính sát nhau
+Trước: Tên ô đè lên viền ô bên trên.
+Sau: Các ô cách nhau rõ ràng.

@@ -683,8 +683,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   Future<void> runGpt(String what) async {
     if (gptBusy.isNotEmpty || busy) return;
     if (gpt.useApi && gpt.apiKey.trim().isEmpty && !(what == 'image' && gpt.cloudImage)) {
-      await openGptSettings();
-      if (!mounted || gpt.apiKey.trim().isEmpty) return;
+      await openGptSettings(needKey: true);
+      if (!mounted || gpt.useApi && gpt.apiKey.trim().isEmpty) return;
     }
     if (what == 'image' && text.text.trim().isEmpty) return toast('Viết hoặc tạo bài trước, ảnh sẽ vẽ theo nội dung bài.');
     if (what != 'image' && text.text.trim().isNotEmpty) {
@@ -797,7 +797,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     if (img != null) await writeDraftImages(await _draftDir(), [img]);
   }
 
-  Future<void> openGptSettings() async {
+  /// [needKey]: mở vì bấm tạo bài mà thiếu khoá OpenAI, nói rõ ngay khi mở.
+  Future<void> openGptSettings({bool needKey = false}) async {
     final key = TextEditingController(text: gpt.apiKey),
         tm = TextEditingController(text: gpt.textModel),
         im = TextEditingController(text: gpt.imageModel),
@@ -805,14 +806,22 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         ip = TextEditingController(text: gpt.imagePrompt);
     final cfAcc = TextEditingController(text: gpt.cfAccount), cfTok = TextEditingController(text: gpt.cfToken);
     var show = false, useApi = gpt.useApi, cloud = gpt.cloudImage;
-    String? cfError;
+    const noKey = 'Đang chọn "Khoá API" nhưng chưa có khoá OpenAI để viết bài. Dán khoá, hoặc chọn "Tài khoản ChatGPT" ở trên (miễn phí).';
+    String? error = needKey ? noKey : null;
     final saved = await bsDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
           title: const Text('Cài đặt ChatGPT'),
-          content: SingleChildScrollView(
+          // Lỗi nằm ngoài phần cuộn, ngay trên nút Lưu, để luôn nhìn thấy.
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: 8),
             child: Column(
+              spacing: 14,
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -823,16 +832,17 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                   ],
                   selected: {useApi},
                   showSelectedIcon: false,
-                  onSelectionChanged: (v) => set(() => useApi = v.first),
+                  onSelectionChanged: (v) => set(() {
+                    useApi = v.first;
+                    error = null;
+                  }),
                 )),
-                const SizedBox(height: 8),
                 if (!useApi) ...[
                   const Text(
                     'Dùng tài khoản ChatGPT đăng nhập ngay trong app (miễn phí hoặc Plus, không cần khoá API). '
                     'ChatGPT mở trong app, tự dán lời nhắc và lấy bài + ảnh về. Bản miễn phí bị giới hạn số ảnh mỗi ngày.',
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),
-                  const SizedBox(height: 6),
                   GptAccountsBox(settings: gpt, onChanged: () => refreshAccount().then((_) => set(() {}))),
                 ] else ...[
                   const Text(
@@ -859,7 +869,6 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                     decoration: const InputDecoration(labelText: 'Mô hình tạo ảnh'),
                   ),
                 ],
-                const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Vẽ ảnh miễn phí bằng Cloudflare'),
@@ -867,7 +876,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                   value: cloud,
                   onChanged: (v) => set(() {
                     cloud = v;
-                    cfError = null;
+                    error = null;
                   }),
                 ),
                 if (cloud) ...[
@@ -889,9 +898,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                     controller: cfTok,
                     obscureText: true,
                     autocorrect: false,
-                    decoration: InputDecoration(labelText: 'Mã API Cloudflare (token)', errorText: cfError, errorMaxLines: 3),
+                    decoration: const InputDecoration(labelText: 'Mã API Cloudflare (token)'),
                   ),
-                  const SizedBox(height: 8),
                 ],
                 TextField(
                   controller: pp,
@@ -919,13 +927,16 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                 ),
               ],
             ),
+              )),
+              if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error!, style: const TextStyle(color: Bs.red, fontSize: 13))),
+            ],
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
             FilledButton(
               onPressed: () {
-                final bad = cloud ? cfConfigError(cfAcc.text, cfTok.text) : null;
-                bad == null ? Navigator.pop(c, true) : set(() => cfError = bad);
+                final bad = useApi && key.text.trim().isEmpty ? noKey : cloud ? cfConfigError(cfAcc.text, cfTok.text) : null;
+                bad == null ? Navigator.pop(c, true) : set(() => error = bad);
               },
               child: const Text('Lưu'),
             ),
