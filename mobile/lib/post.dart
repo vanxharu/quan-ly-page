@@ -251,6 +251,30 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   List<Map> socialAccounts = [];
   bool socialLoaded = false, autoComment = false;
   List<TextEditingController> comments = [TextEditingController()];
+  // Bài riêng từng nơi: null = mọi nơi dùng chung ô soạn; có thì ô soạn (text, comments) đang mở bài của nơi [cur].
+  Map<String, SocialText>? by;
+  String cur = 'facebook';
+  /// Các nơi đang chọn đăng. Business Suite chỉ đăng Facebook và không tự bình luận được.
+  List<String> get nets => viaBs ? const ['facebook'] : [if (chosen.isNotEmpty) 'facebook', for (final n in const ['threads', 'instagram']) if (extra.contains(n)) n];
+  bool get withComments => autoComment && !viaBs;
+  SocialText get _editing => (post: text.text, comments: [for (final c in comments) c.text]);
+  SocialText content(String n) => by == null || n == cur ? _editing : by![n] ?? _editing;
+
+  /// Mở bài của nơi [n] vào ô soạn, cất bài đang sửa.
+  void showNet(String n) {
+    if (by == null || n == cur) return;
+    final next = content(n);
+    by![cur] = _editing;
+    cur = n;
+    text.text = next.post;
+    setComments(next.comments);
+  }
+
+  void splitNets() {
+    by = {for (final n in socialNets.keys) n: _editing};
+    cur = nets.firstOrNull ?? 'facebook';
+  }
+
   bool socialOn(String p) => socialAccounts.any((a) => a['provider'] == p);
 
   @override
@@ -334,25 +358,36 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// Bật tự bình luận: ChatGPT viết bài + chuỗi bình luận theo mẫu tự chọn (Tặng link / Bán hàng / Hỏi đáp), null = lời nhắc cũ của Page.
+  /// Lời nhắc viết bài: bật tự bình luận thì theo mẫu tự chọn (Tặng link / Bán hàng / Hỏi đáp), không thì theo lời nhắc của Page;
+  /// thêm kịch bản riêng từng nơi. null = chỉ đăng Facebook, không bình luận: dùng nguyên lời nhắc của Page.
   String? chainPrompt(String title) {
-    if (!autoComment) return null;
+    final to = nets.isEmpty ? const ['facebook'] : nets;
+    if (!withComments) return to.length == 1 && to.first == 'facebook' ? null : fillSocialPrompt(postMessages(gpt, title, pageName), nets: to);
     final i = splitIdea(title), ids = defaultSocialPrompts.map((p) => p.id).toList();
     final tpl = defaultSocialPrompts.firstWhere((p) => p.id == pickTemplate(title, ids, 'tang'));
     final nLinks = i.link.split(' ').where((x) => x.isNotEmpty).length;
     while (comments.length < nLinks - 1 && comments.length < maxSocialComments) {
       comments.add(TextEditingController());
     }
-    return fillSocialPrompt(tpl.text, topic: i.topic, link: i.link, nets: ['facebook', ...extra], parts: comments.length);
+    return fillSocialPrompt(tpl.text, topic: i.topic, link: i.link, nets: to, parts: comments.length);
   }
 
-  /// Câu trả lời ChatGPT: bật tự bình luận thì tách bài + các bình luận vào ô; trả nội dung bài.
+  /// Câu trả lời ChatGPT → bài của từng nơi (nhiều nơi) hoặc một bài chung ([by] null), kèm bình luận khi bật tự bình luận.
+  ({SocialText first, Map<String, SocialText>? by}) _readAnswer(String t) {
+    final to = nets.isEmpty ? const ['facebook'] : nets;
+    if (!withComments && to.length == 1 && to.first == 'facebook') return (first: (post: t, comments: const []), by: null);
+    final got = parseSocialNets(t, to), first = got[to.first] ?? got.values.firstOrNull ?? parseSocialAnswer(t);
+    return (first: first, by: to.length > 1 && got.isNotEmpty ? {for (final n in socialNets.keys) n: got[n] ?? first} : null);
+  }
+
+  /// Điền câu trả lời vào ô soạn; trả nội dung bài (của nơi đầu tiên).
   String applyGptText(String t) {
-    if (!autoComment) return text.text = t;
-    final r = parseSocialAnswer(t);
-    text.text = r.post;
-    if (r.comments.isNotEmpty) setComments(r.comments);
-    return r.post;
+    final r = _readAnswer(t);
+    by = r.by;
+    cur = nets.firstOrNull ?? 'facebook';
+    text.text = r.first.post;
+    if (r.first.comments.isNotEmpty) setComments(r.first.comments);
+    return r.first.post;
   }
 
   void setComments(List<String> l) {
@@ -467,6 +502,10 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         if (m['button'] is bool) button = m['button'] as bool;
         final cm = [for (final c in (m['comments'] as List?) ?? const []) '$c'];
         if (cm.isNotEmpty && comments.every((c) => c.text.isEmpty)) setComments(cm);
+        if (m['by'] case final Map b when b.isNotEmpty && text.text == t) {
+          by = {for (final e in b.entries) '${e.key}': (post: '${(e.value as Map)['post'] ?? ''}', comments: [for (final c in (e.value['comments'] as List? ?? const [])) '$c'])};
+          cur = '${m['cur'] ?? 'facebook'}';
+        }
       });
     } finally {
       _draftLoaded = true;
@@ -484,7 +523,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   Future<void> saveDraft() async {
     if (!_draftLoaded) return;
     final t = text.text, cur = images; // chụp trước khi chờ: dispose() cũng gọi hàm này
-    final meta = jsonEncode({'topic': topic.text, 'pages': chosen.toList(), 'at': at?.millisecondsSinceEpoch, 'button': button, 'comments': [for (final c in comments) c.text]});
+    final meta = jsonEncode({'topic': topic.text, 'pages': chosen.toList(), 'at': at?.millisecondsSinceEpoch, 'button': button, 'comments': [for (final c in comments) c.text], ..._byMeta(by, this.cur)});
     final p = await SharedPreferences.getInstance();
     await p.setString('postDraft', t);
     await p.setString('postDraftMeta', meta);
@@ -494,7 +533,13 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     await writeDraftImages(await _draftDir(), [for (final i in cur) i.bytes]);
   }
 
+  static Map<String, dynamic> _byMeta(Map<String, SocialText>? by, String cur) => {
+    'by': by == null ? null : {for (final e in by.entries) e.key: {'post': e.value.post, 'comments': e.value.comments}},
+    'cur': cur,
+  };
+
   Future<void> clearDraft() async {
+    by = null;
     text.clear();
     setState(() {
       images = [];
@@ -615,7 +660,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       var body = text.text.trim(), title = topic.text; // chụp trước: rời màn giữa chừng thì ô soạn đã bị huỷ
       if (what != 'image') {
         final t = await gptWritePost(gpt, topic: title, pageName: pageName, prompt: chainPrompt(title));
-        body = autoComment ? parseSocialAnswer(t).post : t.trim();
+        body = _readAnswer(t).first.post.trim();
         if (mounted) {
           setState(() => applyGptText(t));
           await saveDraft();
@@ -661,9 +706,12 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   Future<void> _stash(String? t, Uint8List? img) async {
     if (t != null) {
       final p = await SharedPreferences.getInstance();
-      final r = autoComment ? parseSocialAnswer(t) : (post: t, comments: const <String>[]);
-      await p.setString('postDraft', r.post);
-      if (r.comments.isNotEmpty) await _editMeta(p, {'comments': r.comments.take(maxSocialComments).toList()});
+      final r = _readAnswer(t);
+      await p.setString('postDraft', r.first.post);
+      await _editMeta(p, {
+        if (r.first.comments.isNotEmpty) 'comments': r.first.comments.take(maxSocialComments).toList(),
+        ..._byMeta(r.by, nets.firstOrNull ?? 'facebook'),
+      });
     }
     if (img != null) await writeDraftImages(await _draftDir(), [img]);
   }
@@ -871,15 +919,22 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     // Mỗi Page một lần (danh sách Page có thể lặp một Page).
     final seen = <String>{};
     final pages = session.pages.where((p) => chosen.contains(p.id) && seen.add(p.id)).toList();
-    if ((pages.isEmpty && extra.isEmpty) || (text.text.trim().isEmpty && image == null)) return;
+    if (pages.isEmpty && extra.isEmpty) return;
     final when = at;
     if (when != null) {
       final err = scheduleTimeError(when);
       if (err != null) return toast(err);
     }
-    final cm = autoComment ? comments.map((c) => c.text.trim()).where((t) => t.isNotEmpty).toList() : <String>[];
+    // Bài + bình luận của từng nơi, chụp trước khi gửi.
+    final to = [if (pages.isNotEmpty) 'facebook', ...extra];
+    final out = {
+      for (final n in to)
+        n: (post: content(n).post.trim(), comments: autoComment ? [for (final c in content(n).comments) if (c.trim().isNotEmpty) c.trim()] : const <String>[]),
+    };
     // Threads / Instagram / bình luận: kiểm tra giới hạn từng nơi trước khi đăng gì.
-    final bad = checkSocialPost(nets: {...extra, if (pages.isNotEmpty) 'facebook'}, text: text.text.trim(), comments: cm, images: [for (final i in images) i.bytes], fbPages: pages.length, at: when);
+    final bad = to
+        .map((n) => checkSocialPost(nets: {n}, text: out[n]!.post, comments: out[n]!.comments, images: [for (final i in images) i.bytes], fbPages: pages.length, at: when))
+        .firstWhere((e) => e.isNotEmpty, orElse: () => '');
     if (bad.isNotEmpty) return toast(bad);
     // Đăng lên nhiều Page là việc công khai, không tự gỡ được: hỏi lại một lần.
     if (pages.length > 1) {
@@ -930,7 +985,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         continue;
       }
       try {
-        final body = text.text.trim();
+        final body = out['facebook']!.post, cm = out['facebook']!.comments;
         done[p.id] = images.length > 1
             ? await guardDuplicate(p, body, when, () => publishMultiPhotoPost(p, button ? withMessengerLine(p.id, body) : body, images, at: when))
             : await publishPost(p, body, image: image, filename: imageName, button: button, at: when);
@@ -953,19 +1008,22 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     // Threads / Instagram: máy chủ đăng (và bình luận khi bài lên, kể cả bài hẹn giờ).
     var extraFails = 0, sending = false;
     final netsDone = <String>{}; // đã gửi (hoặc có thể đã gửi): bấm lại không đăng lần nữa
-    if (nets.isNotEmpty) {
-      task.update(note: 'Đang gửi: $netNames');
+    // Bài riêng thì gửi từng nơi, mỗi nơi tải ảnh riêng: máy chủ xoá ảnh ngay khi nơi đầu đăng xong.
+    for (final group in by == null ? [if (nets.isNotEmpty) nets.toList()] : [for (final n in nets) [n]]) {
+      final names = group.map((n) => socialNets[n]).join(', ');
+      sending = false;
+      task.update(note: 'Đang gửi: $names');
       try {
         final tok = session.token ?? '', media = [for (final i in images) await uploadSocialImage(tok, i)];
         sending = true;
         final r = await server('social_post', {
           'userToken': tok,
-          'providers': nets.toList(),
-          'text': sent.trim(),
+          'providers': group,
+          'text': out[group.first]!.post,
           'media': media,
           'kind': 'feed',
           'at': when?.toUtc().toIso8601String() ?? '',
-          'comments': cm,
+          'comments': out[group.first]!.comments,
         }, timeout: const Duration(seconds: 90));
         for (final x in (r['posts'] as List? ?? []).whereType<Map>()) {
           final name = socialNets[x['provider']] ?? '${x['provider']}';
@@ -985,10 +1043,10 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         }
       } catch (e) {
         extraFails++;
-        task.update(fail: task.fail + nets.length);
+        task.update(fail: task.fail + group.length);
         final lost = sending && e is! ApiError && isNetworkError(e);
-        if (lost) netsDone.addAll(nets);
-        results.add((id: 'social', line: '❌ $netNames: ${lost ? 'mất kết nối lúc gửi, bài có thể đã lên. Kiểm tra trên $netNames, chưa có thì chọn lại rồi đăng.' : friendlyError(e)}'));
+        if (lost) netsDone.addAll(group);
+        results.add((id: group.first, line: '❌ $names: ${lost ? 'mất kết nối lúc gửi, bài có thể đã lên. Kiểm tra trên $names, chưa có thì chọn lại rồi đăng.' : friendlyError(e)}'));
       }
     }
     task.end(results.where((r) => r.line.startsWith('❌')).map((r) => r.line.substring(2)).firstOrNull);
@@ -999,7 +1057,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       if ((prefs.getString('postDraft') ?? '') == sent) {
         if (done.length == pages.length && extraFails == 0) {
           await prefs.remove('postDraft');
-          await _editMeta(prefs, {'comments': const [], 'at': null});
+          await _editMeta(prefs, {'comments': const [], 'at': null, 'by': null});
           await writeDraftImages(await _draftDir(), const []);
         } else {
           // Còn nơi lỗi: nháp chỉ giữ nơi chưa đăng, mở lại bấm Đăng không ra 2 bài ở nơi đã lên.
@@ -1211,6 +1269,52 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// Chọn đang sửa bài của nơi nào (đăng từ 2 nơi trở lên).
+  Widget netTabs(bool lock) => Wrap(
+    spacing: 6,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: by == null
+        ? [
+            const Text('Mọi nơi đang dùng chung một bài.', style: TextStyle(color: Bs.text2, fontSize: 13)),
+            TextButton(
+              onPressed: lock
+                  ? null
+                  : () {
+                      setState(splitNets);
+                      saveDraftSoon();
+                    },
+              child: const Text('Viết riêng từng nơi'),
+            ),
+          ]
+        : [
+            for (final n in nets)
+              ChoiceChip(
+                visualDensity: VisualDensity.compact,
+                label: Text('Bài ${socialNets[n]}'),
+                selected: n == cur,
+                onSelected: lock ? null : (_) => setState(() => showNet(n)),
+              ),
+            TextButton(onPressed: lock ? null : mergeNets, child: const Text('Dùng chung một bài')),
+          ],
+  );
+
+  Future<void> mergeNets() async {
+    final ok = await bsDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Dùng chung một bài?'),
+        content: Text('Bài và bình luận của ${socialNets[cur]} sẽ dùng cho mọi nơi. Bài riêng của các nơi khác sẽ mất.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Dùng chung')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => by = null);
+    saveDraftSoon();
+  }
+
   /// Các phần bình luận nối tiếp (như chuỗi Threads: bài chính là 1/n).
   Widget commentFields(bool lock) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 8, 4, 4),
@@ -1378,7 +1482,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                   saveSocialChoice();
                 },
           title: const Text('Tự bình luận sau khi đăng'),
-          subtitle: const Text('AI viết luôn bình luận, mỗi link một phần'),
+          subtitle: const Text('AI viết riêng bình luận cho từng nơi đăng'),
         ),
       if (!viaBs && autoComment) commentFields(lock),
       SwitchListTile(
@@ -1415,7 +1519,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
 
   /// Thanh đăng luôn ở đáy màn: hẹn giờ + đăng, không phải cuộn tìm nút. Dòng trên nút nói rõ còn thiếu gì.
   Widget postBar(bool lock) {
-    final hasContent = text.text.trim().isNotEmpty || image != null, places = chosen.length + extra.length;
+    final hasContent = image != null || (viaBs || nets.isEmpty ? text.text.trim().isNotEmpty : nets.any((n) => content(n).post.trim().isNotEmpty)), places = chosen.length + extra.length;
     final can = !lock && hasContent && (viaBs ? chosen.isNotEmpty : places > 0);
     final note = busy && button && !viaBs
         ? 'Facebook cần 10–60 giây để gắn nút Gửi tin nhắn. Bạn cứ qua mục khác, đăng xong app sẽ báo.'
@@ -1502,7 +1606,13 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final lock = busy || gptBusy.isNotEmpty;
+    final lock = busy || gptBusy.isNotEmpty, to = nets;
+    // Nơi đang sửa vừa bị bỏ chọn: mở bài của nơi còn lại.
+    if (by != null && to.isNotEmpty && !to.contains(cur)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && nets.isNotEmpty && !nets.contains(cur)) setState(() => showNet(nets.first));
+      });
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('Đăng bài'),
@@ -1524,6 +1634,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           ...ideaBox(lock),
           const SizedBox(height: 4),
           placeRow(lock),
+          if (to.length > 1) netTabs(lock),
           const SizedBox(height: 8),
           TextField(
             controller: text,
@@ -1534,7 +1645,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
             textCapitalization: TextCapitalization.sentences,
             decoration: InputDecoration(
               hintText: 'Nội dung bài (AI điền vào đây, sửa thoải mái)',
-              helperText: viaBs || extra.isEmpty ? null : extra.map((n) => '${socialNets[n]} ${text.text.trim().length}/${socialTextLimit[n]}').join(' · '),
+              helperText: viaBs || extra.isEmpty ? null : extra.map((n) => '${socialNets[n]} ${content(n).post.trim().length}/${socialTextLimit[n]}').join(' · '),
             ),
           ),
           const SizedBox(height: 8),

@@ -1,0 +1,5 @@
+TÍNH NĂNG MỚI
+• Đăng bài: khi chọn từ 2 nơi đăng, AI **viết riêng bài và bình luận cho Facebook, Threads, Instagram**. Facebook kể chuyện và để link ở bình luận, Threads viết ngắn có link trong bài, Instagram bám theo ảnh và dẫn về link ở trang cá nhân.
+• Đăng bài: bấm **Bài Facebook / Bài Threads / Bài Instagram** phía trên ô soạn để xem và sửa từng bài. Tự viết tay thì bấm "Viết riêng từng nơi"; muốn quay lại một bài cho mọi nơi thì bấm "Dùng chung một bài".
+CẢI TIẾN
+• Đăng qua Business Suite: AI không viết phần bình luận nữa vì Business Suite không tự bình luận được, link nằm ngay trong bài.

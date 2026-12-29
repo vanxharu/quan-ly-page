@@ -12,6 +12,12 @@
     { id: 'ban', name: 'Bán hàng / giới thiệu sản phẩm', text: VOICE + 'Viết bài bán hàng cho {nền tảng} về: {chủ đề}.\nBài chính dưới 450 ký tự: nêu vấn đề khách hay gặp, sản phẩm giải quyết thế nào, một lợi ích nổi bật, mời nhắn tin. Không tự bịa giá hay khuyến mãi.\nViết {số bình luận} bình luận tác giả tự đăng dưới bài: bình luận 1 có link xem / mua {link} và một câu chốt ngắn; các bình luận sau trả lời câu khách hay hỏi (giao hàng, đổi trả, cách dùng).' },
     { id: 'hoi', name: 'Hỏi đáp tăng tương tác', text: VOICE + 'Viết bài cho {nền tảng} về: {chủ đề}, dạng câu hỏi mở để mọi người bình luận trả lời, dưới 300 ký tự.\nViết {số bình luận} bình luận tác giả tự đăng dưới bài: chia sẻ câu trả lời của chính mình hoặc gợi ý thêm, kèm link {link} nếu có.' },
   ];
+  // Kịch bản riêng từng nơi: thêm vào mọi mẫu (cả mẫu đã sửa), giống mobile/lib/social.dart.
+  const STYLE = {
+    facebook: 'bài 4 đến 8 dòng, câu đầu gây tò mò, kể một tình huống thật hoặc nêu lợi ích cụ thể, cuối bài mời bình luận hoặc nhắn tin. Không đặt link trong bài: mọi link nằm trong bình luận, bắt đầu từ bình luận 1, kèm một câu giới thiệu (nếu không có bình luận nào thì đặt link ở cuối bài).',
+    threads: 'câu ngắn, giọng trò chuyện như nhắn cho bạn bè, bài và từng bình luận dưới 450 ký tự, tối đa 1 hashtag. Link đặt ngay trong bài trên một dòng riêng; các bình luận là phần viết tiếp của bài, mỗi phần một ý hoặc một link.',
+    instagram: 'câu đầu thật ngắn, bắt mắt, gợi tới hình ảnh của bài; các dòng sau ngắn, cách dòng cho dễ đọc; cuối bài 3 đến 5 hashtag. Không ghi địa chỉ link ở bài hay bình luận (Instagram không bấm được link), có link thì nói "link ở trang cá nhân". Bình luận là câu hỏi hoặc lời mời tương tác, không lặp lại bài.',
+  };
   const DEFAULTS = { nets: ['facebook', 'threads'], autoComment: true, comments: [''], prompt: 'tang', kind: 'feed' };
 
   // Nhiều link (cách nhau dấu cách): đánh số để AI đặt link 1 vào bài, link 2, 3… vào từng bình luận.
@@ -21,7 +27,9 @@
     const names = nets.map(n => NET[n] || n).join(', ') || 'mạng xã hội';
     const body = String(tpl || '').replace(/\{chủ đề\}/g, topic.trim() || '(tự chọn chủ đề phù hợp)').replace(/\{link\}/g, linkList(link))
       .replace(/\{nền tảng\}/g, names).replace(/\{số bình luận\}/g, String(parts));
-    return body + '\n\nTrả lời đúng mẫu dưới đây, không thêm lời dẫn hay giải thích:\nBÀI:\n<nội dung bài>\n' + Array.from({ length: parts }, (_, i) => `BÌNH LUẬN ${i + 1}:\n<nội dung bình luận ${i + 1}>\n`).join('');
+    const style = nets.length ? '\n\nPhong cách riêng từng nơi (chỗ nào khác yêu cầu ở trên thì làm theo phần này):\n' + nets.map(n => `- ${NET[n]}: ${STYLE[n]}`).join('\n') + (nets.length > 1 ? '\nViết riêng cho từng nơi, không chép lại câu chữ của nhau.' : '') : '';
+    const frame = 'BÀI:\n<nội dung bài>\n' + Array.from({ length: parts }, (_, i) => `BÌNH LUẬN ${i + 1}:\n<nội dung bình luận ${i + 1}>\n`).join('');
+    return body + style + '\n\nTrả lời đúng mẫu dưới đây, không thêm lời dẫn hay giải thích:\n' + (nets.length > 1 ? nets.map(n => `=== ${NET[n].toUpperCase()} ===\n${frame}`).join('\n') : frame);
   }
   // Tách câu trả lời của AI thành bài + các bình luận (chịu được **BÀI:**, ### Bình luận 2: …). Không có nhãn thì cả đoạn là bài.
   function parseAI(raw) {
@@ -34,6 +42,19 @@
     }
     flush();
     if (!out.post && !out.comments.length) out.post = String(raw || '').trim();
+    return out;
+  }
+  // Câu trả lời viết riêng từng nơi (=== THREADS === …) → { threads: { post, comments }, … }. Nhiều nơi mà không có nhãn nơi nào → {}.
+  function parseNets(raw, nets) {
+    const out = {}, buf = {}; let cur = '';
+    for (const line of String(raw || '').replace(/\r/g, '').split('\n')) {
+      const m = line.match(/^[\s=*_>-]*(?:#+\s+)?[\s=*_]*(FACEBOOK|THREADS|INSTAGRAM)[\s=*_:：-]*$/i);
+      if (m) buf[cur = m[1].toLowerCase()] = []; else if (cur) buf[cur].push(line);
+    }
+    if (!cur && nets.length === 1) buf[nets[0]] = [raw];
+    for (const n of nets) if (buf[n]) out[n] = parseAI(buf[n].join('\n'));
+    // Link trên Instagram không bấm được: AI lỡ ghi thì đổi thành lời dẫn về trang cá nhân.
+    if (out.instagram) { const bio = t => t.replace(/(?:link\s*:?\s*)?https?:\/\/\S+/gi, 'link ở trang cá nhân'); out.instagram = { post: bio(out.instagram.post), comments: out.instagram.comments.map(bio) }; }
     return out;
   }
   // Ô ý tưởng: tách link (nếu có) khỏi chủ đề.
@@ -49,9 +70,10 @@
     if (link) return has('tang') || fallback;
     return fallback;
   }
-  App.social = { fillPrompt, parseAI, splitIdea, pickTemplate, PROMPTS };
+  App.social = { fillPrompt, parseAI, parseNets, splitIdea, pickTemplate, PROMPTS };
 
-  const S = { accounts: [], posts: [], fbComments: [], files: [], comments: [''], prompts: PROMPTS, defaults: DEFAULTS, fbDone: { key: '', ids: new Set() } };
+  // by: null = mọi nơi dùng chung bài đang soạn; { facebook, threads, instagram: { text, comments } } = viết riêng, ô soạn đang mở bài của nơi `cur`.
+  const S = { by: null, cur: '', accounts: [], posts: [], fbComments: [], files: [], comments: [''], prompts: PROMPTS, defaults: DEFAULTS, fbDone: { key: '', ids: new Set() } };
   const call = (action, body = {}) => {
     if (!App.userToken) throw new Error('Đăng nhập Facebook trên trang này trước.');
     return App.server.call(action, { userToken: App.userToken, ...body });
@@ -83,7 +105,7 @@
             oninput: () => { $('soPrompt').value = pickTemplate($('soIdea').value, S.prompts.map(p => p.id), S.defaults.prompt); this.drawPrompt($('soPrompt').value); this.saveDraft(); } }),
           h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px' }, btn('Viết bằng AI', e => this.write(e.currentTarget), 'btn-primary', 'soWrite'),
             h('span', { className: 'hint', textContent: 'Kiểu bài:' }), h('select', { id: 'soPrompt', style: 'width:auto', 'aria-label': 'Kiểu bài', onchange: () => this.drawPrompt() })),
-          h('div', { className: 'hint', id: 'soAiStep', role: 'status', textContent: 'AI tự chọn kiểu bài, viết bài và các bình luận nối tiếp rồi điền thẳng vào ô dưới để bạn sửa. Có link thì link được đặt vào bình luận.' }),
+          h('div', { className: 'hint', id: 'soAiStep', role: 'status', textContent: 'AI viết riêng bài và bình luận cho từng nơi đang chọn rồi điền vào ô dưới để bạn sửa. Link: Facebook đặt ở bình luận, Threads đặt trong bài, Instagram dẫn về link ở trang cá nhân.' }),
           h('details', { style: 'margin-top:8px' }, h('summary', { textContent: 'Tuỳ chỉnh AI (dùng ChatGPT ngoài, sửa mẫu)' }),
             h('div', { className: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:6px' }, btn('Sao chép prompt', () => this.copyPrompt()), h('a', { className: 'btn btn-sm btn-ghost', href: 'https://chatgpt.com/', target: '_blank', rel: 'noopener', textContent: 'Mở ChatGPT ↗' })),
             h('textarea', { id: 'soPaste', rows: 3, placeholder: 'Dán câu trả lời của ChatGPT vào đây (BÀI: … BÌNH LUẬN 1: …)', style: 'margin-top:6px' }),
@@ -97,6 +119,7 @@
           h('div', { className: 'row', style: 'gap:14px;flex-wrap:wrap' }, net('facebook'), net('threads'), net('instagram'),
             h('select', { id: 'soKind', style: 'width:auto', 'aria-label': 'Loại bài Instagram', hidden: true, onchange: () => this.form() }, h('option', { value: 'feed', textContent: 'Instagram: bài / Reels' }), h('option', { value: 'story', textContent: 'Instagram: Story (không có bình luận)' }))),
           h('div', { className: 'hint', id: 'soPages' }),
+          h('div', { id: 'soTabs', className: 'row', style: 'gap:6px;flex-wrap:wrap;margin-top:8px' }),
           h('textarea', { id: 'soText', rows: 6, placeholder: 'Nội dung bài…', 'aria-label': 'Nội dung bài', style: 'margin-top:8px', oninput: () => this.form() }), h('div', { className: 'hint', id: 'soCount' }),
           h('label', { className: 'row', style: 'gap:6px;margin-top:10px' }, h('input', { type: 'checkbox', id: 'soAuto', onchange: () => this.form() }), h('strong', { textContent: 'Tự bình luận sau khi đăng' })),
           h('p', { className: 'hint', textContent: 'Mỗi ô là một bình luận, đăng theo thứ tự ngay khi bài lên (bài hẹn giờ cũng vậy). Threads: trả lời nối tiếp thành chuỗi 1/2, 2/2… và link hiện ảnh xem trước. Facebook / Instagram: bình luận dưới bài. Instagram không bấm được link, kể cả trong bình luận.' }),
@@ -125,8 +148,9 @@
     // Đóng app / tải lại trang trước khi đăng không mất bài. Chưa đọc xong nháp thì không lưu (khỏi ghi nháp rỗng đè mất bài).
     saveDraft() {
       if (!S.draftReady) return;
-      const d = { idea: $('soIdea').value, text: $('soText').value, comments: [...S.comments], auto: $('soAuto').checked, nets: this.picked(), kind: $('soKind').value, at: $('soAt').value, prompt: $('soPrompt').value, files: [...S.files], fbDone: { key: S.fbDone.key, ids: [...S.fbDone.ids] } };
-      (d.idea.trim() || d.text.trim() || d.files.length ? DB.set(DRAFT_KEY, d) : DB.del(DRAFT_KEY)).catch(() => {});
+      this.stash();
+      const d = { by: S.by && { ...S.by }, cur: S.cur, idea: $('soIdea').value, text: $('soText').value, comments: [...S.comments], auto: $('soAuto').checked, nets: this.picked(), kind: $('soKind').value, at: $('soAt').value, prompt: $('soPrompt').value, files: [...S.files], fbDone: { key: S.fbDone.key, ids: [...S.fbDone.ids] } };
+      (d.idea.trim() || d.text.trim() || d.files.length || d.by ? DB.set(DRAFT_KEY, d) : DB.del(DRAFT_KEY)).catch(() => {});
     },
     applyDraft(d) {
       if ($('soText').value.trim() || $('soIdea').value.trim()) return; // đã gõ bài mới trong lúc đọc nháp: giữ bài đang gõ
@@ -134,6 +158,7 @@
       for (const n of Object.keys(NET)) $('soOn' + n).checked = (d.nets || []).includes(n) && !$('soOn' + n).disabled;
       $('soAuto').checked = !!d.auto; $('soKind').value = d.kind === 'story' ? 'story' : 'feed';
       S.comments = d.comments?.length ? d.comments.slice(0, MAX_CM) : [''];
+      S.by = d.by || null; S.cur = d.cur || '';
       S.files = (d.files || []).filter(f => f instanceof Blob); // ảnh / video giữ nguyên tệp trong IndexedDB
       if (d.fbDone?.ids?.length) S.fbDone = { key: d.fbDone.key, ids: new Set(d.fbDone.ids) }; // Page đã lên bài này rồi: mở lại app bấm đăng tiếp không ra 2 bài
       if (d.prompt) this.drawPrompt(d.prompt);
@@ -159,7 +184,7 @@
       try {
         const r = await App.gptAsk({ prompt: this.filled(), wait: 3 * 60e3, onStep: t => { $('soAiStep').textContent = t; } });
         if (!String(r?.text || '').trim()) throw new Error(r?.error === 'login' ? 'chưa đăng nhập ChatGPT' : r?.error || 'AI không trả lời');
-        this.fill(parseAI(r.text)); $('soAiStep').textContent = 'Đã điền bài và bình luận bên dưới. Sửa nếu cần, bấm Viết bằng AI lần nữa để có bản khác.'; $('soText').scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+        this.fill(r.text); $('soAiStep').textContent = 'Đã điền bài và bình luận bên dưới. Sửa nếu cần, bấm Viết bằng AI lần nữa để có bản khác.'; $('soText').scrollIntoView?.({ block: 'center', behavior: 'smooth' });
       } catch (e) { $('soAiStep').textContent = 'AI chưa viết được: ' + e.message; }
       b.disabled = false;
     },
@@ -170,13 +195,38 @@
     },
     applyPaste() {
       const raw = $('soPaste').value.trim(); if (!raw) return toast('Dán câu trả lời của AI vào ô trước.');
-      this.fill(parseAI(raw)); $('soPaste').value = '';
+      this.fill(raw); $('soPaste').value = '';
     },
-    fill(r) {
-      if (r.post) $('soText').value = r.post; // AI chỉ trả bình luận: giữ bài đang có
-      if (r.comments.length) { S.comments = r.comments.slice(0, MAX_CM); $('soAuto').checked = true; }
+    fill(raw) {
+      const nets = this.picked(), got = parseNets(raw, nets), first = Object.values(got)[0], r = first || parseAI(raw);
+      if (nets.length > 1 && first) {
+        this.split(true);
+        for (const n of nets) { const v = got[n] || first, old = S.by[n]; S.by[n] = { text: v.post || old.text, comments: v.comments.length ? v.comments.slice(0, MAX_CM) : old.comments }; }
+        this.load(nets[0]);
+      } else {
+        if (nets.length > 1) S.by = null; // AI trả một bài chung cho mọi nơi
+        if (r.post) $('soText').value = r.post; // AI chỉ trả bình luận: giữ bài đang có
+        if (r.comments.length) S.comments = r.comments.slice(0, MAX_CM);
+      }
+      if (r.comments.length) $('soAuto').checked = true;
       this.drawComments();
-      toast(`Đã điền bài${r.comments.length ? ` và ${Math.min(r.comments.length, MAX_CM)} bình luận` : ''}. Sửa lại nếu cần rồi bấm đăng.`);
+      toast(`${S.by ? `Đã viết riêng cho ${nets.length} nơi, bấm tên từng nơi để xem.` : `Đã điền bài${r.comments.length ? ` và ${Math.min(r.comments.length, MAX_CM)} bình luận` : ''}.`} Sửa lại nếu cần rồi bấm đăng.`);
+    },
+    // ── Bài riêng từng nơi ──
+    stash() { if (S.by) S.by[S.cur] = { text: $('soText').value, comments: S.comments }; }, // cất ô soạn vào bài của nơi đang mở
+    load(p) { S.cur = p; $('soText').value = S.by[p].text; S.comments = [...S.by[p].comments]; this.drawComments(); },
+    split(on) {
+      if (!on) { S.by = null; return this.form(); }
+      if (S.by) return this.stash();
+      S.by = Object.fromEntries(Object.keys(NET).map(n => [n, { text: $('soText').value, comments: [...S.comments] }])); S.cur = this.picked()[0] || 'facebook';
+    },
+    content(p) { this.stash(); return S.by ? S.by[p] : { text: $('soText').value, comments: S.comments }; },
+    drawTabs(nets) {
+      const tab = (text, on, onclick) => h('button', { type: 'button', className: 'btn btn-sm ' + (on ? 'btn-primary' : 'btn-ghost'), ariaPressed: String(on), textContent: text, onclick });
+      $('soTabs').hidden = nets.length < 2;
+      $('soTabs').replaceChildren(...(S.by ? [h('span', { className: 'hint', textContent: 'Đang sửa bài của:' }), ...nets.map(n => tab(NET[n], n === S.cur, () => { this.stash(); this.load(n); })),
+        tab('Dùng chung một bài', false, () => { if (confirm(`Dùng bài và bình luận của ${NET[S.cur]} cho mọi nơi? Bài riêng của các nơi khác sẽ mất.`)) this.split(false); })]
+        : [h('span', { className: 'hint', textContent: 'Mọi nơi đang dùng chung một bài.' }), tab('Viết riêng từng nơi', false, () => { this.split(true); this.form(); })]));
     },
     async savePrompt(asNew) {
       const name = $('soPName').value.trim(), text = $('soPText').value.trim();
@@ -200,6 +250,7 @@
       for (const n of Object.keys(NET)) $('soOn' + n).checked = d.nets.includes(n) && !$('soOn' + n).disabled; // chưa kết nối (ô khoá) mà tích thì không bỏ tích được
       $('soAuto').checked = !!d.autoComment; $('soKind').value = d.kind === 'story' ? 'story' : 'feed';
       S.comments = d.comments?.length ? [...d.comments] : [''];
+      if (S.by) for (const v of Object.values(S.by)) v.comments = [...S.comments];
       this.drawPrompt(d.prompt); this.drawComments();
     },
     async saveDefaults() {
@@ -217,13 +268,16 @@
     },
     picked() { return Object.keys(NET).filter(id => $('soOn' + id)?.checked); },
     form() {
-      const nets = this.picked(), n = $('soText').value.length, on = $('soAuto').checked, story = nets.includes('instagram') && $('soKind').value === 'story';
+      const nets = this.picked();
+      if (S.by && nets.length && !nets.includes(S.cur)) { this.stash(); return this.load(nets[0]); } // nơi đang sửa vừa bị bỏ chọn
+      this.drawTabs(nets);
+      const on = $('soAuto').checked, story = nets.includes('instagram') && $('soKind').value === 'story';
       $('soKind').hidden = !nets.includes('instagram');
       $('soCm').querySelectorAll('textarea').forEach(t => { t.disabled = !on; }); $('soAddCm').disabled = !on;
       const pages = App.selected?.() || [];
       $('soPages').textContent = nets.includes('facebook') ? (pages.length ? `Facebook: ${pages.length} Page đang chọn (${pages.map(p => p.name).join(', ').slice(0, 120)})` : 'Facebook: chưa chọn Page nào ở thanh trên cùng.') : '';
-      const longCm = on ? nets.filter(p => S.comments.some(t => t.trim().length > CLIMIT[p])).map(p => `${NET[p]}: có bình luận quá ${CLIMIT[p]} ký tự`) : [];
-      $('soCount').textContent = [...nets.map(p => `${NET[p]}: ${n}/${LIMIT[p]}`), ...longCm, story && on ? 'Story Instagram không có bình luận' : ''].filter(Boolean).join(' · ');
+      const longCm = on ? nets.filter(p => this.content(p).comments.some(t => t.trim().length > CLIMIT[p])).map(p => `${NET[p]}: có bình luận quá ${CLIMIT[p]} ký tự`) : [];
+      $('soCount').textContent = [...nets.map(p => `${NET[p]}: ${this.content(p).text.length}/${LIMIT[p]}`), ...longCm, story && on ? 'Story Instagram không có bình luận' : ''].filter(Boolean).join(' · ');
       $('soFiles').replaceChildren(...S.files.map((f, i) => h('span', { className: 'chip' }, (isVideo(f) ? '🎬 ' : '🖼 ') + f.name.slice(0, 30) + ' ',
         h('button', { type: 'button', className: 'icon-btn', 'aria-label': 'Bỏ file', textContent: '×', onclick: () => { S.files.splice(i, 1); this.form(); } }))));
       $('soGo').textContent = ($('soAt').value ? 'Hẹn giờ' : 'Đăng ngay') + (nets.length > 1 ? ` lên ${nets.length} nơi` : '');
@@ -262,36 +316,41 @@
       for (let i = 0; i < 45 && S.accounts.find(a => a.provider === p)?.expires_at === before; i++) { await sleep(4000); if (App.current() === 'social') await this.refresh(); }
     },
     async send(btn) {
-      const nets = this.picked(), text = $('soText').value.trim(), at = $('soAt').value ? new Date($('soAt').value).toISOString() : '';
-      const comments = $('soAuto').checked ? S.comments.map(t => t.trim()).filter(Boolean) : [];
-      const bad = this.check(nets, text, comments, at); if (bad) return toast(bad, 8000);
+      const nets = this.picked(), at = $('soAt').value ? new Date($('soAt').value).toISOString() : '';
+      // Chụp bài của từng nơi trước khi gửi.
+      const body = Object.fromEntries(nets.map(p => { const c = this.content(p); return [p, { text: c.text.trim(), comments: $('soAuto').checked ? c.comments.map(t => t.trim()).filter(Boolean) : [] }]; }));
+      const bad = nets.length ? nets.map(p => this.check([p], body[p].text, body[p].comments, at)).find(Boolean) : 'Chọn ít nhất một nơi đăng.'; if (bad) return toast(bad, 8000);
       btn.disabled = true; $('soLog').replaceChildren();
       const log = (cls, msg, link) => $('soLog').append(h('div', { className: 'status ' + cls, textContent: msg }), link || '');
       let fails = 0;
       // Threads + Instagram: máy chủ đăng, rồi bình luận khi bài lên (kể cả bài hẹn giờ, app đóng vẫn chạy).
       const srv = nets.filter(n => SRV.includes(n));
-      let posting = false; // đã gửi lệnh đăng: rớt mạng từ đây thì máy chủ có thể đã đăng
-      if (srv.length) try {
-        const media = []; for (const f of S.files) { btn.textContent = `Đang tải file ${media.length + 1}/${S.files.length}…`; media.push(await upload(f)); }
-        btn.textContent = 'Đang gửi Threads / Instagram…';
-        posting = true;
-        const r = await call('social_post', { providers: srv, text, media, kind: $('soKind').value, at, comments });
-        for (const p of r.posts) {
-          if (p.status === 'error') { fails++; log('err', `✗ ${NET[p.provider]}: ${p.error}`); continue; }
-          $('soOn' + p.provider).checked = false; // bấm lại chỉ gửi nơi còn lỗi
-          const cmErr = p.comment_state === 'error'; if (cmErr) fails++;
-          const cm = p.comment_state === 'done' ? ', đã bình luận' : cmErr ? `, bình luận lỗi: ${p.comment_error}` : p.comment_state === 'pending' ? ', bình luận sẽ lên ngay sau bài' : '';
-          log(cmErr ? 'pending' : 'ok', `✓ ${NET[p.provider]}: ${at ? 'đã hẹn ' + fmtTime(Date.parse(at)) : p.status === 'published' ? 'đã đăng' : 'Meta đang xử lý video, bài sẽ tự lên'}${cm}`,
-            p.permalink ? h('a', { className: 'btn btn-sm btn-ghost', href: p.permalink, target: '_blank', rel: 'noopener', textContent: 'Xem ↗' }) : null);
+      // Bài riêng thì gửi từng nơi, mỗi nơi tải file riêng: máy chủ xoá file ngay khi nơi đầu đăng xong.
+      for (const group of S.by ? srv.map(p => [p]) : srv.length ? [srv] : []) {
+        const { text, comments } = body[group[0]], names = group.map(p => NET[p]).join(' / ');
+        let posting = false; // đã gửi lệnh đăng: rớt mạng từ đây thì máy chủ có thể đã đăng
+        try {
+          const media = []; for (const f of S.files) { btn.textContent = `Đang tải file ${media.length + 1}/${S.files.length}…`; media.push(await upload(f)); }
+          btn.textContent = `Đang gửi ${names}…`;
+          posting = true;
+          const r = await call('social_post', { providers: group, text, media, kind: $('soKind').value, at, comments });
+          for (const p of r.posts) {
+            if (p.status === 'error') { fails++; log('err', `✗ ${NET[p.provider]}: ${p.error}`); continue; }
+            $('soOn' + p.provider).checked = false; // bấm lại chỉ gửi nơi còn lỗi
+            const cmErr = p.comment_state === 'error'; if (cmErr) fails++;
+            const cm = p.comment_state === 'done' ? ', đã bình luận' : cmErr ? `, bình luận lỗi: ${p.comment_error}` : p.comment_state === 'pending' ? ', bình luận sẽ lên ngay sau bài' : '';
+            log(cmErr ? 'pending' : 'ok', `✓ ${NET[p.provider]}: ${at ? 'đã hẹn ' + fmtTime(Date.parse(at)) : p.status === 'published' ? 'đã đăng' : 'Meta đang xử lý video, bài sẽ tự lên'}${cm}`,
+              p.permalink ? h('a', { className: 'btn btn-sm btn-ghost', href: p.permalink, target: '_blank', rel: 'noopener', textContent: 'Xem ↗' }) : null);
+          }
+        } catch (e) {
+          fails++; const lost = posting && LOST.test(e.message);
+          if (lost) group.forEach(p => { $('soOn' + p).checked = false; });
+          log('err', `✗ ${names}: ${lost ? 'mất kết nối lúc gửi, bài có thể đã lên. Xem danh sách bài bên dưới; chưa có thì chọn lại rồi đăng.' : e.message}`);
         }
-      } catch (e) {
-        fails++; const lost = posting && LOST.test(e.message);
-        if (lost) srv.forEach(p => { $('soOn' + p).checked = false; });
-        log('err', `✗ Threads / Instagram: ${lost ? 'mất kết nối lúc gửi, bài có thể đã lên. Xem danh sách bài bên dưới; chưa có thì chọn lại rồi đăng.' : e.message}`);
       }
       // Facebook: đăng từ trình duyệt lên từng Page; bình luận ngay (đăng ngay) hoặc máy chủ giữ tới giờ (hẹn giờ).
       if (nets.includes('facebook')) try {
-        const key = [text, at, ...S.files.map(f => f.name + f.size)].join('|');
+        const { text, comments } = body.facebook, key = [text, at, ...S.files.map(f => f.name + f.size)].join('|');
         if (S.fbDone.key !== key) S.fbDone = { key, ids: new Set() };
         const pages = (App.selected?.() || []).filter(p => !S.fbDone.ids.has(p.id)), when = at ? Math.floor(Date.parse(at) / 1000) : 0;
         const urls = await Promise.all(S.files.map(fileToDataUrl)), media = urls.length > 1 ? urls : urls[0] || '';
@@ -310,7 +369,7 @@
         if ((App.selected?.() || []).every(p => S.fbDone.ids.has(p.id))) $('soOnfacebook').checked = false;
       } catch (e) { fails++; log('err', `✗ Facebook: ${e.message}`); }
       toast(fails ? 'Có chỗ chưa xong, xem các dòng dưới nút đăng. Bấm lại chỉ gửi nơi còn lỗi.' : at ? 'Đã hẹn giờ hết.' : 'Đã đăng hết.', fails ? 8000 : 4000);
-      if (!fails) { S.fbDone = { key: '', ids: new Set() }; $('soText').value = ''; $('soIdea').value = ''; $('soAt').value = ''; S.files = []; DB.del(DRAFT_KEY).catch(() => {}); this.applyDefaults(); }
+      if (!fails) { S.by = null; S.fbDone = { key: '', ids: new Set() }; $('soText').value = ''; $('soIdea').value = ''; $('soAt').value = ''; S.files = []; DB.del(DRAFT_KEY).catch(() => {}); this.applyDefaults(); }
       btn.disabled = false; this.form(); this.refresh();
     },
     async refresh() {

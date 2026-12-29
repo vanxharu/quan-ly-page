@@ -12,6 +12,14 @@ r=parseAI('Bài đăng: một dòng\nBÌNH LUẬN:\n');assert.equal(r.post,'mộ
 r=parseAI('Chỉ có chữ, không nhãn');assert.equal(r.post,'Chỉ có chữ, không nhãn');
 r=parseAI('Đây là bài viết cho bạn:\nBÀI:\nNội dung');assert.equal(r.post,'Nội dung','lead-in line ignored');
 console.log('social-compose ok');
+// Viết riêng từng nơi: phong cách riêng + tách theo nhãn nơi; Instagram không còn địa chỉ link.
+{const {parseNets,fillPrompt}=ctx.App.social,nets=['facebook','threads','instagram'],q=fillPrompt('x',{nets,parts:1});
+for(const n of nets)assert.match(q,new RegExp('=== '+n.toUpperCase()+' ===\nBÀI:'));
+assert.match(q,/link ở trang cá nhân/);assert.doesNotMatch(fillPrompt('x',{nets:['threads']}),/===/);
+const o=parseNets('Đây nhé\n**=== FACEBOOK ===**\nBÀI:\nA\n#threads\nBÌNH LUẬN 1:\nhttps://a.vn\n### Threads:\nBÀI:\nB\nINSTAGRAM\nBÀI:\nC https://a.vn/x',nets);
+assert.equal(o.facebook.post,'A\n#threads');assert.equal(o.facebook.comments[0],'https://a.vn');assert.equal(o.threads.post,'B');assert.equal(o.instagram.post,'C link ở trang cá nhân');
+assert.equal(Object.keys(parseNets('BÀI:\nchung',nets)).length,0);assert.equal(parseNets('BÀI:\nmột',['threads']).threads.post,'một');
+console.log('social-nets ok');}
 // Ô ý tưởng: tách link, tự chọn kiểu bài.
 {const {splitIdea,pickTemplate}=ctx.App.social,ids=['tang','ban','hoi'];
 assert.deepEqual({...splitIdea('tặng đề N5 https://drive.google.com/x nha')},{link:'https://drive.google.com/x',topic:'tặng đề N5 nha'});
@@ -43,4 +51,16 @@ const go=async()=>{$('soText').value='Chào buổi sáng';$('soOnfacebook').chec
 await go();await go();assert.equal(published,2,'same text posted again after a full success');assert.equal(srv,2);
 lost=true;await go();assert.equal($('soOnthreads').checked,false);assert.match($('soLog').log.join(),/có thể đã lên/);
 $('soOnfacebook').checked=true;await tab.send($('soGo'));assert.equal(published,3,'Page already done is skipped on retry');assert.equal(srv,3);
+// Bài riêng từng nơi: mỗi nơi nhận đúng bài + bình luận của mình.
+lost=false;const calls=[],fb=[];
+c.App.server.call=async(a,b)=>{calls.push(b);return{posts:b.providers.map(p=>({provider:p,status:'published'}))};};
+c.App.publish=async(pg,text)=>{fb.push(text);return{id:'1_9'};};c.api=async(u,b)=>{fb.push(b.message);};
+tab.drawComments=()=>{};
+for(const n of ['facebook','threads','instagram'])$('soOn'+n).checked=true;$('soAuto').checked=true;
+tab.fill('=== FACEBOOK ===\nBÀI:\nBài FB\nBÌNH LUẬN 1:\nhttps://a.vn\n=== THREADS ===\nBÀI:\nBài TH https://a.vn\nBÌNH LUẬN 1:\ncm TH\n=== INSTAGRAM ===\nBÀI:\nBài IG\nBÌNH LUẬN 1:\nxem https://a.vn');
+assert.equal($('soText').value,'Bài FB');tab.stash();tab.load('threads');$('soText').value+=' sửa';
+assert.match((await (async()=>{let m='';c.toast=x=>{m=x;};await tab.send($('soGo'));return m;})()),/Instagram bắt buộc có ảnh/);
+assert.equal(calls.length,0,'nothing is sent when one place is not ready');
+$('soOninstagram').checked=false;await tab.send($('soGo'));
+assert.deepEqual(calls.map(x=>[x.providers.join(),x.text,x.comments.join()]),[['threads','Bài TH https://a.vn sửa','cm TH']]);assert.deepEqual(fb,['Bài FB','https://a.vn']);
 console.log('social-send ok');})().catch(e=>{console.error(e);process.exit(1);});
