@@ -106,23 +106,22 @@ String imageHeadline(String text) {
 /// Số điện thoại viết lên ảnh: số nằm trong prompt tạo ảnh; bỏ số khỏi prompt thì ảnh không có số.
 String imagePhone(String prompt) => RegExp(r'(?<!\d)0\d{9}(?!\d)').firstMatch(prompt)?[0] ?? '';
 
-Future<dynamic> _run(GptSettings s, String model, http.BaseRequest Function(Uri) build, {int seconds = 90}) async {
+Future<dynamic> _run(GptSettings s, String model, http.BaseRequest Function(Uri) build, {int seconds = 90, required String step}) async {
   for (var attempt = 0; ; attempt++) {
     final req = build(Uri.parse('https://api.cloudflare.com/client/v4/accounts/${s.cfAccount.trim()}/ai/run${model.isEmpty ? '' : '/$model'}'));
     req.headers['authorization'] = 'Bearer ${s.cfToken.trim()}';
-    final at = DateTime.now();
     final Object? sent = req is http.Request ? req.body : (req as http.MultipartRequest).fields;
-    Future<void> log(Object? got, {bool ok = false}) => cfLogAdd(at: at, model: model.isEmpty ? '${(jsonDecode('$sent') as Map)['model']}' : model, sent: sent, got: got, ok: ok);
+    final log = cfStart(attempt == 0 ? step : '$step (thử lại lần $attempt)', model.isEmpty ? '${(jsonDecode('$sent') as Map)['model']}' : model, sent);
     final http.Response r;
     try {
       r = await (() async => http.Response.fromStream(await gptClient.send(req)))().timeout(Duration(seconds: seconds));
     } catch (e) {
-      await log(e is TimeoutException ? 'Không trả lời sau $seconds giây.' : 'Lỗi mạng: $e');
+      await log.done(e is TimeoutException ? 'Không trả lời sau $seconds giây.' : 'Lỗi mạng: $e');
       if (e is! TimeoutException) rethrow;
       throw GptError('Cloudflare quá $seconds giây không trả lời, thử lại.');
     }
     if (r.statusCode < 400 && (r.headers['content-type'] ?? '').startsWith('image/')) {
-      await log('[ảnh ${r.bodyBytes.length ~/ 1024} KB]', ok: true); // Phoenix trả thẳng tệp ảnh
+      await log.done('Ảnh ${r.bodyBytes.length ~/ 1024} KB', ok: true); // Phoenix trả thẳng tệp ảnh
       return r.bodyBytes;
     }
     final body = utf8.decode(r.bodyBytes, allowMalformed: true);
@@ -130,12 +129,12 @@ Future<dynamic> _run(GptSettings s, String model, http.BaseRequest Function(Uri)
       try {
         final j = jsonDecode(body);
         if (j is Map && j['success'] != false) {
-          await log(body, ok: true);
+          await log.done(body, ok: true);
           return j['result'] ?? j;
         }
       } catch (_) {}
     }
-    await log('HTTP ${r.statusCode}\n$body');
+    await log.done('HTTP ${r.statusCode} ${_cfError(body).$2}\n$body');
     if (r.statusCode == 429 && _cfError(body).$1 != 3036 && attempt < 2) {
       await Future.delayed(Duration(seconds: 2 * (attempt + 1)));
       continue;
@@ -144,13 +143,14 @@ Future<dynamic> _run(GptSettings s, String model, http.BaseRequest Function(Uri)
   }
 }
 
-Future<String> _chat(GptSettings s, String model, Map body) async {
+Future<String> _chat(GptSettings s, String model, Map body, String step) async {
   final j = await _run(
     s,
     model,
     (u) => http.Request('POST', u)
       ..headers['content-type'] = 'application/json'
       ..body = jsonEncode(body),
+    step: step,
   );
   final choice = j is Map ? (j['choices'] as List?)?.firstOrNull as Map? : null;
   final text = '${(j is Map ? j['response'] : null) ?? choice?['message']?['content'] ?? ''}'.replaceAll(RegExp(r'<think>[\s\S]*?</think>'), '').trim();
@@ -163,17 +163,17 @@ void _needConfig(GptSettings s) {
   if (bad != null) throw GptError('$bad Sửa ở nút ⚙.');
 }
 
-Future<String> _ask(GptSettings s, List<Map> messages, int tokens) async {
+Future<String> _ask(GptSettings s, List<Map> messages, int tokens, String step) async {
   try {
     return await _chat(s, cfWriteModel, {
       'messages': messages,
       'max_completion_tokens': tokens,
       'temperature': 0.8,
       'chat_template_kwargs': {'enable_thinking': false},
-    });
+    }, step);
   } catch (e) {
     if (e is GptError && RegExp('hết lượt|không nhận mã').hasMatch(e.message)) rethrow;
-    return _chat(s, cfTextModel, {'messages': messages, 'max_tokens': tokens, 'temperature': 0.8});
+    return _chat(s, cfTextModel, {'messages': messages, 'max_tokens': tokens, 'temperature': 0.8}, '$step (model dự phòng)');
   }
 }
 
@@ -182,7 +182,7 @@ Future<String> cfWritePost(GptSettings s, String prompt) async {
   _needConfig(s);
   return _ask(s, [
     {'role': 'user', 'content': '$prompt$cfNoWeb'},
-  ], 4096);
+  ], 4096, 'Viết bài');
 }
 
 /// Tạo ảnh cho bài viết. Trả về bytes PNG đã có tiêu đề + số điện thoại.
@@ -205,7 +205,7 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
             'Suggested art style if the request names none: ${cfStyles[Random().nextInt(cfStyles.length)]}\n\n'
             'Post:\n${post.length > 3000 ? post.substring(0, 3000) : post}',
       },
-    ], 400);
+    ], 400, 'Đọc bài, tả cảnh cho ảnh');
     prompt = '${scene.length > 1500 ? scene.substring(0, 1500) : scene}$cfNoText';
   }
   http.Request json(Uri u, Map body) => http.Request('POST', u)
@@ -215,6 +215,7 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
     s,
     paid ? '' : model,
     seconds: paid ? 180 : 90,
+    step: 'Vẽ ảnh',
     (u) {
       if (paid) {
         return json(u, {
@@ -240,7 +241,15 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
   } else if (image is! String || image.isEmpty) {
     throw GptError('Cloudflare không trả về ảnh, thử lại.');
   } else if (image.startsWith('https:')) {
-    final r = await gptClient.get(Uri.parse(image)).timeout(const Duration(seconds: 60));
+    final log = cfStart('Tải ảnh về', Uri.parse(image).host, image);
+    final http.Response r;
+    try {
+      r = await gptClient.get(Uri.parse(image)).timeout(const Duration(seconds: 60));
+    } catch (e) {
+      await log.done('Lỗi mạng: $e');
+      rethrow;
+    }
+    await log.done(r.statusCode < 400 ? 'Ảnh ${r.bodyBytes.length ~/ 1024} KB' : 'HTTP ${r.statusCode}', ok: r.statusCode < 400);
     if (r.statusCode >= 400) throw GptError('Ảnh đã vẽ xong nhưng không tải về được (HTTP ${r.statusCode}), thử lại.');
     bytes = r.bodyBytes;
   } else {

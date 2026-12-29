@@ -42,36 +42,37 @@ const CloudImage=(()=>{
   // Mặc định 28 giây vì bộ nền bị Chrome dừng khi chờ quá 30 giây; viết bài chạy trong bảng Studio nên chờ lâu hơn được.
   // Nhật ký gửi / nhận, xem ở Cài đặt. Mã API nằm ở header nên không bao giờ được ghi. Android: mobile/lib/cflog.dart.
   const logText=v=>{const t=(typeof v==='string'?v:JSON.stringify(v,null,2)||'').replace(/"(data:image\/[^"]{200,}|[A-Za-z0-9+/=]{2000,})"/g,(_,x)=>`[ảnh ${Math.floor(x.length*3/4096)} KB]`).replace(/\\n/g,'\n').replace(/\\"/g,'"');return t.length>12000?t.slice(0,12000)+'\n… (cắt bớt)':t;};
-  async function addLog(at,model,body,got,ok=false){
-    try{
-      const sent=typeof body==='string'?JSON.parse(body):Object.fromEntries(body),old=(await chrome.storage.local.get('cloudLogV1')).cloudLogV1||[];
-      await chrome.storage.local.set({cloudLogV1:[{at,ms:Date.now()-at,model:model||sent.model,sent:logText(sent),got:logText(got),ok},...old].slice(0,20)});
-    }catch{/* ghi nhật ký hỏng thì việc viết bài, vẽ ảnh vẫn chạy */}
+  const brief=v=>String(v?.messages?.at(-1)?.content||v?.input?.prompt||v?.prompt||v?.result?.response||v?.result?.choices?.[0]?.message?.content||v?.errors?.[0]?.message||(v?.result?.image?'Ảnh':'')||(typeof v==='string'?v:'')).replace(/\s+/g,' ').trim().slice(0,160);
+  // Ghi ngay khi gửi (ok = null: đang chờ) để bảng Studio hiện trực tiếp, có kết quả thì ghi đè đúng dòng đó.
+  async function addLog(step,model,body){
+    const at=Date.now(),id=at+'-'+Math.random(),put=async row=>{try{const old=(await chrome.storage.local.get('cloudLogV1')).cloudLogV1||[];await chrome.storage.local.set({cloudLogV1:row.ok===null?[row,...old].slice(0,20):old.map(x=>x.id===id?row:x)});}catch{/* ghi nhật ký hỏng thì việc viết bài, vẽ ảnh vẫn chạy */}};
+    const sent=typeof body!=='string'?Object.fromEntries(body):body.startsWith('{')?JSON.parse(body):body,row={id,at,step,model:model||sent.model,sent:logText(sent),sentBrief:brief(sent),ok:null};
+    await put(row);return (got,ok=false)=>put({...row,ok,ms:Date.now()-at,got:logText(got),gotBrief:brief(got)});
   }
-  async function run(c,model,init,ms=28000){
+  async function run(c,model,init,ms=28000,step=''){
     for(let attempt=0;;attempt++){
-      const at=Date.now(),request=init();let r;
+      const request=init(),done=await addLog((c.job||'')+step+(attempt?` (thử lại lần ${attempt})`:''),model,request.body);let r;
       try{r=await fetch(`https://api.cloudflare.com/client/v4/accounts/${c.account}/ai/run${model&&'/'+model}`,{method:'POST',...request,headers:{Authorization:'Bearer '+c.token,...request.headers},signal:AbortSignal.timeout(ms)});}
-      catch(e){const why=e?.name==='TimeoutError'?`Cloudflare quá ${ms/1000} giây không trả lời, thử lại.`:'Không kết nối được Cloudflare. Kiểm tra mạng rồi thử lại.';await addLog(at,model,request.body,why);throw Error(why);}
-      if(r.ok&&/^image\//.test(r.headers?.get('content-type')||'')){const bytes=new Uint8Array(await r.arrayBuffer());await addLog(at,model,request.body,`[ảnh ${Math.floor(bytes.length/1024)} KB]`,true);return {bytes};} // Phoenix trả thẳng tệp ảnh
+      catch(e){const why=e?.name==='TimeoutError'?`Cloudflare quá ${ms/1000} giây không trả lời, thử lại.`:'Không kết nối được Cloudflare. Kiểm tra mạng rồi thử lại.';await done(why);throw Error(why);}
+      if(r.ok&&/^image\//.test(r.headers?.get('content-type')||'')){const bytes=new Uint8Array(await r.arrayBuffer());await done(`Ảnh ${Math.floor(bytes.length/1024)} KB`,true);return {bytes};} // Phoenix trả thẳng tệp ảnh
       const body=await r.json().catch(()=>null),ok=r.ok&&body?.success!==false;
-      await addLog(at,model,request.body,ok?body:`HTTP ${r.status}\n${JSON.stringify(body,null,2)}`,ok);
+      await done(ok?body:`HTTP ${r.status} ${brief(body)}\n${JSON.stringify(body,null,2)}`,ok);
       if(ok)return body?.result??body;
       if(r.status===429&&Number(body?.errors?.[0]?.code)!==3036&&attempt<2){await new Promise(ok=>setTimeout(ok,2000*(attempt+1)));continue;}
       throw Error(errorText(r.status,body));
     }
   }
-  async function chat(c,model,body,ms){
-    const j=await run(c,model,()=>({headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),ms),choice=j?.choices?.[0];
+  async function chat(c,model,body,ms,step){
+    const j=await run(c,model,()=>({headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),ms,step),choice=j?.choices?.[0];
     const text=String(j?.response??choice?.message?.content??'').replace(/<think>[\s\S]*?<\/think>/g,'').trim();
     if(!text||choice?.finish_reason==='length')throw Error('Cloudflare chưa viết xong, thử lại.');
     return text;
   }
-  async function ask(c,messages,tokens,ms){
-    try{return await chat(c,WRITE_MODEL,{messages,max_completion_tokens:tokens,temperature:.8,chat_template_kwargs:{enable_thinking:false}},ms);}
-    catch(e){if(/hết lượt|không nhận mã/.test(e.message))throw e;return chat(c,TEXT_MODEL,{messages,max_tokens:tokens,temperature:.8},ms);}
+  async function ask(c,messages,tokens,ms,step){
+    try{return await chat(c,WRITE_MODEL,{messages,max_completion_tokens:tokens,temperature:.8,chat_template_kwargs:{enable_thinking:false}},ms,step);}
+    catch(e){if(/hết lượt|không nhận mã/.test(e.message))throw e;return chat(c,TEXT_MODEL,{messages,max_tokens:tokens,temperature:.8},ms,step+' (model dự phòng)');}
   }
-  const write=(c,prompt)=>ask(c,[{role:'user',content:prompt+NO_WEB}],4096,90000);
+  const write=(c,prompt)=>ask(c,[{role:'user',content:prompt+NO_WEB}],4096,90000,'Viết bài');
   const sceneMessages=(text,imagePrompt)=>[{role:'system',content:SCENE_RULES+P.SAFE_IMAGE},
     {role:'user',content:`Style request:\n${String(imagePrompt).slice(0,1500)}\nSuggested art style if the request names none: ${STYLES[Math.floor(Math.random()*STYLES.length)]}\n\nPost:\n${String(text).slice(0,3000)}`}];
   // Dòng đầu có chữ của bài, bỏ Markdown, hashtag và biểu tượng; dài quá thì cắt ở ranh giới từ.
@@ -107,10 +108,11 @@ const CloudImage=(()=>{
     }
     throw Error('Ảnh Cloudflare quá lớn để lưu, thử tạo lại.');
   }
-  async function bytesOf(image){
+  async function bytesOf(image,job=''){
     if(!/^https:/.test(image))return Uint8Array.from(atob(image.replace(/^data:[^,]*,/,'')),x=>x.charCodeAt(0));
-    try{const r=await fetch(image,{signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error();return new Uint8Array(await r.arrayBuffer());}
-    catch{throw Error('Ảnh đã vẽ xong nhưng không tải về được từ '+new URL(image).hostname+'. Chụp dòng này gửi người làm app.');}
+    const done=await addLog(job+'Tải ảnh về',new URL(image).hostname,image);
+    try{const r=await fetch(image,{signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error();const bytes=new Uint8Array(await r.arrayBuffer());await done(`Ảnh ${Math.floor(bytes.length/1024)} KB`,true);return bytes;}
+    catch{await done('Không tải được ảnh.');throw Error('Ảnh đã vẽ xong nhưng không tải về được từ '+new URL(image).hostname+'. Chụp dòng này gửi người làm app.');}
   }
   // GPT và Nano Banana viết đúng chữ tiếng Việt nên nhận nguyên prompt ảnh như ChatGPT; model khác vẽ cảnh không chữ, app viết chữ lên.
   function partner(model,prompt,width,height){
@@ -119,14 +121,14 @@ const CloudImage=(()=>{
   }
   async function make(c,text,imagePrompt,ms){
     const [model,,,width,height,steps]=imageModel(c.model),paid=!model.startsWith('@cf/'),direct=/^(openai|google)\//.test(model);
-    const prompt=direct?P.imagePrompt({text:String(text)},{imagePrompt})+DIRECT:(await ask(c,sceneMessages(text,imagePrompt),400,ms)).slice(0,1500)+NO_TEXT;
+    const prompt=direct?P.imagePrompt({text:String(text)},{imagePrompt})+DIRECT:(await ask(c,sceneMessages(text,imagePrompt),400,ms,'Đọc bài, tả cảnh cho ảnh')).slice(0,1500)+NO_TEXT;
     const drawn=await run(c,paid?'':model,()=>{
       if(paid)return partner(model,prompt,width,height);
       if(model.startsWith('@cf/leonardo/'))return {headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,width,height,num_steps:steps,...(model.includes('phoenix')&&{negative_prompt:NEGATIVE})})};
       const f=new FormData();f.append('prompt',prompt);f.append('width',String(width));f.append('height',String(height));if(steps)f.append('steps',String(steps));return {body:f};
-    },ms&&paid?180000:ms);
+    },ms&&paid?180000:ms,'Vẽ ảnh');
     if(!drawn?.bytes&&(typeof drawn?.image!=='string'||!drawn.image))throw Error('Cloudflare không trả về ảnh, thử lại.');
-    return render(drawn.bytes||await bytesOf(drawn.image),direct?'':headline(text),direct?'':phone(imagePrompt));
+    return render(drawn.bytes||await bytesOf(drawn.image,c.job),direct?'':headline(text),direct?'':phone(imagePrompt));
   }
   return {ready,writes,config,make,write,errorText,headline,phone,wrap,sceneMessages,SCENE_RULES,NO_TEXT,NO_WEB,TEXT_MODEL,IMAGE_MODELS,NEGATIVE,STYLES,DIRECT,WRITE_MODEL};
 })();

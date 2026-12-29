@@ -1,7 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart' show MaterialApp;
+import 'package:flutter/material.dart' show Material, MaterialApp;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -114,9 +115,28 @@ void main() {
     expect(saved.single, allOf(contains('Quán vắng'), contains('[ảnh 3 KB]'), isNot(contains('token_token')), isNot(contains('AAAAAAAA'))));
     await t.pumpWidget(const MaterialApp(home: CfLogScreen()));
     await t.pumpAndSettle();
-    await t.tap(find.textContaining('Viết chữ'));
+    await t.tap(find.textContaining('Viết bài'));
     await t.pumpAndSettle();
     expect(find.textContaining('Dòng một\nDòng hai'), findsOneWidget);
+  });
+
+  testWidgets('live panel: waiting while the request runs, then the answer', (t) async {
+    cfLive.value = [];
+    final answer = Completer<http.Response>();
+    gptClient = MockClient((_) => answer.future);
+    await t.pumpWidget(const MaterialApp(home: Material(child: CfLivePanel())));
+    final run = gptWritePost(GptSettings(cloudText: true, cfAccount: 'a' * 32, cfToken: 'token_token_token_token'), prompt: 'Lời nhắc riêng');
+    await t.pump(const Duration(seconds: 1));
+    expect(find.textContaining('Viết bài: đang chờ'), findsOneWidget);
+    expect(find.textContaining('Gửi: Lời nhắc riêng'), findsOneWidget);
+    answer.complete(http.Response.bytes(utf8.encode('{"result":{"response":"Bài xong"}}'), 200));
+    await run;
+    await t.pump();
+    expect(find.text('Nhận: Bài xong'), findsOneWidget);
+    await t.tap(find.text('Nhận: Bài xong'));
+    await t.pumpAndSettle();
+    expect(find.text('Cloudflare trả về'), findsOneWidget);
+    cfLive.value = [];
   });
 
   test('bad keys never reach the network', () async {

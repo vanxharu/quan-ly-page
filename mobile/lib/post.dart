@@ -732,6 +732,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       );
       return;
     }
+    cfLive.value = [];
     setState(() => gptBusy = gptWhat = what);
     // Thoát app khi đang tạo vẫn chạy tiếp (thông báo "Đang tạo bài…").
     await GptWebScreenBg.start(what == 'image' ? 'Đang tạo ảnh…' : 'Đang viết bài…');
@@ -1596,6 +1597,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           label: gptBusy == 'image' ? (gpt.cloudImage ? 'Cloudflare đang vẽ ảnh (có thể tới 2 phút)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : '${gpt.cloudText ? 'Cloudflare' : 'ChatGPT'} đang viết bài…',
         ),
       ),
+    const CfLivePanel(),
   ];
 
   /// Bảng chọn Page (như "Chọn Fanpage" bản PC). Business Suite: chọn một Page; Đăng từ app: chọn nhiều Page.

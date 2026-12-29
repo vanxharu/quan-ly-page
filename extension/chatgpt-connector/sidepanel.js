@@ -121,7 +121,7 @@
   const modelNote=()=>{$('cloudModelNote').textContent=CloudImage.IMAGE_MODELS.find(m=>m[0]===$('cloudModel').value)[2]+'.';};$('cloudModel').onchange=modelNote;
   async function drawCloud(){const c=await call('PANEL_CLOUD_GET');$('cloudOn').checked=c.on;$('cloudText').checked=c.text;$('cloudModel').value=c.model||CloudImage.IMAGE_MODELS[0][0];modelNote();$('cloudAccount').value=c.account;$('cloudToken').value='';$('cloudToken').placeholder=c.hasToken?'Đã lưu. Để trống nếu không đổi':'Dán mã API Cloudflare';}
   $('cloudSave').onclick=async()=>{
-    const say=(text,error=false)=>{$('cloudStatus').textContent=text;$('cloudStatus').className=error?'hint error':'hint';},on=$('cloudOn').checked||$('cloudText').checked,text=$('cloudText').checked;$('cloudSave').disabled=true;$('cloudSample').hidden=true;
+    const say=(text,error=false)=>{$('cloudStatus').textContent=text;$('cloudStatus').className=error?'hint error':'hint';},on=$('cloudOn').checked||$('cloudText').checked,text=$('cloudText').checked;$('cloudSave').disabled=true;$('cloudSample').hidden=true;startLive();
     try{await call('PANEL_CLOUD_SAVE',{config:{on,text,model:$('cloudModel').value,account:$('cloudAccount').value,token:$('cloudToken').value}});await drawCloud();
       if(!on)say('Đã lưu. Ảnh tạo bằng ChatGPT.');
       else{let wrote='';if(text){say('Đã lưu. Đang viết thử…');wrote='Câu viết thử: '+await CloudImage.write(await cloudConf(),'Viết đúng một câu tiếng Việt dưới 15 từ mời khách ghé quán cà phê sáng nay. Chỉ trả về câu đó.')+' ';}
@@ -130,12 +130,27 @@
   };
   $('cloudText').onchange=e=>{if(e.target.checked)$('cloudOn').checked=true;};$('cloudOn').onchange=e=>{if(!e.target.checked)$('cloudText').checked=false;};
   drawCloud().catch(()=>{});
+  const make=(tag,text='',cls='')=>{const x=document.createElement(tag);x.textContent=text;x.className=cls;return x;},cloudRows=async()=>(await chrome.storage.local.get('cloudLogV1')).cloudLogV1||[];
+  // Khung trực tiếp: mọi lần gửi từ lúc bắt đầu lượt này, mới nhất ở trên; dòng đang chờ đếm giây.
+  let liveSince=0,liveTimer;
+  const startLive=()=>{liveSince=Date.now();drawLive();};
+  async function drawLive(){
+    clearTimeout(liveTimer);const rows=liveSince?(await cloudRows()).filter(r=>r.at>=liveSince):[];$('cloudLive').hidden=!rows.length;if(!rows.length)return;
+    const head=make('div','','selection-row'),hide=make('button','Đóng','text-btn'),log=make('button','Xem đầy đủ','text-btn'),actions=make('div');
+    hide.onclick=()=>{liveSince=0;drawLive();};log.onclick=()=>{switchView('settings');$('cloudLogBox').open=true;$('cloudLogBox').scrollIntoView();};actions.append(log,hide);head.append(make('strong','App đang làm gì với Cloudflare'),actions);
+    $('cloudLive').replaceChildren(head,...rows.map(r=>{
+      const wait=r.ok===null,sec=((wait?Date.now()-r.at:r.ms)/1000).toFixed(wait?0:1),box=make('div','','live-step '+(wait?'wait':r.ok?'good':'bad'));
+      box.append(make('strong',`${wait?'⏳':r.ok?'✓':'✗'} ${r.step} · ${r.model.split('/').pop()} · ${wait?'đang chờ ':''}${sec} giây`),make('p','Gửi: '+r.sentBrief));if(!wait)box.append(make('p',(r.ok?'Nhận: ':'Lỗi: ')+r.gotBrief));return box;
+    }));
+    if(rows.some(r=>r.ok===null&&Date.now()-r.at<200000))liveTimer=setTimeout(drawLive,1000);
+  }
+  chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes.cloudLogV1&&liveSince)drawLive();});
   async function drawLog(){
-    const rows=(await chrome.storage.local.get('cloudLogV1')).cloudLogV1||[],make=(tag,text='',cls='')=>{const x=document.createElement(tag);x.textContent=text;x.className=cls;return x;};
+    const rows=await cloudRows();
     $('cloudLog').replaceChildren(...rows.map(r=>{
-      const box=make('details','','extra'),draw=CloudImage.IMAGE_MODELS.some(m=>m[0]===r.model),head=make('summary',`${draw?'Vẽ ảnh':'Viết chữ'} · ${new Date(r.at).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})}${r.ok?'':' · lỗi'}`,r.ok?'':'error');
-      head.append(make('span',`${r.model.split('/').pop()} · ${(r.ms/1000).toFixed(1)} giây`));
-      for(const [name,text] of [['App gửi đi',r.sent],['Cloudflare trả về',r.got]]){const copy=make('button','Chép','text-btn');copy.onclick=()=>navigator.clipboard.writeText(text).then(()=>copy.textContent='Đã chép',()=>notice('Không chép được, hãy bôi đen rồi chép tay.',true));const title=make('div','','selection-row');title.append(make('strong',name),copy);box.append(title,make('div',text,'log-text'));}
+      const box=make('details','','extra'),failed=r.ok===false,head=make('summary',`${r.step||'Gửi Cloudflare'} · ${new Date(r.at).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})}${failed?' · lỗi':''}`,failed?'error':'');
+      head.append(make('span',`${r.model.split('/').pop()} · ${r.ms===undefined?'chưa có kết quả':(r.ms/1000).toFixed(1)+' giây'}`));
+      for(const [name,text] of [['App gửi đi',r.sent],['Cloudflare trả về',r.got||'Chưa nhận được gì.']]){const copy=make('button','Chép','text-btn');copy.onclick=()=>navigator.clipboard.writeText(text).then(()=>copy.textContent='Đã chép',()=>notice('Không chép được, hãy bôi đen rồi chép tay.',true));const title=make('div','','selection-row');title.append(make('strong',name),copy);box.append(title,make('div',text,'log-text'));}
       box.prepend(head);return box;
     }));
     if(!rows.length)$('cloudLog').textContent='Chưa có lần gửi nào.';
@@ -148,7 +163,7 @@
     try{
       const conf=await cloudConf();await send('START');
       for(let input=job.input,index=0;input;){
-        const item=input.items[0],name=`bài ${index+1}/${job.total} · ${item.pageName}`;let post;
+        const item=input.items[0],name=`bài ${index+1}/${job.total} · ${item.pageName}`;conf.job=`Bài ${index+1}/${job.total} · `;let post;
         for(let attempt=0;!post;attempt++){
           await send('PROGRESS',{text:`Cloudflare đang viết ${name}…`});
           const text=await CloudImage.write(conf,P.prompt(input));
@@ -171,7 +186,7 @@
     const items=[];for(const [page,n] of plan)for(let i=0;i<n;i++)items.push({key:'post-'+crypto.randomUUID(),pageId:page.id,pageName:page.name});
     if(!items.length||items.length>500)throw Error('Số bài phải là số nguyên dương hợp lệ.');
     if(versionMismatch)throw Error('Cần tải lại toàn bộ tiện ích để nạp bộ nền 2.6.2.');
-    $('generate').disabled=true;const result=await call('PANEL_GENERATE',{payload:{items,images:auto?autoImages:$('images').checked},transport,panelId,auto});notice('');if(result.cloud){runCloud(result.runJob);switchView('drafts');await load();return;}if(transport==='embedded'){if(!result.runJob)throw Error('Bộ nền chưa trả lệnh cho khung nhúng. Cần tải lại tiện ích.');await mountFrame(result.runJob);}switchView('gpt');await load();
+    $('generate').disabled=true;const result=await call('PANEL_GENERATE',{payload:{items,images:auto?autoImages:$('images').checked},transport,panelId,auto});notice('');if(result.cloud){startLive();runCloud(result.runJob);switchView('drafts');await load();return;}if(transport==='embedded'){if(!result.runJob)throw Error('Bộ nền chưa trả lệnh cho khung nhúng. Cần tải lại tiện ích.');await mountFrame(result.runJob);}switchView('gpt');await load();
   }catch(e){notice(e.message,true);await load().catch(()=>{});}};
   $('generate').onclick=()=>{const pages=selected(),n=count();if(!Number.isSafeInteger(n)||!Number.isSafeInteger(pages.length*n))return notice('Số bài phải là số nguyên dương hợp lệ.',true);return run(pages.map(page=>[page,n]));};
   // Lịch đăng có ô trống (Dò bài thiếu): tạo đúng số bài còn thiếu cho từng Page; khi đưa sang web bài tự điền vào các ô đó.
@@ -232,7 +247,7 @@
       autoImages=req.images!==false;notice(`🤖 Lịch tự động: tạo ${req.count} bài cho ${pages.length} Page…`);await run(pages.map(p=>[p,req.count]),true);
     }catch(e){notice('Lịch tự động: '+e.message,true);call('PANEL_AUTO_SEEN',{error:e.message}).catch(()=>{});}finally{autoBusy=false;}
   }
-  chrome.runtime.onMessage.addListener((m,_sender,respond)=>{if(m?.channel==='STUDIO_DRAW'&&m.panelId===panelId){cloudConf().then(c=>CloudImage.make(c,m.text,m.imagePrompt,90000)).then(data=>respond({data}),e=>respond({error:e.message}));return true;}if(m?.channel==='STUDIO_AUTO')load().then(autoTick).catch(()=>{});});
+  chrome.runtime.onMessage.addListener((m,_sender,respond)=>{if(m?.channel==='STUDIO_DRAW'&&m.panelId===panelId){if(!liveSince)startLive();cloudConf().then(c=>CloudImage.make(c,m.text,m.imagePrompt,90000)).then(data=>respond({data}),e=>respond({error:e.message}));return true;}if(m?.channel==='STUDIO_AUTO')load().then(autoTick).catch(()=>{});});
   setInterval(()=>load().then(autoTick).catch(()=>{}),15000);
   (async()=>{const prefs=await chrome.storage.local.get(['studioChoices','studioTransport','studioPostCount','studioImages']);if(prefs.studioPostCount)$('count').value=Math.max(1,Math.trunc(Number(prefs.studioPostCount))||1);if(typeof prefs.studioImages==='boolean')$('images').checked=prefs.studioImages;choices=prefs.studioChoices||{};transport=prefs.studioTransport==='tab'?'tab':'embedded';await call('PANEL_ATTACH',{panelId}).catch(()=>{});await load();switchView('compose');})().catch(e=>notice(e.message,true));
 })();

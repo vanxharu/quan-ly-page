@@ -32,9 +32,9 @@ assert.equal(C.ready({...conf,on:false}),false);
   calls.length=0;answers=[json(200,{result:{response:'A shop.'}}),json(200,{result:{image:'https://x.example/a.jpg'}}),{ok:false}];await assert.rejects(C.make({...conf,model:'meta/muse-image-2.0'},'Bài',''),/x\.example/);
   assert.deepEqual(JSON.parse(calls[1].o.body).input,{prompt:'A shop.'+C.NO_TEXT,size:'1280x1024',output_format:'jpeg',n:1});
   // Nhật ký có nội dung gửi và nhận, ảnh thay bằng dung lượng, không có mã API.
-  const saved={};globalThis.chrome={storage:{local:{get:async k=>({[k]:saved[k]}),set:async o=>void Object.assign(saved,o)}}};
+  const saved={};globalThis.chrome={storage:{local:{get:async k=>({[k]:saved[k]}),set:async o=>{(saved.states??=[]).push(o.cloudLogV1[0].ok);Object.assign(saved,o);}}}};
   answers=[json(200,{result:{response:'Dòng một\nDòng hai',image:'A'.repeat(4096)}})];await C.write(conf,'Lời nhắc riêng');
-  const [row]=saved.cloudLogV1;assert.ok(row.ok&&row.sent.includes('Lời nhắc riêng')&&row.got.includes('Dòng một\nDòng hai')&&row.got.includes('[ảnh 3 KB]')&&!JSON.stringify(row).includes(token));delete globalThis.chrome;
+  const [row]=saved.cloudLogV1;assert.ok(row.ok&&row.step==='Viết bài'&&row.sentBrief.startsWith('Lời nhắc riêng')&&row.gotBrief==='Dòng một Dòng hai'&&saved.cloudLogV1.length===1&&row.sent.includes('Lời nhắc riêng')&&row.got.includes('Dòng một\nDòng hai')&&row.got.includes('[ảnh 3 KB]')&&!JSON.stringify(row).includes(token));assert.deepEqual(saved.states,[null,true]);delete globalThis.chrome; // hiện ngay lúc gửi, rồi mới có kết quả
   // Viết bài: Gemma cắt giữa chừng thì Llama viết lại; luôn dặn không bịa nguồn.
   calls.length=0;answers=[json(200,{success:true,result:{choices:[{message:{content:'Bài dở'},finish_reason:'length'}]}}),json(200,{success:true,result:{response:'Bài đủ'}})];
   assert.equal(await C.write(conf,'Viết bài'),'Bài đủ');
