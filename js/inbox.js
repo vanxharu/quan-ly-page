@@ -408,7 +408,9 @@
     if (hit && !force && Date.now() - hit.at < 60e3) return hit.list;
     const r = await window.metaDesktop.listThreads({ pageId: String(p.id), max: S.bsMax || 15, full: force && (S.bsMax || 15) > 15 });
     if (r?.error === 'login') { if (bsLoginWarned) return null; bsLoginWarned = true; toast('Đăng nhập Business Suite trong cột Meta (menu "Hộp thư Meta") để app đọc và gửi tin bằng Meta. Trong lúc chờ, app dùng API.', 8000); return null; }
-    if (r?.busy) return bsCache.get(p.id)?.list || null; // khung đang mở hội thoại bạn chọn: giữ danh sách hiện có, đọc lại lần sau
+    if (r?.busy) { // khung đang mở hội thoại bạn chọn: giữ danh sách đã lưu (không nhảy sang API), 5 giây sau đọc lại
+      setTimeout(() => App.inbox.bsListChanged(p.id), 5e3);
+      const saved = await bsSaved(p); return saved.length ? saved : null; }
     if (r?.error) throw new Error(r.error); // báo lý do lên đầu danh sách thay vì lặng lẽ dùng danh sách API cũ
     if (!r?.rows?.length) return null;
     // Lần làm mới nhanh chỉ đọc phần đầu danh sách: ghép thêm các hội thoại cũ đã biết (không có trong phần vừa đọc).
@@ -437,7 +439,7 @@
   const bsMsgCache = new Map();
   // Tin Business Suite / Zalo → dạng chung { isCustomer, text, ts } (gợi ý AI, tạo đơn, bảo hành… dùng).
   const bsMsgs = list => (list || []).filter(m => !m.sep).map(m => ({ isCustomer: !m.mine, text: [m.text, m.share].filter(Boolean).join(' '), ts: m.ts || 0, pic: /^https?:/.test(m.pic || '') ? m.pic : '', ...(m.sticker || /^\[sticker\]$/i.test(String(m.text || '').trim()) ? { sticker: true } : {}) }));
-  async function openBs(c, { silent = false, older = false } = {}) {
+  async function openBs(c, { silent = false, older = false, bg = false } = {}) {
     if (!silent) {
       App.services?.closeDock?.();
       saveDraft(); S.conv = c; resetThread(); drawHead(c);
@@ -453,14 +455,18 @@
       if (S.conv !== c) return;
       $('ibText').value = draft.text || ''; S.image = draft.image || ''; S.draftReady = true; $('ibText').disabled = false; drawAttach();
     } else S.conv = c;
-    const r = await window.metaDesktop.readThread({ pageId: String(c.page.id), uid: c.uid, older }).catch(e => ({ error: e.message }));
-    if (S.conv !== c) return;
+    const r = await window.metaDesktop.readThread({ pageId: String(c.page.id), uid: c.uid, older, bg }).catch(e => ({ error: e.message }));
+    if (S.conv !== c || r.skipped) return;
     if (r.error && silent && !older) return; // đọc ngầm lỗi: giữ nguyên khung chat
     if (r.error && c.zalo) return $('ibThread').replaceChildren(h('div', { className: 'status err' },
       r.error === 'login' ? 'Chưa đăng nhập Zalo trong app: mở cột Zalo (Ctrl+Shift+Z) và quét mã QR.' : r.error, ' ',
       h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Mở cột Zalo ↗', onclick: () => window.metaDesktop.openZalo() })));
-    if (r.error) return $('ibThread').replaceChildren(h('div', { className: 'status err' },
+    // Lỗi mà đã có tin lưu sẵn: giữ tin trên màn hình, chỉ báo lỗi ở cuối.
+    if (r.error) c.bsSig = '';
+    const kept = r.error && $('ibThread').querySelector('.msgrow'); if (kept) $('ibBsUpd')?.remove();
+    if (r.error) return $('ibThread')[kept ? 'append' : 'replaceChildren'](h('div', { className: 'status err' },
       r.error === 'login' ? 'Chưa đăng nhập Business Suite trong app (menu "Hộp thư Meta").' : `${r.error} Menu Xem › "Lưu chẩn đoán Business Suite" rồi gửi file "an" cho người hỗ trợ.`, ' ',
+      h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Tải lại', onclick: () => openBs(c).catch(() => {}) }),
       h('button', { type: 'button', className: 'btn btn-ghost btn-sm', textContent: 'Mở trong cột Meta ↗', onclick: () => window.metaDesktop.openThread({ pageId: String(c.page.id), uid: c.uid }) })));
     // Đọc lại ngầm mà không có gì mới: không vẽ lại (giữ chỗ cuộn, không nháy).
     const sig = JSON.stringify(r.messages || []);
@@ -2206,7 +2212,7 @@
   setInterval(async () => {
     const c = S.conv;
     if (bsLive || !c?.bs || S.sending || document.hidden || App.current() !== 'inbox') return;
-    bsLive = true; try { await openBs(c, { silent: true }); } catch {} finally { bsLive = false; }
+    bsLive = true; try { await openBs(c, { silent: true, bg: true }); } catch {} finally { bsLive = false; }
   }, 20e3);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick().catch(() => {}); });
   App.onLogin.push(async () => { lastPoll = Date.now(); await poll().catch(() => {}); });
