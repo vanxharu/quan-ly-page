@@ -456,7 +456,7 @@ function lsIngest(pageId, raw) {
       const rootFree = ![...slots.values()].some(x => x.win === worker);
       if (!rootFree && makeWorker && slots.size >= 8) { // đóng khung lâu không dùng nhất (không đóng cửa sổ gốc)
         const old = [...slots.entries()].filter(([, x]) => x.win !== worker).sort((a, b) => a[1].used - b[1].used)[0];
-        if (old) { slots.delete(old[0]); try { old[1].win.destroy(); } catch {} }
+        if (old) { slots.delete(old[0]); lsStores.delete(old[0]); domTop.delete(old[0]); try { old[1].win.destroy(); } catch {} } // khung đóng rồi thì dữ liệu gốc không còn cập nhật: đừng dùng nữa
       }
       const shared = !rootFree && !makeWorker ? [...slots.values()].find(x => x.win === worker) : null; // không tạo được khung mới: dùng chung khung gốc
       const win = rootFree || !makeWorker ? worker : makeWorker();
@@ -474,12 +474,14 @@ function lsIngest(pageId, raw) {
         // Khung gửi dấu hiệu → báo hội thoại đang mở của (các) Page dùng khung này.
         for (const x of slots.values()) if (x.win === sl.win && x.opened) { sl.lastPing = Date.now(); try { threadChanged(x.opened); } catch {} }
       });
+      // Trang ngầm sập: dữ liệu gốc đứng yên, lần đọc sau phải tải lại trang.
+      if (!shared) sl.win.webContents.on('render-process-gone', () => { for (const x of slots.values()) if (x.win === sl.win) { x.opened = ''; x.gone = true; lsStores.delete(x.pageId); domTop.delete(x.pageId); } });
       slots.set(pageId, sl);
     }
     sl.used = Date.now();
     return sl;
   };
-  const wcPage = x => x.win.webContents.getURL().includes(`asset_id=${x.pageId}`);
+  const wcPage = x => !x.gone && x.win.webContents.getURL().includes(`asset_id=${x.pageId}`);
   // Theo dõi danh sách hội thoại trong khung ẩn: dòng mới / tin mới / đổi thứ tự → báo ngay (chỉ những thay đổi đáng kể: tên, tin cuối, thứ tự).
   const watchList = wc => wc.executeJavaScript(`(() => { try { window.__gaListObs?.disconnect(); } catch {}
     let box = document.querySelector('[data-maiba-contact-id]'); if (!box) return false;
@@ -513,7 +515,7 @@ function lsIngest(pageId, raw) {
   const warmSend = pageId => { if (!makeWorker || !/^\d+$/.test(String(pageId))) return; const ss = sendSlot(pageId); if (ss.warmed) return; ss.warmed = true;
     sendQueue(pageId, async s => { const wc = s.win.webContents; if (!wc.getURL().includes(`asset_id=${pageId}`)) await wc.loadURL(`https://business.facebook.com/latest/inbox/messenger?asset_id=${pageId}&mailbox_id=${pageId}`).catch(() => {}); }, 0).catch(() => {}); };
   const preOpenSend = (pageId, uid) => { if (!makeWorker || !threadArgs({ pageId, uid })) return; const ss = sendSlot(pageId); if (ss.opened === `${pageId}:${uid}` || ss.queue.waiting()) return;
-    sendQueue(pageId, s => openThreadHidden(String(pageId), String(uid), s), 0).catch(() => {}); };
+    sendQueue(pageId, s => openThreadHidden(String(pageId), String(uid), s, { bg: true }), 0).catch(() => {}); };
   const queue = (pageId, fn, prio = 0, what = 'đọc') => { const sl = slot(pageId); return sl.queue(async () => { await sl.win.ready; await lighten(sl.win.webContents, sl.pageId); return fn(); }, prio, what); };
 
   // Danh sách hội thoại Business Suite: mỗi dòng có data-maiba-contact-id (UID Facebook thật của khách), tên và ảnh.
@@ -578,8 +580,8 @@ function lsIngest(pageId, raw) {
     : queue(pageId, async () => {
     const sl = slot(pageId), wc = sl.win.webContents;
     // Đang ở hộp thư của đúng Page (vd vừa mở hội thoại): đọc danh sách tại chỗ, không tải lại trang → hội thoại đang theo dõi vẫn giữ.
-    const here = wc.getURL().includes(`asset_id=${pageId}`) && await wc.executeJavaScript(`!!document.querySelector('[data-maiba-contact-id]')`).catch(() => false);
-    if (!here) { sl.opened = ''; await wc.loadURL(`https://business.facebook.com/latest/inbox/messenger?asset_id=${pageId}&mailbox_id=${pageId}`).catch(() => {}); }
+    const here = wcPage(sl) && await wc.executeJavaScript(`!!document.querySelector('[data-maiba-contact-id]')`).catch(() => false);
+    if (!here) { sl.opened = ''; sl.gone = false; await wc.loadURL(`https://business.facebook.com/latest/inbox/messenger?asset_id=${pageId}&mailbox_id=${pageId}`).catch(() => {}); }
     else { // lần đọc trước đã cuộn danh sách xuống: cuộn về đầu để lấy hội thoại mới nhất
       await wc.executeJavaScript(`(() => { let box = document.querySelector('[data-maiba-contact-id]');
         while (box && !(box.scrollHeight > box.clientHeight + 5 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
@@ -640,21 +642,32 @@ function lsIngest(pageId, raw) {
     return true;
   };
   // bg = đọc nền (đọc trước): bạn bấm mở khách khác thì dừng ngay; không bao giờ tải lại cả trang (tải lại chiếm khung 15–35 giây).
-  const openThreadHidden = async (pageId, uid, sl = slot(pageId), { bg = false } = {}) => {
-    const wc = sl.win.webContents, id = `${pageId}:${uid}`, yieldNow = () => bg && sl.queue.urgent();
-    if (sl.opened === id && wc.getURL().includes(`asset_id=${pageId}`)) return true;
+  // reading = bạn đang chờ xem: được tải lại trang, nhưng bạn bấm sang khách khác thì nhường ngay. Gửi tin thì không bao giờ nhường.
+  const openThreadHidden = async (pageId, uid, sl = slot(pageId), { bg = false, reading = false } = {}) => {
+    const wc = sl.win.webContents, id = `${pageId}:${uid}`, yieldNow = () => (bg || reading) && sl.queue.urgent() && sl.want !== uid;
+    if (sl.opened === id && wcPage(sl)) return true;
     // Khung chi tiết đã đúng khách này (data-surface "<uid>:<tên>") và có tin → xong.
     const ready = async () => !!(await wc.executeJavaScript(`(() => { const col = document.querySelector('[data-surface$="lib:inbox:detail_column"]');
       // Thẻ "<uid>:<tên>" có thể nằm ở cột thông tin khách (ngoài detail_column) → tìm trên toàn trang; cột tin phải có tin.
       // Hoặc địa chỉ trang đã chọn đúng khách (selected_item_id=<uid>) và cột tin đã có tin.
       return !!(col && (document.querySelector('[data-surface^="${uid}:"], [data-surface*="/${uid}:"]') || /[?&]selected_item_id=${uid}(&|$)/.test(location.search)) && col.querySelector('[data-message-id]')); })()`).catch(() => false));
+    const done = async () => { sl.opened = id; await watchThread(wc); await watchList(wc); return true; };
+    const scrollTo = async () => { for (let i = 0; i < 20; i++) {
+      if (await mouse(wc, { selector: `[data-maiba-contact-id="${uid}"]` })) return true;
+      if (yieldNow() || !await wc.executeJavaScript(`(() => { let box = document.querySelector('[data-maiba-contact-id]');
+        while (box && !(box.scrollHeight > box.clientHeight + 5 && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+        if (!box) return false; const old = box.scrollTop; box.scrollTop += Math.max(200, box.clientHeight * 0.8); return box.scrollTop !== old; })()`).catch(() => false)) return false;
+      await sleep(500); } return false; };
     // Nhanh: đang ở hộp thư của đúng Page → bấm thẳng vào dòng của khách (cuộn danh sách về đầu nếu cần), không tải lại trang (tiết kiệm 10–30 giây).
-    if (wc.getURL().includes(`asset_id=${pageId}`)) {
+    if (wcPage(sl)) {
+      // Trang còn đang tải danh sách: chờ tiếp (tối đa 25 giây), đừng tải lại từ đầu.
+      const hasRows = () => wc.executeJavaScript(`!!document.querySelector('[data-maiba-contact-id]')`).catch(() => false);
+      for (const t = Date.now(); !await hasRows() && Date.now() - t < 25e3;) { if (isLogin(wc.getURL())) return 'login'; if (yieldNow()) return false; await sleep(500); }
       for (let i = 0; i < 2; i++) {
         if (await mouse(wc, { selector: `[data-maiba-contact-id="${uid}"]` })) {
-          for (let k = 0; k < 20; k++) { await sleep(300); if (await ready()) { sl.opened = id; await watchThread(wc); await watchList(wc); return true; } if (yieldNow()) return false; }
+          for (let k = 0; k < 20; k++) { await sleep(300); if (await ready()) return done(); if (yieldNow()) return false; }
           // Không nhận ra dấu hiệu nhưng trang đã chọn đúng khách và có tin → dùng luôn, không tải lại cả trang (tiết kiệm 15–25 giây).
-          if (wc.getURL().includes(`selected_item_id=${uid}`) && (await wc.executeJavaScript(`(${readMessages})(false)`).catch(() => null))?.messages?.length) { sl.opened = id; await watchThread(wc); await watchList(wc); return true; }
+          if (wc.getURL().includes(`selected_item_id=${uid}`) && (await wc.executeJavaScript(`(${readMessages})(false)`).catch(() => null))?.messages?.length) return done();
           break;
         }
         await wc.executeJavaScript(`(() => { let box = document.querySelector('[data-maiba-contact-id]');
@@ -663,19 +676,24 @@ function lsIngest(pageId, raw) {
         await sleep(800);
         if (yieldNow()) return false;
       }
+      // Khách nằm sâu trong danh sách (chỉ vẽ phần đang thấy): cuộn xuống tìm trước khi phải tải lại trang.
+      if (!bg && await scrollTo()) for (let k = 0; k < 20; k++) { await sleep(300); if (await ready()) return done(); if (yieldNow()) return false; }
     }
     if (bg) return false; // đọc nền: không tải lại trang, để lần bạn mở khách đó mới tải
-    sl.opened = '';
+    if (yieldNow()) return false;
+    sl.opened = ''; sl.gone = false;
     await wc.loadURL(`https://business.facebook.com/latest/inbox/messenger?asset_id=${pageId}&mailbox_id=${pageId}`).catch(() => {});
     for (let i = 0; i < 70; i++) { // Business Suite ẩn có khi tải chậm: chờ tối đa ~35 giây cho dòng của khách hiện ra
       await sleep(500);
       if (isLogin(wc.getURL())) return 'login';
+      if (yieldNow()) return false;
       if (await mouse(wc, { selector: `[data-maiba-contact-id="${uid}"]` })) break;
+      if (i % 10 === 9 && await scrollTo()) break;
       if (i === 69) return false;
     }
     for (let i = 0; i < 30; i++) {
-      await sleep(400);
-      if (await ready()) { sl.opened = id; await watchThread(wc); await watchList(wc); return true; }
+      await sleep(400); if (yieldNow()) return false;
+      if (await ready()) return done();
     }
     // Không nhận ra được khách trong khung chi tiết (Meta đổi giao diện): vẫn nhận nếu đã có tin.
     const r = await wc.executeJavaScript(`(${readMessages})(false)`).catch(() => null);
@@ -844,15 +862,17 @@ function lsIngest(pageId, raw) {
   // Đọc cùng một hội thoại nhiều lần liền nhau (tin mới tới dồn dập, đọc định kỳ 20 giây) → dùng chung một lượt đọc đang chờ, không xếp hàng chồng lên làm tắc việc gửi tin.
   const reading = new Map(), shareTried = new Set();
   const readThread = args => { if (!threadArgs(args)) return Promise.resolve({ error: 'Thiếu Page hoặc khách.' });
-    if (!args.bg && !args.older) preOpenSend(args.pageId, args.uid); // bạn đang xem khách này → khung gửi mở sẵn hội thoại
-    if (lsReady(args)) { const ms = lsMessages(args.pageId, args.uid);
+    if (!args.bg) slot(args.pageId).want = String(args.uid); // khách bạn đang chờ: việc đọc khách khác phải nhường
+    if (lsReady(args)) { if (!args.bg) preOpenSend(args.pageId, args.uid); // có tin rồi, mở sẵn hội thoại trong khung ngầm để gửi / trả lời
+      const ms = lsMessages(args.pageId, args.uid);
       // Thẻ chia sẻ mà dữ liệu gốc không kèm link: đọc link trên màn hình hội thoại đang mở trong khung ngầm (không mở lại, không xếp hàng).
       if (ms.some(m => m.xma) && slot(args.pageId).opened === `${args.pageId}:${args.uid}`) return fillShares(args).then(() => ({ messages: lsMessages(args.pageId, args.uid), source: 'ls' }));
       // Chưa mở hội thoại này trong khung ngầm: mở 1 lần (bạn đang xem khách) để đọc link thẻ chia sẻ trên màn hình.
       const sk = `${args.pageId}:${args.uid}:${ms.filter(m => m.xma).length}`;
-      if (!(ms.some(m => m.xma) && !args.bg && !shareTried.has(sk))) return Promise.resolve({ messages: ms, source: 'ls' });
-      shareTried.add(sk); }
-    const k = `${args.pageId}:${args.uid}:${args.older ? 'o' : ''}`;
+      if (ms.some(m => m.xma) && !args.bg && !shareTried.has(sk)) { shareTried.add(sk); // hiện tin ngay, link thẻ chia sẻ đọc xong thì báo vẽ lại
+        readThreadQ({ ...args, bg: true }).then(r => { if (r?.messages) threadChanged(`${args.pageId}:${args.uid}`); }).catch(() => {}); }
+      return Promise.resolve({ messages: ms, source: 'ls' }); }
+    const k = `${args.pageId}:${args.uid}:${args.older ? 'o' : ''}${args.bg ? 'n' : ''}`; // lượt nền có thể bị bỏ giữa chừng: người đang chờ không dùng chung
     if (reading.has(k)) return reading.get(k);
     const pr = readThreadQ(args).finally(() => reading.delete(k)); reading.set(k, pr); return pr; };
   const lsWaited = new Set();
@@ -867,9 +887,9 @@ function lsIngest(pageId, raw) {
         for (let i = 1; i <= Math.min(xs.length, us.length); i++) { const m = xs[xs.length - i]; if (!st.shares.has(m.mid)) st.shares.set(m.mid, us[us.length - i]); }
       } } catch {} };
   const readThreadQ = args => queue(args.pageId, async () => {
-    const ok = await openThreadHidden(String(args.pageId), String(args.uid), slot(args.pageId), { bg: !!args.bg });
+    const ok = await openThreadHidden(String(args.pageId), String(args.uid), slot(args.pageId), { bg: !!args.bg, reading: true });
     if (ok === 'login') return { error: 'login' };
-    if (!ok && args.bg) return { error: 'bỏ qua (đọc nền nhường chỗ)', skipped: true };
+    if (!ok && (args.bg || slot(args.pageId).want !== String(args.uid))) return { error: 'bỏ qua (đọc nền nhường chỗ)', skipped: true };
     if (!ok) return { error: 'Không mở được hội thoại trong Business Suite.' };
     const wc = slot(args.pageId).win.webContents, st = lsStore(args.pageId), uid = String(args.uid);
     if (args.older) { await wc.executeJavaScript(`(${readMessages})(true)`).catch(() => {}); await sleep(2500); }
