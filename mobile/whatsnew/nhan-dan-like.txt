@@ -1,0 +1,7 @@
+SỬA LỖI
+• Tin nhắn: khách gửi **nhãn dán** (nút like)
+Trước: Dưới hình like hiện thêm một đoạn link ảnh rất dài, kèm ô chọn và nút "+ Tạo đơn".
+Sau: Chỉ hiện **hình nhãn dán**. Link bài viết, video khách chia sẻ vẫn có nút tạo đơn như cũ.
+• Báo giá: gợi ý khách đã chuyển khoản
+Trước: Khách gửi nhãn dán sau báo giá cũng bị tính là đã gửi ảnh chuyển khoản.
+Sau: Nhãn dán không còn bị tính, chỉ tính ảnh thật hoặc tin nhắn báo đã chuyển.

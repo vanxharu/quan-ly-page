@@ -462,6 +462,12 @@ List<String> orderLinksIn(String text) {
   ];
 }
 
+/// Link shares của nhãn dán (vd nút like) là link ảnh trên máy chủ ảnh Facebook, không phải bài khách chia sẻ.
+final _picLink = RegExp(r'^https://[^/]*\bfbcdn\.net/.*\.(png|jpe?g|gif|webp)(\?|$)', caseSensitive: false);
+
+/// Ảnh là nhãn dán (Facebook để nhãn dán ở nhóm t39.1997), không phải ảnh khách chụp.
+bool isSticker(String url) => url.contains('/t39.1997-');
+
 /// Một trang 40 tin (cũ trước, mới sau) + link trang cũ hơn (null: hết). [next]: link trang cũ hơn của lần tải trước.
 Future<(List<Message>, String?)> loadMessages(Conversation c, {String? next}) async {
   const fields = 'id,message,from,created_time,attachments{image_data,name},shares{link}', hedge = Duration(seconds: 5);
@@ -486,8 +492,12 @@ Future<(List<Message>, String?)> loadMessages(Conversation c, {String? next}) as
         final msg = '${m['message'] ?? ''}';
         // Tin đã có link (vd facebook.com/share/r/…) thì bỏ link shares (cùng bài, dạng /reel/…): 1 tin = 1 link.
         final shared = linksIn(msg).isNotEmpty
-            ? const <String>[]
-            : (m['shares']?['data'] as List? ?? []).map((x) => '${x is Map ? x['link'] ?? '' : ''}').where((l) => l.isNotEmpty).take(1);
+            ? <String>[]
+            : (m['shares']?['data'] as List? ?? []).map((x) => '${x is Map ? x['link'] ?? '' : ''}').where((l) => l.isNotEmpty).take(1).toList();
+        if (shared.isNotEmpty && _picLink.hasMatch(shared.first)) {
+          if (imgs.isEmpty) imgs.add(shared.first);
+          shared.clear();
+        }
         final text = [if (msg.isNotEmpty) msg, ...shared, ...files].join('\n');
         return Message(text, '${m['from']?['id'] ?? ''}', DateTime.tryParse('${m['created_time']}')?.toLocal() ?? DateTime(2000), imgs, id: '${m['id'] ?? ''}');
       })
