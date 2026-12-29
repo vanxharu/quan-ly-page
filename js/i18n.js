@@ -20,7 +20,7 @@
     'Đăng nhập bị huỷ.': 'Login cancelled.', 'Chưa đăng nhập xong. Bấm lại để thử.': 'Login not finished. Click again to retry.',
     'Đang tải danh sách Page…': 'Loading your Pages…', 'Tài khoản không quản lý Page nào, hoặc chưa cấp quyền pages_show_list.': 'This account manages no Pages, or pages_show_list was not granted.',
     'Phiên đăng nhập được ghi nhớ trên trình duyệt này. Bấm Đăng xuất để xoá phiên.': 'Your session is remembered in this browser. Click Log out to clear it.',
-    'Đã mở Facebook ở cột bên phải. Đăng nhập (nếu được hỏi) rồi bấm Tiếp tục, xong app tự vào.': 'Facebook opened in the right pane. Log in if asked, then click Continue.',
+    'Đã mở Facebook ở cột bên phải. Nhập mật khẩu Facebook nếu được hỏi (đừng chọn Google) rồi bấm Tiếp tục, xong app tự vào.': 'Facebook opened in the right pane. Enter your Facebook password if asked (do not choose Google), then click Continue.',
     'Phiên đăng nhập Facebook đã hết hạn.': 'Your Facebook session has expired.', 'Đăng nhập lại': 'Log in again', 'Đóng': 'Close',
     'Chuyển chế độ Sáng / Tối': 'Toggle light / dark mode', 'Chuyển sang giao diện sáng': 'Switch to light mode', 'Chuyển sang giao diện tối': 'Switch to dark mode',
     'Đang dùng giao diện tối · Chuyển sang sáng': 'Dark mode · switch to light', 'Đang dùng giao diện sáng · Chuyển sang tối': 'Light mode · switch to dark',

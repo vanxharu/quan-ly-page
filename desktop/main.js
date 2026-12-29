@@ -1,6 +1,6 @@
 // Meta Assistant cho Windows: mở trang web (luôn là bản mới nhất trên GitHub Pages) trong cửa sổ riêng
 // và chạy sẵn tiện ích Studio AI (ChatGPT) bên trong, không cần Chrome.
-const { app, BaseWindow, BrowserWindow, Menu, WebContentsView, clipboard, ipcMain, nativeImage, net, powerMonitor, powerSaveBlocker, safeStorage, screen, session, shell } = require('electron');
+const { app, BaseWindow, BrowserWindow, Menu, WebContentsView, clipboard, dialog, ipcMain, nativeImage, net, powerMonitor, powerSaveBlocker, safeStorage, screen, session, shell } = require('electron');
 const path = require('path'), crypto = require('crypto');
 const { ElectronChromeExtensions } = require('electron-chrome-extensions');
 const { createMetaAuto } = require('./meta-auto');
@@ -359,7 +359,20 @@ app.whenReady().then(async () => {
     const prev = side; show('meta', true);
     return () => { if (side === 'meta' && prev !== 'meta') { side = prev; layout(); if (prev !== 'meta') metaView.webContents.loadURL('https://business.facebook.com/latest/inbox/all').catch(() => {}); } };
   };
-  openLoginPane = url => { afterLogin = showMetaTemp(); metaView.webContents.loadURL(url).catch(() => {}); mainWindow.focus(); };
+  let loginUrl = '';
+  openLoginPane = url => { loginUrl = url; afterLogin = showMetaTemp(); metaView.webContents.loadURL(url).catch(() => {}); mainWindow.focus(); };
+  // Đăng nhập / lấy lại mật khẩu Facebook bằng Google trong cột Meta có thể bị Google từ chối (redirect_uri_mismatch) và kẹt ở trang lỗi:
+  // tự quay về trang đăng nhập Facebook và chỉ cách vào khác. Ghi địa chỉ quay về mà Google từ chối (không ghi tài khoản) để chẩn đoán.
+  metaView.webContents.on('did-navigate', (_e, url) => {
+    let u; try { u = new URL(url); } catch { return; }
+    if (u.hostname !== 'accounts.google.com' || !/oauth.*error/.test(u.pathname)) return;
+    const bad = Buffer.from(u.searchParams.get('authError') || '', 'base64').toString('latin1').match(/redirect_uri=(https:\/\/[\w.\/-]+)/)?.[1] || '';
+    try { const dir = path.join(app.getPath('downloads'), 'GetHelps-debug'); require('fs').mkdirSync(dir, { recursive: true });
+      require('fs').writeFileSync(path.join(dir, 'google-tu-choi.json'), JSON.stringify({ at: new Date().toISOString(), redirect: bad })); } catch {}
+    metaView.webContents.loadURL(loginState && loginUrl ? loginUrl : 'https://business.facebook.com/latest/inbox/all').catch(() => {});
+    dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Đăng nhập Facebook', message: 'Google từ chối cách đăng nhập này.',
+      detail: 'Hãy nhập mật khẩu Facebook ở cột bên phải.\n\nQuên mật khẩu: đặt lại trong app Facebook trên điện thoại (nhận mã qua SMS hoặc email), rồi nhập mật khẩu mới ở đây.', buttons: ['Đã hiểu'] }).catch(() => {});
+  });
   // Chưa đăng nhập Facebook trong app: mở trang đăng nhập Business Suite ở cột phải ngay khi khởi động.
   metaSes.cookies.get({ url: 'https://www.facebook.com', name: 'c_user' }).then(c => {
     if (c.length) return;
