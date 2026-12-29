@@ -989,6 +989,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                 style: const TextStyle(color: Bs.text2, fontSize: 13),
               ),
             ),
+            ZaloTile(enabled: !lock, padding: EdgeInsets.zero),
             FilledButton.icon(
               onPressed: lock || ready == 0 ? null : () => scheduleAll(instant: true),
               icon: const Icon(Icons.send_outlined),

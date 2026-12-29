@@ -55,6 +55,7 @@
           h('label',{className:'field'},'Hẹn giờ (tuỳ chọn)',h('input',{type:'datetime-local',id:'poAt'}))),
         h('label',{className:'row',style:'gap:8px;margin:6px 0'},h('input',{type:'checkbox',id:'poMsgBtn'}),h('span',{},'Thêm nút ',h('strong',{textContent:'Gửi tin nhắn'})),
           h('span',{className:'hint',textContent:'· Tắt: bài có link m.me của Page ở cuối. Bài có ảnh: tạo qua tài khoản quảng cáo (không tốn tiền) để giữ ảnh + nút; bài hẹn giờ do máy chủ bot đăng.'})),
+        App.zaloField(),
         window.metaDesktop?.composePost?h('label',{className:'row',style:'gap:8px;margin:6px 0'},h('input',{type:'checkbox',id:'poViaWeb',checked:App.postVia()==='web',onchange:e=>App.setPostVia(e.target.checked?'web':'api')}),
           h('span',{},'Đăng / lên lịch qua ',h('strong',{textContent:'facebook.com'})),h('span',{className:'hint',textContent:'· Tắt (mặc định) = đăng bằng Graph API qua app VNPAGE. Bật = soạn như trên web (Tạo bài viết › Lên lịch) với tư cách Page, chưa được thì Business Suite rồi Graph API. Áp dụng cho cả Lịch đăng.'})):'',
         h('div',{className:'row',id:'poPreview'}),
@@ -105,7 +106,7 @@
       if(messageButton&&Array.isArray(file)){
         const how=await askManyPhotos(file.length,list.length);if(!how)return;
         if(how==='bs'){
-          const copied=await navigator.clipboard.writeText(text).then(()=>true,()=>false);
+          const copied=await navigator.clipboard.writeText(App.withZaloLine(text)).then(()=>true,()=>false);
           log('pending',`Chưa đăng bài nào. ${copied?'Đã chép nội dung, mở':'Chưa chép được nội dung, hãy tự chép rồi mở'} khung soạn bài để dán:`);
           for(const page of list)$('poLog').append(h('div',{className:'row'},App.metaLink(`https://business.facebook.com/latest/composer/?asset_id=${encodeURIComponent(page.id)}`,`Soạn bài cho ${page.name} ↗`)));
           return;

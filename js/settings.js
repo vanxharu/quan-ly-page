@@ -46,6 +46,7 @@
           h('div', { className: 'row' }, h('button', { className: 'btn btn-primary', textContent: 'Mật khẩu & tự khoá…', onclick: () => window.metaDesktop.lockSettings() }),
             h('button', { className: 'btn btn-ghost', id: 'lockNow', textContent: 'Khoá ngay (Ctrl+L)', onclick: () => window.metaDesktop.lockNow() }))) : null,
         window.metaDesktop?.gptAccounts ? h('div', { className: 'card', id: 'gptAccCard' }) : null,
+        h('div', { className: 'card' }, h('h3', { className: 'card-title', textContent: 'Zalo trong bài đăng' }), App.zaloField()),
         h('div', { className: 'card' },
           h('h3', { className: 'card-title', textContent: 'Dữ liệu' }),
           h('p', { className: 'muted', textContent: 'Dữ liệu (mẫu tin, khách, đơn, lịch đăng…) lưu trên trình duyệt này. Dùng máy/trình duyệt khác thì xuất sao lưu rồi nhập ở đó.' }),

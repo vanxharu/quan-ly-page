@@ -11,7 +11,7 @@ function setup(draft={},lateDraft=null){
   };
   const pages=[{id:'p1',name:'Page One'},{id:'p2',name:'Page Two'}];let selected=pages,id=0;
   const data={postDraftV1:structuredClone(draft),fbScheduleQueueV1:[]},published=[];
-  const App={pages,tabs:{},selected:()=>selected,pageById:id=>pages.find(p=>p.id===id),isSelected:id=>selected.some(p=>p.id===id),setSelected:ids=>{selected=pages.filter(p=>ids.includes(p.id));},show:route=>{assert.equal(route,'planner');},tab:(id,tab)=>App.tabs[id]=tab,ai:{open(){}},publish:async(...args)=>{published.push(args);return {id:'mock-post'};}};
+  const App={pages,tabs:{},zaloField:()=>null,withZaloLine:t=>t,selected:()=>selected,pageById:id=>pages.find(p=>p.id===id),isSelected:id=>selected.some(p=>p.id===id),setSelected:ids=>{selected=pages.filter(p=>ids.includes(p.id));},show:route=>{assert.equal(route,'planner');},tab:(id,tab)=>App.tabs[id]=tab,ai:{open(){}},publish:async(...args)=>{published.push(args);return {id:'mock-post'};}};
   const ctx=vm.createContext({App,document,window:{},local:{get:()=>'',set(){}},Date,MetaAIProtocol:P,norm:s=>String(s||'').toLowerCase(),initials:name=>(name||'?').slice(0,2),toLocalInput:at=>at?new Date(at).toISOString().slice(0,16):'',fmtTime:at=>String(at),uid:prefix=>prefix+'-'+(++id),toast(){},icon:()=>document.createElement('span'),empty:()=>document.createElement('span'),fileToDataUrl:async file=>file.data,DB:{get:async(key,fallback)=>key==='postDraftV1'&&lateDraft?lateDraft:structuredClone(data[key]??fallback),set:async(key,value)=>{data[key]=structuredClone(value);}}});
   vm.runInContext(core.slice(core.indexOf('App.NAV ='),core.indexOf('// ── Tiện ích DOM')),ctx);
   vm.runInContext(core.slice(core.indexOf('const $ ='),core.indexOf('// replaceChildren/append')),ctx);
