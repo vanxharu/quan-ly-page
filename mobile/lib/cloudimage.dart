@@ -10,6 +10,7 @@ import 'dart:ui' as ui;
 
 import 'package:http/http.dart' as http;
 
+import 'cflog.dart';
 import 'gpt.dart';
 
 const cfWriteModel = '@cf/google/gemma-4-26b-a4b-it';
@@ -23,10 +24,18 @@ const cfImageModels = [
   ('@cf/leonardo/phoenix-1.0', 'Leonardo Phoenix', 'Bám sát mô tả · miễn phí khoảng 4 ảnh/ngày · mua thêm khoảng 700đ/ảnh', 1024, 832, 25),
   ('@cf/leonardo/lucid-origin', 'Leonardo Lucid Origin', 'Hợp ảnh quảng cáo · miễn phí khoảng 3 ảnh/ngày · mua thêm khoảng 800đ/ảnh', 1024, 832, 25),
   ('@cf/black-forest-labs/flux-2-dev', 'FLUX.2 Dev', 'Nhiều chi tiết, vẽ lâu nhất · miễn phí khoảng 3 ảnh/ngày · mua thêm khoảng 900đ/ảnh', 1024, 832, 20),
+  // Model hãng khác qua Cloudflare (developers.cloudflare.com/ai/models): trừ tiền nạp trước. Giá GPT và Nano Banana tính theo token nên chỉ là ước tính.
+  ('meta/muse-image-2.0', 'Meta Muse Image 2', 'Rẻ nhất trong nhóm trả phí · trả phí khoảng 270đ/ảnh · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
+  ('google/nano-banana-3', 'Google Nano Banana 3', 'AI tự viết chữ lên ảnh · trả phí khoảng 1.000đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
+  ('openai/gpt-image-2.6-flare', 'GPT Image 2.6 Flare', 'AI tự viết chữ lên ảnh như ChatGPT · trả phí khoảng 1.200đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
+  ('openai/gpt-image-2.6-sunburst', 'GPT Image 2.6 Sunburst', 'Bản GPT mạnh nhất, chất lượng cao · trả phí khoảng 5.000đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
 ];
 (String, String, String, int, int, int) cfModel(String id) => cfImageModels.firstWhere((m) => m.$1 == id, orElse: () => cfImageModels.first);
 
 const _w = 1280, _h = 1024;
+
+const cfDirect =
+    '\nVẽ đúng tình huống cụ thể trong bài để người xem hiểu ngay chủ đề, không dùng hình tượng trưng chung chung như la bàn, bóng đèn, tên lửa. Chữ tiếng Việt trên ảnh phải đúng dấu.';
 
 const cfSceneRules =
     'You write prompts for an image generator. Read the Vietnamese Facebook post and the style request, then reply with ONE English paragraph of 60 to 110 words describing a single picture. '
@@ -71,6 +80,9 @@ String? cfConfigError(String account, String token) {
 String cfErrorText(int status, String body) {
   final (code, msg) = _cfError(body);
   if (code == 3036) return 'Cloudflare hết lượt miễn phí hôm nay. Có lượt mới lúc 7 giờ sáng (giờ Việt Nam).';
+  if (status == 402 || const [2021, 2049, 2052].contains(code)) {
+    return 'Model này cần nạp tiền trước vào Cloudflare (trang AI Gateway, mục Credits). Nạp xong thử lại, hoặc chọn model miễn phí.';
+  }
   if (status == 401 || status == 403 && code != 5035 || const [9109, 10000, 10001].contains(code)) {
     return 'Cloudflare không nhận mã API hoặc Account ID. Kiểm tra lại ở nút ⚙ (mã cần quyền Workers AI).';
   }
@@ -94,24 +106,36 @@ String imageHeadline(String text) {
 /// Số điện thoại viết lên ảnh: số nằm trong prompt tạo ảnh; bỏ số khỏi prompt thì ảnh không có số.
 String imagePhone(String prompt) => RegExp(r'(?<!\d)0\d{9}(?!\d)').firstMatch(prompt)?[0] ?? '';
 
-Future<dynamic> _run(GptSettings s, String model, http.BaseRequest Function(Uri) build) async {
+Future<dynamic> _run(GptSettings s, String model, http.BaseRequest Function(Uri) build, {int seconds = 90}) async {
   for (var attempt = 0; ; attempt++) {
-    final req = build(Uri.parse('https://api.cloudflare.com/client/v4/accounts/${s.cfAccount.trim()}/ai/run/$model'));
+    final req = build(Uri.parse('https://api.cloudflare.com/client/v4/accounts/${s.cfAccount.trim()}/ai/run${model.isEmpty ? '' : '/$model'}'));
     req.headers['authorization'] = 'Bearer ${s.cfToken.trim()}';
+    final at = DateTime.now();
+    final Object? sent = req is http.Request ? req.body : (req as http.MultipartRequest).fields;
+    Future<void> log(Object? got, {bool ok = false}) => cfLogAdd(at: at, model: model.isEmpty ? '${(jsonDecode('$sent') as Map)['model']}' : model, sent: sent, got: got, ok: ok);
     final http.Response r;
     try {
-      r = await (() async => http.Response.fromStream(await gptClient.send(req)))().timeout(const Duration(seconds: 90));
-    } on TimeoutException {
-      throw GptError('Cloudflare quá 90 giây không trả lời, thử lại.');
+      r = await (() async => http.Response.fromStream(await gptClient.send(req)))().timeout(Duration(seconds: seconds));
+    } catch (e) {
+      await log(e is TimeoutException ? 'Không trả lời sau $seconds giây.' : 'Lỗi mạng: $e');
+      if (e is! TimeoutException) rethrow;
+      throw GptError('Cloudflare quá $seconds giây không trả lời, thử lại.');
     }
-    if (r.statusCode < 400 && (r.headers['content-type'] ?? '').startsWith('image/')) return r.bodyBytes; // Phoenix trả thẳng tệp ảnh
+    if (r.statusCode < 400 && (r.headers['content-type'] ?? '').startsWith('image/')) {
+      await log('[ảnh ${r.bodyBytes.length ~/ 1024} KB]', ok: true); // Phoenix trả thẳng tệp ảnh
+      return r.bodyBytes;
+    }
     final body = utf8.decode(r.bodyBytes, allowMalformed: true);
     if (r.statusCode < 400) {
       try {
         final j = jsonDecode(body);
-        if (j is Map && j['success'] != false) return j['result'] ?? j;
+        if (j is Map && j['success'] != false) {
+          await log(body, ok: true);
+          return j['result'] ?? j;
+        }
       } catch (_) {}
     }
+    await log('HTTP ${r.statusCode}\n$body');
     if (r.statusCode == 429 && _cfError(body).$1 != 3036 && attempt < 2) {
       await Future.delayed(Duration(seconds: 2 * (attempt + 1)));
       continue;
@@ -164,36 +188,65 @@ Future<String> cfWritePost(GptSettings s, String prompt) async {
 /// Tạo ảnh cho bài viết. Trả về bytes PNG đã có tiêu đề + số điện thoại.
 Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
   _needConfig(s);
-  final scene = await _ask(s, [
-    {'role': 'system', 'content': '$cfSceneRules$safeImageRules'},
-    {
-      'role': 'user',
-      'content':
-          'Style request:\n${s.imagePrompt.length > 1500 ? s.imagePrompt.substring(0, 1500) : s.imagePrompt}\n'
-          'Suggested art style if the request names none: ${cfStyles[Random().nextInt(cfStyles.length)]}\n\n'
-          'Post:\n${post.length > 3000 ? post.substring(0, 3000) : post}',
-    },
-  ], 400);
   final (model, _, _, width, height, steps) = cfModel(s.cfImageModel);
-  final prompt = '${scene.length > 1500 ? scene.substring(0, 1500) : scene}$cfNoText';
+  final paid = !model.startsWith('@cf/');
+  // GPT và Nano Banana viết đúng chữ tiếng Việt nên nhận nguyên prompt ảnh như ChatGPT; model khác vẽ cảnh không chữ, app viết chữ lên.
+  final direct = model.startsWith('openai/') || model.startsWith('google/');
+  final String prompt;
+  if (direct) {
+    prompt = imageMessage(s, post, concept: false) + cfDirect;
+  } else {
+    final scene = await _ask(s, [
+      {'role': 'system', 'content': '$cfSceneRules$safeImageRules'},
+      {
+        'role': 'user',
+        'content':
+            'Style request:\n${s.imagePrompt.length > 1500 ? s.imagePrompt.substring(0, 1500) : s.imagePrompt}\n'
+            'Suggested art style if the request names none: ${cfStyles[Random().nextInt(cfStyles.length)]}\n\n'
+            'Post:\n${post.length > 3000 ? post.substring(0, 3000) : post}',
+      },
+    ], 400);
+    prompt = '${scene.length > 1500 ? scene.substring(0, 1500) : scene}$cfNoText';
+  }
+  http.Request json(Uri u, Map body) => http.Request('POST', u)
+    ..headers['content-type'] = 'application/json'
+    ..body = jsonEncode(body);
   final drawn = await _run(
     s,
-    model,
-    (u) => model.startsWith('@cf/leonardo/')
-        ? (http.Request('POST', u)
-            ..headers['content-type'] = 'application/json'
-            ..body = jsonEncode({
-              'prompt': prompt,
-              'width': width,
-              'height': height,
-              'num_steps': steps,
-              if (model.contains('phoenix')) 'negative_prompt': cfNegative,
-            }))
-        : (http.MultipartRequest('POST', u)..fields.addAll({'prompt': prompt, 'width': '$width', 'height': '$height', if (steps > 0) 'steps': '$steps'})),
+    paid ? '' : model,
+    seconds: paid ? 180 : 90,
+    (u) {
+      if (paid) {
+        return json(u, {
+          'model': model,
+          'input': {
+            'prompt': prompt,
+            if (model.startsWith('google/')) ...{'aspect_ratio': '5:4', 'resolution': '1K', 'output_format': 'jpg'} else ...{'size': '${width}x$height', 'output_format': 'jpeg'},
+            if (model.startsWith('openai/')) 'quality': model.endsWith('sunburst') ? 'high' : 'medium',
+            if (model.startsWith('meta/')) 'n': 1,
+          },
+        });
+      }
+      if (model.startsWith('@cf/leonardo/')) {
+        return json(u, {'prompt': prompt, 'width': width, 'height': height, 'num_steps': steps, if (model.contains('phoenix')) 'negative_prompt': cfNegative});
+      }
+      return http.MultipartRequest('POST', u)..fields.addAll({'prompt': prompt, 'width': '$width', 'height': '$height', if (steps > 0) 'steps': '$steps'});
+    },
   );
-  final b64 = drawn is Map ? drawn['image'] : null;
-  if (drawn is! Uint8List && (b64 is! String || b64.isEmpty)) throw GptError('Cloudflare không trả về ảnh, thử lại.');
-  return captionImage(drawn is Uint8List ? drawn : base64Decode(b64 as String), imageHeadline(post), imagePhone(s.imagePrompt));
+  final image = drawn is Map ? drawn['image'] : null;
+  final Uint8List bytes;
+  if (drawn is Uint8List) {
+    bytes = drawn;
+  } else if (image is! String || image.isEmpty) {
+    throw GptError('Cloudflare không trả về ảnh, thử lại.');
+  } else if (image.startsWith('https:')) {
+    final r = await gptClient.get(Uri.parse(image)).timeout(const Duration(seconds: 60));
+    if (r.statusCode >= 400) throw GptError('Ảnh đã vẽ xong nhưng không tải về được (HTTP ${r.statusCode}), thử lại.');
+    bytes = r.bodyBytes;
+  } else {
+    bytes = base64Decode(image.replaceFirst(RegExp(r'^data:[^,]*,'), ''));
+  }
+  return captionImage(bytes, direct ? '' : imageHeadline(post), direct ? '' : imagePhone(s.imagePrompt));
 }
 
 /// Viết [title] và [phone] lên phần dưới ảnh, trên dải tối mờ dần.

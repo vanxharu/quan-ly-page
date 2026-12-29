@@ -16,6 +16,7 @@ import 'api.dart';
 import 'assets.dart' show AutoOwnStore, autoOrderNewPost;
 import 'bulkpost.dart';
 import 'crm.dart' show businessSuitePackage, openInFacebook;
+import 'cflog.dart';
 import 'cloudimage.dart';
 import 'gpt.dart';
 import 'gptaccounts.dart';
@@ -913,22 +914,32 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                     onChanged: (v) => set(() => cfImg = cfModel(v ?? '')),
                   ),
                   const Text(
-                    'Hết phần miễn phí thì Cloudflare dừng tới 7 giờ sáng hôm sau. Muốn tạo thêm phải tự nâng gói trả phí (5 USD/tháng).',
+                    'Hết phần miễn phí thì Cloudflare dừng tới 7 giờ sáng hôm sau. Muốn tạo thêm phải tự nâng gói trả phí (5 USD/tháng). '
+                    'Model ghi "trả phí" (Muse, Nano Banana, GPT) trừ vào tiền nạp trước: mở trang AI Gateway, mục Credits, nạp bằng thẻ (Cloudflare thu thêm 5% khi nạp).',
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),
                   const Text(
-                    'AI chỉ vẽ hình; app tự viết câu đầu của bài và số điện thoại (lấy trong Prompt tạo ảnh) lên ảnh. '
+                    'Trừ GPT và Nano Banana, AI chỉ vẽ hình; app tự viết câu đầu của bài và số điện thoại (lấy trong Prompt tạo ảnh) lên ảnh. '
                     'Lấy mã: mở trang Workers AI, bấm Use REST API, tạo API token rồi chép token và Account ID vào đây. Mã chỉ lưu trên máy này.',
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
-                      onPressed: () => launchUrl(Uri.parse('https://dash.cloudflare.com/?to=/:account/ai/workers-ai'), mode: LaunchMode.externalApplication),
-                      icon: const Icon(Icons.open_in_new, size: 18),
-                      label: const Text('Mở trang Workers AI'),
+                      onPressed: () => Navigator.push(c, MaterialPageRoute(builder: (_) => const CfLogScreen())),
+                      icon: const Icon(Icons.receipt_long, size: 18),
+                      label: const Text('Nhật ký: app gửi gì, nhận gì'),
                     ),
                   ),
+                  for (final (label, page) in const [('Mở trang Workers AI (lấy mã)', 'workers-ai'), ('Mở trang AI Gateway (nạp tiền)', 'ai-gateway')])
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => launchUrl(Uri.parse('https://dash.cloudflare.com/?to=/:account/ai/$page'), mode: LaunchMode.externalApplication),
+                        icon: const Icon(Icons.open_in_new, size: 18),
+                        label: Text(label),
+                      ),
+                    ),
                   TextField(controller: cfAcc, autocorrect: false, decoration: const InputDecoration(labelText: 'Account ID')),
                   TextField(
                     controller: cfTok,
@@ -1582,7 +1593,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           from: gptBusy == 'image' && gptWhat == 'both' ? 0.5 : 0,
           to: gptWhat == 'both' && gptBusy != 'image' ? 0.5 : 1,
           typical: gptBusy == 'image' ? const Duration(seconds: 60) : const Duration(seconds: 20),
-          label: gptBusy == 'image' ? (gpt.cloudImage ? 'Cloudflare đang vẽ ảnh (có thể tới 1 phút)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : '${gpt.cloudText ? 'Cloudflare' : 'ChatGPT'} đang viết bài…',
+          label: gptBusy == 'image' ? (gpt.cloudImage ? 'Cloudflare đang vẽ ảnh (có thể tới 2 phút)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : '${gpt.cloudText ? 'Cloudflare' : 'ChatGPT'} đang viết bài…',
         ),
       ),
   ];

@@ -1,0 +1,3 @@
+TÍNH NĂNG MỚI
+• Đăng bài › ⚙ › Cloudflare: thêm model vẽ ảnh **GPT Image, Meta Muse, Google Nano Banana**. Đây là model trả phí, trừ vào tiền nạp trước ở Cloudflare; mỗi model ghi rõ giá mỗi ảnh. Các model miễn phí vẫn giữ nguyên.
+• Đăng bài › ⚙ › Cloudflare: thêm **Nhật ký**, xem được app đã gửi lời nhắc gì và Cloudflare trả về gì, 20 lần gần nhất.
