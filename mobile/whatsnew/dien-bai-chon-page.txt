@@ -1,0 +1,4 @@
+SỬA LỖI
+• Đăng bài qua Business Suite: nút **Điền bài vào Business Suite** bớt một bước chờ
+Trước: Lần đầu hoặc vừa đổi Page, bấm nút thì phải chờ app mở trang của Page trước, rồi Business Suite vẫn hỏi lại Page ở màn "Chọn tài sản".
+Sau: Bấm nút là tới ngay màn "Chọn tài sản", có **thông báo kèm logo và tên Page cần chọn** để khỏi nhầm Page trùng tên. Chọn xong là vào khung soạn bài, có sẵn chữ và ảnh.

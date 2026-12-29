@@ -133,7 +133,7 @@ class MainActivity : FlutterActivity() {
                     if (packageManager.getLaunchIntentForPackage(pkg) == null) result.success("missing")
                     else if (view.resolveActivity(packageManager) == null) result.success("nolink")
                     else try {
-                        startActivity(if (call.argument<Boolean>("bounce") == true) Intent(this, BounceActivity::class.java).putExtra("view", view) else view)
+                        startActivity(view)
                         result.success("ok")
                     } catch (e: Exception) {
                         result.success("nolink")
@@ -165,6 +165,9 @@ class MainActivity : FlutterActivity() {
                         else if (send.resolveActivity(packageManager) == null) result.success("nolink")
                         else {
                             startActivity(if (pkg.isEmpty()) Intent.createChooser(send, "Đăng bài bằng").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else send)
+                            call.argument<String>("hint")?.takeIf { it.isNotEmpty() }?.let {
+                                android.widget.Toast.makeText(applicationContext, it, android.widget.Toast.LENGTH_LONG).show()
+                            }
                             result.success("ok")
                         }
                     } catch (e: Exception) {
