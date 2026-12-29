@@ -12,5 +12,5 @@ assert.ok(read('js/auto.js').includes('MetaAIProtocol.SAFE_POST'));assert.ok(!re
 const C=require('../chatgpt-connector/cloud-image.js'),cdart=read('mobile/lib/cloudimage.dart');
 assert.ok(C.sceneMessages('Bài','Ảnh riêng')[0].content.endsWith(P.SAFE_IMAGE));assert.ok(cdart.includes("'$cfSceneRules$safeImageRules'"));
 const joined=[...cdart.match(/const cfSceneRules =\n([\s\S]*?);\n\n/)[1].matchAll(/'(.*)'/g)].map(m=>m[1]).join('').replace(/\\n/g,'\n');
-assert.equal(joined,C.SCENE_RULES);for(const x of [C.TEXT_MODEL,C.IMAGE_MODEL,C.NO_TEXT])assert.ok(cdart.includes(`'${x}'`));
+assert.equal(joined,C.SCENE_RULES);for(const x of [C.TEXT_MODEL,C.IMAGE_MODEL,C.NO_TEXT,C.WRITE_MODEL,C.NO_WEB.replace('\n','\\n')])assert.ok(cdart.includes(`'${x}'`));
 console.log('prompt-rules ok');

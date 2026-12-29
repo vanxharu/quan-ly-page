@@ -692,7 +692,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         context: context,
         builder: (c) => AlertDialog(
           title: const Text('Thay nội dung đang soạn?'),
-          content: const Text('Bài ChatGPT viết sẽ thay cho nội dung đang có trong ô.'),
+          content: const Text('Bài AI viết sẽ thay cho nội dung đang có trong ô.'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
             FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Thay')),
@@ -701,7 +701,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       );
       if (ok != true) return;
     }
-    if (!gpt.useApi && !(what == 'image' && gpt.cloudImage)) {
+    if (!gpt.useApi && !gpt.cloudText && !(what == 'image' && gpt.cloudImage)) {
       if (!mounted) return;
       final r = await Navigator.push<GptWebResult>(
         context,
@@ -805,8 +805,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         pp = TextEditingController(text: gpt.postPrompt),
         ip = TextEditingController(text: gpt.imagePrompt);
     final cfAcc = TextEditingController(text: gpt.cfAccount), cfTok = TextEditingController(text: gpt.cfToken);
-    var show = false, useApi = gpt.useApi, cloud = gpt.cloudImage;
-    const noKey = 'Đang chọn "Khoá API" nhưng chưa có khoá OpenAI để viết bài. Dán khoá, hoặc chọn "Tài khoản ChatGPT" ở trên (miễn phí).';
+    var show = false, source = gpt.cloudText ? 'cf' : gpt.useApi ? 'api' : 'gpt', cloud = gpt.cloudImage;
+    const noKey = 'Đang chọn "Khoá API" nhưng chưa có khoá OpenAI để viết bài. Dán khoá, hoặc chọn "ChatGPT" hay "Cloudflare" ở trên (miễn phí).';
     String? error = needKey ? noKey : null;
     final saved = await bsDialog<bool>(
       context: context,
@@ -825,26 +825,28 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Pressable(child: SegmentedButton<bool>(
+                Pressable(child: SegmentedButton<String>(
                   segments: const [
-                    ButtonSegment(value: false, label: Text('Tài khoản ChatGPT')),
-                    ButtonSegment(value: true, label: Text('Khoá API')),
+                    ButtonSegment(value: 'gpt', label: FittedBox(fit: BoxFit.scaleDown, child: Text('ChatGPT'))),
+                    ButtonSegment(value: 'api', label: FittedBox(fit: BoxFit.scaleDown, child: Text('Khoá API'))),
+                    ButtonSegment(value: 'cf', label: FittedBox(fit: BoxFit.scaleDown, child: Text('Cloudflare'))),
                   ],
-                  selected: {useApi},
+                  style: const ButtonStyle(padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6))),
+                  selected: {source},
                   showSelectedIcon: false,
                   onSelectionChanged: (v) => set(() {
-                    useApi = v.first;
+                    source = v.first;
                     error = null;
                   }),
                 )),
-                if (!useApi) ...[
+                if (source == 'gpt') ...[
                   const Text(
                     'Dùng tài khoản ChatGPT đăng nhập ngay trong app (miễn phí hoặc Plus, không cần khoá API). '
                     'ChatGPT mở trong app, tự dán lời nhắc và lấy bài + ảnh về. Bản miễn phí bị giới hạn số ảnh mỗi ngày.',
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),
                   GptAccountsBox(settings: gpt, onChanged: () => refreshAccount().then((_) => set(() {}))),
-                ] else ...[
+                ] else if (source == 'api') ...[
                   const Text(
                     'Dùng khoá API của tài khoản OpenAI (platform.openai.com › API keys, cần nạp tiền). Khoá chỉ lưu trên máy này.',
                     style: TextStyle(color: Bs.text2, fontSize: 13),
@@ -869,17 +871,23 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                     decoration: const InputDecoration(labelText: 'Mô hình tạo ảnh'),
                   ),
                 ],
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Vẽ ảnh miễn phí bằng Cloudflare'),
-                  subtitle: const Text('Thay cho ảnh ChatGPT, khoảng 50 ảnh mỗi ngày'),
-                  value: cloud,
-                  onChanged: (v) => set(() {
-                    cloud = v;
-                    error = null;
-                  }),
-                ),
-                if (cloud) ...[
+                if (source == 'cf')
+                  const Text(
+                    'Cloudflare viết bài và vẽ ảnh, không cần ChatGPT. Miễn phí khoảng 40 bài kèm ảnh mỗi ngày.',
+                    style: TextStyle(color: Bs.text2, fontSize: 13),
+                  )
+                else
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Vẽ ảnh miễn phí bằng Cloudflare'),
+                    subtitle: const Text('Thay cho ảnh ChatGPT, khoảng 50 ảnh mỗi ngày'),
+                    value: cloud,
+                    onChanged: (v) => set(() {
+                      cloud = v;
+                      error = null;
+                    }),
+                  ),
+                if (cloud || source == 'cf') ...[
                   const Text(
                     'AI chỉ vẽ hình; app tự viết câu đầu của bài và số điện thoại (lấy trong Prompt tạo ảnh) lên ảnh. '
                     'Lấy mã: mở trang Workers AI, bấm Use REST API, tạo API token rồi chép token và Account ID vào đây. Mã chỉ lưu trên máy này.',
@@ -935,7 +943,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
             TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Huỷ')),
             FilledButton(
               onPressed: () {
-                final bad = useApi && key.text.trim().isEmpty ? noKey : cloud ? cfConfigError(cfAcc.text, cfTok.text) : null;
+                final bad = source == 'api' && key.text.trim().isEmpty ? noKey : cloud || source == 'cf' ? cfConfigError(cfAcc.text, cfTok.text) : null;
                 bad == null ? Navigator.pop(c, true) : set(() => error = bad);
               },
               child: const Text('Lưu'),
@@ -945,7 +953,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       ),
     );
     if (saved == true) {
-      final g = GptSettings(cloudImage: cloud, cfAccount: cfAcc.text, cfToken: cfTok.text, useApi: useApi, apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
+      final g = GptSettings(cloudText: source == 'cf', cloudImage: cloud, cfAccount: cfAcc.text, cfToken: cfTok.text, useApi: source == 'api', apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
       await g.save();
       final fresh = await GptSettings.load();
       if (mounted) setState(() => gpt = fresh);
@@ -1513,7 +1521,9 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       textCapitalization: TextCapitalization.sentences,
       decoration: InputDecoration(
         hintText: 'Bạn muốn đăng gì? Chủ đề hoặc dán link',
-        helperText: gpt.useApi
+        helperText: gpt.cloudText
+            ? 'Cloudflare: viết bài + vẽ ảnh miễn phí'
+            : gpt.useApi
             ? 'ChatGPT: dùng khoá API'
             : gptAccount.isEmpty
             ? 'ChatGPT: chưa đăng nhập'
@@ -1544,7 +1554,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           from: gptBusy == 'image' && gptWhat == 'both' ? 0.5 : 0,
           to: gptWhat == 'both' && gptBusy != 'image' ? 0.5 : 1,
           typical: gptBusy == 'image' ? const Duration(seconds: 60) : const Duration(seconds: 20),
-          label: gptBusy == 'image' ? (gpt.cloudImage ? 'Cloudflare đang vẽ ảnh (thường dưới 30 giây)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : 'ChatGPT đang viết bài…',
+          label: gptBusy == 'image' ? (gpt.cloudImage ? 'Cloudflare đang vẽ ảnh (thường dưới 30 giây)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : '${gpt.cloudText ? 'Cloudflare' : 'ChatGPT'} đang viết bài…',
         ),
       ),
   ];

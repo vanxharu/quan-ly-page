@@ -6,7 +6,7 @@ assert.equal(C.headline('Đừng vội giảm giá khi quán vắng. '+'Hãy h�
 assert.ok(C.headline('chữ tiếng Việt '.repeat(20)).length<=91);assert.equal(C.headline('#mot #hai'),'');
 assert.equal(C.phone(P.IMAGE_PROMPT),'0899779488');assert.equal(C.phone('mã 10899779488123'),'');
 assert.deepEqual(C.wrap(t=>t.length,'một hai ba bốn',7),['một hai','ba bốn']);
-const account='a'.repeat(32),token='token_token_token_token',conf={on:true,account,token};
+const account='a'.repeat(32),token='token_token_token_token',conf={on:true,text:false,account,token};
 assert.deepEqual(C.config({on:true,account:' '+account+' ',token:''},conf),conf); // để trống mã = giữ mã cũ
 assert.throws(()=>C.config({on:true,account:'b'.repeat(32),token:''},conf),/mã API/); // đổi tài khoản thì phải dán mã mới
 assert.throws(()=>C.config({on:true,account:'../x',token}),/32 ký tự/);assert.equal(C.config({on:false},conf).on,false);
@@ -21,6 +21,12 @@ assert.equal(C.ready({...conf,on:false}),false);
   assert.ok(calls[1].url.endsWith(C.TEXT_MODEL)&&calls[2].url.endsWith(C.IMAGE_MODEL));
   assert.equal(calls[2].o.body.get('prompt'),'A clay shop.'+C.NO_TEXT);assert.equal(calls[2].o.headers['Content-Type'],undefined); // trình duyệt tự đặt boundary
   answers=[json(403,{errors:[{code:10000,message:'Authentication error'}]})];await assert.rejects(C.make(conf,'Bài',''),/mã API hoặc Account ID/);
+  // Viết bài: Gemma cắt giữa chừng thì Llama viết lại; luôn dặn không bịa nguồn.
+  calls.length=0;answers=[json(200,{success:true,result:{choices:[{message:{content:'Bài dở'},finish_reason:'length'}]}}),json(200,{success:true,result:{response:'Bài đủ'}})];
+  assert.equal(await C.write(conf,'Viết bài'),'Bài đủ');
+  assert.ok(calls[0].url.endsWith(C.WRITE_MODEL)&&calls[1].url.endsWith(C.TEXT_MODEL));assert.ok(JSON.parse(calls[0].o.body).messages[0].content.endsWith(C.NO_WEB));
+  answers=[json(200,{success:true,result:{choices:[{message:{content:'<think>nháp</think>Bài hay'},finish_reason:'stop'}]}})];assert.equal(await C.write(conf,'x'),'Bài hay');
+  assert.equal(C.config({text:true,account,token}).on,true);assert.ok(C.writes({...conf,text:true})&&!C.writes(conf)); // viết bằng Cloudflare thì ảnh cũng Cloudflare
   execFileSync(process.execPath,[path.join(__dirname,'new-chat.test.cjs'),'cloud'],{stdio:'inherit'});
   console.log('cloud-image ok');
 })().catch(e=>{console.error(e);process.exit(1);});

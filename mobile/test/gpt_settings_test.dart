@@ -1,4 +1,4 @@
-// Bấm tạo bài khi chọn "Khoá API" mà thiếu khoá: bảng cài đặt nói rõ thiếu gì; đổi sang tài khoản ChatGPT rồi Lưu là đi tiếp.
+// Bấm tạo bài khi chọn "Khoá API" mà thiếu khoá: bảng cài đặt nói rõ thiếu gì; đổi sang Cloudflare rồi Lưu là đi tiếp.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -52,12 +52,16 @@ void main() {
     Rect field(String l) => t.getRect(find.ancestor(of: find.text(l), matching: find.byType(TextField)));
     expect(field('Mô hình tạo ảnh').top - field('Mô hình viết bài').bottom, greaterThanOrEqualTo(12));
 
-    await t.tap(find.text('Tài khoản ChatGPT'));
+    await t.tap(find.text('Cloudflare')); // có mã Cloudflare: viết bài luôn, không cần ChatGPT
     await settle();
     expect(why, findsNothing);
+    expect(find.text('Vẽ ảnh miễn phí bằng Cloudflare'), findsNothing);
+    expect(find.text('Account ID'), findsOneWidget);
     await t.tap(find.text('Lưu'));
     await settle();
     expect(find.text('Thay nội dung đang soạn?'), findsOneWidget); // tạo bài tiếp, không phải bấm lại
+    final p = await SharedPreferences.getInstance();
+    expect((p.getBool('cfTextOn'), p.getBool('gptUseApi')), (true, false));
     await t.pumpWidget(const SizedBox());
   });
 }
