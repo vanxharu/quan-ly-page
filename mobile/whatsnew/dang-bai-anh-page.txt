@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Đăng bài: nút chọn Page Facebook hiện thêm **ảnh đại diện của Page** đang chọn. Chọn nhiều Page thì hiện tối đa 3 ảnh xếp chồng.

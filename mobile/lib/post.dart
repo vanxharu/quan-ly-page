@@ -1170,6 +1170,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
             children: [
               const NetLogo('facebook'),
               const SizedBox(width: 6),
+              if (sel.isNotEmpty) ...[pageAvatars(sel, r: 11), const SizedBox(width: 6)],
               Flexible(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 130),
@@ -1552,6 +1553,21 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   }
 }
 
+/// Ảnh đại diện các Page đang chọn, xếp chồng (tối đa 3).
+Widget pageAvatars(List<FbPage> sel, {double r = 14}) => SizedBox(
+  width: r * (1 + sel.length.clamp(1, 3)),
+  height: r * 2,
+  child: Stack(
+    children: [
+      for (var i = 0; i < sel.length && i < 3; i++)
+        Positioned(
+          left: r * i,
+          child: CircleAvatar(radius: r, backgroundColor: Colors.white, child: avatar(sel[i].picture, sel[i].name, r: r - 1)),
+        ),
+    ],
+  ),
+);
+
 /// Ô chọn Page (ảnh chồng + tên / số Page), bấm mở [showPagePicker]. Dùng ở Tạo nhiều bài.
 class PageSelectField extends StatelessWidget {
   const PageSelectField({super.key, required this.selected, this.onTap});
@@ -1570,19 +1586,7 @@ class PageSelectField extends StatelessWidget {
             if (sel.isEmpty)
               const CircleAvatar(radius: 14, child: Icon(Icons.flag_outlined, size: 16))
             else
-              SizedBox(
-                width: 28.0 + 14 * (sel.length.clamp(1, 3) - 1),
-                height: 28,
-                child: Stack(
-                  children: [
-                    for (var i = 0; i < sel.length && i < 3; i++)
-                      Positioned(
-                        left: 14.0 * i,
-                        child: CircleAvatar(radius: 14, backgroundColor: Colors.white, child: avatar(sel[i].picture, sel[i].name, r: 13)),
-                      ),
-                  ],
-                ),
-              ),
+              pageAvatars(sel),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
