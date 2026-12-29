@@ -425,3 +425,25 @@ Future<void> plainAlert(String title, String body, {String channel = 'messages',
     ),
   );
 }
+
+/// Nhắc Page cần chọn ở màn "Chọn tài sản" của Business Suite: nhiều Page trùng tên, phải thấy logo mới biết chọn Page nào.
+Future<void> pickPageHint(FbPage p) async {
+  await initNotify();
+  final pic = await _avatar({'pageId': p.id, 'psid': p.id, 'pic': p.picture});
+  await _plugin.show(
+    id: 'pickPage'.hashCode & 0x7fffffff,
+    title: 'Chọn Page có logo này',
+    body: p.name,
+    notificationDetails: NotificationDetails(
+      android: AndroidNotificationDetails(
+        'messages',
+        'Tin nhắn khách',
+        importance: Importance.max,
+        priority: Priority.high,
+        timeoutAfter: 30000,
+        largeIcon: pic == null ? null : ByteArrayAndroidBitmap(pic),
+        styleInformation: BigTextStyleInformation(p.name),
+      ),
+    ),
+  );
+}

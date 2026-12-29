@@ -1,4 +1,0 @@
-SỬA LỖI
-• Đăng bài qua Business Suite: nút **Điền bài vào Business Suite** mở thẳng khung soạn bài
-Trước: Lần đầu hoặc vừa đổi Page, bấm nút thì Business Suite mở trang của Page trước, và có máy dừng luôn ở đó, không sang khung soạn bài.
-Sau: Bấm nút là gửi bài thẳng sang khung soạn bài. Khi app chưa rõ Business Suite đang ở Page nào thì hỏi một câu: đúng Page rồi thì **soạn bài luôn**, chưa đúng thì đổi Page trước.

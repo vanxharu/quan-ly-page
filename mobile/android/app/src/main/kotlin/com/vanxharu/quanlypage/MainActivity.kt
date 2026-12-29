@@ -165,6 +165,9 @@ class MainActivity : FlutterActivity() {
                         else if (send.resolveActivity(packageManager) == null) result.success("nolink")
                         else {
                             startActivity(if (pkg.isEmpty()) Intent.createChooser(send, "Đăng bài bằng").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else send)
+                            call.argument<String>("hint")?.takeIf { it.isNotEmpty() }?.let {
+                                android.widget.Toast.makeText(applicationContext, it, android.widget.Toast.LENGTH_LONG).show()
+                            }
                             result.success("ok")
                         }
                     } catch (e: Exception) {

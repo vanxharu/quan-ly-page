@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
@@ -310,16 +309,12 @@ Future<bool> syncLabels(Conversation c, {Iterable<String> customerTexts = const 
 }
 
 const businessSuitePackage = 'com.facebook.pages.app';
-const bsPageKey = 'bsPageNow'; // Page app đã mở lần cuối trong Business Suite
 const _main = MethodChannel('quanlypage/update');
 
 /// Mở link bằng đúng một app Android: "ok" / "nolink" (có cài, không nhận link này) / "missing" (chưa cài) / "error".
 Future<String> openInApp(String url, String package) async {
   try {
-    final r = '${await _main.invokeMethod('openIn', {'url': url, 'package': package})}';
-    // Link vừa mở có thể đổi Page trong Business Suite: bỏ Page đã nhớ, ai mở đúng Page thì tự ghi lại.
-    if (r == 'ok' && package == businessSuitePackage) await (await SharedPreferences.getInstance()).remove(bsPageKey);
-    return r;
+    return '${await _main.invokeMethod('openIn', {'url': url, 'package': package})}';
   } catch (_) {
     return 'error';
   }
