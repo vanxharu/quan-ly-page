@@ -27,6 +27,7 @@ import 'posts.dart';
 import 'social.dart';
 import 'taskbar.dart';
 import 'theme.dart';
+import 'ticket.dart' show NetLogo;
 
 /// Link mở Messenger của Page (khách bấm là nhắn được ngay).
 String messengerLink(String pageId) => 'https://m.me/${Uri.encodeComponent(pageId)}';
@@ -1163,18 +1164,21 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           visualDensity: VisualDensity.compact,
           side: edge(sel.isNotEmpty),
           selected: sel.isNotEmpty,
+          showCheckmark: false, // logo thay dấu tích; đang chọn = viền + nền xanh
           label: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              const NetLogo('facebook'),
+              const SizedBox(width: 6),
               Flexible(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 130),
                   child: Text(
                     sel.isEmpty
-                        ? 'Facebook: chọn Page'
+                        ? 'Chọn Page'
                         : sel.length == 1
-                        ? 'FB: ${sel.first.name}'
-                        : 'FB: ${sel.length} Page',
+                        ? sel.first.name
+                        : '${sel.length} Page',
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -1189,11 +1193,20 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
               ? FilterChip(
                   visualDensity: VisualDensity.compact,
                   side: edge(!viaBs && extra.contains(n)),
-                  label: Text(socialNets[n]!),
+                  showCheckmark: false,
+                  label: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      NetLogo(n),
+                      const SizedBox(width: 6),
+                      Text(socialNets[n]!),
+                      if (!viaBs && extra.contains(n)) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.check, size: 16, color: Bs.blue)),
+                    ],
+                  ),
                   selected: !viaBs && extra.contains(n),
                   onSelected: lock ? null : (_) => tapNet(n),
                 )
-              : ActionChip(visualDensity: VisualDensity.compact, avatar: const Icon(Icons.link, size: 16), label: Text('Nối ${socialNets[n]}'), onPressed: lock ? null : () => tapNet(n)),
+              : ActionChip(visualDensity: VisualDensity.compact, avatar: NetLogo(n), label: Text('Nối ${socialNets[n]}'), onPressed: lock ? null : () => tapNet(n)),
       ],
     );
   }
