@@ -137,7 +137,7 @@ String gptErrorText(int status, String body) {
   try {
     msg = '${(jsonDecode(body) as Map)['error']?['message'] ?? ''}';
   } catch (_) {}
-  if (status == 401) return 'Khoá API ChatGPT sai hoặc đã bị thu hồi. Sửa ở nút ⚙ (Cài đặt ChatGPT).';
+  if (status == 401) return 'Khoá API ChatGPT sai hoặc đã bị thu hồi. Sửa ở nút ⚙ (tab OpenAI).';
   if (status == 429) {
     return RegExp(r'quota|billing', caseSensitive: false).hasMatch(msg)
         ? 'Tài khoản OpenAI hết hạn mức / chưa nạp tiền (platform.openai.com › Billing).'

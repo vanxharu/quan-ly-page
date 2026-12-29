@@ -34,7 +34,8 @@ const cfImageModels = [
   ('openai/gpt-image-2.6-flare', 'GPT Image 2.6 Flare', 'AI tự viết chữ lên ảnh như ChatGPT · trả phí khoảng 1.200đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
   ('openai/gpt-image-2.6-sunburst', 'GPT Image 2.6 Sunburst', 'Bản GPT mạnh nhất, chất lượng cao · trả phí khoảng 5.000đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
 ];
-(String, String, String, int, int, int) cfModel(String id) => cfImageModels.firstWhere((m) => m.$1 == id, orElse: () => cfImageModels.first);
+typedef CfImageModel = (String, String, String, int, int, int);
+CfImageModel cfModel(String id) => cfImageModels.firstWhere((m) => m.$1 == id, orElse: () => cfImageModels.first);
 
 bool cfIsAgnes(String model) => model.startsWith('agnes-');
 
