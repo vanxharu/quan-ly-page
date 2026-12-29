@@ -36,7 +36,8 @@ const CloudImage=(()=>{
     if(on&&!/^[\w-]{20,200}$/.test(token))throw Error('Chưa có mã API Cloudflare, hoặc mã dán bị thừa/thiếu ký tự.');
     const agnes=String(value?.agnes||'').trim()||old?.agnes||'',model=imageModel(value?.model)[0];
     if(on&&isAgnes(model)&&!/^[\x21-\x7e]{10,300}$/.test(agnes))throw Error('Model Agnes cần mã API Agnes. Dán mã, hoặc chọn model khác.');
-    return {on,text:value?.text===true,account,token,model,agnes};
+    const kept=old?.synced&&account===old.account&&token===old.token&&agnes===(old.agnes||''); // mã không đổi thì khỏi gửi lại cho app Android
+    return {on,text:value?.text===true,account,token,model,agnes,...(kept?{synced:old.synced}:{})};
   }
   function errorText(status,body){
     const e=body?.errors?.[0]||{},code=Number(e.code)||0;
@@ -48,13 +49,15 @@ const CloudImage=(()=>{
   }
   // Mặc định 28 giây vì bộ nền bị Chrome dừng khi chờ quá 30 giây; viết bài chạy trong bảng Studio nên chờ lâu hơn được.
   // Nhật ký gửi / nhận, xem ở Cài đặt. Mã API nằm ở header nên không bao giờ được ghi. Android: mobile/lib/cflog.dart.
-  const logText=v=>{const t=(typeof v==='string'?v:JSON.stringify(v,null,2)||'').replace(/"(data:image\/[^"]{200,}|[A-Za-z0-9+/=]{2000,})"/g,(_,x)=>`[ảnh ${Math.floor(x.length*3/4096)} KB]`).replace(/\\n/g,'\n').replace(/\\"/g,'"');return t.length>12000?t.slice(0,12000)+'\n… (cắt bớt)':t;};
+  // Che ảnh bằng replacer, không dùng RegExp: chuỗi ảnh vài MB làm RegExp tràn ngăn xếp (ảnh 2K của Agnes).
+  const noImages=(_,x)=>typeof x==='string'&&(x.startsWith('data:image/')||x.length>=2000&&!/\s/.test(x.slice(0,200)))?`[ảnh ${Math.floor(x.length*3/4096)} KB]`:x;
+  const logText=v=>{const t=(typeof v==='string'?noImages('',v):JSON.stringify(v,noImages,2)||'').replace(/\\n/g,'\n').replace(/\\"/g,'"');return t.length>12000?t.slice(0,12000)+'\n… (cắt bớt)':t;};
   const brief=v=>String(v?.messages?.at(-1)?.content||v?.input?.prompt||v?.prompt||v?.result?.response||v?.result?.choices?.[0]?.message?.content||v?.errors?.[0]?.message||v?.error?.message||(v?.result?.image||v?.data?.[0]?'Ảnh':'')||(typeof v==='string'?v:'')).replace(/\s+/g,' ').trim().slice(0,160);
   // Ghi ngay khi gửi (ok = null: đang chờ) để bảng Studio hiện trực tiếp, có kết quả thì ghi đè đúng dòng đó.
   async function addLog(step,model,body){
     const at=Date.now(),id=at+'-'+Math.random(),put=async row=>{try{const old=(await chrome.storage.local.get('cloudLogV1')).cloudLogV1||[];await chrome.storage.local.set({cloudLogV1:row.ok===null?[row,...old].slice(0,20):old.map(x=>x.id===id?row:x)});}catch{/* ghi nhật ký hỏng thì việc viết bài, vẽ ảnh vẫn chạy */}};
     const sent=typeof body!=='string'?Object.fromEntries(body):body.startsWith('{')?JSON.parse(body):body,row={id,at,step,model:model||sent.model,sent:logText(sent),sentBrief:brief(sent),ok:null};
-    await put(row);return (got,ok=false)=>put({...row,ok,ms:Date.now()-at,got:logText(got),gotBrief:brief(got)});
+    await put(row);return (got,ok=false)=>{let text,short;try{text=logText(got);short=brief(got);}catch(e){text=short='Không ghi được nội dung: '+e.message;}return put({...row,ok,ms:Date.now()-at,got:text,gotBrief:short});};
   }
   async function run(c,model,init,ms=28000,step=''){
     for(let attempt=0;;attempt++){
@@ -131,7 +134,7 @@ const CloudImage=(()=>{
     await done(ok?j:`HTTP ${r.status} ${brief(j)}\n${JSON.stringify(j,null,2)}`,ok);
     if(r.status===401)throw Object.assign(Error('Agnes không nhận mã API. Kiểm tra lại mã Agnes trong cài đặt.'),{badKey:true});
     if(!ok)throw Error('Agnes lỗi HTTP '+r.status);
-    return bytesOf(image,c.job);
+    return image;
   }
   // GPT và Nano Banana viết đúng chữ tiếng Việt nên nhận nguyên prompt ảnh như ChatGPT; model khác vẽ cảnh không chữ, app viết chữ lên.
   function partner(model,prompt,width,height){
@@ -143,7 +146,8 @@ const CloudImage=(()=>{
     const prompt=direct?P.imagePrompt({text:String(text)},{imagePrompt})+DIRECT:(await ask(c,sceneMessages(text,imagePrompt),400,ms,'Đọc bài, tả cảnh cho ảnh')).slice(0,1500)+NO_TEXT;
     if(useAgnes){
       // Hết lượt, nghẽn hay mất mạng: vẽ bằng model Cloudflare đầu danh sách. Mã sai thì báo để sửa.
-      try{return await render(await agnes(c,model,prompt,ms?180000:28000),headline(text),phone(imagePrompt));}catch(e){if(e.badKey)throw e;}
+      let image;try{image=await agnes(c,model,prompt,ms?180000:28000);return await render(await bytesOf(image,c.job),headline(text),phone(imagePrompt));}
+      catch(e){if(e.badKey)throw e;if(image)await (await addLog((c.job||'')+'Mở ảnh Agnes trả về',model,image))('Không mở được ảnh: '+(e.message||e));}
       [model,,,width,height,steps]=IMAGE_MODELS[0];
     }
     const drawn=await run(c,paid?'':model,()=>{

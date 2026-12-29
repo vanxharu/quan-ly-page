@@ -200,7 +200,7 @@ class _AgnesKeyError extends GptError {
 }
 
 /// Agnes gọi thẳng máy chủ của hãng bằng mã riêng; chỉ gửi đoạn tả cảnh tiếng Anh, không gửi bài viết.
-Future<Uint8List> _agnes(GptSettings s, String model, String prompt) async {
+Future<String> _agnes(GptSettings s, String model, String prompt) async {
   final body = jsonEncode({
     'model': model,
     'prompt': prompt,
@@ -231,7 +231,7 @@ Future<Uint8List> _agnes(GptSettings s, String model, String prompt) async {
   await log.done(ok ? text : 'HTTP ${r.statusCode}\n$text', ok: ok);
   if (r.statusCode == 401) throw _AgnesKeyError();
   if (!ok) throw GptError('Agnes lỗi HTTP ${r.statusCode}');
-  return _bytesOf(image!);
+  return image!;
 }
 
 /// Ảnh trả về dạng link hoặc base64.
@@ -278,11 +278,15 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
     ..body = jsonEncode(body);
   if (agnes) {
     // Hết lượt, nghẽn hay mất mạng: vẽ bằng model Cloudflare đầu danh sách. Mã sai thì báo để sửa.
+    String? image;
     try {
-      return await captionImage(await _agnes(s, model, prompt), imageHeadline(post), imagePhone(s.imagePrompt));
+      image = await _agnes(s, model, prompt);
+      return await captionImage(await _bytesOf(image), imageHeadline(post), imagePhone(s.imagePrompt));
     } on _AgnesKeyError {
       rethrow;
-    } catch (_) {}
+    } catch (e) {
+      if (image != null) await cfStart('Mở ảnh Agnes trả về', model, image).done('Không mở được ảnh: $e');
+    }
     (model, _, _, width, height, steps) = cfImageModels.first;
   }
   final drawn = await _run(

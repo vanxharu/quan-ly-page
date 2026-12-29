@@ -715,6 +715,27 @@ async function vault_set({ userToken, parts, have }) {
   return { user: id, data: { ...rest.data, ...out } };
 }
 
+// Mã API AI (Cloudflare, Agnes) điền trên máy tính, app Android cùng tài khoản Facebook tự nhận. Tách khỏi user_vault vì kho được giữ dạng chữ thường
+// trên các máy. Mã hoá AES-GCM bằng khoá suy từ FB_APP_SECRET (không nằm trong CSDL), gắn với uid nên bản của người này không giải được cho người khác.
+const aiKeyCipher = async () => crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ai-keys|' + env('FB_APP_SECRET'))), 'AES-GCM', false, ['encrypt', 'decrypt']);
+const b64 = u8 => btoa(String.fromCharCode(...u8)), unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function ai_keys({ userToken, value, have }) {
+  const uid = await fbUser(userToken), key = `aikeys:${uid}`, aad = new TextEncoder().encode(uid);
+  if (value) {
+    const v = {}, ok = (k, re) => { if (re.test(String(value[k] || ''))) v[k] = String(value[k]); };
+    ok('account', /^[a-f0-9]{32}$/i); ok('token', /^[\w-]{20,200}$/); ok('agnes', /^[\x21-\x7e]{10,300}$/);
+    if (!v.account || !v.token) throw new Error('Mã API Cloudflare không đúng dạng.');
+    const iv = crypto.getRandomValues(new Uint8Array(12)), at = Date.now();
+    const enc = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, await aiKeyCipher(), new TextEncoder().encode(JSON.stringify(v))));
+    await db('app_config', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { key, value: JSON.stringify({ at, iv: b64(iv), enc: b64(enc) }) } });
+    return { at };
+  }
+  const row = JSON.parse((await db(`app_config?key=eq.${encodeURIComponent(key)}&select=value`))?.[0]?.value || 'null');
+  if (!row || row.at === have) return { at: row?.at || 0 };
+  const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(row.iv), additionalData: aad }, await aiKeyCipher(), unb64(row.enc));
+  return { at: row.at, value: JSON.parse(new TextDecoder().decode(raw)) };
+}
+
 // Đổi token đăng nhập ngắn hạn (1–2 giờ) của app thành token 60 ngày, kèm token Page lấy từ đó (không hết hạn).
 // Chỉ trả cho người đang cầm token hợp lệ của đúng app này và đúng tài khoản đó (debug_token) → không cần đăng nhập máy chủ.
 async function long_token({ userToken }) {
@@ -1428,7 +1449,7 @@ async function serve(req) {
     if (peek.action === 'vault_get' || peek.action === 'vault_set') {
       try { return json(await (peek.action === 'vault_get' ? vault_get : vault_set)(peek)); } catch (e) { return json({ error: e.message }, 400); }
     }
-    const appFn = { push_register, inbox, comments, auto_log, bot, stats, msg_insights, bot_settings, diag, flows, run_flow, post_schedule, social_start, social_list, social_disconnect, social_upload, social_post, social_cancel, fb_comment_later }[peek.action];
+    const appFn = { ai_keys, push_register, inbox, comments, auto_log, bot, stats, msg_insights, bot_settings, diag, flows, run_flow, post_schedule, social_start, social_list, social_disconnect, social_upload, social_post, social_cancel, fb_comment_later }[peek.action];
     if (appFn) { try { return json(await appFn(peek)); } catch (e) { return json({ error: e.message }, 400); } }
     if (peek.action === 'long_token') { try { return json(await long_token(peek)); } catch (e) { return json({ error: e.message }, 400); } }
   }
@@ -1443,4 +1464,4 @@ async function serve(req) {
   } catch (e) { return json({ error: e.message }, 400); }
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, sendPics, drawPlaced, cronVaults, quotesNext, doneMessage, statusPatch, scheduledOrders, orderTarget, placedText, svcName, editVault, splitText, serve, social_start, social_callback, social_post, social_cancel, socialStep, socialCron, socialComments, fb_comment_later, fbCommentsDue };
+if (typeof module !== 'undefined') module.exports = { ai_keys, msgInsightsOf, comments, auto_log, post_schedule, publish_due, pushScheduleError, flows, run_flow, paidWaits, long_token, refreshPageTokens, followups, fillFollowup, orderWatch, sendPics, drawPlaced, cronVaults, quotesNext, doneMessage, statusPatch, scheduledOrders, orderTarget, placedText, svcName, editVault, splitText, serve, social_start, social_callback, social_post, social_cancel, socialStep, socialCron, socialComments, fb_comment_later, fbCommentsDue };

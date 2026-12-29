@@ -1,0 +1,2 @@
+TÍNH NĂNG MỚI
+• Điền mã API Cloudflare, Agnes ở Studio AI trên máy tính thì **app điện thoại tự nhận**, không phải dán lại. Cần đăng nhập cùng tài khoản Facebook và máy chủ bot đang mở.

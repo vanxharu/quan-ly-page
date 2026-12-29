@@ -215,7 +215,7 @@
     await DB.set(META, { user: V.user, at });
     last = await snapshot();
     if (got.length) { toast(`Đã khôi phục ${got.join(', ')} theo tài khoản Facebook ${V.name}.`, 7000); try { App.tabs[App.current?.()]?.refresh?.(); } catch {} }
-    await push();
+    await push(); App.syncAiKeys?.();
   }
   // Bấm dồn thì dùng chung một lượt; vừa đăng nhập tài khoản khác thì đợi lượt cũ xong rồi chạy lượt mới cho tài khoản đó.
   let syncing = null;

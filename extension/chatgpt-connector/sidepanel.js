@@ -119,7 +119,8 @@
   $('saveSettings').onclick=()=>saveSettings();$('resetSettings').onclick=()=>saveSettings(true);
   for(const [id,name,note] of CloudImage.IMAGE_MODELS)$('cloudModel').add(new Option(name+' · '+note.split(' · ')[1],id));
   const modelNote=()=>{$('cloudModelNote').textContent=CloudImage.IMAGE_MODELS.find(m=>m[0]===$('cloudModel').value)[2]+'.';$('agnesBox').hidden=!$('cloudModel').value.startsWith('agnes-');};$('cloudModel').onchange=modelNote;
-  async function drawCloud(){const c=await call('PANEL_CLOUD_GET');$('cloudOn').checked=c.on;$('cloudText').checked=c.text;$('cloudModel').value=c.model||CloudImage.IMAGE_MODELS[0][0];modelNote();$('cloudAccount').value=c.account;$('cloudToken').value='';$('agnesKey').value='';$('agnesKey').placeholder=c.hasAgnes?'Đã lưu. Để trống nếu không đổi':'Dán mã API Agnes';$('cloudToken').placeholder=c.hasToken?'Đã lưu. Để trống nếu không đổi':'Dán mã API Cloudflare';}
+  const drawSync=c=>{$('cloudSync').textContent=!c.hasToken?'':c.synced?'✓ Đã chuyển mã cho app Android.':'Chưa chuyển được mã cho app Android'+(c.syncError?': '+c.syncError:'')+'. App máy tính tự gửi lại.';};
+  async function drawCloud(){const c=await call('PANEL_CLOUD_GET');$('cloudOn').checked=c.on;$('cloudText').checked=c.text;$('cloudModel').value=c.model||CloudImage.IMAGE_MODELS[0][0];modelNote();$('cloudAccount').value=c.account;$('cloudToken').value='';drawSync(c);$('agnesKey').value='';$('agnesKey').placeholder=c.hasAgnes?'Đã lưu. Để trống nếu không đổi':'Dán mã API Agnes';$('cloudToken').placeholder=c.hasToken?'Đã lưu. Để trống nếu không đổi':'Dán mã API Cloudflare';}
   $('cloudSave').onclick=async()=>{
     const say=(text,error=false)=>{$('cloudStatus').textContent=text;$('cloudStatus').className=error?'hint error':'hint';},on=$('cloudOn').checked||$('cloudText').checked,text=$('cloudText').checked;$('cloudSave').disabled=true;$('cloudSample').hidden=true;startLive();
     try{await call('PANEL_CLOUD_SAVE',{config:{on,text,model:$('cloudModel').value,account:$('cloudAccount').value,token:$('cloudToken').value,agnes:$('agnesKey').value}});await drawCloud();
@@ -144,7 +145,7 @@
     }));
     if(rows.some(r=>r.ok===null&&Date.now()-r.at<200000))liveTimer=setTimeout(drawLive,1000);
   }
-  chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes.cloudLogV1&&liveSince)drawLive();});
+  chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes.cloudImageV1&&changes.cloudImageV1.newValue?.synced!==changes.cloudImageV1.oldValue?.synced)call('PANEL_CLOUD_GET').then(drawSync,()=>{});if(area==='local'&&changes.cloudLogV1&&liveSince)drawLive();});
   async function drawLog(){
     const rows=await cloudRows();
     $('cloudLog').replaceChildren(...rows.map(r=>{

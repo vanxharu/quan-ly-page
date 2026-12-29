@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'api.dart';
 import 'cloudimage.dart';
 
 const openaiBase = 'https://api.openai.com/v1';
@@ -87,6 +88,20 @@ class GptSettings {
       agnesKey: (await _secure.read(key: 'agnesKey')) ?? '',
       cfToken: (await _secure.read(key: 'cfToken')) ?? '',
     );
+  }
+
+  /// Nhận mã Cloudflare / Agnes vừa điền trên máy tính (cùng tài khoản Facebook). true = có mã mới, đã lưu trên máy này.
+  /// Mã sửa tay trên điện thoại được giữ tới khi máy tính lưu mã khác.
+  static Future<bool> pullKeys(String userToken) async {
+    final p = await SharedPreferences.getInstance();
+    final r = await server('ai_keys', {'userToken': userToken, 'have': p.getInt('aiKeysAt') ?? 0});
+    final v = r['value'];
+    if (v is! Map || cfConfigError('${v['account']}', '${v['token']}') != null) return false;
+    await _secure.write(key: 'cfToken', value: '${v['token']}');
+    if ('${v['agnes'] ?? ''}'.isNotEmpty) await _secure.write(key: 'agnesKey', value: '${v['agnes']}');
+    await p.setString('cfAccount', '${v['account']}');
+    await p.setInt('aiKeysAt', (r['at'] as num).toInt());
+    return true;
   }
 
   Future<void> save() async {
