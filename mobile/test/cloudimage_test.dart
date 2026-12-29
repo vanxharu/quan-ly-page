@@ -4,9 +4,11 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart' show Material, MaterialApp;
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:quanlypage/api.dart';
 import 'package:quanlypage/cflog.dart';
 import 'package:quanlypage/cloudimage.dart';
 import 'package:quanlypage/gpt.dart';
@@ -141,7 +143,8 @@ void main() {
   });
 
   test('Agnes: own key, scene only, no-text caption by the app; falls back to Cloudflare except on a bad key', () async {
-    final seen = <http.Request>[], img = await _plain(1152, 864);
+    final seen = <http.Request>[];
+    var img = await _plain(1152, 864);
     var status = 200;
     gptClient = MockClient((r) async {
       seen.add(r);
@@ -157,6 +160,17 @@ void main() {
     expect(seen[0].headers['authorization'], 'Bearer token_token_token_token');
     expect(seen[1].headers['authorization'], 'Bearer agnes_key_123456');
     expect(jsonDecode(seen[1].body), {'model': 'agnes-image-2.5-flash', 'prompt': 'A shop.$cfNoText', 'size': '2K', 'ratio': '4:3', 'return_base64': true});
+    // Ảnh 2K nặng vài MB: ghi nhật ký không được làm hỏng lượt vẽ. Ảnh hỏng thì có dòng đỏ nói lý do.
+    img = Uint8List.fromList([...img, ...List.generate(6 << 20, (i) => i * i % 251)]);
+    seen.clear();
+    await draw();
+    expect((seen.length, cfLive.value.first.ok, cfLive.value.first.gotBrief), (2, true, 'Ảnh'));
+    expect(cfLive.value.first.got, contains('KB]'));
+    final good = img;
+    img = Uint8List.fromList([1, 2, 3]);
+    await expectLater(draw(), throwsA(anything));
+    expect(cfLive.value.where((x) => x.step == 'Mở ảnh Agnes trả về' && x.ok == false && x.gotBrief.startsWith('Không mở được ảnh')), hasLength(1));
+    img = good;
     status = 429;
     seen.clear();
     expect((await draw()).width, 1280);
@@ -170,6 +184,22 @@ void main() {
     await expectLater(draw(), throwsA(isA<GptError>().having((e) => e.message, 'message', contains('cần mã API Agnes'))));
     expect(seen, isEmpty);
     cfLive.value = [];
+  });
+
+  test('keys typed on the PC arrive once; keys edited on the phone stay until the PC changes them', () async {
+    FlutterSecureStorage.setMockInitialValues({'cfToken': 'old', 'agnesKey': 'agnes_on_phone'});
+    final asked = <Map>[], old = client;
+    addTearDown(() => client = old);
+    client = MockClient((r) async {
+      final b = jsonDecode(r.body) as Map;
+      asked.add(b);
+      return http.Response(jsonEncode(b['have'] == 5 ? {'at': 5} : {'at': 5, 'value': {'account': 'b' * 32, 'token': 'token_from_the_computer'}}), 200);
+    });
+    expect(await GptSettings.pullKeys('fb'), isTrue);
+    final g = await GptSettings.load();
+    expect((g.cfAccount, g.cfToken, g.agnesKey), ('b' * 32, 'token_from_the_computer', 'agnes_on_phone'));
+    expect(await GptSettings.pullKeys('fb'), isFalse);
+    expect(asked.map((b) => (b['action'], b['userToken'], b['have'])), [('ai_keys', 'fb', 0), ('ai_keys', 'fb', 5)]);
   });
 
   test('bad keys never reach the network', () async {

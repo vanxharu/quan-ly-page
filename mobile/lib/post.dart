@@ -361,6 +361,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     super.initState();
     if (widget.page ?? session.pages.firstOrNull case final p?) chosen.add(p.id);
     GptSettings.load().then((g) => mounted ? setState(() => gpt = g) : null);
+    pullKeys();
     refreshAccount();
     loadDraft();
     loadCmLeft();
@@ -375,7 +376,18 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s != AppLifecycleState.resumed) return;
     checkBsPosted();
+    pullKeys();
     if (_linking.isNotEmpty) loadSocial(); // vừa đăng nhập Threads / Instagram ở trình duyệt
+  }
+
+  Future<void> pullKeys() async {
+    try {
+      if (session.token == null || !await GptSettings.pullKeys(session.token!)) return;
+      final g = await GptSettings.load();
+      if (!mounted) return;
+      setState(() => gpt = g);
+      toast('Đã nhận mã API AI điền trên máy tính');
+    } catch (_) {} // máy chủ khoá / mất mạng: lần mở sau nhận
   }
 
   bool _bsChecking = false;
@@ -945,7 +957,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                   ),
                   const Text(
                     'Trừ GPT và Nano Banana, AI chỉ vẽ hình; app tự viết câu đầu của bài và số điện thoại (lấy trong Prompt tạo ảnh) lên ảnh. '
-                    'Lấy mã: mở trang Workers AI, bấm Use REST API, tạo API token rồi chép token và Account ID vào đây. Mã chỉ lưu trên máy này.',
+                    'Lấy mã: mở trang Workers AI, bấm Use REST API, tạo API token rồi chép token và Account ID vào đây. Điền ở Studio AI trên máy tính thì app này tự nhận (cùng tài khoản Facebook).',
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),
                   Align(

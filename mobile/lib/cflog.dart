@@ -10,6 +10,14 @@ import 'theme.dart';
 
 const _key = 'cfLog', _keep = 20;
 
+// Không dùng RegExp: chuỗi ảnh vài MB làm RegExp tràn ngăn xếp (ảnh 2K của Agnes).
+Object? _noImages(Object? v) => switch (v) {
+  Map() => {for (final e in v.entries) '${e.key}': _noImages(e.value)},
+  List() => [for (final x in v) _noImages(x)],
+  String() when v.startsWith('data:image/') || v.length >= 2000 && !v.substring(0, 200).contains(RegExp(r'\s')) => '[ảnh ${v.length * 3 ~/ 4096} KB]',
+  _ => v,
+};
+
 /// JSON dễ đọc: xuống dòng thật, ảnh thay bằng dung lượng.
 String cfLogText(Object? v) {
   if (v is String) {
@@ -17,8 +25,7 @@ String cfLogText(Object? v) {
       v = jsonDecode(v);
     } catch (_) {}
   }
-  final s = (v is String ? v : const JsonEncoder.withIndent('  ').convert(v))
-      .replaceAllMapped(RegExp(r'"(data:image/[^"]{200,}|[A-Za-z0-9+/=]{2000,})"'), (m) => '[ảnh ${m[1]!.length * 3 ~/ 4096} KB]')
+  final s = (v is String ? v : const JsonEncoder.withIndent('  ').convert(_noImages(v)))
       .replaceAll(r'\n', '\n')
       .replaceAll(r'\"', '"');
   return s.length > 12000 ? '${s.substring(0, 12000)}\n… (cắt bớt)' : s;
@@ -54,8 +61,12 @@ class CfStep {
   Future<void> done(Object? result, {bool ok = false}) async {
     ms = DateTime.now().difference(at).inMilliseconds;
     this.ok = ok;
-    got = cfLogText(result);
-    gotBrief = _brief(result);
+    try {
+      got = cfLogText(result);
+      gotBrief = _brief(result);
+    } catch (e) {
+      got = gotBrief = 'Không ghi được nội dung: $e'; // nhật ký hỏng thì việc viết bài / vẽ ảnh vẫn chạy
+    }
     cfLive.value = [...cfLive.value];
     try {
       final p = await SharedPreferences.getInstance();

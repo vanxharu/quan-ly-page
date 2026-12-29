@@ -14,6 +14,8 @@
   };
   App.lookupKnownCustomerProfiles = async ids => (await send('CUSTOMER_PROFILES',{ids},15000)).profiles||[];
   App.lookupCustomerProfile = async (profile,force=false) => (await send('CUSTOMER_PROFILE',{profile,force},90000)).profile;
+  // Mã API AI trong Studio: tiện ích tự gửi lên máy chủ cho app Android, trang chỉ đưa token đăng nhập (js/vault.js gọi mỗi lần đồng bộ).
+  App.syncAiKeys = () => { if(App.vault?.user&&App.userToken)send('KEYS_SYNC',{user:App.vault.user,userToken:App.userToken},25000).catch(()=>{}); };
   function safePosts(posts){return (Array.isArray(posts)?posts:[]).filter(p=>p&&typeof p.key==='string').map(p=>{
     const imageData=typeof p.imageData==='string'?p.imageData:'';
     if(imageData&&(imageData.length>600000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(imageData)))throw Error('Ảnh bài viết không hợp lệ hoặc vượt kích thước cho phép. Chưa nhận bản này để tránh mất ảnh.');
@@ -70,6 +72,7 @@
       }
       const p=pending.get(m.id);clearTimeout(p.timeout);pending.delete(m.id);m.ok?p.resolve(m):p.reject(Error(m.error||'Tiện ích chưa sẵn sàng.'));return;
     }
+    if(m.type==='KEYS_CHANGED'){App.syncAiKeys();return;}
     if(m.type==='THEME_CHANGED'){setDark(m.theme==='dark');return;}
     if(m.type==='BRIDGE_READY'){bridgeOffline=false;bridgeNoticeShown=false;App.flushCustomerAvatarDiagnostics?.();window.dispatchEvent(new Event('customer-avatars-ready'));queueCatalog();importPanel().catch(()=>{});return;}
     if(m.type==='PANEL_IMPORT_READY')await importPanel();

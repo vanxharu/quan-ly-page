@@ -1,0 +1,4 @@
+SỬA LỖI
+• Ảnh Agnes AI: ảnh vẽ xong nhưng không dùng được.
+Trước: chọn model Agnes thì app vẫn báo “Agnes lỗi” và vẽ bằng Cloudflare, dù Agnes đã vẽ xong. Bước hỏng còn hiện dấu xanh.
+Sau: app dùng đúng ảnh Agnes. Bước nào hỏng thì hiện đỏ kèm lý do.
