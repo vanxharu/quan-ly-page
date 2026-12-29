@@ -422,13 +422,14 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
           if (gpt.useApi || gpt.cloudText) {
             text = await gptWritePost(gpt, topic: topic, pageName: job.page.name);
           } else {
+            final prompt = await freshPrompt(postMessages(gpt, topic, job.page.name));
             if (!mounted) break;
             final r = await Navigator.push<GptWebResult>(
               context,
               MaterialPageRoute(
                 builder: (_) => GptWebScreen(
                   settings: gpt,
-                  postPrompt: postMessages(gpt, topic, job.page.name),
+                  postPrompt: prompt,
                   makeImage: withImage && !gpt.cloudImage,
                   batchIndex: k,
                   batchCount: jobs.length,
@@ -453,6 +454,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
               continue;
             }
             text = r!.text;
+            await rememberAiPost(text ?? '');
             image = r.image;
           }
           if (withImage && !stop && (gpt.useApi || gpt.cloudImage) && text!.trim().isNotEmpty) {

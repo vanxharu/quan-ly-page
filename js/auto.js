@@ -374,7 +374,7 @@
     let recent = []; try { recent = (await apiPaged(`/${page.id}/posts`, { fields: 'message', limit: 6 }, page.access_token, 1)).map(x => String(x.message || '').replace(/\s+/g, ' ').slice(0, 200)).filter(Boolean); } catch {}
     const prompt = [`Viết 1 bài đăng Facebook MỚI cho Fanpage "${page.name}"${shop.name ? ' của shop ' + shop.name : ''} về kinh doanh online, làm nội dung và chăm sóc khách hàng.`, 'Tiếng Việt tự nhiên, 3–8 câu, emoji vừa phải, kêu gọi nhắn tin cho Page, 2–4 hashtag cuối bài. Không bịa giá cụ thể.',
       topic ? 'Chủ đề / ý chính: ' + topic : 'Chủ đề: tự chọn góc nhìn hữu ích.', image ? 'Bài có kèm 1 ảnh (bạn không thấy ảnh): viết chữ hợp chủ đề, không tả chi tiết ảnh.' : '',
-      MetaAIProtocol.SAFE_POST, recent.length ? 'Không lặp ý các bài gần đây:\n' + recent.map(t => '- ' + t).join('\n') : '', 'Chỉ trả về MỘT khối JSON: {"post":"nội dung bài"}'].filter(Boolean).join('\n');
+      MetaAIProtocol.vary(), MetaAIProtocol.SAFE_POST, recent.length ? 'Không lặp ý các bài gần đây:\n' + recent.map(t => '- ' + t).join('\n') : '', 'Chỉ trả về MỘT khối JSON: {"post":"nội dung bài"}'].filter(Boolean).join('\n');
     for (let k = 0; k < 3; k++) { const r = await App.gptAsk({ prompt, fresh: k > 0, wait: 5 * 60e3 }); if (r?.error === 'login') throw Error('Chưa đăng nhập ChatGPT trong app');
       try { const t = String(r?.text || '').replace(/```(?:json)?/gi, ''), j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); if (String(j.post || '').trim().length > 20) return String(j.post).trim(); } catch {} }
     throw Error('AI chưa viết được bài');
