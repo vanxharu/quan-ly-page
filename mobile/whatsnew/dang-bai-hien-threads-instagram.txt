@@ -1,0 +1,7 @@
+SỬA LỖI
+• Đăng bài: nút Threads và Instagram luôn hiện cạnh nút Facebook
+Trước: đang bật Đăng qua Business Suite thì hai nút Threads, Instagram biến mất, không biết chọn ở đâu.
+Sau: **hai nút luôn hiện**. Chạm vào thì app tự chuyển sang đăng thẳng từ app (Business Suite chỉ đăng Facebook).
+• Đăng bài: nút Threads và Instagram bị mờ khi chưa đọc được tài khoản
+Trước: máy chủ bị khoá hoặc mất mạng thì hai nút mờ, bấm không có gì xảy ra.
+Sau: bấm vào thì app thử lại, chưa được thì **nói rõ lý do**.
