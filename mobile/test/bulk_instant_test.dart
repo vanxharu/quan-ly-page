@@ -83,7 +83,7 @@ void main() {
 
     await t.scrollUntilVisible(find.byType(SwitchListTile).last, 300, scrollable: find.byType(Scrollable).first);
     await t.scrollUntilVisible(find.text('Đăng ngay (2 bài)'), 300, scrollable: find.byType(Scrollable).first);
-    await t.tap(find.text('Nút / dòng "Gửi tin nhắn"'));
+    await t.tap(find.text('Gắn nút "Gửi tin nhắn"'));
     await t.pump();
     await send(2, 'Đăng được 1/2 bài');
     expect(instant, isTrue);

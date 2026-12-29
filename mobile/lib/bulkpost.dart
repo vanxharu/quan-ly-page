@@ -983,10 +983,10 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
               contentPadding: EdgeInsets.zero,
               value: button,
               onChanged: lock ? null : (v) => setState(() => button = v),
-              title: const Text('Nút / dòng "Gửi tin nhắn"'),
-              subtitle: const Text(
-                'Bài chữ có nút Gửi tin nhắn; bài ảnh thêm dòng "💬 Nhắn tin cho Page: m.me/…".',
-                style: TextStyle(color: Bs.text2, fontSize: 13),
+              title: const Text('Gắn nút "Gửi tin nhắn"'),
+              subtitle: Text(
+                button ? 'Bài nào không gắn được nút thì app thêm link m.me của Page ở cuối.' : 'Đang tắt: bài vẫn có link m.me của Page ở cuối.',
+                style: const TextStyle(color: Bs.text2, fontSize: 13),
               ),
             ),
             FilledButton.icon(

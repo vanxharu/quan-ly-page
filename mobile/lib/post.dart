@@ -32,10 +32,10 @@ import 'ticket.dart' show NetLogo;
 /// Link mở Messenger của Page (khách bấm là nhắn được ngay).
 String messengerLink(String pageId) => 'https://m.me/${Uri.encodeComponent(pageId)}';
 
-/// Bài có ảnh: Graph API bỏ ảnh khi gắn nút Gửi tin nhắn, nên thêm dòng link m.me ở cuối (giống bản PC).
+/// Bài Facebook nào không gắn được / không bật nút Gửi tin nhắn cũng có dòng link m.me ở cuối (giống bản PC, App.withMessengerLine).
 String withMessengerLine(String pageId, String text) {
   final link = messengerLink(pageId), t = text.trimRight();
-  return t.contains(link) ? t : '$t${t.isEmpty ? '' : '\n\n'}💬 Nhắn tin cho Page: $link';
+  return t.contains('m.me/${Uri.encodeComponent(pageId)}') ? t : '$t${t.isEmpty ? '' : '\n\n'}💬 Nhắn tin cho Page: $link';
 }
 
 /// Lỗi thiếu quyền đăng bài (token cũ chưa có pages_manage_posts) → câu dễ hiểu.
@@ -53,8 +53,8 @@ String postLink(String id) {
   return m != null ? 'https://www.facebook.com/${m[1]}/posts/${m[2]}' : 'https://www.facebook.com/photo.php?fbid=$id';
 }
 
-/// Đăng 1 bài lên Page. [button]: bài nào cũng thêm dòng link m.me; bài chữ còn có nút "Gửi tin nhắn" thật (call_to_action MESSAGE_PAGE).
-/// Bài ảnh + [button]: ảnh + dòng link m.me. [at]: hẹn giờ, máy chủ bot đăng (null = đăng ngay). Trả về mã bài.
+/// Đăng 1 bài lên Page. [button]: gắn nút "Gửi tin nhắn" thật (bài chữ: call_to_action MESSAGE_PAGE; bài ảnh / hẹn giờ: qua tài khoản quảng cáo).
+/// Tắt nút hoặc không gắn được: thêm dòng link m.me cuối bài. [at]: hẹn giờ, máy chủ bot đăng (null = đăng ngay). Trả về mã bài.
 /// Ghi chú của lần [publishPost] gần nhất khi chưa gắn được nút Gửi tin nhắn thật ('' = gắn được hoặc không cần).
 String buttonNote = '';
 
@@ -70,15 +70,15 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
     }
   }
   // Hẹn giờ: tạo bài ẩn (chưa đăng), máy chủ bot đăng đúng giờ. Không dùng lịch hẹn của Facebook.
+  final msg = withMessengerLine(p.id, text);
   final sched = at == null ? <String, dynamic>{} : {'published': false};
   if (image != null && at != null) {
     // /photos chưa đăng chỉ ra ảnh, không ra bài: gắn ảnh vào bài ẩn như bài nhiều ảnh.
-    final msg = button ? withMessengerLine(p.id, text) : text;
     return guardDuplicate(p, text, at, () => publishMultiPhotoPost(p, msg, [(bytes: Uint8List.fromList(image), name: filename)], at: at));
   }
   if (image != null) {
     final req = http.MultipartRequest('POST', Uri.parse('$graph/${p.id}/photos').replace(queryParameters: {'access_token': p.token}))
-      ..fields['message'] = button ? withMessengerLine(p.id, text) : text
+      ..fields['message'] = msg
       ..files.add(http.MultipartFile.fromBytes('source', image, filename: filename));
     return guardDuplicate(p, text, at, () async {
       final r = await http.Response.fromStream(await client.send(req).timeout(const Duration(seconds: 90)));
@@ -86,7 +86,7 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
       return '${j['post_id'] ?? j['id'] ?? ''}';
     });
   }
-  if (!button) return guardDuplicate(p, text, at, () async => '${(await fbPost('/${p.id}/feed', p.token, {'message': text, ...sched}))['id'] ?? ''}');
+  if (!button) return guardDuplicate(p, text, at, () async => '${(await fbPost('/${p.id}/feed', p.token, {'message': msg, ...sched}))['id'] ?? ''}');
   final link = messengerLink(p.id);
   try {
     final r = await guardDuplicate(
@@ -96,7 +96,7 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
       () => fbPost('/${p.id}/feed', p.token, {
         ...sched,
         // Có nút Gửi tin nhắn thật vẫn ghi thêm dòng link nhắn tin cho chắc.
-        'message': withMessengerLine(p.id, text),
+        'message': msg,
         'link': link,
         'call_to_action': {
           'type': 'MESSAGE_PAGE',
@@ -113,7 +113,7 @@ Future<String> publishPost(FbPage p, String text, {List<int>? image, String file
       if (dup != null) return dup;
     }
     // Facebook không nhận nút cho bài này: đăng kèm link m.me thay vì báo lỗi.
-    return guardDuplicate(p, text, at, () async => '${(await fbPost('/${p.id}/feed', p.token, {'message': withMessengerLine(p.id, text), ...sched}))['id'] ?? ''}');
+    return guardDuplicate(p, text, at, () async => '${(await fbPost('/${p.id}/feed', p.token, {'message': msg, ...sched}))['id'] ?? ''}');
   }
 }
 
@@ -282,7 +282,6 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     if (widget.page ?? session.pages.firstOrNull case final p?) chosen.add(p.id);
     GptSettings.load().then((g) => mounted ? setState(() => gpt = g) : null);
     refreshAccount();
-    SharedPreferences.getInstance().then((p) => mounted ? setState(() => viaBs = p.getBool('postViaBs') ?? false) : null);
     loadDraft();
     loadCmLeft();
     loadSocial();
@@ -332,7 +331,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     if (!socialOn(n)) return connectSocial(n);
     if (viaBs) {
       setState(() => extra = {n});
-      await setViaBs(false);
+      setViaBs(false);
       if (mounted) toast('Đã tắt Đăng qua Business Suite: app đăng thẳng lên Facebook và ${socialNets[n]}.');
     } else {
       setState(() => extra.contains(n) ? extra.remove(n) : extra.add(n));
@@ -499,6 +498,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         final when = m['at'] is int ? DateTime.fromMillisecondsSinceEpoch(m['at'] as int) : null;
         if (when != null && when.isAfter(DateTime.now())) at = when;
         if (m['button'] is bool) button = m['button'] as bool;
+        viaBs = m['viaBs'] == true && (t.isNotEmpty || imgs.isNotEmpty);
         final cm = [for (final c in (m['comments'] as List?) ?? const []) '$c'];
         if (cm.isNotEmpty && comments.every((c) => c.text.isEmpty)) setComments(cm);
         if (m['by'] case final Map b when b.isNotEmpty && text.text == t) {
@@ -522,7 +522,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   Future<void> saveDraft() async {
     if (!_draftLoaded) return;
     final t = text.text, cur = images; // chụp trước khi chờ: dispose() cũng gọi hàm này
-    final meta = jsonEncode({'topic': topic.text, 'pages': chosen.toList(), 'at': at?.millisecondsSinceEpoch, 'button': button, 'comments': [for (final c in comments) c.text], ..._byMeta(by, this.cur)});
+    final meta = jsonEncode({'topic': topic.text, 'pages': chosen.toList(), 'at': at?.millisecondsSinceEpoch, 'button': button, 'viaBs': viaBs, 'comments': [for (final c in comments) c.text], ..._byMeta(by, this.cur)});
     final p = await SharedPreferences.getInstance();
     await p.setString('postDraft', t);
     await p.setString('postDraftMeta', meta);
@@ -542,6 +542,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     text.clear();
     setState(() {
       images = [];
+      viaBs = false;
       setComments(const []); // không để bình luận của bài này dính sang bài sau
     });
     await saveDraft();
@@ -818,9 +819,10 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> setViaBs(bool v) async {
+  /// Chỉ cho bài đang soạn (nằm trong nháp): bài mới luôn về đăng thẳng.
+  void setViaBs(bool v) {
     setState(() => viaBs = v);
-    (await SharedPreferences.getInstance()).setBool('postViaBs', v);
+    saveDraftSoon();
   }
 
   /// Máy chưa cài Meta Business Suite: mời mở CH Play.
@@ -853,7 +855,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     final page = session.pages.where((p) => chosen.contains(p.id)).firstOrNull;
     if (page == null) return toast('Chọn Page cần đăng trước.');
     setState(() => busy = true);
-    final body = button ? withMessengerLine(page.id, t) : t;
+    final body = withMessengerLine(page.id, t);
     // Bài sẽ lên từ Business Suite: ghi lại để khi quay lại app tìm bài trên Page rồi bỏ nháp.
     (await SharedPreferences.getInstance()).setString(bsSentKey, jsonEncode({'page': page.id, 'at': DateTime.now().millisecondsSinceEpoch, 'text': t}));
     unawaited(pickPageHint(page).catchError((_) {})); // tắt thông báo thì còn dòng nhắc tên bên dưới
@@ -915,6 +917,31 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         .map((n) => checkSocialPost(nets: {n}, text: out[n]!.post, comments: out[n]!.comments, images: [for (final i in images) i.bytes], fbPages: pages.length, at: when))
         .firstWhere((e) => e.isNotEmpty, orElse: () => '');
     if (bad.isNotEmpty) return toast(bad);
+    // Bài nhiều ảnh không gắn được nút: hỏi từng bài muốn đăng cách nào.
+    if (button && images.length > 1 && pages.isNotEmpty) {
+      final lose = [if (pages.length > 1) 'chỉ đăng Page "${pages.first.name}"', if (extra.isNotEmpty) 'không đăng ${extra.map((n) => socialNets[n]).join(', ')}', if (when != null) 'tự đặt lại giờ hẹn'];
+      final bs = await bsDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Bài nhiều ảnh không gắn được nút'),
+          content: Text(
+            '• Đăng thẳng: đủ ${images.length} ảnh, có link Messenger ở cuối bài.\n\n'
+            '• Qua Business Suite: tự bật nút "Gửi tin nhắn" nếu Business Suite cho phép. App chỉ điền được chữ và ảnh đầu, các ảnh còn lại thêm trong đó${lose.isEmpty ? '' : '; ${lose.join(', ')}'}.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Huỷ')),
+            TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Qua Business Suite')),
+            FilledButton(onPressed: () => Navigator.pop(c, false), child: const Text('Đăng thẳng kèm link')),
+          ],
+        ),
+      );
+      if (bs == null || !mounted || busy) return;
+      if (bs) {
+        chosen.retainAll({pages.first.id});
+        setViaBs(true);
+        return openBs();
+      }
+    }
     // Đăng lên nhiều Page là việc công khai, không tự gỡ được: hỏi lại một lần.
     if (pages.length > 1) {
       final go = await bsDialog<bool>(
@@ -966,7 +993,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       try {
         final body = out['facebook']!.post, cm = out['facebook']!.comments;
         done[p.id] = images.length > 1
-            ? await guardDuplicate(p, body, when, () => publishMultiPhotoPost(p, button ? withMessengerLine(p.id, body) : body, images, at: when))
+            ? await guardDuplicate(p, body, when, () => publishMultiPhotoPost(p, withMessengerLine(p.id, body), images, at: when))
             : await publishPost(p, body, image: image, filename: imageName, button: button, at: when);
         final note = images.length <= 1 ? buttonNote : '';
         // Page bật tự lên đơn (Menu › Tài sản của tôi): tạo / hẹn đơn Baostar cho bài vừa đăng.
@@ -1472,14 +1499,18 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                 setState(() => button = v);
                 saveDraftSoon();
               },
-        title: const Text('Cho khách nhắn tin cho Page'),
+        title: const Text('Gắn nút "Gửi tin nhắn"'),
         subtitle: Text(
-          viaBs
+          !button
+              ? 'Đang tắt: bài Facebook vẫn có link m.me của Page ở cuối'
+              : viaBs
               // Chia sẻ sang Business Suite chỉ điền được chữ + ảnh, không bật hộ nút được.
               ? 'Thêm link m.me cuối bài. Muốn có nút thật: bật "Gửi tin nhắn" trong Business Suite'
               : image == null
               ? 'Thêm link m.me cuối bài và nút "Gửi tin nhắn"'
-              : 'Thêm link m.me cuối bài. Bài có ảnh có thể không gắn được nút thật',
+              : images.length > 1
+              ? 'Bài nhiều ảnh không gắn được nút: bấm Đăng, app hỏi muốn đăng cách nào'
+              : 'Bài một ảnh gắn nút qua tài khoản quảng cáo. Không được thì thêm link m.me cuối bài',
         ),
       ),
       SwitchListTile(

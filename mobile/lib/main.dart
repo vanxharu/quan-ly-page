@@ -209,7 +209,7 @@ final session = Session();
 /// hộp thư (convCache, msgs_*, chatx_*), người nhận gửi thử, nháp bài đăng (postDraft), lịch sử nhận tiền
 /// (bankLog), tên tài khoản ChatGPT đang hiện, nhật ký hoạt động.
 /// GIỮ LẠI (cài đặt chung của máy, không chắc gắn với tài khoản FB): openaiKey (kho bảo mật) và cài đặt GPT,
-/// giờ vàng / nhắc lên bài, giao diện, seenNotes/skipUpdate, askedBattery, postViaBs, postsCompact.
+/// giờ vàng / nhắc lên bài, giao diện, seenNotes/skipUpdate, askedBattery, postsCompact.
 /// Phiên đăng nhập ChatGPT trong WebView (cookie) cũng giữ: là tài khoản riêng, không thuộc Facebook.
 /// Bộ nhớ đệm hộp thư (tải lại được từ Facebook): xoá cả khi phiên hết hạn.
 bool isCachePrefKey(String k) => k == 'convCache' || k.startsWith('msgs_') || k.startsWith('testTo_');

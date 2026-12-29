@@ -1,0 +1,4 @@
+CẢI TIẾN
+• Đăng bài, Tạo nhiều bài: bài Facebook không gắn nút "Gửi tin nhắn" nay **tự có link Messenger của Page** ở cuối, kể cả khi tắt nút, bài nhiều ảnh, video và reel. Bài đã có sẵn link của Page đó thì không thêm lần nữa.
+• Đăng bài: bài mới **luôn về đăng thẳng**. Công tắc Đăng qua Business Suite chỉ áp dụng cho bài đang soạn, không nhớ sang bài sau.
+• Đăng bài: bài nhiều ảnh mà bật nút "Gửi tin nhắn" thì app **hỏi muốn đăng cách nào**: đăng thẳng kèm link Messenger, hay qua Business Suite.
