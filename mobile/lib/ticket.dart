@@ -257,23 +257,29 @@ double _draw(_Pen p, Paint bg, String? mark, ui.Image? logo, String shop, String
     p.icon(mark, -125, -125, 250, _white.withValues(alpha: .24));
     p.canvas!.restore();
   }
+  // Ảnh đại diện Page (không tải được thì chữ cái đầu của tên), logo nền tảng nằm bên phải dòng dưới.
+  p.dot(_l + 30, _m + 50, 30, p.th.b);
+  if (logo == null) p.text(shop.trim().characters.first.toUpperCase(), _l + 30, _m + 61, p.th.c, 800, 32, align: .5);
   if (logo != null && p.canvas != null) {
-    const r = Rect.fromLTWH(_l, _m + 24, 52, 52);
+    const r = Rect.fromLTWH(_l, _m + 20, 60, 60);
     p.canvas!.save();
     p.canvas!.clipPath(Path()..addOval(r));
     p.image(logo, r);
     p.canvas!.restore();
   }
-  final ls = p.logos.length > 2 ? 46.0 : 60.0;
+  p.canvas?.drawCircle(const Offset(_l + 30, _m + 50), 30, _stroke(_white, 3));
+  final lx = _r + 8 - p.logos.length * 48;
   for (final (i, plat) in p.logos.indexed) {
-    p.logo(plat, _l + i * (ls + 8), _m + 50 - ls / 2, ls);
+    p.logo(plat, lx + i * 48, _m + 93, 40);
   }
-  final sx = p.logos.isNotEmpty ? _l + p.logos.length * (ls + 8) + 8 : (logo == null ? _l : _l + 66), tw = p.pill(tag, _m + 59, p.th.c, _white, 24);
-  p.text(shop, sx, _m + 60, _white, 800, 28, maxW: _r - sx - tw - 20);
+  // Tên Page dài: thu nhỏ chữ trước, vẫn không vừa mới cắt.
+  const sx = _l + 76;
+  final room = _r - sx - p.pill(tag, _m + 59, p.th.c, _white, 24) - 20, full = p._tp(shop, _white, 800, 28).width;
+  p.text(shop, sx, _m + 60, _white, 800, full > room ? max(20, 28 * room / full * .99) : 28, maxW: room);
   final lw = p.text(label, _l, _m + 122, _white, 600, 24);
   if (code.isNotEmpty) {
     p.text('·', _l + lw + 8, _m + 122, _white, 600, 24);
-    p.text(code, _l + lw + 24, _m + 122, _white, 600, 24, maxW: _r - _l - lw - 24);
+    p.text(code, _l + lw + 24, _m + 122, _white, 600, 24, maxW: lx - _l - lw - 40);
   }
   p.whole(big, _l, _m + 212, p.th.a, 800, 84, _r - _l);
   var y = p.wrap(hello, _l, _m + 254 + 56, _ink, 700, 26, _r - _l, 36);
@@ -313,16 +319,20 @@ Future<ui.Image?> _fetch(String url) async {
   }
 }
 
+/// Ảnh đại diện Page. Link lưu sẵn chỉ 64px và hay hết hạn: xin Facebook bản lớn trước.
+Future<ui.Image?> _face(FbPage? p) async =>
+    p == null ? null : await _fetch('$graph/${p.id}/picture?width=200&access_token=${Uri.encodeQueryComponent(p.token)}') ?? await _fetch(p.picture);
+
 /// Ảnh PNG của báo giá [items] = [báo giá], hoặc của các đơn cùng một khách (tiến độ / hoàn thành).
 /// Bảo hành: [items] = các đơn cũ được bảo hành, 'bu' = số lượng bù (không có = Baostar bù số tụt).
 /// null khi báo giá cần mã QR mà không tải được: nơi gọi gửi thẳng ảnh QR cho Facebook tự tải.
 Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, List<String> ids = const []}) async {
   final o = items.first, inv = invoice, quote = kind == TicketKind.quote, qrLink = quote ? qrUrl(inv, o) : '';
   final (th, logos, mark) = ticketLook(quote || kind == TicketKind.paid ? linesOf(o) : items);
-  final (logo, qr) = await (_fetch(logos.isEmpty ? page?.picture ?? '' : ''), _fetch(qrLink)).wait;
+  final (logo, qr) = await (_face(page), _fetch(qrLink)).wait;
   if (qrLink.isNotEmpty && qr == null) return null;
   final name = '${o['customer']?['name'] ?? ''}'.trim(), who = name.isEmpty ? 'bạn' : name;
-  final shop = [page?.name, o['pageName'], inv['shop']].map((s) => '${s ?? ''}').firstWhere((s) => s.isNotEmpty, orElse: () => 'Cửa hàng');
+  final shop = [page?.name, o['pageName'], inv['shop']].map((s) => '${s ?? ''}').firstWhere((s) => s.trim().isNotEmpty, orElse: () => 'Cửa hàng');
   num n(String k) => (o[k] ?? 0) as num;
   final String tag, code, label, big, hello;
   final _Part main, stub;
