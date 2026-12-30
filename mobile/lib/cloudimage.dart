@@ -29,9 +29,12 @@ const cfImageModels = [
   ('agnes-image-2.0-flash', 'Agnes Image 2.0 Flash', 'Bản cũ, ảnh nhỏ hơn · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0),
   // Model hãng khác qua Cloudflare (developers.cloudflare.com/ai/models): trừ tiền nạp trước. Giá GPT và Nano Banana tính theo token nên chỉ là ước tính.
   ('meta/muse-image-2.0', 'Meta Muse Image 2', 'Rẻ nhất trong nhóm trả phí · trả phí khoảng 270đ/ảnh · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
+  // 1136x912 vừa dưới 1024x1024 điểm ảnh để Seedream tính giá mức 1K (0,016 USD), không phải 2K (0,028 USD).
+  ('bytedance/seedream-5.5', 'Seedream 5.5', 'Của ByteDance (TikTok) · trả phí khoảng 420đ/ảnh · cần nạp tiền vào Cloudflare trước', 1136, 912, 0),
+  ('klingai/kling-v4-image', 'Kling Image 4.0', 'Của Kuaishou, ảnh 2K · trả phí khoảng 1.650đ/ảnh · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
   ('google/nano-banana-3', 'Google Nano Banana 3', 'AI tự viết chữ lên ảnh · trả phí khoảng 1.000đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
-  ('openai/gpt-image-2.6-flare', 'GPT Image 2.6 Flare', 'AI tự viết chữ lên ảnh như ChatGPT · trả phí khoảng 1.200đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
-  ('openai/gpt-image-2.6-sunburst', 'GPT Image 2.6 Sunburst', 'Bản GPT mạnh nhất, chất lượng cao · trả phí khoảng 5.000đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
+  ('openai/gpt-image-2.6-flare', 'GPT Image 2.6 Flare', 'AI tự viết chữ lên ảnh như ChatGPT · trả phí khoảng 1.100đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
+  ('openai/gpt-image-2.6-sunburst', 'GPT Image 2.6 Sunburst', 'Bản GPT mạnh nhất, chất lượng cao · trả phí khoảng 1.300đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
 ];
 typedef CfImageModel = (String, String, String, int, int, int);
 CfImageModel cfModel(String id) => cfImageModels.firstWhere((m) => m.$1 == id, orElse: () => cfImageModels.first);
@@ -308,7 +311,9 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
           'model': model,
           'input': {
             'prompt': prompt,
-            if (model.startsWith('google/')) ...{'aspect_ratio': '5:4', 'resolution': '1K', 'output_format': 'jpg'} else ...{'size': '${width}x$height', 'output_format': 'jpeg'},
+            if (model.startsWith('bytedance/')) ...{'size': '${width}x$height', 'output_format': 'jpeg', 'background': 'opaque', 'watermark': false}
+            else if (model.startsWith('klingai/')) ...{'aspect_ratio': '4:3', 'resolution': '2k', 'n': 1}
+            else if (model.startsWith('google/')) ...{'aspect_ratio': '5:4', 'resolution': '1K', 'output_format': 'jpg'} else ...{'size': '${width}x$height', 'output_format': 'jpeg'},
             if (model.startsWith('openai/')) 'quality': model.endsWith('sunburst') ? 'high' : 'medium',
             if (model.startsWith('meta/')) 'n': 1,
           },
@@ -320,7 +325,7 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
       return http.MultipartRequest('POST', u)..fields.addAll({'prompt': prompt, 'width': '$width', 'height': '$height', if (steps > 0) 'steps': '$steps'});
     },
   );
-  final image = drawn is Map ? drawn['image'] : null;
+  final image = drawn is Map ? drawn['image'] ?? (drawn['images'] as List?)?.firstOrNull : null; // Seedream chỉ trả về danh sách images
   final Uint8List bytes;
   if (drawn is Uint8List) {
     bytes = drawn;

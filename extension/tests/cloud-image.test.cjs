@@ -33,6 +33,10 @@ assert.equal(C.ready({...conf,on:false}),false);
   for(const x of [P.SAFE_IMAGE,'Bài mẫu','Ảnh riêng',C.DIRECT])assert.ok(gpt.input.prompt.includes(x));
   calls.length=0;answers=[json(200,{result:{image:'https://x.example/a.jpg'}}),{ok:false}];await assert.rejects(C.make({...conf,model:'meta/muse-image-2.0'},'Bài',''),/x\.example/);
   assert.deepEqual(JSON.parse(calls[0].o.body).input,{prompt:C.wholePost('Bài',''),size:'1280x1024',output_format:'jpeg',n:1});
+  for(const [model,input] of [['bytedance/seedream-5.5',{size:'1136x912',output_format:'jpeg',background:'opaque',watermark:false}],['klingai/kling-v4-image',{aspect_ratio:'4:3',resolution:'2k',n:1}]]){
+    calls.length=0;answers=[json(200,{result:{images:['https://y.example/a.jpg']}}),{ok:false}];await assert.rejects(C.make({...conf,model},'Bài',''),/y\.example/);
+    assert.deepEqual(JSON.parse(calls[0].o.body),{model,input:{prompt:C.wholePost('Bài',''),...input}});
+  }
   // Agnes: mã riêng, nhận cả bài viết; lỗi thì về Cloudflare, sai mã thì báo.
   const ag=C.config({...conf,model:'agnes-image-2.5-flash',agnes:'agnes_key_123456'});assert.equal(C.config({...ag,agnes:''},ag).agnes,ag.agnes);assert.throws(()=>C.config({...ag,agnes:''}),/mã API Agnes/);
   calls.length=0;answers=[json(429,{error:{message:'busy'}}),json(429,{errors:[{code:3036}]})];await assert.rejects(C.make(ag,'Bài',''),/7 giờ sáng/);
