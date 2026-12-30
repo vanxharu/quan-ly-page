@@ -1,0 +1,8 @@
+CẢI TIẾN
+• Tạo đơn: mỗi link trong báo giá có **ô giá riêng**, chạm vào là sửa được. Dưới cùng app tự cộng "Tổng 2 link", "Tổng 3 link"…
+• Đơn 1 link chỉ nhập giá ở mục "Giá bán cho khách". Dòng "Khách trả" chỉ hiện lại số đó nên không còn cây bút.
+
+SỬA LỖI
+• Tạo đơn: "Khách trả" lệch với "Giá bán cho khách"
+Trước: sửa "Khách trả" bằng cây bút rồi đổi số lượng, đổi giá hoặc đổi dịch vụ thì "Khách trả" đứng nguyên, đơn và báo giá lấy số cũ, có khi bán lỗ.
+Sau: giá chỉ nhập một chỗ, **tổng luôn bằng các giá đã nhập** cộng lại.
