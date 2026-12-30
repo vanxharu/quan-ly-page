@@ -1647,7 +1647,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
               ListTile(
                 leading: const Icon(Icons.lock_clock_outlined, color: Bs.amberDark),
                 title: const Text('Máy chủ bot đang bị khoá', style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text('Mẫu tạo ở đây dùng được ngay trên điện thoại này. Máy chủ mở lại thì tự gộp với mẫu trên máy tính.${Cloud.seeded && !Cloud.seededFromPc ? '\n$seededNote' : ''}'),
+                subtitle: Text('Mẫu tạo ở đây dùng được ngay trên điện thoại này. Máy chủ mở lại thì tự gộp với mẫu trên máy tính.'),
               ),
             if (l.isEmpty && !loading)
               const Padding(

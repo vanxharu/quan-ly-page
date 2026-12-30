@@ -104,11 +104,6 @@
       el.append(
         h('div', { className: 'toolbar' },
           h('input', { type: 'search', className: 'grow', id: 'tplSearch', placeholder: '🔍 Tìm mẫu…', oninput: () => this.refresh() }),
-          // Máy chủ bị khoá thì mẫu không tự sang điện thoại được: tải tệp, app Android đọc (Cloud.importTemplates).
-          h('button', { className: 'btn btn-ghost', textContent: '📱 Chuyển sang điện thoại', onclick: async () => {
-            download('mau-tin.json', JSON.stringify({ app: 'mau-tin-may-tinh', templates: await T.list(), categories: await T.categories(), tags: await DB.get('tags', []), vars: (await DB.get('settings', {})).templateVars || {} }));
-            toast('Đã tải tệp mau-tin.json. Gửi tệp qua Zalo cho chính bạn, tải về điện thoại, rồi trong khung chat bấm Tin mẫu › Lấy mẫu từ máy tính.', 15000);
-          } }),
           h('button', { className: 'btn btn-primary', onclick: () => { editing = {}; this.refresh(); } }, '+ Thêm mẫu')),
         h('div', { className: 'chips', id: 'tplCats', style: 'margin-bottom:12px' }),
         h('div', { id: 'tplEditor' }),
