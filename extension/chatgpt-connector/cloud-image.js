@@ -1,5 +1,5 @@
 // Tạo ảnh và viết bài miễn phí bằng Cloudflare Workers AI (tài khoản Cloudflare của người dùng). Android: mobile/lib/cloudimage.dart, giữ giống nhau.
-// Viết bài: Gemma, lỗi thì Llama. Ảnh: gửi thẳng cả bài viết kèm yêu cầu cho model ảnh, không chữ; tiêu đề + số điện thoại do app viết lên để không sai dấu.
+// Viết bài: Gemma, lỗi thì Llama. Ảnh: gửi thẳng cả bài viết kèm yêu cầu cho model ảnh, không chữ; AI viết bài đặt tiêu đề ngắn, app viết tiêu đề + số điện thoại lên ảnh để không sai dấu.
 const CloudImage=(()=>{
   const P=typeof MetaAIProtocol!=='undefined'?MetaAIProtocol:require('./protocol.js');
   const WRITE_MODEL='@cf/google/gemma-4-26b-a4b-it',NO_WEB='\nBạn không truy cập được web: không nói đã đọc Reddit hay trang nào, không dẫn nguồn, không bịa số liệu; nếu có mục sources thì để danh sách rỗng.';
@@ -24,8 +24,9 @@ const CloudImage=(()=>{
   const imageModel=id=>IMAGE_MODELS.find(m=>m[0]===id)||IMAGE_MODELS[0];
   const DIRECT='\nChữ tiếng Việt trên ảnh phải đúng dấu.';
   // Viết yêu cầu theo hướng nên vẽ gì: thử 30/12/2026, dặn "không có bóng đèn, bong bóng chat" thì model vẽ đúng những thứ đó.
-  const WHOLE_RULES='Yêu cầu:\n- Nhân vật đang làm đúng việc mà câu mở đầu nói tới. Hành động và đồ vật kể được câu chuyện, người chưa đọc bài nhìn ảnh cũng đoán ra.\n- Nét mặt, dáng người và ánh sáng đúng cảm xúc của câu mở đầu: chuyện mệt mỏi, thất bại thì nhân vật trông mệt, buồn; chuyện vui thì trông vui.\n- Nhân vật là người Việt bình thường, mặc đồ thường ngày, ở đúng nơi làm việc của nghề trong bài. Bài không nói nghề nào thì đó là chủ một tiệm nhỏ, xung quanh là hàng hoá của tiệm.\n- Ảnh ngang phủ kín khung, sắc nét, có chiều sâu, một điểm nhấn. Mặt và tay nhân vật nằm ở nửa trên, phần dưới ít chi tiết.\n- Ảnh thuần hình, hoàn toàn không có chữ và số.',WHOLE_STYLE='\n- Phong cách theo lời dặn sau, bỏ qua phần nói về chữ và số điện thoại: ';
-  const wholePost=(text,imagePrompt)=>'Vẽ một cảnh phim hoạt hình 3D chiếu rạp minh hoạ bài viết bên dưới. Đọc cả bài để hiểu, rồi vẽ đúng tình huống mà câu mở đầu nói tới.\n'+WHOLE_RULES+(imagePrompt&&imagePrompt!==P.IMAGE_PROMPT?WHOLE_STYLE+String(imagePrompt).slice(0,1500):'')+'\n\nBài viết:\n'+String(text).slice(0,3000)+'\n\n'+P.SAFE_IMAGE;
+  const WHOLE_RULES='Yêu cầu:\n- Ý tưởng là một phép ẩn dụ bất ngờ: đồ vật quen thuộc ở tỉ lệ hoặc tình huống khác thường, nhìn vào hiểu ngay ý chính của bài.\n- Đúng cảm xúc của bài. Nếu cần có người thì đó là nhân vật hoạt hình 3D đang ở trong tình huống ẩn dụ ấy.\n- Bố cục: một phần ba phía trên khung là nền trơn một màu, để trống hoàn toàn. Toàn bộ hình khối và nhân vật nằm gọn trong hai phần ba phía dưới, cụm chính thật nổi bật và lệch phải.\n- Bảng màu tươi, tương phản mạnh, ánh sáng studio, chất liệu 3D tinh xảo như quảng cáo đoạt giải.\n- Ảnh thuần hình phủ kín khung, hoàn toàn không có chữ và số.',WHOLE_STYLE='\n- Phong cách theo lời dặn sau, bỏ qua phần nói về chữ và số điện thoại: ';
+  const wholePost=(text,imagePrompt)=>'Thiết kế phần hình của một áp phích quảng cáo sáng tạo cho bài viết bên dưới. Đọc cả bài, nắm ý chính, rồi nghĩ ra một ý tưởng hình ảnh độc đáo chỉ hợp với riêng bài này.\n'+WHOLE_RULES+(imagePrompt&&imagePrompt!==P.IMAGE_PROMPT?WHOLE_STYLE+String(imagePrompt).slice(0,1500):'')+'\n\nBài viết:\n'+String(text).slice(0,3000)+'\n\n'+P.SAFE_IMAGE;
+  const TITLE_ASK='Đặt tiêu đề để in thật to lên ảnh quảng cáo của bài viết bên dưới.\n- Từ 3 đến 7 từ tiếng Việt đúng dấu, đọc lướt là hiểu ý chính.\n- Có sức gợi: chạm đúng nỗi lo của người đọc hoặc nói ngược điều họ đang nghĩ. Viết câu mới, không chép câu mở đầu.\n- Đặt 1 đến 3 từ quan trọng nhất giữa hai dấu sao, ví dụ: Khách quen *đi đâu* hết?\nChỉ trả về đúng một dòng tiêu đề.\n\nBài viết:\n';
   const NEGATIVE='text, letters, numbers, watermark, logo, blurry, low quality, deformed hands, extra fingers';
   const isAgnes=model=>model.startsWith('agnes-');
   const ready=c=>c?.on===true&&!!c.account&&!!c.token,writes=c=>ready(c)&&c.text===true;
@@ -83,27 +84,42 @@ const CloudImage=(()=>{
     catch(e){if(/hết lượt|không nhận mã/.test(e.message))throw e;return chat(c,TEXT_MODEL,{messages,max_tokens:tokens,temperature:.8},ms,step+' (model dự phòng)');}
   }
   const write=(c,prompt)=>ask(c,[{role:'user',content:prompt+NO_WEB}],4096,90000,'Viết bài');
-  // Dòng đầu có chữ của bài, bỏ Markdown, hashtag và biểu tượng; dài quá thì cắt ở ranh giới từ.
+  // Dòng đầu có chữ của bài, bỏ Markdown, hashtag và biểu tượng; dài quá thì cắt ở ranh giới từ. Chỉ dùng khi AI không đặt được tiêu đề.
   function headline(text){
     for(const line of String(text||'').split('\n')){
       const t=line.replace(/#[\p{L}\p{N}_]+/gu,'').replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}\u200D\uFE0F*_#`]/gu,'').replace(/\s+/g,' ').trim();
       if(!/\p{L}/u.test(t))continue;
-      if(t.length<=120)return t;
-      const first=t.match(/^.{15,120}?[.!?…](?=\s)/u);if(first)return first[0];
-      return t.slice(0,120).replace(/\s+\S*$/,'')+'…';
+      if(t.length<=60)return t;
+      const first=t.match(/^.{12,60}?[.!?…,:](?=\s)/u);if(first)return first[0].replace(/[,:]$/,'');
+      return t.slice(0,60).replace(/\s+\S*$/,'')+'…';
     }
     return '';
   }
+  // Dòng tiêu đề AI trả về; '' là không dùng được (dài quá, không có chữ).
+  function titleOf(answer){
+    const t=(String(answer).split('\n').find(l=>/\p{L}/u.test(l))||'').trim().replace(/^\*\*(.*)\*\*$/,'$1').replace(/^\s*(tiêu đề|headline)\s*:\s*/iu,'').replace(/["“”#_`]|\p{Extended_Pictographic}/gu,'').replace(/\*+/g,'*').replace(/\s+/g,' ').trim();
+    const plain=t.replace(/\*/g,'');return plain.length>60?'':t.split('*').length%2?t:plain; // dấu sao lẻ thì bỏ hết
+  }
+  const makeTitle=(c,text)=>ask(c,[{role:'user',content:TITLE_ASK+String(text).slice(0,3000)+'\n\n'+P.SAFE_POST}],200,14000,'Đặt tiêu đề trên ảnh').then(titleOf).catch(()=>'').then(t=>t||headline(text));
   const phone=prompt=>(String(prompt||'').match(/(?<!\d)0\d{9}(?!\d)/)||[''])[0];
-  function wrap(measure,text,max){const lines=[];let line='';for(const word of text.split(' ')){const next=line?line+' '+word:word;if(line&&measure(next)>max){lines.push(line);line=word;}else line=next;}if(line)lines.push(line);return lines;}
+  // Chữ của tiêu đề kèm cờ nhấn mạnh (nằm giữa hai dấu sao); cụm nhấn mạnh đi liền một khối cùng dấu câu, dài quá thì thôi nhấn.
+  const titleWords=title=>title.replace(/\*([^*]+)\*([.,!?…:;]+)/g,'*$1$2*').split('*').flatMap((part,i)=>{const hot=i%2===1&&part.length<=22;return (hot?[part.trim()]:part.split(' ')).filter(Boolean).map(text=>({text,hot}));});
+  function wrap(words,space,max){const lines=[];let x=0;for(const w of words){if(!lines.length||x+w.width>max){lines.push([]);x=0;}lines.at(-1).push({...w,x});x+=w.width+space;}return lines;}
+  // Tiêu đề to phía trên, nền lấy đúng màu của ảnh nên chữ liền với hình; từ quan trọng có khối màu; số điện thoại là một nhãn nhỏ góc dưới.
   function caption(ctx,title,tel){
-    const pad=56,size=58,step=74,telH=tel?84:0;ctx.textBaseline='middle';
-    ctx.font=`800 ${size}px "Segoe UI",Arial,sans-serif`;
-    const lines=title?wrap(t=>ctx.measureText(t).width,title,W-pad*2):[],block=lines.length*step+telH;if(!block)return;
-    const top=H-pad-block,shade=ctx.createLinearGradient(0,top-130,0,H);shade.addColorStop(0,'rgba(8,15,35,0)');shade.addColorStop(.4,'rgba(8,15,35,.72)');shade.addColorStop(1,'rgba(8,15,35,.9)');
-    ctx.fillStyle=shade;ctx.fillRect(0,top-130,W,H-top+130);
-    ctx.fillStyle='#fff';lines.forEach((l,i)=>ctx.fillText(l,pad,top+step*i+step/2));
-    if(tel){ctx.font='800 44px "Segoe UI",Arial,sans-serif';ctx.fillStyle='#ffd23f';ctx.fillText('☎ '+tel,pad,H-pad-telH/2+8);}
+    const pad=64,font=size=>`800 ${size}px "Segoe UI",Arial,sans-serif`;ctx.textBaseline='middle';
+    if(title){
+      let size=104,lines,space;
+      for(;;size-=8){ctx.font=font(size);space=ctx.measureText(' ').width;lines=wrap(titleWords(title).map(w=>({...w,width:ctx.measureText(w.text).width})),space,W-pad*2);if(lines.length<=2&&lines.flat().every(w=>w.width<=W-pad*2)||size<=56)break;}
+      const step=size*1.3,end=Math.round(pad+lines.length*step),px=ctx.getImageData(0,0,W,end).data,sum=[0,0,0];let n=0;
+      for(let i=0;i<px.length;i+=4*97){for(const k of [0,1,2])sum[k]+=px[i+k];n++;}
+      const [r,g,b]=sum.map(v=>Math.round(v/n)),light=r*.3+g*.59+b*.11>140,yellow=r>190&&g>150&&b<130,shade=ctx.createLinearGradient(0,0,0,end+70);
+      shade.addColorStop(0,`rgba(${r},${g},${b},.75)`);shade.addColorStop(.65,`rgba(${r},${g},${b},.6)`);shade.addColorStop(1,`rgba(${r},${g},${b},0)`);ctx.fillStyle=shade;ctx.fillRect(0,0,W,end+70);
+      const at=i=>pad*.75+step*i+step/2;
+      ctx.fillStyle=yellow?'#d81e3a':'#ffd23f';lines.forEach((l,i)=>l.forEach(w=>{if(w.hot)ctx.fillRect(w.x+pad-size*.12,at(i)-size*.58,w.width+size*.24,size*1.16);}));
+      lines.forEach((l,i)=>l.forEach(w=>{ctx.fillStyle=w.hot?(yellow?'#fff':'#0b1530'):light?'#0b1530':'#fff';ctx.fillText(w.text,w.x+pad,at(i));}));
+    }
+    if(tel){ctx.font=font(40);const t='☎ '+tel,w=ctx.measureText(t).width;ctx.fillStyle='#0b1530';ctx.fillRect(pad,H-pad-72,w+56,72);ctx.fillStyle='#fff';ctx.fillText(t,pad+28,H-pad-35);}
   }
   async function render(bytes,title,tel){
     const bitmap=await createImageBitmap(new Blob([bytes])),canvas=new OffscreenCanvas(W,H),ctx=canvas.getContext('2d');
@@ -142,9 +158,10 @@ const CloudImage=(()=>{
   async function make(c,text,imagePrompt,ms){
     let [model,,,width,height,steps]=imageModel(c.model);const useAgnes=isAgnes(model),paid=!useAgnes&&!model.startsWith('@cf/'),direct=/^(openai|google)\//.test(model);
     const prompt=direct?P.imagePrompt({text:String(text)},{imagePrompt})+DIRECT:wholePost(text,imagePrompt);
+    const title=direct?'':makeTitle(c,text); // chạy song song với lúc vẽ
     if(useAgnes){
       // Hết lượt, nghẽn hay mất mạng: vẽ bằng model Cloudflare đầu danh sách. Mã sai thì báo để sửa.
-      let image;try{image=await agnes(c,model,prompt,ms?180000:28000);return await render(await bytesOf(image,c.job),headline(text),phone(imagePrompt));}
+      let image;try{image=await agnes(c,model,prompt,ms?180000:28000);return await render(await bytesOf(image,c.job),await title,phone(imagePrompt));}
       catch(e){if(e.badKey)throw e;if(image)await (await addLog((c.job||'')+'Mở ảnh Agnes trả về',model,image))('Không mở được ảnh: '+(e.message||e));}
       [model,,,width,height,steps]=IMAGE_MODELS[0];
     }
@@ -154,8 +171,8 @@ const CloudImage=(()=>{
       const f=new FormData();f.append('prompt',prompt);f.append('width',String(width));f.append('height',String(height));if(steps)f.append('steps',String(steps));return {body:f};
     },ms&&paid?180000:ms,useAgnes?'Agnes lỗi, vẽ bằng Cloudflare':'Vẽ ảnh');
     if(!drawn?.bytes&&(typeof drawn?.image!=='string'||!drawn.image))throw Error('Cloudflare không trả về ảnh, thử lại.');
-    return render(drawn.bytes||await bytesOf(drawn.image,c.job),direct?'':headline(text),direct?'':phone(imagePrompt));
+    return render(drawn.bytes||await bytesOf(drawn.image,c.job),await title,direct?'':phone(imagePrompt));
   }
-  return {ready,writes,config,make,write,errorText,headline,phone,wrap,wholePost,WHOLE_RULES,WHOLE_STYLE,NO_WEB,TEXT_MODEL,IMAGE_MODELS,NEGATIVE,DIRECT,WRITE_MODEL};
+  return {ready,writes,config,make,write,errorText,headline,titleOf,titleWords,phone,wrap,wholePost,WHOLE_RULES,WHOLE_STYLE,TITLE_ASK,NO_WEB,TEXT_MODEL,IMAGE_MODELS,NEGATIVE,DIRECT,WRITE_MODEL};
 })();
 if(typeof module!=='undefined')module.exports=CloudImage;

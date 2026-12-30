@@ -97,12 +97,12 @@ Bài vừa viết cho các Page khác, cũng không được viết giống (d�
     }return '';
   }
   // Giống hệt imageMatchRules trong mobile/lib/gpt.dart.
-  const IMAGE_MATCH='Yêu cầu quan trọng nhất: ảnh phải sát nội dung và đúng ý chính của bài viết trên, để người chưa đọc bài nhìn ảnh cũng đoán được bài nói gì. Tự chọn cảnh từ chính nội dung bài, không vẽ cảnh chung chung dùng cho bài nào cũng được. Nét mặt nhân vật và không khí trong ảnh phải đúng cảm xúc của bài: chuyện mệt mỏi, thất bại thì trông mệt, buồn; chuyện vui thì trông vui.';
+  const IMAGE_MATCH='Yêu cầu quan trọng nhất: ảnh phải có một ý tưởng sáng tạo riêng cho bài viết trên, như một áp phích quảng cáo đoạt giải. Đọc cả bài, nắm ý chính, rồi thể hiện bằng một phép ẩn dụ bất ngờ: đồ vật quen thuộc ở tỉ lệ hoặc tình huống khác thường, nhìn vào hiểu ngay bài nói gì. Đúng cảm xúc của bài, không vẽ cảnh chung chung dùng cho bài nào cũng được. Chữ trên ảnh là một tiêu đề mới thật ngắn, 3 đến 7 từ, không chép câu trong bài; cỡ chữ, màu và vị trí được thiết kế ăn khớp với hình.';
   const imagePrompt = (post,options) => `Hãy TẠO MỘT ẢNH bằng công cụ tạo ảnh của ChatGPT cho bài viết sau.
 Bài viết vừa tạo cho Page ${clean(post.pageName,300)}:\n${post.text.slice(0,5000)}
 ${IMAGE_MATCH}
 Cách trình bày: ${settings(options).imagePrompt}
-Làm theo tỉ lệ và phong cách được yêu cầu ở trên. Khi chưa quy định cụ thể, tự chọn cách vẽ phù hợp: minh hoạ, đồ hoạ, 3D hoặc cách kết hợp sáng tạo. Tự quyết định có thêm tiêu đề hay không và bố trí ra sao; mỗi bài có thể mang một ngôn ngữ hình ảnh riêng. Đạt chất lượng cao nhất công cụ hỗ trợ, sắc nét và thể hiện đúng thông điệp bài viết bằng hình ảnh nguyên bản.
+Làm theo tỉ lệ và phong cách được yêu cầu ở trên. Khi chưa quy định cụ thể, tự chọn cách vẽ phù hợp: minh hoạ, đồ hoạ, 3D hoặc cách kết hợp sáng tạo. Mỗi bài có thể mang một ngôn ngữ hình ảnh riêng. Đạt chất lượng cao nhất công cụ hỗ trợ, sắc nét và thể hiện đúng thông điệp bài viết bằng hình ảnh nguyên bản.
 Giữ chính xác số điện thoại 0899779488 trong ảnh. Nếu dùng thêm chữ, hãy viết đúng tiếng Việt, chọn kiểu chữ dễ đọc và kiểm tra chính tả, dấu, từng chữ số trước khi hoàn tất. Để chữ nằm trọn trong ảnh, rõ ràng trên điện thoại. Tổng toàn bộ chữ và số bắt buộc DƯỚI 25% diện tích ảnh.
 NHÂN VẬT: có thể không có nhân vật (chỉ đồ vật có trong tình huống của bài). Nếu có nhân vật thì BẮT BUỘC theo phong cách rõ ràng không phải ảnh chụp: hoạt hình, minh hoạ phẳng, 3D kiểu đồ chơi/chibi, linh vật, con vật cách điệu hoặc tranh vẽ — TUYỆT ĐỐI không vẽ người giống thật, không theo kiểu ảnh chụp, không giống người nổi tiếng. Mỗi ảnh một nhân vật mới khác hẳn ảnh trước (ngoại hình, màu sắc, phong cách), không lặp lại nhân vật cũ.
 ${SAFE_IMAGE}

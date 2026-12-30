@@ -10,7 +10,7 @@ for(const settings of [undefined,{postPrompt:'Lệnh riêng',imagePrompt:'Ảnh 
 assert.ok(read('js/auto.js').includes('MetaAIProtocol.SAFE_POST'));assert.ok(!read('js/auto.js').includes('(dịch vụ tăng tương tác mạng xã hội)'));
 // Ảnh Cloudflare / Agnes: cả bài viết kèm quy định, và giống nhau giữa máy tính và Android.
 const C=require('../chatgpt-connector/cloud-image.js'),cdart=read('mobile/lib/cloudimage.dart');
-assert.equal([...cdart.match(/const cfWholeRules =\n([\s\S]*?);\n\n/)[1].matchAll(/'(.*)'/g)].map(m=>m[1]).join('').replace(/\\n/g,'\n'),C.WHOLE_RULES);assert.ok(cdart.includes(`'${C.WHOLE_STYLE.replace('\n','\\n')}'`));
+assert.equal([...cdart.match(/const cfWholeRules =\n([\s\S]*?);\n\n/)[1].matchAll(/'(.*)'/g)].map(m=>m[1]).join('').replace(/\\n/g,'\n'),C.WHOLE_RULES);for(const [name,text] of [['cfTitleAsk',C.TITLE_ASK]])assert.equal(cdart.match(new RegExp(`const ${name} =\\n    '(.*)';`))[1].replace(/\\n/g,'\n'),text);assert.ok(cdart.includes(`'${C.WHOLE_STYLE.replace('\n','\\n')}'`));
 assert.ok(C.wholePost('Bài mẫu',P.IMAGE_PROMPT).endsWith(P.SAFE_IMAGE)&&!C.wholePost('Bài mẫu',P.IMAGE_PROMPT).includes('0899779488')&&C.wholePost('Bài mẫu','Màu nước').includes('Màu nước'));assert.equal(rule('imageMatchRules'),P.IMAGE_MATCH);assert.ok(P.imagePrompt({text:'Bài'},{}).includes(P.IMAGE_MATCH));
 for(const x of [C.TEXT_MODEL,C.NEGATIVE,C.DIRECT.replace('\n','\\n'),C.WRITE_MODEL,C.NO_WEB.replace('\n','\\n')])assert.ok(cdart.includes(`'${x}'`));
 for(const m of C.IMAGE_MODELS)assert.ok(cdart.includes(`('${m[0]}', '${m[1]}', '${m[2]}', ${m[3]}, ${m[4]}, ${m[5]}),`));

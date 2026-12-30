@@ -1,6 +1,6 @@
 // Tạo ảnh và viết bài miễn phí bằng Cloudflare Workers AI (tài khoản Cloudflare của người dùng).
 // Bản PC: extension/chatgpt-connector/cloud-image.js, giữ giống nhau.
-// Viết bài: Gemma, lỗi thì Llama. Ảnh: gửi thẳng cả bài viết kèm yêu cầu cho model ảnh, không chữ; tiêu đề + số điện thoại do app viết lên để không sai dấu.
+// Viết bài: Gemma, lỗi thì Llama. Ảnh: gửi thẳng cả bài viết kèm yêu cầu cho model ảnh, không chữ; AI viết bài đặt tiêu đề ngắn, app viết tiêu đề + số điện thoại lên ảnh để không sai dấu.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -44,14 +44,17 @@ const cfDirect = '\nChữ tiếng Việt trên ảnh phải đúng dấu.';
 
 // Viết yêu cầu theo hướng nên vẽ gì: thử 30/12/2026, dặn "không có bóng đèn, bong bóng chat" thì model vẽ đúng những thứ đó.
 const cfWholeRules =
-    'Yêu cầu:\n- Nhân vật đang làm đúng việc mà câu mở đầu nói tới. Hành động và đồ vật kể được câu chuyện, người chưa đọc bài nhìn ảnh cũng đoán ra.\n- Nét mặt, dáng người và ánh sáng đúng cảm xúc của câu mở đầu: chuyện mệt mỏi, thất bại thì nhân vật trông mệt, buồn; chuyện vui thì trông vui.\n- Nhân vật là người Việt bình thường, mặc đồ thường ngày, ở đúng nơi làm việc của nghề trong bài. Bài không nói nghề nào thì đó là chủ một tiệm nhỏ, xung quanh là hàng hoá của tiệm.\n- Ảnh ngang phủ kín khung, sắc nét, có chiều sâu, một điểm nhấn. Mặt và tay nhân vật nằm ở nửa trên, phần dưới ít chi tiết.\n- Ảnh thuần hình, hoàn toàn không có chữ và số.';
+    'Yêu cầu:\n- Ý tưởng là một phép ẩn dụ bất ngờ: đồ vật quen thuộc ở tỉ lệ hoặc tình huống khác thường, nhìn vào hiểu ngay ý chính của bài.\n- Đúng cảm xúc của bài. Nếu cần có người thì đó là nhân vật hoạt hình 3D đang ở trong tình huống ẩn dụ ấy.\n- Bố cục: một phần ba phía trên khung là nền trơn một màu, để trống hoàn toàn. Toàn bộ hình khối và nhân vật nằm gọn trong hai phần ba phía dưới, cụm chính thật nổi bật và lệch phải.\n- Bảng màu tươi, tương phản mạnh, ánh sáng studio, chất liệu 3D tinh xảo như quảng cáo đoạt giải.\n- Ảnh thuần hình phủ kín khung, hoàn toàn không có chữ và số.';
+
+const cfTitleAsk =
+    'Đặt tiêu đề để in thật to lên ảnh quảng cáo của bài viết bên dưới.\n- Từ 3 đến 7 từ tiếng Việt đúng dấu, đọc lướt là hiểu ý chính.\n- Có sức gợi: chạm đúng nỗi lo của người đọc hoặc nói ngược điều họ đang nghĩ. Viết câu mới, không chép câu mở đầu.\n- Đặt 1 đến 3 từ quan trọng nhất giữa hai dấu sao, ví dụ: Khách quen *đi đâu* hết?\nChỉ trả về đúng một dòng tiêu đề.\n\nBài viết:\n';
 
 const cfWholeStyle = '\n- Phong cách theo lời dặn sau, bỏ qua phần nói về chữ và số điện thoại: ';
 
 /// Cả bài viết kèm yêu cầu, cho model vẽ không chữ.
 String cfWholePost(GptSettings s, String post) {
   final own = s.imagePrompt.trim(), style = own.isEmpty || own == defaultImagePrompt ? '' : '$cfWholeStyle${own.length > 1500 ? own.substring(0, 1500) : own}';
-  return 'Vẽ một cảnh phim hoạt hình 3D chiếu rạp minh hoạ bài viết bên dưới. Đọc cả bài để hiểu, rồi vẽ đúng tình huống mà câu mở đầu nói tới.\n$cfWholeRules$style\n\nBài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n\n$safeImageRules';
+  return 'Thiết kế phần hình của một áp phích quảng cáo sáng tạo cho bài viết bên dưới. Đọc cả bài, nắm ý chính, rồi nghĩ ra một ý tưởng hình ảnh độc đáo chỉ hợp với riêng bài này.\n$cfWholeRules$style\n\nBài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n\n$safeImageRules';
 }
 
 const cfNegative = 'text, letters, numbers, watermark, logo, blurry, low quality, deformed hands, extra fingers';
@@ -91,17 +94,32 @@ String cfErrorText(int status, String body) {
   return 'Cloudflare báo lỗi: ${msg.isEmpty ? 'HTTP $status' : msg}';
 }
 
-/// Dòng đầu có chữ của bài, bỏ Markdown, hashtag và biểu tượng; dài quá thì cắt ở ranh giới từ.
+/// Dòng đầu có chữ của bài, bỏ Markdown, hashtag và biểu tượng; dài quá thì cắt ở ranh giới từ. Chỉ dùng khi AI không đặt được tiêu đề.
 String imageHeadline(String text) {
   final junk = RegExp(r'[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}\u200D\uFE0F*_#`]', unicode: true);
   for (final line in text.split('\n')) {
     final t = line.replaceAll(RegExp(r'#[\p{L}\p{N}_]+', unicode: true), '').replaceAll(junk, '').replaceAll(RegExp(r'\s+'), ' ').trim();
     if (!RegExp(r'\p{L}', unicode: true).hasMatch(t)) continue;
-    if (t.length <= 120) return t;
-    final first = RegExp(r'^.{15,120}?[.!?…](?=\s)', unicode: true).firstMatch(t);
-    return first?[0] ?? '${t.substring(0, 120).replaceFirst(RegExp(r'\s+\S*$'), '')}…';
+    if (t.length <= 60) return t;
+    final first = RegExp(r'^.{12,60}?[.!?…,:](?=\s)', unicode: true).firstMatch(t);
+    return first?[0]!.replaceFirst(RegExp(r'[,:]$'), '') ?? '${t.substring(0, 60).replaceFirst(RegExp(r'\s+\S*$'), '')}…';
   }
   return '';
+}
+
+/// Dòng tiêu đề AI trả về; '' là không dùng được (dài quá, không có chữ).
+String imageTitleOf(String answer) {
+  final line = answer.split('\n').firstWhere(RegExp(r'\p{L}', unicode: true).hasMatch, orElse: () => '');
+  final t = line
+      .trim()
+      .replaceFirstMapped(RegExp(r'^\*\*(.*)\*\*$'), (m) => m[1]!)
+      .replaceFirst(RegExp(r'^\s*(tiêu đề|headline)\s*:\s*', caseSensitive: false, unicode: true), '')
+      .replaceAll(RegExp(r'["“”#_`]|\p{Extended_Pictographic}', unicode: true), '')
+      .replaceAll(RegExp(r'\*+'), '*')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  final plain = t.replaceAll('*', '');
+  return plain.length > 60 ? '' : t.split('*').length.isOdd ? t : plain; // dấu sao lẻ thì bỏ hết
 }
 
 /// Số điện thoại viết lên ảnh: số nằm trong prompt tạo ảnh; bỏ số khỏi prompt thì ảnh không có số.
@@ -186,6 +204,17 @@ Future<String> cfWritePost(GptSettings s, String prompt) async {
   ], 4096, 'Viết bài');
 }
 
+/// Tiêu đề ngắn in lên ảnh, từ quan trọng nằm giữa hai dấu sao. Không bao giờ ném lỗi: AI không đặt được thì lấy dòng đầu của bài.
+Future<String> _makeTitle(GptSettings s, String post) async {
+  var title = '';
+  try {
+    title = imageTitleOf(await _ask(s, [
+      {'role': 'user', 'content': '$cfTitleAsk${post.length > 3000 ? post.substring(0, 3000) : post}\n\n$safePostRules'},
+    ], 200, 'Đặt tiêu đề trên ảnh'));
+  } catch (_) {}
+  return title.isEmpty ? imageHeadline(post) : title;
+}
+
 class _AgnesKeyError extends GptError {
   _AgnesKeyError() : super('Agnes không nhận mã API. Kiểm tra lại mã Agnes ở nút ⚙.');
 }
@@ -251,6 +280,7 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
   final prompt = direct
       ? imageMessage(s, post) + cfDirect
       : cfWholePost(s, post);
+  final title = direct ? Future.value('') : _makeTitle(s, post); // chạy song song với lúc vẽ
   http.Request json(Uri u, Map body) => http.Request('POST', u)
     ..headers['content-type'] = 'application/json'
     ..body = jsonEncode(body);
@@ -259,7 +289,7 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
     String? image;
     try {
       image = await _agnes(s, model, prompt);
-      return await captionImage(await _bytesOf(image), imageHeadline(post), imagePhone(s.imagePrompt));
+      return await captionImage(await _bytesOf(image), await title, imagePhone(s.imagePrompt));
     } on _AgnesKeyError {
       rethrow;
     } catch (e) {
@@ -299,35 +329,93 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
   } else {
     bytes = await _bytesOf(image);
   }
-  return captionImage(bytes, direct ? '' : imageHeadline(post), direct ? '' : imagePhone(s.imagePrompt));
+  return captionImage(bytes, await title, direct ? '' : imagePhone(s.imagePrompt));
 }
 
-/// Viết [title] và [phone] lên phần dưới ảnh, trên dải tối mờ dần.
+/// Viết [title] thật to phía trên, nền lấy đúng màu của ảnh nên chữ liền với hình; từ nằm giữa hai dấu sao có khối màu. [phone] là nhãn nhỏ góc dưới.
 Future<Uint8List> captionImage(Uint8List bytes, String title, String phone) async {
   final img = (await (await ui.instantiateImageCodec(bytes)).getNextFrame()).image;
-  final rec = ui.PictureRecorder(), c = ui.Canvas(rec), w = _w.toDouble(), h = _h.toDouble();
+  final w = _w.toDouble(), h = _h.toDouble();
   // Khác tỉ lệ thì cắt bớt mép, không kéo méo.
   final k = min(img.width / w, img.height / h);
   final src = ui.Rect.fromCenter(center: ui.Offset(img.width / 2, img.height / 2), width: w * k, height: h * k);
-  c.drawImageRect(img, src, ui.Rect.fromLTWH(0, 0, w, h), ui.Paint()..filterQuality = ui.FilterQuality.high);
+  void picture(ui.Canvas c) => c.drawImageRect(img, src, ui.Rect.fromLTWH(0, 0, w, h), ui.Paint()..filterQuality = ui.FilterQuality.high);
+  final rec = ui.PictureRecorder(), c = ui.Canvas(rec);
+  picture(c);
+  const pad = 64.0, navy = ui.Color(0xFF0B1530), white = ui.Color(0xFFFFFFFF);
   ui.Paragraph text(String t, double size, ui.Color color) {
-    final b = ui.ParagraphBuilder(ui.ParagraphStyle(fontFamily: 'Be Vietnam Pro', fontWeight: ui.FontWeight.w800, fontSize: size, height: 1.27))
+    final b = ui.ParagraphBuilder(ui.ParagraphStyle(fontFamily: 'Be Vietnam Pro', fontWeight: ui.FontWeight.w800, fontSize: size, height: 1.3))
       ..pushStyle(ui.TextStyle(color: color))
       ..addText(t);
-    return b.build()..layout(ui.ParagraphConstraints(width: w - 112));
+    return b.build()..layout(const ui.ParagraphConstraints(width: double.infinity));
   }
 
-  final head = title.isEmpty ? null : text(title, 58, const ui.Color(0xFFFFFFFF)), tel = phone.isEmpty ? null : text('☎ $phone', 44, const ui.Color(0xFFFFD23F));
-  final block = (head?.height ?? 0) + (tel == null ? 0 : tel.height + 16);
-  if (block > 0) {
-    final top = h - 56 - block, shade = ui.Rect.fromLTRB(0, top - 130, w, h);
+  // Cụm nhấn mạnh đi liền một khối cùng dấu câu, dài quá thì thôi nhấn.
+  final parts = title.replaceAllMapped(RegExp(r'\*([^*]+)\*([.,!?…:;]+)'), (m) => '*${m[1]}${m[2]}*').split('*');
+  final words = [
+    for (final (i, part) in parts.indexed)
+      for (final t in i.isOdd && part.length <= 22 ? [part.trim()] : part.split(' '))
+        if (t.isNotEmpty) (t, i.isOdd && part.length <= 22),
+  ];
+  if (words.isNotEmpty) {
+    var size = 104.0;
+    late List<List<(String, bool, double, double)>> lines; // chữ, nhấn mạnh, x, rộng
+    for (; ; size -= 8) {
+      lines = [];
+      var x = 0.0, fits = true;
+      for (final (t, hot) in words) {
+        final tw = text(t, size, white).maxIntrinsicWidth;
+        if (lines.isEmpty || x + tw > w - pad * 2) {
+          lines.add([]);
+          x = 0;
+        }
+        lines.last.add((t, hot, x, tw));
+        x += tw + size * 0.26;
+        fits = fits && tw <= w - pad * 2;
+      }
+      if (fits && lines.length <= 2 || size <= 56) break;
+    }
+    final step = size * 1.3, end = (pad + lines.length * step).round();
+    // Màu trung bình của vùng đặt chữ.
+    final small = ui.PictureRecorder();
+    picture(ui.Canvas(small));
+    final px = (await (await small.endRecording().toImage(_w, end)).toByteData())!;
+    var r = 0, g = 0, b = 0, n = 0;
+    for (var i = 0; i + 3 < px.lengthInBytes; i += 4 * 97, n++) {
+      r += px.getUint8(i);
+      g += px.getUint8(i + 1);
+      b += px.getUint8(i + 2);
+    }
+    r ~/= n;
+    g ~/= n;
+    b ~/= n;
+    final light = r * 0.3 + g * 0.59 + b * 0.11 > 140, yellow = r > 190 && g > 150 && b < 130;
     c.drawRect(
-      shade,
+      ui.Rect.fromLTWH(0, 0, w, end + 70),
       ui.Paint()
-        ..shader = ui.Gradient.linear(shade.topLeft, shade.bottomLeft, const [ui.Color(0x00080F23), ui.Color(0xB8080F23), ui.Color(0xE6080F23)], const [0, 0.4, 1]),
+        ..shader = ui.Gradient.linear(ui.Offset.zero, ui.Offset(0, end + 70), [
+          ui.Color.fromRGBO(r, g, b, 0.75),
+          ui.Color.fromRGBO(r, g, b, 0.6),
+          ui.Color.fromRGBO(r, g, b, 0),
+        ], const [0, 0.65, 1]),
     );
-    if (head != null) c.drawParagraph(head, ui.Offset(56, top));
-    if (tel != null) c.drawParagraph(tel, ui.Offset(56, h - 56 - tel.height));
+    double top(int i) => pad * 0.75 + step * i;
+    final block = ui.Paint()..color = yellow ? const ui.Color(0xFFD81E3A) : const ui.Color(0xFFFFD23F);
+    for (final (i, l) in lines.indexed) {
+      for (final (_, hot, x, tw) in l) {
+        if (hot) c.drawRect(ui.Rect.fromLTWH(x + pad - size * 0.12, top(i) + step / 2 - size * 0.58, tw + size * 0.24, size * 1.16), block);
+      }
+    }
+    for (final (i, l) in lines.indexed) {
+      for (final (t, hot, x, _) in l) {
+        c.drawParagraph(text(t, size, hot ? (yellow ? white : navy) : (light ? navy : white)), ui.Offset(x + pad, top(i)));
+      }
+    }
+  }
+  if (phone.isNotEmpty) {
+    final tel = text('☎ $phone', 40, white);
+    c.drawRect(ui.Rect.fromLTWH(pad, h - pad - 72, tel.maxIntrinsicWidth + 56, 72), ui.Paint()..color = navy);
+    c.drawParagraph(tel, ui.Offset(pad + 28, h - pad - 36 - tel.height / 2));
   }
   final out = await (await rec.endRecording().toImage(_w, _h)).toByteData(format: ui.ImageByteFormat.png);
   return out!.buffer.asUint8List();

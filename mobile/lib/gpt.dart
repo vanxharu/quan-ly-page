@@ -243,7 +243,7 @@ bool tooSimilar(String text, Iterable<String> others) {
 
 /// Giống hệt IMAGE_MATCH trong extension/chatgpt-connector/protocol.js.
 const imageMatchRules =
-    'Yêu cầu quan trọng nhất: ảnh phải sát nội dung và đúng ý chính của bài viết trên, để người chưa đọc bài nhìn ảnh cũng đoán được bài nói gì. Tự chọn cảnh từ chính nội dung bài, không vẽ cảnh chung chung dùng cho bài nào cũng được. Nét mặt nhân vật và không khí trong ảnh phải đúng cảm xúc của bài: chuyện mệt mỏi, thất bại thì trông mệt, buồn; chuyện vui thì trông vui.';
+    'Yêu cầu quan trọng nhất: ảnh phải có một ý tưởng sáng tạo riêng cho bài viết trên, như một áp phích quảng cáo đoạt giải. Đọc cả bài, nắm ý chính, rồi thể hiện bằng một phép ẩn dụ bất ngờ: đồ vật quen thuộc ở tỉ lệ hoặc tình huống khác thường, nhìn vào hiểu ngay bài nói gì. Đúng cảm xúc của bài, không vẽ cảnh chung chung dùng cho bài nào cũng được. Chữ trên ảnh là một tiêu đề mới thật ngắn, 3 đến 7 từ, không chép câu trong bài; cỡ chữ, màu và vị trí được thiết kế ăn khớp với hình.';
 
 /// Lời nhắn tạo ảnh từ bài viết. [followUp]: gửi tiếp trong đoạn chat vừa viết bài (ChatGPT đã có bài ở trên).
 String imageMessage(GptSettings s, String post, {bool followUp = false}) =>
