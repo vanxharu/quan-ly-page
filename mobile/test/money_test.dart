@@ -344,33 +344,6 @@ void main() {
     expect(suggestServer(all, {}, kind: 'Theo dõi', platform: 'TikTok')?.id, '4');
     expect(suggestServer(all, {}, kind: null, platform: 'Facebook'), isNull);
   });
-
-  test('withTotal: giá bán cuối chia lại theo tỉ lệ, tổng khớp, không sửa dòng gốc', () {
-    final ls = <Map>[
-      for (var i = 0; i < 9; i++) {'link': 'l$i', 'sell': 2500},
-    ];
-    final out = withTotal(ls, 20000);
-    expect(out.fold<num>(0, (t, l) => t + (l['sell'] as num)), 20000);
-    expect(out.first['sell'], 2222);
-    expect(out.first['link'], 'l0');
-    expect(ls.first['sell'], 2500);
-    final two = withTotal([
-      {'sell': 30000},
-      {'sell': 10000},
-    ], 20000);
-    expect([two[0]['sell'], two[1]['sell']], [15000, 5000]);
-    final zero = withTotal([
-      {'sell': 0},
-      {'sell': 0},
-    ], 7000);
-    expect([zero[0]['sell'], zero[1]['sell']], [3500, 3500]);
-    // 6 dòng × 0,5đ: làm tròn từng dòng lên 1đ từng làm dòng cuối âm (-2đ).
-    final tiny = withTotal([
-      for (var i = 0; i < 6; i++) {'sell': 1000},
-    ], 3);
-    expect(tiny.every((l) => (l['sell'] as num) >= 0), isTrue);
-    expect(tiny.fold<num>(0, (t, l) => t + (l['sell'] as num)), 3);
-  });
   test('withQty rescales sell and cost by the line unit price', () {
     final l = withQty({'qty': 50, 'sell': 2500, 'cost': 333, 'link': 'x'}, 120);
     expect([l['qty'], l['sell'], l['cost']], [120, 6000, 799]);

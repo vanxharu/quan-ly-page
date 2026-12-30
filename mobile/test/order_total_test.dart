@@ -13,7 +13,7 @@ import 'package:quanlypage/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('hai so', (t) async {
+  testWidgets('1 link: Khách trả = giá mục 3; nhiều link: giá từng link, tự cộng tổng', (t) async {
     t.view.physicalSize = const Size(1200, 4000);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -38,29 +38,60 @@ void main() {
           await t.pump(const Duration(milliseconds: 100));
         }
       }
-      void dump(String s) => debugPrint('== $s: ${t.widgetList<TextField>(find.byType(TextField)).map((f) => f.controller?.text).toList()} | ${t.widgetList<Text>(find.byType(Text)).map((x) => x.data ?? x.textSpan?.toPlainText()).toList().toList()}');
+      void total(String label, int v) {
+        final row = find.ancestor(of: find.text(label), matching: find.byType(Row)).first;
+        expect(find.descendant(of: row, matching: find.text(money(v))), findsOneWidget, reason: '$label ${money(v)}');
+      }
+      final price = find.ancestor(of: find.byIcon(Icons.sell_outlined), matching: find.byType(TextField));
+      final linkBox = find.ancestor(of: find.byIcon(Icons.link), matching: find.byType(TextField));
+      Finder lineBox(int i) => find.widgetWithText(TextFormField, 'Giá bán').at(i);
+
       await settle();
-      dump('list');
       await t.tap(find.textContaining('Follow').last);
       await settle();
       await t.tap(find.text('Follow MC7'));
       await settle();
-      dump('mo');
-      await t.tap(find.byIcon(Icons.edit));
-      await settle();
-      await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), '250000');
-      await t.tap(find.text('Lưu'));
-      await settle();
-      dump('but chi 250k');
+      expect(find.byIcon(Icons.edit), findsNothing); // không còn sửa riêng tổng
+      total('Khách trả', 700000);
       await t.tap(find.widgetWithText(ChoiceChip, '5.000'));
       await settle();
-      dump('SL 5000');
-      await t.enterText(find.byType(TextField).at(2), '900000');
+      total('Khách trả', 3500000);
+      await t.enterText(price, '900000');
       await settle();
-      dump('muc 3 = 900k');
+      total('Khách trả', 900000);
+
+      // Nhiều link: 2 dòng đã thêm + 1 dòng đang nhập.
+      for (final l in ['b', 'c']) {
+        await t.tap(find.text('Thêm link / dịch vụ khác vào cùng báo giá'));
+        await settle();
+        await t.enterText(linkBox, 'https://www.facebook.com/$l');
+        await settle();
+      }
+      expect(find.text('Giá bán cho link này'), findsOneWidget);
+      total('Tổng 3 link', 2700000);
+      await t.enterText(lineBox(0), '300000');
+      await t.enterText(lineBox(1), '200000');
+      await t.enterText(price, '100000');
+      await settle();
+      total('Tổng 3 link', 600000);
+
+      // Đổi số lượng dòng 1: ô giá và tổng cùng đổi, dòng khác giữ nguyên.
+      await t.tap(find.textContaining('SL 5.000').first);
+      await settle();
+      await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), '2500');
+      await t.tap(find.text('Lưu'));
+      await settle();
+      expect(find.widgetWithText(TextFormField, money(150000)), findsOneWidget);
+      total('Tổng 3 link', 450000);
+
+      await t.tap(find.byTooltip('Bỏ dòng này').first);
+      await settle();
+      total('Tổng 2 link', 300000);
+
+      // Hộp xác nhận dùng đúng tổng đang hiện.
       await t.tap(find.text('Tạo đơn ngay'));
       await settle();
-      dump('xac nhan');
+      expect(find.textContaining('bán ${money(300000)}'), findsOneWidget);
     }, () => mock);
   });
 }
