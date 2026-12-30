@@ -31,6 +31,7 @@ const assert=require('assert');
   {const {placedText}=adm,v={displayName:'Vip like (Tăng like theo tháng)',link:'https://fb.com/1',providerOrderId:'11',items:[{qty:100}]},n={...v,displayName:'Follow',providerOrderId:'12'};
   const one=placedText({sell:1},[v]),mix=placedText({sell:1},[v,n]);
   assert.match(one,/Vip like · 100 like \/ bài mới · đơn #11/);assert.match(one,/bài mới sẽ tự lên/);assert.doesNotMatch(one,/hạy xong|vài phút/);
+  assert.match(placedText({sell:1},[{...v,serviceName:'Facebook vip like Tài nguyên Page 👍❤️🤗 | 5 bài / ngày | VN( 1 tháng )'}]),/100 like \/ bài mới · tối đa 5 bài \/ ngày · 1 tháng · đơn #11/);
   assert.match(mix,/Follow · 100 · đơn #12/);assert.match(mix,/Chạy xong shop báo/);assert.match(mix,/Riêng gói VIP/);}
   const q=id=>quotes.value.items.find(x=>x.id===id);
 

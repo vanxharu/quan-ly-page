@@ -48,6 +48,7 @@ void main() {
       expect(orderProgressLabel(vip('shipping', 'In progress')), 'Đang chạy gói');
       expect(orderStatusVi(vip('done', 'Completed')), 'Đang chạy gói');
       expect(orderStatusMsg(vip('done', 'Completed')), isNot(contains('HOÀN THÀNH')));
+      expect(orderStatusVi(vip('new', 'Lỗi gì đó')), 'Lỗi gì đó');
       expect(orderStatusVi(vip('cancelled', 'Canceled')), 'Đã huỷ');
       final old = vip('shipping', 'In progress', at: DateTime(2026, 1, 31, 9).millisecondsSinceEpoch);
       expect(DateTime.fromMillisecondsSinceEpoch(vipEndOf(old)), DateTime(2026, 2, 28, 9));

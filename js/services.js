@@ -1549,6 +1549,7 @@
     const w = o.customer?.name || 'bạn', due = kind === 'quote' && o.paidAmount;
     const L = [kind === 'quote' ? `Chào ${w} 💚 shop gửi bạn ${o.renewOf ? 'giá gia hạn' : 'báo giá'} trong ảnh nha.` : kind === 'paid' ? `Shop nhận được tiền rồi nha ${w}, ${allVip(o) ? 'gói đang được kích hoạt' : 'đơn đang chạy'} 🚀 chi tiết trong ảnh nè.` : `Đơn của ${w} lên rồi nè 💚 chi tiết trong ảnh nha.`,
       kind === 'paid' ? `✅ Đã thanh toán: ${money(o.paidAmount || orderSell(o))}` : due ? `💰 Còn phải trả: ${money(amountDue(o))}` : `💰 Tổng: ${money(orderSell(o))}`];
+    if (!multi(o) && isVipOrder(o)) L.push(`• Gói: ${vipQty(o)}`);
     L.push(...uidRows(o));
     if (hasPayBlock(kind) && inv.acc) L.push(`💳 ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)}`);
     if (kind === 'quote') L.push(`⏰ Hạn: ${fmtTime(o.expiresAt)}`, 'Chuyển khoản xong nhắn shop nha!');

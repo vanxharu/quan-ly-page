@@ -419,7 +419,7 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
       for (final (k, v) in [
         quote ? ('Hạn thanh toán', _time(o['expiresAt'])) : ('Lên đơn lúc', _time(now())),
         if (quote && o['renewEnd'] != null) ('Gói hiện tại hết hạn', _time(o['renewEnd'])),
-        if (quote && n('termMonths') > 0) ('Thời hạn', '${o['termMonths']} tháng'),
+        if (vipQ && ls.length == 1 && vipLimit(ls.first).isNotEmpty) ('Gói', vipLimit(ls.first)) else if (quote && n('termMonths') > 0) ('Thời hạn', '${o['termMonths']} tháng'),
       ]) {
         p.row(k, v, y += 28);
         y += 12;

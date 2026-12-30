@@ -1277,6 +1277,17 @@ int vipMonths(Map o) {
   return int.tryParse(RegExp(r'(\d+)\s*tháng').firstMatch(t)?[1] ?? '') ?? (t.contains('theo tháng') ? 1 : 0);
 }
 
+/// Giới hạn ghi trong tên máy chủ ("… | 5 bài / ngày | VN( 1 tháng )"): "tối đa 5 bài / ngày · 1 tháng". '' = không rõ.
+String vipLimit(Map o, {bool months = true}) {
+  final day = RegExp(r'(\d+)\s*bài\s*/\s*ngày', caseSensitive: false).firstMatch('${o['serviceName'] ?? ''} ${o['displayName'] ?? ''}')?[1];
+  // Tin gửi khách: chỉ ghi số tháng khi tên máy chủ nói rõ, không đoán từ chữ "theo tháng".
+  final m = RegExp(r'\d+\s*tháng', caseSensitive: false).hasMatch('${o['serviceName'] ?? ''} ${o['displayName'] ?? ''}') || ((o['termMonths'] ?? 0) as num) > 0 ? vipMonths(o) : 0;
+  return [if (day != null) 'tối đa $day bài / ngày', if (months && m > 0) '$m tháng'].join(' · ');
+}
+
+/// "100 like / bài mới · tối đa 5 bài / ngày · 1 tháng"
+String vipFull(Map o, {bool months = true}) => [vipQty(o), vipLimit(o, months: months)].where((s) => s.isNotEmpty).join(' · ');
+
 /// Lúc gói hết hạn (ms), 0 = không rõ. 31/1 + 1 tháng = 28/2, không tràn sang tháng 3.
 int vipEndOf(Map o) {
   final end = ((o['vipEnd'] ?? 0) as num).toInt(), m = vipMonths(o), at = ((o['at'] ?? 0) as num).toInt();
@@ -1293,9 +1304,11 @@ String? vipStatus(Map o) => !isVipOrder(o) || o['status'] == 'cancelled'
     ? null
     : vipExpired(o)
     ? 'Hết hạn'
-    : (o['status'] ?? 'new') == 'new'
+    : const ['shipping', 'done'].contains(o['status'])
+    ? 'Đang chạy gói'
+    : RegExp(r'^(pending|new)?$', caseSensitive: false).hasMatch('${o['svcStatus'] ?? ''}')
     ? 'Chờ kích hoạt'
-    : 'Đang chạy gói';
+    : statusVi('${o['svcStatus']}'); // chữ lạ của Baostar: hiện nguyên, không đoán
 
 /// Trạng thái đơn theo chữ Baostar, gói VIP thì theo gói.
 String orderStatusVi(Map o) => vipStatus(o) ?? statusVi('${o['svcStatus'] ?? o['status'] ?? ''}');
@@ -1317,7 +1330,7 @@ String orderStatusMsg(Map o) {
   if (vipStatus(o) != null) {
     if (vipExpired(o)) return 'Dạ gói$id (${custLabel(o)}) của mình đã hết hạn ạ ⏰ Mình muốn gia hạn cứ nhắn shop nhé ❤️';
     final run = vipStatus(o) == 'Đang chạy gói';
-    return 'Dạ gói$id (${custLabel(o)}) của mình ${run ? 'đang chạy ạ 🚀' : 'đang chờ kích hoạt ạ ⏳'}\n• Gói: ${vipQty(o)}\n${run ? 'Mình' : 'Kích hoạt xong mình'} $vipHow$uid';
+    return 'Dạ gói$id (${custLabel(o)}) của mình ${run ? 'đang chạy ạ 🚀' : 'đang chờ kích hoạt ạ ⏳'}\n• Gói: ${vipFull(o)}\n${run ? 'Mình' : 'Kích hoạt xong mình'} $vipHow$uid';
   }
   return switch (o['status']) {
     'done' => '$what đã HOÀN THÀNH rồi ạ ✅ Bạn kiểm tra giúp shop nhé, cần gì thêm cứ nhắn shop ạ ❤️',
@@ -2523,7 +2536,7 @@ String orderDoneText(Map q, List<String> ids) {
   final all = allVip(q), vips = [for (final l in ls) all || isVipOrder(l)];
   final rows = [
     for (var i = 0; i < ls.length; i++)
-      '• ${custLabel(ls[i])} · ${vips[i] ? vipQty(ls[i]) : count((ls[i]['qty'] ?? 0) as num)}'
+      '• ${custLabel(ls[i])} · ${vips[i] ? vipFull(ls[i]) : count((ls[i]['qty'] ?? 0) as num)}'
           '${ids.length == ls.length ? ' · đơn #${ids[i]}' : ''}${links.length > 1 ? '\n   ${ls[i]['link']}' : ''}',
   ];
   return [

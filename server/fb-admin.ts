@@ -533,10 +533,12 @@ const saveScheduled = (uid, q, made, done, now) => editVault(uid, ['orders', 'qu
 });
 // Tin báo khách đơn đã lên theo giờ hẹn: từng dịch vụ · số lượng · mã đơn, link, tiền đã nhận (như orderDoneText của app).
 function placedText(q, made) {
+  // Tên máy chủ ghi sẵn giới hạn gói: "… | 5 bài / ngày | VN( 1 tháng )".
+  const limit = o => { const t = `${o.serviceName || ''} ${o.displayName || ''}`, d = t.match(/(\d+)\s*bài\s*\/\s*ngày/i), m = t.match(/(\d+)\s*tháng/i); return (d ? ` · tối đa ${d[1]} bài / ngày` : '') + (m ? ` · ${m[1]} tháng` : ''); };
   const all = made.every(isVip), how = 'mình cứ đăng bài bình thường, bài mới sẽ tự lên ạ ❤️', unit = o => /comment|cmt|bình luận/i.test(`${o.displayName || ''} ${o.serviceName || ''}`) ? 'bình luận' : 'like';
   const links = [...new Set(made.map(o => o.link).filter(Boolean))], paid = Number(q.paidAmount) > 0 ? Number(q.paidAmount) : Number(q.sell || 0);
   return ['Dạ shop đã lên đơn cho mình đúng giờ hẹn rồi ạ ✅',
-    ...made.map(o => `• ${svcName(o)} · ${vn(o.items?.[0]?.qty)}${isVip(o) ? ` ${unit(o)} / bài mới` : ''} · đơn #${o.providerOrderId}${links.length > 1 ? `\n   ${o.link}` : ''}`),
+    ...made.map(o => `• ${svcName(o)} · ${vn(o.items?.[0]?.qty)}${isVip(o) ? ` ${unit(o)} / bài mới${limit(o)}` : ''} · đơn #${o.providerOrderId}${links.length > 1 ? `\n   ${o.link}` : ''}`),
     ...(links.length === 1 ? [`🔗 ${links[0]}`] : []),
     // UID app đã lấy lúc hẹn giờ; Messenger tự biến thành link bấm được.
     ...new Set(linesOfQ(q).filter(l => made.some(o => o.quoteLineId === l.id)).map(l => [l.uid, l.uidShow].find(v => /^\d{5,30}$/.test(v || ''))).filter(Boolean).map(u => `🆔 UID: ${u}\n👉 Mở: https://www.facebook.com/${u}`)),
