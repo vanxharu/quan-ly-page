@@ -1,0 +1,2 @@
+TÍNH NĂNG MỚI
+• Tạo đơn: dưới link có nút **Tự điền UID** khi app không lấy được UID, hoặc nút Sửa khi số chưa đúng. Điền xong app tự bật "Máy chủ này cần UID" và gửi đúng số đó.

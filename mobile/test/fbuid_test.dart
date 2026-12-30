@@ -83,6 +83,28 @@ void main() {
     expect(hits, 1); // bản đầu có UID thì không hỏi thêm
   });
 
+  testWidgets('UidLine: app không lấy được UID thì tự điền, số đã điền được dùng để tạo đơn', (t) async {
+    uidCache.clear();
+    uidPicked.clear();
+    client = MockClient((r) async => http.Response('login', 200));
+    const l = 'https://www.facebook.com/khong.lay.duoc';
+    var picked = 0;
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: UidLine(l, onPicked: () => picked++))));
+    await t.pump(const Duration(milliseconds: 700));
+    await t.pumpAndSettle();
+    expect(find.text('Chưa lấy được UID của link này'), findsOneWidget);
+    expect(sureUid(l), '');
+    await t.tap(find.text('Tự điền UID'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), '61597732722103');
+    await t.pump();
+    await t.tap(find.text('Dùng UID này'));
+    await t.pumpAndSettle();
+    expect((picked, sureUid(l)), (1, '61597732722103'));
+    expect(find.text('UID: 61597732722103 ↗'), findsOneWidget);
+    expect(find.text('Sửa'), findsOneWidget);
+  });
+
   test('tin báo giá / đơn đang chạy có UID bấm được; UID chỉ để hiện không thành UID gửi Baostar', () async {
     uidCache.clear();
     Cloud.data = {};
@@ -115,6 +137,7 @@ void main() {
     setUp(() async {
       FlutterSecureStorage.setMockInitialValues({'baostarKey': 'k'});
       uidCache.clear();
+      uidPicked.clear();
       code = 'DVUID${n++}'; // mã riêng từng bài: app nhớ dòng đã tạo đơn theo mã
       adds = [];
       why = 'Vui lòng nhập UID';
