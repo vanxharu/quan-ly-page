@@ -443,7 +443,7 @@ async function orderAction(ctx, conv, arg) {
     let q = null;
     await saveQuote(uid, id, cur => { q = cur; return !cur || cur.state !== 'quote' ? null : paid ? { saidPaidAt: Date.now() } : { gone: true }; });
     if (!q) return send(ctx, { text: 'Dạ báo giá này shop đã xử lý rồi ạ. Cần gì thêm mình cứ nhắn shop nhé ❤️' });
-    if (q.state !== 'quote') return send(ctx, { text: `Dạ shop đã nhận tiền báo giá ${q.payCode} rồi ạ ✅ Đơn đang chạy, xong shop báo mình liền.` });
+    if (q.state !== 'quote') return send(ctx, { text: `Dạ shop đã nhận tiền báo giá ${q.payCode} rồi ạ ✅ ${(q.lines?.length ? q.lines : [q]).every(l => /vip\s*(like|comment|cmt|bình luận)|theo tháng/i.test(`${l.displayName || ''} ${l.serviceName || ''}`)) ? 'Gói kích hoạt xong mình cứ đăng bài bình thường, bài mới sẽ tự lên ạ.' : 'Đơn đang chạy, xong shop báo mình liền.'}` });
     if (!paid) return send(ctx, { text: `Dạ shop đã huỷ báo giá ${q.payCode}. Mình cần đặt lại cứ bấm Đặt đơn nhé ❤️` });
     await pushNewMessage(ctx.pageId, ctx.psid, ctx.name, `💸 Khách báo đã chuyển khoản ${q.payCode} · ${vnd(q.sell)}`).catch(() => {});
     return send(ctx, { text: `Dạ shop đã nhận thông tin ✅ Tiền về đúng mã ${q.payCode} là đơn tự chạy ngay, mình đợi xíu nhé. Quá 10 phút chưa thấy tiền, admin sẽ kiểm tra và báo mình ạ 🙏` });

@@ -1,6 +1,6 @@
 // Ảnh gửi khách kiểu vé tàu: số tiền, số tài khoản, nội dung CK phải hiện đủ; chưa xong hết đơn thì không hiện 100%.
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
-const src=fs.readFileSync(__dirname+'/../../js/services.js','utf8').replace('App.services = {','App.image = invoiceImage; App.warr = warrantyImage; App.theme = tkTheme; App.services = {');
+const src=fs.readFileSync(__dirname+'/../../js/services.js','utf8').replace('App.services = {','App.image = invoiceImage; App.text = [shortText, invoiceText, nudgeText0]; App.warr = warrantyImage; App.theme = tkTheme; App.services = {');
 global.window={};global.MetaAIProtocol={};require('../../js/lib/pure.js');
 let drawn=[];
 const pen=()=>new Proxy({font:''},{get:(t,k)=>k in t?t[k]:k==='measureText'?s=>({width:String(s).length*Number(/ (\d+)px/.exec(t.font)[1])*.6}):k==='createLinearGradient'?()=>({addColorStop(){}}):k==='fillText'?s=>drawn.push(String(s)):()=>{},set:(t,k,v)=>(t[k]=v,true)});
@@ -20,6 +20,13 @@ const draw=async(o,kind,inv={})=>{drawn=[];const r=await ctx.App.image({customer
   const pt=(await draw({lines:[ln(0,'done'),{...ln(400,'done'),order:{...ln(400,'done').order,svcStatus:'Partial'}},{...ln(9,'cancelled'),displayName:'Huỷ'}]},'done')).t;
   for(const s of ['80%','600 / 1.000','Một phần'])assert.ok(pt.has(s),'partial order shows real count '+s);
   assert.ok(!pt.has('100%')||!pt.has('Đã chạy đủ'));assert.ok(!pt.has('Huỷ'),'cancelled order is not drawn');
+  // Gói VIP: không ghi "đơn đang chạy", không vẽ tiến độ 0%; hết hạn thì không hứa bài mới tự lên.
+  {const v={displayName:'Vip like (Tăng like theo tháng)',qty:100,sell:300000,at:1,status:'new',svcStatus:'Pending',providerOrderId:'19',customer:{name:'Lan'}},[short,full,nudge]=ctx.App.text,img=async k=>[...(await draw(v,k)).t].join('|');
+  for(const t of [short(v,{},'paid'),full(v,{},'paid'),full(v,{},'progress')]){assert.doesNotMatch(t,/đơn đang chạy/);assert.match(t,/bài mới sẽ tự lên/);}
+  assert.match(await img('paid'),/đang được kích hoạt/);assert.doesNotMatch(await img('progress'),/0%|Chạy xong/);
+  assert.match(nudge({kind:'ask'},v,100,0,'Vip like','').text,/100 like \/ bài mới/);
+  assert.doesNotMatch(full({...v,svcStatus:'Completed',vipEnd:1},{},'progress'),/bài mới sẽ tự lên/);
+  assert.match(short({...v,displayName:'Follow'},{},'paid'),/đơn đang chạy/);}
   const long='Tăng Tương Tác,Tăng Follow,Tăng Like Facebook TikTok Uy Tín';
   assert.ok([...(await draw({displayName:'Follow',qty:1,sell:5000,pageName:long},'quote')).t].join(' ').includes(long),'long Page name is not cut');
   const warr=async(items,kind)=>{drawn=[];await ctx.App.warr({at:1,name:'Lan',items},kind);return drawn;};

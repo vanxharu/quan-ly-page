@@ -1,0 +1,4 @@
+SỬA LỖI
+• Tin báo khách đơn VIP like: viết đúng theo gói tháng
+Trước: lên đơn VIP like xong, tin và ảnh gửi khách ghi "đơn đang chạy, chạy xong shop báo", số lượng ghi 100, như đơn chạy một lần.
+Sau: tin ghi **100 like / bài mới**, gói đang được kích hoạt, khách cứ đăng bài bình thường, bài mới sẽ tự lên. Tin hẹn giờ và tin báo trạng thái đơn VIP cũng viết như vậy, app không tự nhắn "hoàn thành" cho gói VIP.

@@ -79,6 +79,15 @@ void main() {
           ],
           ['11', '12'],
         ),
+        'vip': (
+          TicketKind.paid,
+          [
+            quote({
+              'lines': [l('Vip like (Tăng like theo tháng)', 100, 300000, 'https://www.facebook.com/61550495772603')],
+            }),
+          ],
+          ['19234413'],
+        ),
         'progress': (TicketKind.progress, [order('11', 'shipping', 1250, 360)], <String>[]),
         'wait': (
           TicketKind.progress,
