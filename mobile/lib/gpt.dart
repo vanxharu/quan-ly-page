@@ -50,7 +50,7 @@ const safeImageRules =
 
 /// Cài đặt ChatGPT: nguồn (tài khoản ChatGPT / khoá API), khoá API (bộ nhớ an toàn), mô hình và prompt (SharedPreferences).
 class GptSettings {
-  String apiKey, textModel, imageModel, postPrompt, imagePrompt, cfAccount, cfToken, cfImageModel, agnesKey;
+  String apiKey, textModel, imageModel, postPrompt, imagePrompt, cfAccount, cfToken, cfImageModel, agnesKey, msKey;
   bool cloudText; // viết bài bằng Cloudflare; khi bật thì ảnh cũng vẽ bằng Cloudflare
   bool cloudImage; // vẽ ảnh bằng Cloudflare (miễn phí) thay cho ChatGPT, dù bài viết bằng nguồn nào
   bool useApi; // false: tài khoản ChatGPT đăng nhập trong app (mặc định)
@@ -67,6 +67,7 @@ class GptSettings {
     this.cfToken = '',
     this.cfImageModel = '',
     this.agnesKey = '',
+    this.msKey = '',
   }) : cloudImage = cloudImage || cloudText;
 
   static const _secure = FlutterSecureStorage();
@@ -86,11 +87,12 @@ class GptSettings {
       cfAccount: s('cfAccount', ''),
       cfImageModel: s('cfImageModel', ''),
       agnesKey: (await _secure.read(key: 'agnesKey')) ?? '',
+      msKey: (await _secure.read(key: 'msKey')) ?? '',
       cfToken: (await _secure.read(key: 'cfToken')) ?? '',
     );
   }
 
-  /// Nhận mã Cloudflare / Agnes vừa điền trên máy tính (cùng tài khoản Facebook). true = có mã mới, đã lưu trên máy này.
+  /// Nhận mã Cloudflare / Agnes / ModelScope vừa điền trên máy tính (cùng tài khoản Facebook). true = có mã mới, đã lưu trên máy này.
   /// Mã sửa tay trên điện thoại được giữ tới khi máy tính lưu mã khác.
   static Future<bool> pullKeys(String userToken) async {
     final p = await SharedPreferences.getInstance();
@@ -99,6 +101,7 @@ class GptSettings {
     if (v is! Map || cfConfigError('${v['account']}', '${v['token']}') != null) return false;
     await _secure.write(key: 'cfToken', value: '${v['token']}');
     if ('${v['agnes'] ?? ''}'.isNotEmpty) await _secure.write(key: 'agnesKey', value: '${v['agnes']}');
+    if ('${v['modelscope'] ?? ''}'.isNotEmpty) await _secure.write(key: 'msKey', value: '${v['modelscope']}');
     await p.setString('cfAccount', '${v['account']}');
     await p.setInt('aiKeysAt', (r['at'] as num).toInt());
     return true;
@@ -112,6 +115,8 @@ class GptSettings {
     cf.isEmpty ? await _secure.delete(key: 'cfToken') : await _secure.write(key: 'cfToken', value: cf);
     final ag = agnesKey.trim();
     ag.isEmpty ? await _secure.delete(key: 'agnesKey') : await _secure.write(key: 'agnesKey', value: ag);
+    final ms = msKey.trim();
+    ms.isEmpty ? await _secure.delete(key: 'msKey') : await _secure.write(key: 'msKey', value: ms);
     await p.setBool('cfTextOn', cloudText);
     await p.setBool('cfImageOn', cloudImage);
     await p.setString('cfAccount', cfAccount.trim());

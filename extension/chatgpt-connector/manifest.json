@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Meta Assistant · Kết nối ChatGPT",
-  "version": "2.6.24",
+  "version": "2.6.25",
   "description": "Studio AI: chọn Page có avatar, tạo bài và ảnh bằng GPT nhúng, lưu nháp và chuyển sang web khi bạn chọn.",
   "permissions": [
     "storage",
@@ -16,6 +16,9 @@
     "https://*.r2.cloudflarestorage.com/*",
     "https://*.r2.dev/*",
     "https://apihub.agnes-ai.com/*",
+    "https://*.modelscope.ai/*",
+    "https://*.modelscope.cn/*",
+    "https://*.aliyuncs.com/*",
     "https://storage.googleapis.com/*",
     "https://vanxharu.github.io/quan-ly-page/*"
   ],

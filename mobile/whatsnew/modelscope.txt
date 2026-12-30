@@ -1,0 +1,2 @@
+TÍNH NĂNG MỚI
+• **Vẽ ảnh bằng ModelScope của Alibaba**: thêm tab ModelScope trong cài đặt AI, có Qwen Image và Z-Image, được tặng khoảng 200 ảnh mỗi ngày. Dán mã API ModelScope rồi chọn ModelScope ở ô “Ai vẽ ảnh”. Khi ModelScope lỗi, app tự vẽ bằng Cloudflare.

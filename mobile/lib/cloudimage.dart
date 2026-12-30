@@ -27,6 +27,10 @@ const cfImageModels = [
   ('agnes-image-2.5-flash', 'Agnes Image 2.5 Flash', 'Bản mới nhất của Agnes AI · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0),
   ('agnes-image-2.1-flash', 'Agnes Image 2.1 Flash', 'Bản trước, hợp ảnh nhiều chi tiết · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0),
   ('agnes-image-2.0-flash', 'Agnes Image 2.0 Flash', 'Bản cũ, ảnh nhỏ hơn · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0),
+  // ModelScope của Alibaba: 200 xu tặng mỗi ngày, 1 xu một ảnh (free-llm.com/provider/modelscope, 29/12/2026).
+  ('Qwen/Qwen-Image-2512', 'Qwen Image 2512', 'Của Alibaba · miễn phí khoảng 200 ảnh/ngày · cần mã API ModelScope, lỗi thì tự vẽ bằng Cloudflare', 1472, 1104, 0),
+  ('Qwen/Qwen-Image-2.1-Turbo', 'Qwen Image 2.1 Turbo', 'Bản mới hơn của Alibaba, có thể chưa mở qua API · miễn phí khoảng 200 ảnh/ngày · cần mã API ModelScope, lỗi thì tự vẽ bằng Cloudflare', 1472, 1104, 0),
+  ('Tongyi-MAI/Z-Image', 'Z-Image', 'Của Alibaba, nhẹ hơn Qwen · miễn phí khoảng 200 ảnh/ngày · cần mã API ModelScope, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0),
   // Model hãng khác qua Cloudflare (developers.cloudflare.com/ai/models): trừ tiền nạp trước. Giá GPT và Nano Banana tính theo token nên chỉ là ước tính.
   ('meta/muse-image-2.0', 'Meta Muse Image 2', 'Rẻ nhất trong nhóm trả phí · trả phí khoảng 270đ/ảnh · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0),
   // 1136x912 vừa dưới 1024x1024 điểm ảnh để Seedream tính giá mức 1K (0,016 USD), không phải 2K (0,028 USD).
@@ -40,6 +44,10 @@ typedef CfImageModel = (String, String, String, int, int, int);
 CfImageModel cfModel(String id) => cfImageModels.firstWhere((m) => m.$1 == id, orElse: () => cfImageModels.first);
 
 bool cfIsAgnes(String model) => model.startsWith('agnes-');
+bool cfIsModelScope(String model) => model.startsWith('Qwen/') || model.startsWith('Tongyi-MAI/');
+
+/// Hãng vẽ ảnh theo model.
+String cfPainter(String model) => cfIsAgnes(model) ? 'Agnes' : cfIsModelScope(model) ? 'ModelScope' : 'Cloudflare';
 
 const _w = 1280, _h = 1024;
 
@@ -74,6 +82,10 @@ String? cfConfigError(String account, String token) {
 /// Model đang chọn có cần mã Agnes mà chưa có không; null là dùng được.
 String? agnesKeyError(String model, String key) =>
     cfIsAgnes(model) && !RegExp(r'^[\x21-\x7e]{10,300}$').hasMatch(key.trim()) ? 'Model Agnes cần mã API Agnes. Dán mã, hoặc chọn model khác.' : null;
+
+/// Như [agnesKeyError], cho model ModelScope.
+String? msKeyError(String model, String key) =>
+    cfIsModelScope(model) && !RegExp(r'^[\x21-\x7e]{10,300}$').hasMatch(key.trim()) ? 'Model này cần mã API ModelScope. Dán mã, hoặc chọn model khác.' : null;
 
 (int, String) _cfError(String body) {
   try {
@@ -181,7 +193,7 @@ Future<String> _chat(GptSettings s, String model, Map body, String step) async {
 }
 
 void _needConfig(GptSettings s) {
-  final bad = cfConfigError(s.cfAccount, s.cfToken) ?? (s.cloudImage ? agnesKeyError(s.cfImageModel, s.agnesKey) : null);
+  final bad = cfConfigError(s.cfAccount, s.cfToken) ?? (s.cloudImage ? agnesKeyError(s.cfImageModel, s.agnesKey) ?? msKeyError(s.cfImageModel, s.msKey) : null);
   if (bad != null) throw GptError('$bad Sửa ở nút ⚙.');
 }
 
@@ -218,8 +230,9 @@ Future<String> _makeTitle(GptSettings s, String post) async {
   return title.isEmpty ? imageHeadline(post) : title;
 }
 
-class _AgnesKeyError extends GptError {
-  _AgnesKeyError() : super('Agnes không nhận mã API. Kiểm tra lại mã Agnes ở nút ⚙.');
+/// Mã của Agnes / ModelScope sai: báo để sửa, không vẽ thay bằng Cloudflare.
+class _KeyError extends GptError {
+  _KeyError(super.message);
 }
 
 /// Agnes gọi thẳng máy chủ của hãng bằng mã riêng; gửi cả bài viết kèm yêu cầu.
@@ -252,9 +265,55 @@ Future<String> _agnes(GptSettings s, String model, String prompt) async {
   } catch (_) {}
   final ok = r.statusCode < 400 && (image ?? '').isNotEmpty;
   await log.done(ok ? text : 'HTTP ${r.statusCode}\n$text', ok: ok);
-  if (r.statusCode == 401) throw _AgnesKeyError();
+  if (r.statusCode == 401) throw _KeyError('Agnes không nhận mã API. Kiểm tra lại mã Agnes ở nút ⚙.');
   if (!ok) throw GptError('Agnes lỗi HTTP ${r.statusCode}');
   return image!;
+}
+
+/// Khoảng cách giữa hai lần hỏi ModelScope; test đổi cho nhanh.
+Duration msPollEvery = const Duration(seconds: 3);
+
+/// ModelScope: gửi yêu cầu, nhận mã việc rồi hỏi lại tới khi có ảnh. Mã tạo ở trang quốc tế (.ai) hay trang Trung Quốc (.cn) đều thử.
+Future<String> _modelScope(GptSettings s, String model, String prompt, int width, int height) async {
+  final body = jsonEncode({'model': model, 'prompt': prompt, 'size': '${width}x$height'});
+  final log = cfStart('Vẽ ảnh bằng ModelScope', model, body), end = DateTime.now().add(const Duration(seconds: 180));
+  final head = {'content-type': 'application/json', 'authorization': 'Bearer ${s.msKey.trim()}'};
+  late http.Response r;
+  Map j = {};
+  Future<void> read(Future<http.Response> f) async {
+    r = await f.timeout(const Duration(seconds: 60));
+    try {
+      j = jsonDecode(utf8.decode(r.bodyBytes, allowMalformed: true)) as Map;
+    } catch (_) {
+      j = {};
+    }
+  }
+
+  try {
+    var host = '';
+    for (host in const ['ai', 'cn']) {
+      await read(gptClient.post(Uri.parse('https://api-inference.modelscope.$host/v1/images/generations'), headers: {...head, 'x-modelscope-async-mode': 'true'}, body: body));
+      if (r.statusCode != 401) break;
+    }
+    final id = r.statusCode < 400 ? j['task_id'] : null;
+    while (id != null && j['task_status'] != 'SUCCEED' && j['task_status'] != 'FAILED' && DateTime.now().isBefore(end)) {
+      await Future.delayed(msPollEvery);
+      await read(gptClient.get(Uri.parse('https://api-inference.modelscope.$host/v1/tasks/${Uri.encodeComponent('$id')}'), headers: {...head, 'x-modelscope-task-type': 'image_generation'}));
+    }
+  } catch (e) {
+    await log.done(e is TimeoutException ? 'ModelScope không trả lời.' : 'Lỗi mạng: $e');
+    rethrow;
+  }
+  final image = j['task_status'] == 'SUCCEED' ? (j['output_images'] as List?)?.firstOrNull as String? : null;
+  final nested = j['errors'] ?? j['error'];
+  var why = '${(nested is Map ? nested['message'] : null) ?? j['message'] ?? ''}';
+  if (why.length > 200) why = why.substring(0, 200);
+  await log.done(image != null ? jsonEncode(j) : 'HTTP ${r.statusCode} $why\n${jsonEncode(j)}', ok: image != null);
+  if (r.statusCode == 401) {
+    throw _KeyError('ModelScope không nhận mã API. Kiểm tra lại mã và việc liên kết tài khoản Alibaba Cloud.${why.isEmpty ? '' : ' ModelScope báo: $why'}');
+  }
+  if (image == null) throw GptError('ModelScope không vẽ được ảnh.');
+  return image.replaceFirst(RegExp('^http:'), 'https:');
 }
 
 /// Ảnh trả về dạng link hoặc base64.
@@ -277,7 +336,7 @@ Future<Uint8List> _bytesOf(String image) async {
 Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
   _needConfig(s);
   var (model, _, _, width, height, steps) = cfModel(s.cfImageModel);
-  final agnes = cfIsAgnes(model), paid = !agnes && !model.startsWith('@cf/');
+  final painter = cfPainter(model), own = painter != 'Cloudflare', paid = !own && !model.startsWith('@cf/');
   // GPT và Nano Banana viết đúng chữ tiếng Việt nên nhận nguyên prompt ảnh như ChatGPT; model khác vẽ không chữ, app viết chữ lên.
   final direct = model.startsWith('openai/') || model.startsWith('google/');
   final prompt = direct
@@ -287,16 +346,16 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
   http.Request json(Uri u, Map body) => http.Request('POST', u)
     ..headers['content-type'] = 'application/json'
     ..body = jsonEncode(body);
-  if (agnes) {
+  if (own) {
     // Hết lượt, nghẽn hay mất mạng: vẽ bằng model Cloudflare đầu danh sách. Mã sai thì báo để sửa.
     String? image;
     try {
-      image = await _agnes(s, model, prompt);
+      image = painter == 'Agnes' ? await _agnes(s, model, prompt) : await _modelScope(s, model, prompt, width, height);
       return await captionImage(await _bytesOf(image), await title, imagePhone(s.imagePrompt));
-    } on _AgnesKeyError {
+    } on _KeyError {
       rethrow;
     } catch (e) {
-      if (image != null) await cfStart('Mở ảnh Agnes trả về', model, image).done('Không mở được ảnh: $e');
+      if (image != null) await cfStart('Mở ảnh $painter trả về', model, image).done('Không mở được ảnh: $e');
     }
     (model, _, _, width, height, steps) = cfImageModels.first;
   }
@@ -304,7 +363,7 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
     s,
     paid ? '' : model,
     seconds: paid ? 180 : 90,
-    step: agnes ? 'Agnes lỗi, vẽ bằng Cloudflare' : 'Vẽ ảnh',
+    step: own ? '$painter lỗi, vẽ bằng Cloudflare' : 'Vẽ ảnh',
     (u) {
       if (paid) {
         return json(u, {

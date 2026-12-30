@@ -139,10 +139,10 @@ function transferBatch(transfer){
 async function syncKeys({user,userToken}={}){
   const c=await cloudConfig();if(!/^\d+$/.test(String(user||''))||!userToken||!c.account||!c.token||c.synced===user)return {ok:true};
   let error='';
-  try{const r=await fetch('https://kpzkokyndacmzuvyaxsc.supabase.co/functions/v1/fb-admin',{method:'POST',headers:{'Content-Type':'application/json',apikey:SERVER_KEY,Authorization:'Bearer '+SERVER_KEY},body:JSON.stringify({action:'ai_keys',userToken,value:{account:c.account,token:c.token,agnes:c.agnes||''}}),signal:AbortSignal.timeout(20000)});
+  try{const r=await fetch('https://kpzkokyndacmzuvyaxsc.supabase.co/functions/v1/fb-admin',{method:'POST',headers:{'Content-Type':'application/json',apikey:SERVER_KEY,Authorization:'Bearer '+SERVER_KEY},body:JSON.stringify({action:'ai_keys',userToken,value:{account:c.account,token:c.token,agnes:c.agnes||'',modelscope:c.modelscope||''}}),signal:AbortSignal.timeout(20000)});
     if(r.status===402)error='Máy chủ đang bị khoá (lỗi 402)';else{const j=await r.json().catch(()=>null);if(!r.ok||!j?.at)error=String(j?.error||'HTTP '+r.status).slice(0,200);}}
   catch{error='Không kết nối được máy chủ';}
-  const now=await cloudConfig();if(now.account===c.account&&now.token===c.token&&now.agnes===c.agnes)await StudioStorage.local.set({cloudImageV1:{...now,synced:error?'':user,syncError:error}}); // vừa đổi mã trong lúc gửi thì để lượt sau
+  const now=await cloudConfig();if(now.account===c.account&&now.token===c.token&&now.agnes===c.agnes&&now.modelscope===c.modelscope)await StudioStorage.local.set({cloudImageV1:{...now,synced:error?'':user,syncError:error}}); // vừa đổi mã trong lúc gửi thì để lượt sau
   return {ok:!error,error};
 }
 function panelJobView(job){return job?{...job,posts:(job.posts||[]).map(post=>{const {imageData,...metadata}=post;return {...metadata,hasImage:!!imageData};})}:job;}
@@ -153,7 +153,7 @@ async function handle(m,sender) {
   if(panelSender(sender)&&!cloudRun){
     if(m.type==='PANEL_SAVE_SETTINGS'){const job=await getJob();if(updatingExtension||job&&['opening','running'].includes(job.status))throw Error('Chờ lượt tạo hoặc cập nhật hoàn tất trước khi đổi cài đặt.');const settings=P.settings(m.settings);await StudioStorage.local.set({studioSettings:settings});return {ok:true,settings};}
     // Mã API Cloudflare chỉ nằm trong bộ nhớ tiện ích; bảng và trang web không đọc lại được.
-    if(m.type==='PANEL_CLOUD_GET'){const c=await cloudConfig();return {ok:true,on:c.on===true,text:c.text===true,model:c.model||'',account:c.account||'',hasToken:!!c.token,hasAgnes:!!c.agnes,synced:!!c.synced,syncError:c.syncError||''};}
+    if(m.type==='PANEL_CLOUD_GET'){const c=await cloudConfig();return {ok:true,on:c.on===true,text:c.text===true,model:c.model||'',account:c.account||'',hasToken:!!c.token,hasAgnes:!!c.agnes,hasModelScope:!!c.modelscope,synced:!!c.synced,syncError:c.syncError||''};}
     if(m.type==='PANEL_CLOUD_SAVE'){await StudioStorage.local.set({cloudImageV1:CloudImage.config(m.config,await cloudConfig())});for(const tab of await chrome.tabs.query({url:'https://vanxharu.github.io/quan-ly-page/*'}))chrome.tabs.sendMessage(tab.id,{channel:'META_AI_EVENT',type:'KEYS_CHANGED'}).catch(()=>{});return {ok:true};}
     if(m.type==='PANEL_UPDATE'){
       const job=await getJob();if(updatingExtension)throw Error('Tiện ích đang cập nhật.');

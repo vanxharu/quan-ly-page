@@ -820,13 +820,15 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         im = TextEditingController(text: gpt.imageModel),
         pp = TextEditingController(text: gpt.postPrompt),
         ip = TextEditingController(text: gpt.imagePrompt);
-    final cfAcc = TextEditingController(text: gpt.cfAccount), cfTok = TextEditingController(text: gpt.cfToken), agKey = TextEditingController(text: gpt.agnesKey);
-    final useAgnes = cfIsAgnes(gpt.cfImageModel), agModels = cfImageModels.where((m) => cfIsAgnes(m.$1)).toList(), cfModels = cfImageModels.where((m) => !cfIsAgnes(m.$1)).toList();
+    final cfAcc = TextEditingController(text: gpt.cfAccount), cfTok = TextEditingController(text: gpt.cfToken), agKey = TextEditingController(text: gpt.agnesKey), msKey = TextEditingController(text: gpt.msKey);
+    String painterOf(String model) => const {'Agnes': 'agnes', 'ModelScope': 'ms'}[cfPainter(model)] ?? 'cf';
+    // Mỗi hãng vẽ ảnh nhớ riêng model đang chọn ở tab của hãng đó.
+    final models = {for (final k in const ['cf', 'agnes', 'ms']) k: cfImageModels.where((m) => painterOf(m.$1) == k).toList()};
+    final now = cfModel(gpt.cfImageModel), picked = {for (final e in models.entries) e.key: e.value.contains(now) ? now : e.value.first};
     // writer: ai viết bài; painter: ai vẽ ảnh ('' = cùng ChatGPT / OpenAI đang viết bài); tab: đang xem cài đặt của hãng nào, không đổi hãng đang dùng.
-    var show = false, writer = gpt.cloudText ? 'cf' : gpt.useApi ? 'api' : 'gpt', painter = !gpt.cloudImage ? '' : useAgnes ? 'agnes' : 'cf';
+    var show = false, writer = gpt.cloudText ? 'cf' : gpt.useApi ? 'api' : 'gpt', painter = !gpt.cloudImage ? '' : painterOf(now.$1);
     var tab = needKey ? 'api' : painter.isEmpty ? writer : painter;
-    var cfImg = useAgnes ? cfModels.first : cfModel(gpt.cfImageModel), agImg = useAgnes ? cfModel(gpt.cfImageModel) : agModels.first;
-    const names = {'gpt': 'ChatGPT', 'api': 'OpenAI', 'cf': 'Cloudflare', 'agnes': 'Agnes'};
+    const names = {'gpt': 'ChatGPT', 'api': 'OpenAI', 'cf': 'Cloudflare', 'agnes': 'Agnes', 'ms': 'ModelScope'};
     const noKey = 'Đang chọn OpenAI viết bài nhưng chưa có khoá OpenAI. Dán khoá ở tab OpenAI, hoặc chọn ChatGPT hay Cloudflare viết bài (miễn phí).';
     String? error = needKey ? noKey : null;
     final saved = await bsDialog<bool>(
@@ -858,7 +860,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                         items: [for (final k in const ['gpt', 'api', 'cf']) DropdownMenuItem(value: k, child: Text(names[k]!))],
                         onChanged: (v) => set(() {
                           tab = writer = v!;
-                          if (writer == 'cf' && painter.isEmpty) painter = 'cf'; // Cloudflare viết thì ảnh cũng qua Cloudflare hoặc Agnes
+                          if (writer == 'cf' && painter.isEmpty) painter = 'cf'; // Cloudflare viết thì ảnh không qua ChatGPT được
                           error = null;
                         }),
                       ),
@@ -871,7 +873,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                         decoration: const InputDecoration(labelText: 'Ai vẽ ảnh'),
                         items: [
                           if (writer != 'cf') DropdownMenuItem(value: '', child: Text(names[writer]!)),
-                          for (final k in const ['cf', 'agnes']) DropdownMenuItem(value: k, child: Text(names[k]!)),
+                          for (final k in models.keys) DropdownMenuItem(value: k, child: Text(names[k]!)),
                         ],
                         onChanged: (v) => set(() {
                           painter = v!;
@@ -882,13 +884,13 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                     ),
                   ],
                 ),
-                Pressable(child: SegmentedButton<String>(
-                  segments: [for (final e in names.entries) ButtonSegment(value: e.key, label: FittedBox(fit: BoxFit.scaleDown, child: Text(e.value)))],
-                  style: const ButtonStyle(padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6))),
-                  selected: {tab},
-                  showSelectedIcon: false,
-                  onSelectionChanged: (v) => set(() => tab = v.first),
-                )),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final e in names.entries)
+                      Pressable(child: ChoiceChip(label: Text(e.value), labelPadding: const EdgeInsets.symmetric(horizontal: 2), selected: tab == e.key, showCheckmark: false, onSelected: (_) => set(() => tab = e.key))),
+                  ],
+                ),
                 Builder(builder: (_) {
                   final jobs = [if (writer == tab) 'viết bài', if ((painter.isEmpty ? writer : painter) == tab) 'vẽ ảnh'];
                   return Text(
@@ -928,7 +930,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                     decoration: const InputDecoration(labelText: 'Mô hình tạo ảnh'),
                   ),
                 ] else if (tab == 'cf') ...[
-                  _imageModelBox(cfModels, cfImg, (m) => set(() => cfImg = m)),
+                  _imageModelBox(models['cf']!, picked['cf']!, (m) => set(() => picked['cf'] = m)),
                   TextField(controller: cfAcc, autocorrect: false, decoration: const InputDecoration(labelText: 'Account ID')),
                   TextField(
                     controller: cfTok,
@@ -949,11 +951,11 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                   ),
                   _linkButton('Mở trang AI Gateway (nạp tiền)', 'https://dash.cloudflare.com/?to=/:account/ai/ai-gateway'),
                   const Text(
-                    'Trừ GPT và Nano Banana, AI chỉ vẽ hình; app tự viết câu đầu của bài và số điện thoại (lấy trong Prompt tạo ảnh) lên ảnh.',
+                    'Trừ GPT và Nano Banana, AI chỉ vẽ hình; app tự viết tiêu đề ngắn và số điện thoại (lấy trong Prompt tạo ảnh) lên ảnh.',
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),
-                ] else ...[
-                  _imageModelBox(agModels, agImg, (m) => set(() => agImg = m)),
+                ] else if (tab == 'agnes') ...[
+                  _imageModelBox(models['agnes']!, picked['agnes']!, (m) => set(() => picked['agnes'] = m)),
                   TextField(
                     controller: agKey,
                     obscureText: true,
@@ -970,8 +972,26 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                     'Agnes có thể dùng nội dung gửi lên để cải thiện AI của họ; app gửi cả bài viết để ảnh bám sát bài.',
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),
+                ] else ...[
+                  _imageModelBox(models['ms']!, picked['ms']!, (m) => set(() => picked['ms'] = m)),
+                  TextField(
+                    controller: msKey,
+                    obscureText: true,
+                    autocorrect: false,
+                    decoration: const InputDecoration(labelText: 'Mã API ModelScope'),
+                  ),
+                  const Text(
+                    'Lấy mã: đăng nhập modelscope.ai, liên kết tài khoản Alibaba Cloud trong phần cài đặt, rồi mở trang Access Token để tạo và chép mã.',
+                    style: TextStyle(color: Bs.text2, fontSize: 13),
+                  ),
+                  _linkButton('Mở trang ModelScope (lấy mã)', 'https://modelscope.ai/my/access/token'),
+                  const Text(
+                    'ModelScope chỉ vẽ ảnh. Vẫn cần mã ở tab Cloudflare để đặt tiêu đề và vẽ thay khi ModelScope lỗi. App gửi cả bài viết tới máy chủ của Alibaba. '
+                    'ModelScope ghi dịch vụ miễn phí này không dành cho mục đích thương mại, nên chỉ hợp để dùng thử.',
+                    style: TextStyle(color: Bs.text2, fontSize: 13),
+                  ),
                 ],
-                if (tab == 'cf' || tab == 'agnes')
+                if (models.containsKey(tab))
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
@@ -1020,7 +1040,9 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                     : cf && cfConfigError(cfAcc.text, cfTok.text) != null
                     ? ('cf', cfConfigError(cfAcc.text, cfTok.text))
                     : painter == 'agnes'
-                    ? ('agnes', agnesKeyError(agImg.$1, agKey.text))
+                    ? ('agnes', agnesKeyError(picked['agnes']!.$1, agKey.text))
+                    : painter == 'ms'
+                    ? ('ms', msKeyError(picked['ms']!.$1, msKey.text))
                     : ('', null);
                 bad == null
                     ? Navigator.pop(c, true)
@@ -1036,7 +1058,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       ),
     );
     if (saved == true) {
-      final g = GptSettings(cloudText: writer == 'cf', cloudImage: painter.isNotEmpty, cfAccount: cfAcc.text, cfToken: cfTok.text, cfImageModel: painter == 'agnes' ? agImg.$1 : cfImg.$1, agnesKey: agKey.text, useApi: writer == 'api', apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
+      final g = GptSettings(cloudText: writer == 'cf', cloudImage: painter.isNotEmpty, cfAccount: cfAcc.text, cfToken: cfTok.text, cfImageModel: (picked[painter] ?? picked['cf']!).$1, agnesKey: agKey.text, msKey: msKey.text, useApi: writer == 'api', apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
       await g.save();
       final fresh = await GptSettings.load();
       if (mounted) setState(() => gpt = fresh);
@@ -1640,7 +1662,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       decoration: InputDecoration(
         hintText: 'Bạn muốn đăng gì? Chủ đề hoặc dán link',
         helperText: gpt.cloudText
-            ? 'Cloudflare viết bài · ${cfIsAgnes(gpt.cfImageModel) ? 'Agnes' : 'Cloudflare'} vẽ ảnh'
+            ? 'Cloudflare viết bài · ${cfPainter(gpt.cfImageModel)} vẽ ảnh'
             : gpt.useApi
             ? 'OpenAI: dùng khoá API'
             : gptAccount.isEmpty

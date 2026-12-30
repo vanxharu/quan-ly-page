@@ -15,6 +15,10 @@ const CloudImage=(()=>{
     ['agnes-image-2.5-flash', 'Agnes Image 2.5 Flash', 'Bản mới nhất của Agnes AI · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0],
     ['agnes-image-2.1-flash', 'Agnes Image 2.1 Flash', 'Bản trước, hợp ảnh nhiều chi tiết · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0],
     ['agnes-image-2.0-flash', 'Agnes Image 2.0 Flash', 'Bản cũ, ảnh nhỏ hơn · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0],
+    // ModelScope của Alibaba: 200 xu tặng mỗi ngày, 1 xu một ảnh (free-llm.com/provider/modelscope, 29/12/2026).
+    ['Qwen/Qwen-Image-2512', 'Qwen Image 2512', 'Của Alibaba · miễn phí khoảng 200 ảnh/ngày · cần mã API ModelScope, lỗi thì tự vẽ bằng Cloudflare', 1472, 1104, 0],
+    ['Qwen/Qwen-Image-2.1-Turbo', 'Qwen Image 2.1 Turbo', 'Bản mới hơn của Alibaba, có thể chưa mở qua API · miễn phí khoảng 200 ảnh/ngày · cần mã API ModelScope, lỗi thì tự vẽ bằng Cloudflare', 1472, 1104, 0],
+    ['Tongyi-MAI/Z-Image', 'Z-Image', 'Của Alibaba, nhẹ hơn Qwen · miễn phí khoảng 200 ảnh/ngày · cần mã API ModelScope, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0],
     // Model hãng khác qua Cloudflare (developers.cloudflare.com/ai/models): trừ tiền nạp trước. Giá GPT và Nano Banana tính theo token nên chỉ là ước tính.
     ['meta/muse-image-2.0', 'Meta Muse Image 2', 'Rẻ nhất trong nhóm trả phí · trả phí khoảng 270đ/ảnh · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0],
     // 1136x912 vừa dưới 1024x1024 điểm ảnh để Seedream tính giá mức 1K (0,016 USD), không phải 2K (0,028 USD).
@@ -31,7 +35,7 @@ const CloudImage=(()=>{
   const wholePost=(text,imagePrompt)=>'Thiết kế phần hình của một áp phích quảng cáo sáng tạo cho bài viết bên dưới. Đọc cả bài, nắm ý chính, rồi nghĩ ra một ý tưởng hình ảnh độc đáo chỉ hợp với riêng bài này.\n'+WHOLE_RULES+(imagePrompt&&imagePrompt!==P.IMAGE_PROMPT?WHOLE_STYLE+String(imagePrompt).slice(0,1500):'')+'\n\nBài viết:\n'+String(text).slice(0,3000)+'\n\n'+P.SAFE_IMAGE;
   const TITLE_ASK='Đặt tiêu đề để in thật to lên ảnh quảng cáo của bài viết bên dưới.\n- Từ 3 đến 7 từ tiếng Việt đúng dấu, đọc lướt là hiểu ý chính.\n- Có sức gợi: chạm đúng nỗi lo của người đọc hoặc nói ngược điều họ đang nghĩ. Viết câu mới, không chép câu mở đầu.\n- Đặt 1 đến 3 từ quan trọng nhất giữa hai dấu sao, ví dụ: Khách quen *đi đâu* hết?\nChỉ trả về đúng một dòng tiêu đề.\n\nBài viết:\n';
   const NEGATIVE='text, letters, numbers, watermark, logo, blurry, low quality, deformed hands, extra fingers';
-  const isAgnes=model=>model.startsWith('agnes-');
+  const isAgnes=model=>model.startsWith('agnes-'),isModelScope=model=>/^(Qwen|Tongyi-MAI)\//.test(model);
   const ready=c=>c?.on===true&&!!c.account&&!!c.token,writes=c=>ready(c)&&c.text===true;
   function config(value,old){
     const on=value?.on===true||value?.text===true; // viết bài bằng Cloudflare thì ảnh cũng vẽ bằng Cloudflare
@@ -40,8 +44,10 @@ const CloudImage=(()=>{
     if(on&&!/^[\w-]{20,200}$/.test(token))throw Error('Chưa có mã API Cloudflare, hoặc mã dán bị thừa/thiếu ký tự.');
     const agnes=String(value?.agnes||'').trim()||old?.agnes||'',model=imageModel(value?.model)[0];
     if(on&&isAgnes(model)&&!/^[\x21-\x7e]{10,300}$/.test(agnes))throw Error('Model Agnes cần mã API Agnes. Dán mã, hoặc chọn model khác.');
-    const kept=old?.synced&&account===old.account&&token===old.token&&agnes===(old.agnes||''); // mã không đổi thì khỏi gửi lại cho app Android
-    return {on,text:value?.text===true,account,token,model,agnes,...(kept?{synced:old.synced}:{})};
+    const modelscope=String(value?.modelscope||'').trim()||old?.modelscope||'';
+    if(on&&isModelScope(model)&&!/^[\x21-\x7e]{10,300}$/.test(modelscope))throw Error('Model này cần mã API ModelScope. Dán mã, hoặc chọn model khác.');
+    const kept=old?.synced&&account===old.account&&token===old.token&&agnes===(old.agnes||'')&&modelscope===(old.modelscope||''); // mã không đổi thì khỏi gửi lại cho app Android
+    return {on,text:value?.text===true,account,token,model,agnes,modelscope,...(kept?{synced:old.synced}:{})};
   }
   function errorText(status,body){
     const e=body?.errors?.[0]||{},code=Number(e.code)||0;
@@ -153,30 +159,45 @@ const CloudImage=(()=>{
     if(!ok)throw Error('Agnes lỗi HTTP '+r.status);
     return image;
   }
+  // ModelScope: gửi yêu cầu, nhận mã việc rồi hỏi lại mỗi 3 giây tới khi có ảnh. Mã tạo ở trang quốc tế (.ai) hay trang Trung Quốc (.cn) đều thử.
+  async function modelscope(c,model,prompt,width,height,ms){
+    const body=JSON.stringify({model,prompt,size:`${width}x${height}`}),end=Date.now()+ms,done=await addLog((c.job||'')+'Vẽ ảnh bằng ModelScope',model,body);let host,r,j;
+    const call=async(path,init)=>{r=await fetch(`https://api-inference.modelscope.${host}/v1/${path}`,{...init,headers:{'Content-Type':'application/json',Authorization:'Bearer '+c.modelscope,...init.headers},signal:AbortSignal.timeout(Math.max(1000,end-Date.now()))});j=await r.json().catch(()=>null);};
+    try{
+      for(host of ['ai','cn']){await call('images/generations',{method:'POST',body,headers:{'X-ModelScope-Async-Mode':'true'}});if(r.status!==401)break;}
+      const id=r.ok&&j?.task_id;
+      while(id&&!['SUCCEED','FAILED'].includes(j?.task_status)&&Date.now()+3000<end){await new Promise(ok=>setTimeout(ok,3000));await call('tasks/'+encodeURIComponent(id),{headers:{'X-ModelScope-Task-Type':'image_generation'}});}
+    }catch(e){await done(e?.name==='TimeoutError'?`ModelScope quá ${ms/1000} giây chưa vẽ xong.`:'Không kết nối được ModelScope.');throw e;}
+    const image=j?.task_status==='SUCCEED'&&j.output_images?.[0],why=j?.errors?.message||j?.error?.message||j?.message||'';
+    await done(image?j:`HTTP ${r.status} ${String(why).slice(0,200)}\n${JSON.stringify(j,null,2)}`,!!image);
+    if(r.status===401)throw Object.assign(Error('ModelScope không nhận mã API. Kiểm tra lại mã và việc liên kết tài khoản Alibaba Cloud.'+(why?' ModelScope báo: '+String(why).slice(0,200):'')),{badKey:true});
+    if(!image)throw Error('ModelScope không vẽ được ảnh.');
+    return image.replace(/^http:/,'https:');
+  }
   // GPT và Nano Banana viết đúng chữ tiếng Việt nên nhận nguyên prompt ảnh như ChatGPT; model khác vẽ không chữ, app viết chữ lên.
   function partner(model,prompt,width,height){
     const input=model.startsWith('bytedance/')?{prompt,size:`${width}x${height}`,output_format:'jpeg',background:'opaque',watermark:false}:model.startsWith('klingai/')?{prompt,aspect_ratio:'4:3',resolution:'2k',n:1}:model.startsWith('google/')?{prompt,aspect_ratio:'5:4',resolution:'1K',output_format:'jpg'}:{prompt,size:`${width}x${height}`,output_format:'jpeg',...(model.startsWith('openai/')?{quality:model.endsWith('sunburst')?'high':'medium'}:{n:1})};
     return {headers:{'Content-Type':'application/json'},body:JSON.stringify({model,input})};
   }
   async function make(c,text,imagePrompt,ms){
-    let [model,,,width,height,steps]=imageModel(c.model);const useAgnes=isAgnes(model),paid=!useAgnes&&!model.startsWith('@cf/'),direct=/^(openai|google)\//.test(model);
+    let [model,,,width,height,steps]=imageModel(c.model);const own=isAgnes(model)?'Agnes':isModelScope(model)?'ModelScope':'',paid=!own&&!model.startsWith('@cf/'),direct=/^(openai|google)\//.test(model);
     const prompt=direct?P.imagePrompt({text:String(text)},{imagePrompt})+DIRECT:wholePost(text,imagePrompt);
     const title=direct?'':makeTitle(c,text); // chạy song song với lúc vẽ
-    if(useAgnes){
+    if(own){
       // Hết lượt, nghẽn hay mất mạng: vẽ bằng model Cloudflare đầu danh sách. Mã sai thì báo để sửa.
-      let image;try{image=await agnes(c,model,prompt,ms?180000:28000);return await render(await bytesOf(image,c.job),await title,phone(imagePrompt));}
-      catch(e){if(e.badKey)throw e;if(image)await (await addLog((c.job||'')+'Mở ảnh Agnes trả về',model,image))('Không mở được ảnh: '+(e.message||e));}
+      let image;try{const wait=ms?180000:28000;image=await (own==='Agnes'?agnes(c,model,prompt,wait):modelscope(c,model,prompt,width,height,wait));return await render(await bytesOf(image,c.job),await title,phone(imagePrompt));}
+      catch(e){if(e.badKey)throw e;if(image)await (await addLog((c.job||'')+`Mở ảnh ${own} trả về`,model,image))('Không mở được ảnh: '+(e.message||e));}
       [model,,,width,height,steps]=IMAGE_MODELS[0];
     }
     const drawn=await run(c,paid?'':model,()=>{
       if(paid)return partner(model,prompt,width,height);
       if(model.startsWith('@cf/leonardo/'))return {headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,width,height,num_steps:steps,...(model.includes('phoenix')&&{negative_prompt:NEGATIVE})})};
       const f=new FormData();f.append('prompt',prompt);f.append('width',String(width));f.append('height',String(height));if(steps)f.append('steps',String(steps));return {body:f};
-    },ms&&paid?180000:ms,useAgnes?'Agnes lỗi, vẽ bằng Cloudflare':'Vẽ ảnh');
+    },ms&&paid?180000:ms,own?own+' lỗi, vẽ bằng Cloudflare':'Vẽ ảnh');
     const image=drawn?.image||drawn?.images?.[0]; // Seedream chỉ trả về danh sách images
     if(!drawn?.bytes&&(typeof image!=='string'||!image))throw Error('Cloudflare không trả về ảnh, thử lại.');
     return render(drawn.bytes||await bytesOf(image,c.job),await title,direct?'':phone(imagePrompt));
   }
-  return {ready,writes,config,make,write,errorText,headline,titleOf,titleWords,phone,wrap,wholePost,WHOLE_RULES,WHOLE_STYLE,TITLE_ASK,NO_WEB,TEXT_MODEL,IMAGE_MODELS,NEGATIVE,DIRECT,WRITE_MODEL};
+  return {isAgnes,isModelScope,ready,writes,config,make,write,errorText,headline,titleOf,titleWords,phone,wrap,wholePost,WHOLE_RULES,WHOLE_STYLE,TITLE_ASK,NO_WEB,TEXT_MODEL,IMAGE_MODELS,NEGATIVE,DIRECT,WRITE_MODEL};
 })();
 if(typeof module!=='undefined')module.exports=CloudImage;

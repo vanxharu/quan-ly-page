@@ -7,7 +7,7 @@ assert.ok(C.headline('chữ tiếng Việt '.repeat(20)).length<=61);assert.equa
 assert.equal(C.phone(P.IMAGE_PROMPT),'0899779488');assert.equal(C.phone('mã 10899779488123'),'');
 assert.deepEqual([C.titleOf('**Tiêu đề: Đăng đều *vẫn ế*?**'),C.titleOf('"Đăng đều **vẫn ế**"\nGiải thích'),C.titleOf('Đăng *đều'),C.titleOf('dài '.repeat(30)),C.titleOf('123')],['Đăng đều *vẫn ế*?','Đăng đều *vẫn ế*','Đăng đều','','']);
 assert.deepEqual(C.wrap(C.titleWords('một *hai*, ba bốn').map(w=>({...w,width:w.text.length})),1,7).map(l=>l.map(w=>[w.text,w.hot,w.x])),[[['một',false,0]],[['hai,',true,0],['ba',false,5]],[['bốn',false,0]]]);
-const account='a'.repeat(32),token='token_token_token_token',conf={on:true,text:false,account,token,model:C.IMAGE_MODELS[0][0],agnes:''};
+const account='a'.repeat(32),token='token_token_token_token',conf={on:true,text:false,account,token,model:C.IMAGE_MODELS[0][0],agnes:'',modelscope:''};
 assert.deepEqual(C.config({on:true,account:' '+account+' ',token:''},conf),conf); // để trống mã = giữ mã cũ
 assert.throws(()=>C.config({on:true,account:'b'.repeat(32),token:''},conf),/mã API/); // đổi tài khoản thì phải dán mã mới
 assert.throws(()=>C.config({on:true,account:'../x',token}),/32 ký tự/);assert.equal(C.config({on:false},conf).on,false);
@@ -43,6 +43,14 @@ assert.equal(C.ready({...conf,on:false}),false);
   assert.equal(calls[0].url,'https://apihub.agnes-ai.com/v1/images/generations');assert.equal(calls[0].o.headers.Authorization,'Bearer agnes_key_123456');
   assert.deepEqual(JSON.parse(calls[0].o.body),{model:'agnes-image-2.5-flash',prompt:C.wholePost('Bài',''),size:'2K',ratio:'4:3',return_base64:true});assert.ok(calls[1].url.endsWith(C.IMAGE_MODELS[0][0])&&calls[1].o.headers.Authorization==='Bearer '+token);
   answers=[json(401,{})];await assert.rejects(C.make(ag,'Bài',''),/Agnes không nhận mã/);
+  // ModelScope: mã sai ở trang quốc tế thì thử trang Trung Quốc, hỏi lại tới khi vẽ xong; hỏng thì vẽ bằng Cloudflare, sai mã thì báo kèm lý do.
+  const ms=C.config({...conf,model:'Qwen/Qwen-Image-2512',modelscope:'ms-key-1234567'});assert.throws(()=>C.config({...ms,modelscope:''}),/mã API ModelScope/);
+  calls.length=0;answers=[json(401,{}),json(200,{task_id:'t/1'}),json(200,{task_status:'PENDING'}),json(200,{task_status:'SUCCEED',output_images:['http://z.example/a.png']}),{ok:false},json(429,{errors:[{code:3036}]})];
+  await assert.rejects(C.make(ms,'Bài',''),/7 giờ sáng/);
+  assert.deepEqual(calls.slice(0,5).map(x=>x.url),['https://api-inference.modelscope.ai/v1/images/generations','https://api-inference.modelscope.cn/v1/images/generations','https://api-inference.modelscope.cn/v1/tasks/t%2F1','https://api-inference.modelscope.cn/v1/tasks/t%2F1','https://z.example/a.png']);
+  assert.deepEqual(JSON.parse(calls[1].o.body),{model:'Qwen/Qwen-Image-2512',prompt:C.wholePost('Bài',''),size:'1472x1104'});assert.ok(calls.slice(0,4).every(x=>x.o.headers.Authorization==='Bearer ms-key-1234567')&&!calls[4].o.headers);
+  answers=[json(401,{errors:{message:'bind Alibaba Cloud'}}),json(401,{errors:{message:'bind Alibaba Cloud'}})];await assert.rejects(C.make(ms,'Bài',''),/ModelScope không nhận mã.*bind Alibaba/);
+  calls.length=0;answers=[json(200,{task_id:'t'}),json(200,{task_status:'FAILED'}),json(429,{errors:[{code:3036}]})];await assert.rejects(C.make(ms,'Bài',''),/7 giờ sáng/);assert.ok(calls[2].url.endsWith(C.IMAGE_MODELS[0][0]));
   // Nhật ký có nội dung gửi và nhận, ảnh thay bằng dung lượng, không có mã API.
   const saved={};globalThis.chrome={storage:{local:{get:async k=>({[k]:saved[k]}),set:async o=>{(saved.states??=[]).push(o.cloudLogV1[0].ok);Object.assign(saved,o);}}}};
   answers=[json(200,{result:{response:'Dòng một\nDòng hai',image:'A'.repeat(4096)}})];await C.write(conf,'Lời nhắc riêng');
