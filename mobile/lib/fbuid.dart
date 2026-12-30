@@ -61,9 +61,13 @@ String linkUid(String link) {
   return num(segs.last);
 }
 
+/// UID Văn đã bấm dùng / tự điền cho link, trong lần mở app này.
+final uidPicked = <String, String>{};
+
 /// UID đọc chắc được ngay từ link trang cá nhân / Page / nhóm (số nằm trong link), hoặc số Văn đã bấm dùng cho link đó.
 /// Link bài viết → '': số trong đó là mã bài, để Văn xem rồi bấm.
 String sureUid(String link) {
+  if (uidPicked[link] case final id?) return id;
   final u = _uri(link);
   return linkUid(link).isEmpty || u != null && _isPost(u) ? '' : uidCache[link] ?? linkUid(link);
 }
@@ -137,7 +141,7 @@ Future<String> _fetchUid(Uri u, String link) async {
   ask(u).then((_) => more()).ignore();
   final id = await done.future;
   wait.cancel();
-  return id.isEmpty ? '' : uidCache[link] = id;
+  return id.isEmpty ? '' : uidCache[link] = uidPicked[link] ?? id; // Văn điền tay trong lúc chờ thì giữ số đó
 }
 
 Future<String> _readUid(Uri at, String link) async {
@@ -198,7 +202,7 @@ Future<Map<String, String>?> askUids(BuildContext context, List<Map> lines, {Map
     final v = pressed[l] ?? await _uidDialog(context, l);
     if (v == null) return null;
     got[l] = v;
-    if (v != l) uidCache[l] = v; // tin gửi khách cũng ghi đúng UID này
+    if (v != l) uidCache[l] = uidPicked[l] = v; // tin gửi khách cũng ghi đúng UID này
   }
   // Dùng UID cho máy chủ chưa được nhớ là cần UID: nhớ luôn, đơn sau app tự điền UID.
   final fresh = {for (final l in need) if (got['${l['link'] ?? ''}'] != '${l['link'] ?? ''}' && !needsUid(lineServer(l), '${l['serviceName'] ?? ''}')) lineServer(l)};
@@ -208,8 +212,8 @@ Future<Map<String, String>?> askUids(BuildContext context, List<Map> lines, {Map
 
 /// Hộp nhập UID: Lấy UID (tự điền) hoặc dán tay → Mở thử → Dùng UID này. Trả UID, hoặc chính [link] khi Văn chọn gửi link; null = huỷ.
 Future<String?> _uidDialog(BuildContext context, String link) {
-  final had = linkUid(link), c = TextEditingController(text: had);
-  var note = had.isEmpty ? '' : 'Số này có sẵn trong link. Bấm Mở thử nếu muốn xem lại.', busy = false;
+  final had = uidPicked[link] ?? linkUid(link), c = TextEditingController(text: had);
+  var note = had.isEmpty || had != linkUid(link) ? '' : 'Số này có sẵn trong link. Bấm Mở thử nếu muốn xem lại.', busy = false;
   var auto = had.isEmpty; // mở hộp là tự lấy luôn, khỏi bấm
   return bsDialog<String>(
     context: context,
@@ -318,7 +322,8 @@ bool isFbLink(String link) => link.startsWith('http') && (switch (_uri(link)) { 
 /// Dòng "UID: …" dưới link lúc tạo đơn: tự lấy khi chọn / gõ link, chạm để mở. Đặt key theo link để đổi link là lấy lại.
 class UidLine extends StatefulWidget {
   final String link;
-  UidLine(this.link) : super(key: ValueKey('uid$link'));
+  final VoidCallback? onPicked; // có thì hiện nút tự điền / sửa UID; gọi sau khi Văn bấm dùng UID
+  UidLine(this.link, {this.onPicked}) : super(key: ValueKey('uid$link'));
   @override
   State<UidLine> createState() => _UidLineState();
 }
@@ -334,9 +339,17 @@ class _UidLineState extends State<UidLine> {
       // Đang gõ dở thì chưa hỏi Facebook.
       wait = Timer(const Duration(milliseconds: 600), () async {
         final v = await viewUid(widget.link);
-        if (mounted) setState(() => id = v);
+        if (mounted && uidPicked[widget.link] == null) setState(() => id = v);
       });
     }
+  }
+
+  Future<void> _fill() async {
+    final v = await _uidDialog(context, widget.link);
+    if (v == null || v == widget.link || !mounted) return;
+    uidCache[widget.link] = uidPicked[widget.link] = v;
+    setState(() => id = v);
+    widget.onPicked!();
   }
 
   @override
@@ -348,7 +361,7 @@ class _UidLineState extends State<UidLine> {
   @override
   Widget build(BuildContext context) {
     final v = id, ok = v != null && v.isNotEmpty;
-    return InkWell(
+    final text = InkWell(
       onTap: ok ? () => openUid(v) : null,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -361,6 +374,14 @@ class _UidLineState extends State<UidLine> {
           style: TextStyle(fontSize: 13, color: ok ? Bs.blue : Bs.text2, decoration: ok ? TextDecoration.underline : null),
         ),
       ),
+    );
+    if (widget.onPicked == null) return text;
+    return Row(
+      children: [
+        Flexible(child: text),
+        const SizedBox(width: 8),
+        TextButton(onPressed: _fill, child: Text(ok ? 'Sửa' : 'Tự điền UID')),
+      ],
     );
   }
 }

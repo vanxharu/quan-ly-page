@@ -241,7 +241,10 @@ Future<String> _addLine(Map quote, Map line) async {
   try {
     id = await b.add(svc, target, (line['qty'] as num).toInt(), comments: '${line['comments'] ?? ''}');
   } catch (e) {
-    if (uidError(e)) uidCache.remove(link); // UID vừa bị chê thì đừng điền lại
+    if (uidError(e)) {
+      uidCache.remove(link);
+      uidPicked.remove(link);
+    } // UID vừa bị chê thì đừng điền lại
     if (!must && uidError(e)) await setNeedsUid([svc.id], true).catchError((_) {}); // lần sau hỏi UID trước
     rethrow;
   }
@@ -634,7 +637,7 @@ Future<void> saveLineEdit(Map quote, String lineId, {required String link, Strin
   };
   await Cloud.saveList('quotes', upsert: [q]);
   if (uid.isNotEmpty) {
-    uidCache[link] = uid;
+    uidCache[link] = uidPicked[link] = uid;
     if (!needsUid(lineServer(next), '${next['serviceName'] ?? ''}')) await setNeedsUid([lineServer(next)], true);
   }
   _copyQuote(q, quote);
@@ -3834,7 +3837,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('${_shortLink('${l['link']}')} · SL ${count(l['qty'] as num)} ✎', maxLines: 1, overflow: TextOverflow.ellipsis),
-                          if (isFbLink('${l['link']}')) UidLine('${l['link']}'),
+                          if (isFbLink('${l['link']}'))
+                            UidLine(
+                              '${l['link']}',
+                              onPicked: () => setNeedsUid([lineServer(l)], true).then((_) => mounted ? setState(() {}) : null, onError: (Object e) => mounted ? setState(() => msg = friendlyError(e)) : null),
+                            ),
                         ],
                       ),
                       trailing: Row(
@@ -3904,7 +3911,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   ),
                 ),
                 for (final l in _targets)
-                  if (isFbLink(l)) UidLine(l),
+                  if (isFbLink(l)) UidLine(l, onPicked: () => _needsUid ? setState(() {}) : _toggleUid(true)), // tự điền UID = muốn gửi UID
                 SwitchListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
