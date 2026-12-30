@@ -87,11 +87,46 @@ class Cloud {
     final wait = await _readWait().catchError((_) => _wait);
     if (gen != _gen) return;
     _wait = wait;
+    uidWait = jsonDecode(p.getString('$_uidWaitKey:$id') ?? '{}') as Map;
     data = _withWait(data);
     final r = await server('vault_get', {'userToken': userToken, 'have': _have()}, timeout: vaultTimeout);
     _merge(r['data'] as Map? ?? {}, userToken, gen);
     if (gen == _gen) _copyBank();
     if (_wait.isNotEmpty) _serial(_sendWait).ignore(); // máy chủ đã mở lại
+    if (gen == _gen && uidWait.isNotEmpty) _sendUidWait().ignore();
+  }
+
+  /// Máy chủ Baostar cần / không cần UID (svc.uidServers) vừa đánh dấu mà chưa lưu chung được { mã máy chủ: true/false }: dùng ngay trên máy
+  /// này (kể cả khi máy chủ khoá), lần tải sau gửi lên.
+  static Map uidWait = {};
+  static const _uidWaitKey = 'uidServersWait';
+  static bool _uidSending = false;
+
+  static Future<void> _putUidWait(Map m) async {
+    final id = uid, p = await SharedPreferences.getInstance();
+    if (!await (m.isEmpty ? p.remove('$_uidWaitKey:$id') : p.setString('$_uidWaitKey:$id', jsonEncode(m)))) throw ApiError('Không ghi được vào bộ nhớ máy');
+    if (id == uid) uidWait = m;
+  }
+
+  static Future<void> saveUidServers(Map<String, bool> m) async {
+    if (uid.isEmpty && token != null) await load(token!).catchError((_) {});
+    await _putUidWait({...uidWait, ...m});
+    await _sendUidWait().catchError((_) {}); // khoá / rớt mạng: đã giữ trên máy
+  }
+
+  static Future<void> _sendUidWait() async {
+    if (_uidSending || uidWait.isEmpty) return;
+    _uidSending = true; // updatePart tải kho, tải xong lại gọi hàm này
+    final sent = uidWait, gen = _gen;
+    try {
+      await updatePart('svc', (cur) => {
+        ...cur,
+        'uidServers': {...?(cur['uidServers'] as Map?), ...sent},
+      });
+      if (gen == _gen) await _putUidWait({for (final e in uidWait.entries) if (sent[e.key] != e.value) e.key: e.value});
+    } finally {
+      _uidSending = false;
+    }
   }
 
   // ── Máy chủ bị khoá (402): thay đổi của danh sách (báo giá, đơn, nhãn khách) và tin mẫu giữ trên máy, mở lại thì gửi ──
@@ -329,6 +364,7 @@ class Cloud {
     _wait = {};
     uid = '';
     bank = {};
+    uidWait = {};
     _seed = {};
     ownerUnknown = false;
     token = null;

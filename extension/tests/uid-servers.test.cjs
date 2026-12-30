@@ -22,6 +22,7 @@ const add=ctx.App.services.addOrder,x={id:'7',name:'Follow'};
   sent.length=0;await assert.rejects(add(x,nick,100),/cần UID/);assert.equal(sent.length,0,'chưa có UID thì chưa gọi Baostar');
   await add(x,nick,100,{uid:'777777'});await add(x,'https://www.facebook.com/'+UID,100);assert.deepEqual(sent.map(b=>b.link),['777777',UID],'UID app đã chốt; UID dán thẳng vào ô link');
   msg='Số dư không đủ';digits=false;sent.length=0;await assert.rejects(add({id:'9',name:'F'},'123456789',1),e=>/Số dư/.test(e.message)&&!e.uidSvc);assert.equal(sent.length,1);assert.equal(db.svcSettingsV1.uidServers[9],undefined);
+  msg='Không thể chuyển đổi sang id. Vui lòng nhập thủ công';digits=true;await assert.rejects(add({id:'9',name:'F'},nick,1),e=>/sang id/.test(e.message)&&e.uidSvc?.id==='9','hiện ô UID ở dòng lỗi');assert.equal(db.svcSettingsV1.uidServers[9],undefined,'chỉ nhớ khi chủ shop bấm Dùng UID');
   process.env.SUPABASE_URL='db.test';process.env.SUPABASE_SERVICE_ROLE_KEY='k';process.env.FB_APP_SECRET='s';
   const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const {orderTarget,placedText}=require('../../server/fb-admin.ts');require.extensions['.ts']=ext;
   const svc={uidServers:{7:true}},L=o=>({serviceId:'7',serviceName:'F',link:nick,...o});

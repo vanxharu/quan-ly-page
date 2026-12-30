@@ -1,0 +1,13 @@
+TÍNH NĂNG MỚI
+• Đơn lỗi **sửa được ngay tại chỗ**: bảng báo lỗi, menu ⋮ và chi tiết báo giá ở tab Đơn hàng có nút sửa link, UID, máy chủ, số lượng rồi lên lại. Vẫn giữ **mã báo giá cũ** và số tiền khách đã trả, tin báo khách ghi đúng link vừa sửa.
+• Trong bảng sửa đơn có gợi ý máy chủ cùng loại, chạm là đổi.
+• Baostar không đổi được link sang ID: có nút **Dùng UID … rồi lên lại**, bấm một lần là app nhớ máy chủ đó cần UID.
+
+CẢI TIẾN
+• Máy chủ cần UID mà số UID có sẵn trong link: app tự điền và ghi rõ sẽ gửi số nào, xem đúng rồi bấm tạo đơn.
+• Lấy UID nhanh hơn: mở hộp là tự lấy, khỏi bấm; Facebook trả chậm thì app hỏi thêm bản điện thoại cùng lúc.
+
+SỬA LỖI
+• Tạo đơn: nút "Máy chủ này cần UID" gạt không được
+Trước: khi máy chủ bot bị khoá, gạt nút này xong nó tự tắt lại.
+Sau: gạt được bình thường, app nhớ trên điện thoại và gửi lên khi máy chủ mở lại.

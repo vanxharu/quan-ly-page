@@ -9,6 +9,7 @@ import 'assets.dart' show isOwnOrder;
 import 'baostar.dart';
 import 'cloud.dart';
 import 'fbuid.dart';
+import 'lineedit.dart';
 import 'main.dart';
 import 'theme.dart';
 import 'ticket.dart';
@@ -358,6 +359,10 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
     if (mounted) setState(() => busy = false);
   }
 
+  Future<void> _fix(Map l) async {
+    if (await editLine(context, widget.q, l) && mounted) act(widget.onPaid);
+  }
+
   void act(Future<void> Function(Map) f) {
     Navigator.pop(context);
     f(widget.q);
@@ -378,7 +383,22 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
               child: ListTile(
                 leading: platformLogo('${l['displayName']} ${l['serviceName']} ${l['link']}'),
                 title: Text('${l['displayName'] ?? l['serviceName']}'),
-                subtitle: Text('SL ${count((l['qty'] ?? 0) as num)} · ${l['link'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('SL ${count((l['qty'] ?? 0) as num)} · ${l['link'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                    if (lineOrderId(l).isNotEmpty)
+                      Text('Đã tạo đơn #${lineOrderId(l)}', style: const TextStyle(color: Bs.greenDark))
+                    else if ('${l['error'] ?? ''}'.isNotEmpty)
+                      Text('${l['error']}', style: const TextStyle(color: Bs.red)),
+                    if (canFix(q) && lineOrderId(l).isEmpty)
+                      TextButton.icon(
+                        onPressed: busy ? null : () => _fix(l),
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        label: const Text('Sửa rồi lên lại'),
+                      ),
+                  ],
+                ),
                 trailing: Text(money((l['sell'] ?? 0) as num), style: const TextStyle(fontWeight: FontWeight.w600)),
               ),
             ),

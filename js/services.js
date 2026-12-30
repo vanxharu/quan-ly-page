@@ -72,7 +72,7 @@
   const needsUid = (x, s) => s.uidServers?.[x.id] ?? Pure.wantsUid(x.name, x.notes);
   const setNeedsUid = async (id, on) => saveSettings({ uidServers: { ...(await settings()).uidServers, [id]: on } });
   const uidSeen = new Map(); // link → UID bạn đã bấm "Dùng UID này"
-  const UID_ERR = /\buid\b/i;
+  const UID_ERR = /\buid\b|sang id\b/i; // cả "Không thể chuyển đổi sang id. Vui lòng nhập thủ công"
   // Dán thẳng UID vào ô Link (dãy số, hoặc facebook.com/dãy số) → chính số đó.
   const ownUid = link => (String(link).trim().match(/^(?:https?:\/\/(?:www\.|m\.)?facebook\.com\/)?(\d{5,30})\/?$/) || [])[1] || '';
   // UID của link Facebook: số có sẵn trong link → đọc trang công khai (app Windows). '' = không lấy được.
@@ -108,7 +108,7 @@
     const key = uidKey(x, link); if (uidEls.has(key)) return uidEls.get(key);
     const using = id => `✓ Sẽ gửi UID ${id}. Bấm tạo đơn / thử lại.`, had = uidSeen.get(link) || '';
     const msg = h('span', { className: 'hint', textContent: had && using(had) }), btn = (textContent, onclick) => h('button', { type: 'button', className: 'btn btn-soft btn-sm', textContent, onclick });
-    const inp = h('input', { type: 'text', inputMode: 'numeric', value: had, placeholder: 'Dán UID', 'aria-label': 'UID của ' + link, style: 'width:170px',
+    const inp = h('input', { type: 'text', inputMode: 'numeric', value: had || Pure.linkUid(link), placeholder: 'Dán UID', 'aria-label': 'UID của ' + link, style: 'width:170px',
       oninput: () => { uidSeen.delete(link); msg.textContent = ''; }, onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); use.click(); } } });
     const read = () => { const id = Pure.linkUid(inp.value); if (!id) toast('UID là dãy số.'); return id; };
     const get = btn('Lấy UID', async () => { get.disabled = true; msg.textContent = 'Đang lấy UID…'; const id = await findUid(link); get.disabled = false; if (id) { uidSeen.delete(link); inp.value = id; }
@@ -117,6 +117,7 @@
     const use = btn('Dùng UID này', async () => { const id = read(); if (!id) return;
       try { if (!needsUid(x, await settings())) await setNeedsUid(x.id, true); } catch (e) { return toast(e.message); }
       uidSeen.set(link, id); msg.textContent = using(id); });
+    if (!inp.value) viewUid(link).then(id => { if (id && !inp.value) { inp.value = id; msg.textContent = 'Bấm Mở thử xem đúng chưa, rồi Dùng UID này.'; } }); // tự lấy sẵn, khỏi bấm
     const el = h('div', { className: 'row', style: 'gap:6px;flex-wrap:wrap;flex-basis:100%' }, get, inp, open, use, msg);
     uidEls.set(key, el); return el;
   }
@@ -130,9 +131,9 @@
       if (!order || order === '0') throw Object.assign(Error(`Web dịch vụ không trả mã đơn${r?.message ? ` (${r.message})` : ''}.`), { unsure: true });
       return { ...r, order }; }
     catch (e) {
-      if (!/^Web dịch vụ: .*\buid\b/i.test(e.message)) throw e;
+      if (!/^Web dịch vụ: /.test(e.message) || !UID_ERR.test(e.message)) throw e;
       uidSeen.delete(link); uidEls.delete(uidKey(x, link));
-      if (!must) await setNeedsUid(x.id, true).catch(() => {});
+      if (!must && /\buid\b/i.test(e.message)) await setNeedsUid(x.id, true).catch(() => {});
       throw fail(e); }
   }
   // Giống uncertainMsg của app Android và UNSURE của máy chủ bot (cùng cờ l.uncertain trên dòng báo giá).

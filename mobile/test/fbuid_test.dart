@@ -9,6 +9,7 @@ import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/fbuid.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_vault.dart';
 
@@ -47,6 +48,23 @@ void main() {
     expect(uidFromHtml('<meta property="og:url" content="https://www.facebook.com/a/posts/pfbid0x">"post_id":"5555555"', nick), '5555555');
   });
 
+  testWidgets('fetchUid: hỏi trùng thì tải một lần; trang thường chậm / không có UID thì lấy ở bản điện thoại', (t) async {
+    uidCache.clear();
+    final hosts = <String>[];
+    client = MockClient((r) async {
+      hosts.add(r.url.host);
+      if (r.url.host == 'www.facebook.com') await Future<void>.delayed(const Duration(seconds: 8));
+      return http.Response(r.url.host == 'm.facebook.com' ? nickHtml : 'login', 200);
+    });
+    var got = <String>[];
+    Future.wait([fetchUid(nick), fetchUid(nick)]).then((v) => got = v);
+    await t.pump(const Duration(milliseconds: 2100));
+    await t.pump();
+    expect(got, ['100012345678901', '100012345678901']);
+    expect(hosts, ['www.facebook.com', 'm.facebook.com']);
+    await t.pump(const Duration(seconds: 10));
+  });
+
   testWidgets('UidLine: tự lấy UID khi chọn link, đang gõ dở thì chưa hỏi', (t) async {
     uidCache.clear();
     var hits = 0;
@@ -62,7 +80,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 700));
     await t.pumpAndSettle();
     expect(find.text('UID: 100012345678901 ↗'), findsOneWidget);
-    expect(hits, 1);
+    expect(hits, 1); // bản đầu có UID thì không hỏi thêm
   });
 
   test('tin báo giá / đơn đang chạy có UID bấm được; UID chỉ để hiện không thành UID gửi Baostar', () async {
@@ -123,6 +141,8 @@ void main() {
       });
       client = mock;
       Cloud.data = {};
+      Cloud.uidWait = {};
+      SharedPreferences.setMockInitialValues({});
       await http.runWithClient(() => Cloud.load('tok'), () => mock);
     });
     Map line() => ((store['quotes']['value']['items'] as List).single as Map)['lines'][0] as Map;
@@ -174,6 +194,38 @@ void main() {
       expect(adds, hasLength(1));
     });
 
+    test('sureUid: chỉ số của trang cá nhân / Page trong link, không lấy mã bài', () {
+      expect(sureUid('https://www.facebook.com/profile.php?id=61597732722103'), '61597732722103');
+      expect(sureUid('https://www.facebook.com/11111111/posts/22222222'), '');
+      expect(sureUid(nick), '');
+    });
+
+    test('máy chủ bot khoá: vẫn đánh dấu cần UID, mở lại thì gửi lên', () async {
+      var locked = true;
+      final base = mock;
+      mock = client = MockClient((r) async => locked && r.url.host != 'smm.baostar.net' && !r.url.host.endsWith('facebook.com')
+          ? http.Response('{"message":"exceed_egress_quota"}', 402)
+          : http.Response.fromStream(await base.send(http.Request(r.method, r.url)..headers.addAll(r.headers)..bodyBytes = r.bodyBytes)));
+      await http.runWithClient(() async {
+        await setNeedsUid(['7'], true);
+        expect(needsUid('7', ''), isTrue);
+        expect(store['svc']['value']['uidServers'], isNull);
+        Cloud.uidWait = {}; // mở lại app: đọc từ bộ nhớ máy
+        await Cloud.load('tok').catchError((_) {});
+        expect(needsUid('7', ''), isTrue);
+        locked = false;
+        await Cloud.load('tok');
+        for (var i = 0; i < 50 && Cloud.uidWait.isNotEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(store['svc']['value']['uidServers'], {'7': true});
+        expect(store['svc']['value']['apiKey'], 'k');
+        expect(Cloud.uidWait, isEmpty);
+        expect(needsUid('7', ''), isTrue);
+      }, () => mock);
+      Cloud.uidWait = {};
+    });
+
     testWidgets('hộp UID: Lấy UID điền số, chưa có số thì không Mở thử / Dùng được; không lấy được thì dán tay', (t) async {
       Cloud.data = {
         'svc': {
@@ -198,15 +250,11 @@ void main() {
       ]);
       await t.pumpAndSettle();
       bool on(String s) => t.widget<ButtonStyleButton>(find.ancestor(of: find.text(s), matching: find.bySubtype<ButtonStyleButton>())).onPressed != null;
-      expect((on('Mở thử'), on('Dùng UID này')), (false, false));
-      await t.tap(find.text('Lấy UID'));
-      await t.pumpAndSettle();
       expect(find.text('100012345678901'), findsOneWidget);
       expect((on('Mở thử'), on('Dùng UID này')), (true, true));
       await t.tap(find.text('Dùng UID này'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Lấy UID'));
-      await t.pumpAndSettle();
+      expect((on('Mở thử'), on('Dùng UID này')), (false, false));
       expect(find.textContaining('Chưa tự lấy được'), findsOneWidget);
       await t.enterText(find.byType(TextField), '555555');
       await t.pump();
@@ -235,13 +283,12 @@ void main() {
         expect(adds.single['link'], nick);
         await t.tap(find.text('Lấy UID rồi tạo lại'));
         await settle();
-        await t.tap(find.text('Lấy UID'));
-        await settle();
         await t.tap(find.text('Dùng UID này'));
         await settle();
         expect(ids, ['9002']);
         expect(adds.last['link'], '100012345678901');
       }, () => mock);
     });
+
   });
 }
