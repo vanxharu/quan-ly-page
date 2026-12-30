@@ -345,6 +345,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
 
   Future<void> resend(Conversation c) async {
     if (busy) return; // chạm đúp lúc máy giật: chỉ gửi khách một lần
+    if (!await ensureBank(context) || !mounted || busy) return;
     setState(() => busy = true);
     try {
       await loadUids(linesOf(widget.q));
@@ -398,7 +399,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
               ),
             )
           else
-            const Text('Chưa có tài khoản ngân hàng trong Cài đặt hoá đơn (PC) nên không có QR.', style: TextStyle(color: Bs.text2)),
+            TextButton(onPressed: () async => await editBank(context) && mounted ? setState(() {}) : null, child: const Text('Chưa có tài khoản ngân hàng để tạo QR · Nhập')),
           FilledButton.icon(
             onPressed: busy || conv == null ? null : () => resend(conv),
             icon: const Icon(Icons.send),

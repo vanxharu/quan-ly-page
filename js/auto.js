@@ -485,10 +485,10 @@
         if (act === 'qp') return confirmAsk(c, `✅ Xác nhận đã nhận ${money(Math.max(0, qq.sell - (qq.paidAmount || 0)))} cho #${qq.payCode} (${qq.customer?.name || 'Khách'}) và TẠO ĐƠN trên Baostar (trừ tiền số dư)?`,
           async () => { const r = await S_().payAndCreate(id); if (r?.error) return '✗ ' + r.error; await log('orders', r.fail ? 'err' : 'ok', `📱 Telegram: #${qq.payCode} tạo ${r.ok}/${r.total} đơn${r.fail ? ', lỗi ' + r.fail : ''}`); return `🧾 #${qq.payCode}: tạo ${r.ok}/${r.total} đơn${r.fail ? ` · ⚠️ ${r.fail} lỗi (${r.last})` : ' ✓'}`; });
         if (act === 'qc') return confirmAsk(c, `❌ Huỷ báo giá #${qq.payCode} (${money(qq.sell)})?${qq.paidAmount ? ` Khách đã chuyển ${money(qq.paidAmount)}: nhớ hoàn tiền.` : ''}`, async () => { const r = await S_().cancel(id); return r.error ? '✗ ' + r.error : `Đã huỷ #${qq.payCode}.`; });
-        if (act === 'qs') { if (!qq.customerKey) return say(c, 'Báo giá này không gắn với khách nào trong hộp thư.'); const mm = await S_().quoteMessage(qq); return tgSendToCustomer(c, qq.customerKey, mm.text, mm.image); } }
+        if (act === 'qs') { if (!qq.customerKey) return say(c, 'Báo giá này không gắn với khách nào trong hộp thư.'); const mm = await S_().quoteMessage(qq); if (mm.noQr) return say(c, '✗ Chưa gửi khách: ' + mm.noQr); return tgSendToCustomer(c, qq.customerKey, mm.text, mm.image); } }
       if (['qn', 'qg', 'qx'].includes(act)) { const d = RC.q[k]; delete RC.q[k]; if (!d?.make) return say(c, 'Hết hạn, gửi lại link.'); if (act === 'qx') return say(c, '✖ Đã bỏ.');
         const qq = await d.make(); await log('orders', 'ok', `📱 Telegram: tạo báo giá #${qq.payCode} ${money(qq.sell)}`);
-        if (act === 'qg' && d.key) { const mm = await S_().quoteMessage(qq); await tgSendToCustomer(c, d.key, mm.text, mm.image); }
+        if (act === 'qg' && d.key) { const mm = await S_().quoteMessage(qq); if (mm.noQr) await say(c, '✗ Chưa gửi khách: ' + mm.noQr); else await tgSendToCustomer(c, d.key, mm.text, mm.image); }
         const kk = rid(); RC.q[kk] = qq.id;
         return say(c, `🧾 Đã tạo báo giá #${qq.payCode} · ${money(qq.sell)} · nội dung CK: ${qq.payCode}`, { reply_markup: kb([[B('✅ Đã nhận tiền → tạo đơn', 'qp|' + kk)]]) }); }
       // Bài đăng

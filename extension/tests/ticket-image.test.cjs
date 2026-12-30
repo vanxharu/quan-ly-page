@@ -17,6 +17,11 @@ const draw=async(o,kind,inv={})=>{drawn=[];const r=await ctx.App.image({customer
   const ln=(remains,status)=>({displayName:'Like',qty:1000,order:{qty:1000,startCount:0,remains,status}});
   assert.ok((await draw({lines:[ln(0,'done'),ln(1,'shipping')]},'progress')).t.has('99%'),'not 100% while one order still runs');
   assert.ok((await draw({lines:[ln(0,'done'),ln(0,'done')]},'done')).t.has('Đã chạy đủ'));
+  const pt=(await draw({lines:[ln(0,'done'),{...ln(400,'done'),order:{...ln(400,'done').order,svcStatus:'Partial'}},{...ln(9,'cancelled'),displayName:'Huỷ'}]},'done')).t;
+  for(const s of ['80%','600 / 1.000','Một phần'])assert.ok(pt.has(s),'partial order shows real count '+s);
+  assert.ok(!pt.has('100%')||!pt.has('Đã chạy đủ'));assert.ok(!pt.has('Huỷ'),'cancelled order is not drawn');
+  const long='Tăng Tương Tác,Tăng Follow,Tăng Like Facebook TikTok Uy Tín';
+  assert.ok([...(await draw({displayName:'Follow',qty:1,sell:5000,pageName:long},'quote')).t].join(' ').includes(long),'long Page name is not cut');
   const warr=async(items,kind)=>{drawn=[];await ctx.App.warr({at:1,name:'Lan',items},kind);return drawn;};
   const bu={link:'https://facebook.com/a',name:'Follow BH 30 ngày',qty:300,refill:[],bu:['b']},rf={...bu,qty:0,refill:['a'],bu:[]};
   const one=await warr([bu],'got');for(const s of ['Bảo hành','+300','#501','Đang bù'])assert.ok(one.includes(s),'warranty shows '+s);assert.ok(!one.join().includes('900'),'mã đơn cũ, không phải mã đơn bù');

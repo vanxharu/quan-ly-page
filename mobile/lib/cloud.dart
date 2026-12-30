@@ -80,6 +80,7 @@ class Cloud {
     uid = id;
     final p = await SharedPreferences.getInstance();
     if (gen != _gen) return;
+    bank = id.isEmpty ? {} : jsonDecode(p.getString('$_bankKey:$id') ?? '{}') as Map;
     ownerUnknown = id.isEmpty && p.getKeys().any((k) => k.startsWith('$waitKey:') || (k.startsWith('orderUnsaved:') && '${p.get(k)}'.contains('"_uid":')));
     // Đọc lại mỗi lần tải: luồng nhận chuyển khoản chạy ở isolate khác, phải thấy đơn màn chính vừa giữ trên máy.
     final wait = await _readWait().catchError((_) => _wait);
@@ -104,6 +105,18 @@ class Cloud {
     final id = '${(await fbGet('/me', userToken, {'fields': 'id'}))['id'] ?? ''}';
     if (id.isNotEmpty) await p.setString(_uidKey, '$tag$id');
     return id;
+  }
+
+  /// Tài khoản nhận tiền nhập trên điện thoại { bin, acc, holder }: dùng khi kho chưa có (máy chủ khoá, đăng nhập lại). Giữ theo uid, đăng xuất
+  /// không mất; người khác đăng nhập máy này không dùng nhầm. Kho có tài khoản của máy tính thì bản đó được dùng (xem [invoice]).
+  static Map bank = {};
+  static const _bankKey = 'bankInfo';
+  static Future<void> saveBank(Map b) async {
+    if (uid.isEmpty && token != null) await load(token!).catchError((_) {});
+    final id = uid;
+    if (id.isEmpty) throw ApiError('Chưa hỏi được Facebook đây là tài khoản nào nên chưa lưu được. Có mạng rồi bấm lại');
+    if (!await (await SharedPreferences.getInstance()).setString('$_bankKey:$id', jsonEncode(b))) throw ApiError('Không ghi được vào bộ nhớ máy');
+    if (id == uid) bank = b;
   }
 
   /// Chưa hỏi được uid mà máy còn giữ đơn đã ghi chủ: không biết có phải của tài khoản này, danh sách đơn có thể đang thiếu.
@@ -304,6 +317,7 @@ class Cloud {
     data = {};
     _wait = {};
     uid = '';
+    bank = {};
     _seed = {};
     ownerUnknown = false;
     token = null;

@@ -1631,10 +1631,12 @@
       box(L, M + 20, 60, 60, 30, '', '#fff', 3);
       const lx = R + 8 - th.logos.length * 48; th.logos.forEach((pl, i) => mark(pl, lx + i * 48, M + 93, 40));
       const sx = L + 76, tw = p.pill(tag, R, M + 59, th.c, '#fff', 24);
-      // Tên Page dài: thu nhỏ chữ trước, vẫn không vừa mới cắt.
-      let ns = 28; for (x.font = tkFont(800, ns); ns > 20 && x.measureText(shop).width > R - sx - tw - 20; x.font = tkFont(800, ns)) ns--;
-      text(fit(shop, R - sx - tw - 20, tkFont(800, ns)), sx, M + 60, '#fff', 800, ns);
-      const lw = text(label, L, M + 122, '#fff', 600, 24); if (code) { text('·', L + lw + 8, M + 122, '#fff', 600, 24); text(fit(code, lx - L - lw - 40, tkFont(600, 24)), L + lw + 24, M + 122, '#fff', 600, 24); }
+      // Tên Page dài: thu nhỏ một chút, vẫn không vừa thì viết hai dòng (không cắt mất tên).
+      const room = R - sx - tw - 20; let ns = 28; for (x.font = tkFont(800, ns); ns > 24 && x.measureText(shop).width > room; x.font = tkFont(800, ns)) ns--;
+      if (x.measureText(shop).width <= room) text(shop, sx, M + 60, '#fff', 800, ns);
+      else { ns = 22; let nl = p.wrap(shop, room, tkFont(800, ns)); while (nl.length > 2 && ns > 15) nl = p.wrap(shop, room, tkFont(800, --ns));
+        [nl[0], nl.slice(1).join(' ')].filter(Boolean).forEach((t, i, a) => text(fit(t, room, tkFont(800, ns)), sx, M + (a.length > 1 ? 46 + i * (ns + 5) : 60), '#fff', 800, ns)); }
+      const lw = text(label, L, M + 122, '#fff', 600, 24); if (code) { text('·', L + lw + 8, M + 122, '#fff', 600, 24); p.whole(code, L + lw + 24, M + 122, '#fff', 600, 24, lx - L - lw - 40); }
       p.whole(big, L, M + 212, th.a, 800, 84, R - L);
       let y = M + 254 + 20;
       for (const l of p.wrap(hello, R - L, tkFont(700, 26))) { y += 36; text(l, L, y, TK.ink, 700, 26); }
@@ -1680,16 +1682,17 @@
   // Ảnh báo tiến độ / hoàn thành: gọn, không có tiền. Thanh tiến độ to (đã lên / tổng, %), số ban đầu → hiện tại, trạng thái.
   async function progressImage(o, inv, kind) {
     const vn = n => Number(n || 0).toLocaleString('vi-VN'), who = o.customer?.name || 'bạn';
-    const items = tkItems(o);
-    const info = it => { const q = qtyOf(it.ord), d = doneOf(it.ord), st = it.ord.status === 'done' || kind === 'done' && !multi(o) ? 'done' : /pending/i.test(it.ord.svcStatus || '') ? 'wait' : 'run';
+    // Đơn huỷ không vẽ vào ảnh; đơn chạy một phần hiện đúng số đã lên, không ghi 100%.
+    const its = tkItems(o), live = its.filter(it => it.ord.status !== 'cancelled'), items = live.length ? live : its, part = it => /^partial$/i.test(it.ord.svcStatus || '') && num(it.ord.remains) > 0;
+    const info = it => { const q = qtyOf(it.ord), d = part(it) ? Math.max(0, q - num(it.ord.remains)) : doneOf(it.ord), st = part(it) ? 'part' : it.ord.status === 'done' || kind === 'done' && !multi(o) ? 'done' : /pending/i.test(it.ord.svcStatus || '') ? 'wait' : 'run';
       const start = it.ord.startCount != null ? num(it.ord.startCount) : it.ord.baseCount ?? null, real = o._real && items.length === 1 ? o._real.v : null;
       // Số thật trên trang (đã chụp) mới hơn số Baostar báo: đã lên = số thật − số ban đầu.
       const dd = st === 'done' ? q : real != null && start != null ? Math.min(q, Math.max(d ?? 0, real - start)) : d;
       const pct = st === 'done' ? 100 : dd != null && q ? Math.min(100, Math.floor(dd / q * 100)) : 0; return { q, d: dd, pct, st, start, real }; };
-    const all = items.map(it => ({ ...it, ...info(it) })), one = all.length === 1, done = kind === 'done' || all.every(m => m.st === 'done');
+    const all = items.map(it => ({ ...it, ...info(it) })), one = all.length === 1, done = kind === 'done' || all.every(m => m.st === 'done' || m.st === 'part'), full = done && !all.some(m => m.st === 'part');
     // Nhiều đơn: % chung = trung bình các đơn, làm tròn xuống để chưa xong hết thì không hiện 100%.
-    const pct = done ? 100 : Math.floor(all.reduce((t, m) => t + m.pct, 0) / all.length);
-    const ST = { done: ['Hoàn thành', '#fff', ''], run: ['Đang chạy', TK.ink, TK.yellow], wait: ['Chờ chạy', TK.gray, TK.line] };
+    const pct = full ? 100 : Math.floor(all.reduce((t, m) => t + m.pct, 0) / all.length);
+    const ST = { done: ['Hoàn thành', '#fff', ''], part: ['Một phần', TK.ink, TK.yellow], run: ['Đang chạy', TK.ink, TK.yellow], wait: ['Chờ chạy', TK.gray, TK.line] };
     const track = (p, y, m) => { const { x, L, R } = p, w = R - L - 28, cx = L + 14 + w * m.pct / 100; if (!p.draw) return;
       const th = tkPlat(m) ? TKP[tkPlat(m)] : p.th, k = tkIcon(m);
       p.box(L + 14, y + 27, w, 10, 5, th.b); if (m.pct) p.box(L + 14, y + 27, w * m.pct / 100, 10, 5, th.bar);
@@ -1697,7 +1700,7 @@
       x.strokeStyle = x.fillStyle = TK.ink; x.beginPath();
       if (m.st === 'done') { x.lineWidth = 6; x.lineCap = x.lineJoin = 'round'; x.moveTo(cx - 13, y + 33); x.lineTo(cx - 4, y + 42); x.lineTo(cx + 13, y + 23); x.stroke(); }
       else { x.arc(cx, y + 32, 10, 0, Math.PI * 2); x.fill(); } };
-    const dataUrl = await ticket(o, inv, { items, tag: done ? 'Hoàn thành' : 'Tiến độ đơn', code: docCode(o, kind), label: done ? 'Đã chạy đủ' : one && all[0].st === 'wait' ? 'Chờ chạy' : 'Đã chạy được', big: pct + '%',
+    const dataUrl = await ticket(o, inv, { items, tag: done ? 'Hoàn thành' : 'Tiến độ đơn', code: docCode(o, kind), label: full ? 'Đã chạy đủ' : one && all[0].st === 'wait' ? 'Chờ chạy' : 'Đã chạy được', big: pct + '%',
       hello: done ? `Đơn của ${who} chạy xong rồi nha!` : `${who} ơi, đơn đang chạy tới đây rồi nè!`,
       main: (p, y) => { const { L, R } = p;
         for (const m of all) {
@@ -1708,7 +1711,7 @@
           if (!one) { y += 30; p.text(`${vn(m.d)} / ${vn(m.q)}`, L, y, TK.ink, 800, 24); p.text(m.pct + '%', R, y, p.th.c, 800, 24, 'right'); y += 22; continue; }
           if (m.start != null) { const cells = [['Ban đầu', m.start, L, 'left'], [m.real != null ? 'Hiện tại (số thật)' : 'Hiện tại', m.real ?? m.start + (m.d || 0), 360, 'center'], ['Mục tiêu', m.start + m.q, R, 'right']];
             for (const [k, v, tx, al] of cells) { p.text(k, tx, y + 36, TK.gray, 600, 22, al); p.text(vn(v), tx, y + 74, TK.ink, 800, 32, al); } y += 84; }
-          else if (m.st !== 'done') for (const l of p.wrap(m.st === 'wait' ? 'Hệ thống đang xếp đơn, thường bắt đầu chạy trong ít phút' : 'Đang cập nhật số ban đầu…', R - L, tkFont(600, 22))) { y += 32; p.text(l, L, y, TK.gray, 600, 22); }
+          else if (m.st === 'wait' || m.st === 'run') for (const l of p.wrap(m.st === 'wait' ? 'Hệ thống đang xếp đơn, thường bắt đầu chạy trong ít phút' : 'Đang cập nhật số ban đầu…', R - L, tkFont(600, 22))) { y += 32; p.text(l, L, y, TK.gray, 600, 22); }
         } return y; },
       stub: (p, y) => { const m = all[0], at = done && (o.completedAt || o.lines?.map(l => l.order?.completedAt || 0).reduce((a, b) => Math.max(a, b), 0));
         if (one) { y = p.row('Đã lên', `${vn(m.d)} / ${vn(m.q)} ${LABEL[metricOf(String(m.name))] || ''}`.trim(), y + 26) + 18; }
@@ -1806,6 +1809,8 @@
         return y; } });
     return { dataUrl, qrMissing: hasPay && !qr };
   }
+  // Vì sao ảnh báo giá không có mã QR ('' = có).
+  const noQrOf = (inv, r) => !inv.acc || !inv.bin ? 'chưa có tài khoản ngân hàng nên ảnh không có mã QR. Nhập ở Dịch vụ › Cài đặt › Hoá đơn gửi khách.' : r?.qrMissing ? 'không tải được mã QR (kiểm tra mạng hoặc số tài khoản), thử lại sau ít phút.' : '';
   async function invoiceDialog(o, kind = 'new') {
     const inv = (await settings()).invoice || {};
     const dlg = h('dialog', { className: 'svc-dialog svc-invoice', onclose: () => dlg.remove() });
@@ -1821,7 +1826,7 @@
     const snapNow = async () => { if (!window.metaDesktop?.svcSnap || !['quote', 'progress', 'done', 'paid', 'new'].includes(kind) || !(o.link || o.lines?.some(l => l.link))) return;
       const keep = hint.textContent; hint.textContent = (keep ? keep + ' ' : '') + '📸 Đang chụp ảnh thực tế của link khách…';
       const r = await invoiceImage(o, inv, kind).catch(() => null);
-      if (r?.snapped) { image = r.dataUrl; img.src = image; hint.textContent = keep + (keep ? ' ' : '') + '📸 Đã ghép ảnh thực tế.';
+      if (r?.snapped) { image = r.dataUrl; if (needQr) noQr = noQrOf(inv, r); img.src = image; hint.textContent = keep + (keep ? ' ' : '') + '📸 Đã ghép ảnh thực tế.';
         // Tin chữ chưa sửa tay → viết lại theo số thật trên trang (vd "đã lên 17/500", "Số thật trên trang: 63 follower").
         const o2 = ['paid', 'new', 'quote'].includes(kind) ? null : withReal(o, r.real);
         if (r.real && !o2 && ['paid', 'new', 'quote'].includes(kind)) saveBase(o, r.real).catch(() => {}); // số gốc luôn lưu vào đơn; ảnh đã ghi số gốc nên chữ ngắn không thêm
@@ -1833,12 +1838,15 @@
         if (o2 && text.value === text.dataset.orig) { const line = `• Số thật trên trang lúc ${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}: ${r.real.v.toLocaleString('vi-VN')} ${LABEL[r.real.key] || ''}`, t0 = invoiceText(o2, inv, kind), cut = t0.indexOf('\n\n');
           text.value = cut > 0 ? t0.slice(0, cut) + '\n' + line + t0.slice(cut) : t0 + '\n' + line; text.dataset.orig = text.value; hint.textContent += ' Tin chữ đã cập nhật theo số thật.'; } }
       else hint.textContent = keep + (keep ? ' ' : '') + `📸 Không chụp được ảnh thực tế (${r?.snapError || 'lỗi'}), gửi ảnh phiếu thôi.`; };
-    const render = async () => { hint.textContent = 'Đang vẽ ảnh hoá đơn…'; const r = await invoiceImage(o, inv, kind, { snap: false }); image = r.dataUrl; img.src = image; setTimeout(() => snapNow(), 0);
+    const needQr = hasPayBlock(kind) && amountDue(o) > 0; let noQr = '';
+    const render = async () => { hint.textContent = 'Đang vẽ ảnh hoá đơn…'; const r = await invoiceImage(o, inv, kind, { snap: false }); noQr = needQr ? noQrOf(inv, r) : ''; image = r.dataUrl; img.src = image; setTimeout(() => snapNow(), 0);
       hint.textContent = [r.qrMissing ? 'Không tải được mã QR (kiểm tra mạng hoặc số tài khoản); đơn vẫn có thông tin chuyển khoản.' : '', !inv.acc && hasPayBlock(kind) ? 'Chưa có thông tin thanh toán: thêm ở Dịch vụ › Cài đặt › Hoá đơn gửi khách.' : ''].filter(Boolean).join(' '); };
     const openKey = App.inbox?.openKey?.() || '', canSend = o.customerKey && openKey === o.customerKey;
     const sendBtn = h('button', { type: 'button', className: 'btn btn-primary', textContent: '📨 Gửi cho khách', disabled: !canSend,
       title: canSend ? 'Gửi chữ + ảnh vào hội thoại đang mở' : 'Mở hội thoại của khách này trong Hộp thư để gửi thẳng; hoặc Copy / Tải ảnh',
       onclick: async () => { sendBtn.disabled = true; sendBtn.textContent = 'Đang gửi…';
+        // Ảnh còn phải thu tiền mà thiếu QR: vẽ lại một lần, vẫn thiếu thì báo chứ không gửi.
+        if (noQr && withImg.checked) { await render().catch(() => {}); if (noQr) { sendBtn.disabled = false; sendBtn.textContent = '📨 Gửi cho khách'; return toast('Chưa gửi: ' + noQr, 9000); } }
         let ok = await App.inbox.compose({ key: o.customerKey, text: text.value.trim(), image: withImg.checked ? image : '' });
         // Ảnh không vào được Business Suite (chưa gửi gì): hỏi gửi chữ trước, ảnh gửi tay bằng Copy ảnh.
         if (ok !== true && withImg.checked && /ảnh/i.test(String(ok)) && !/Chữ đã gửi/.test(String(ok)) && confirm(`${ok}\n\nGửi riêng phần chữ (không kèm ảnh) ngay bây giờ?`)) {
@@ -3466,7 +3474,7 @@
     async cancel(id) { const q = (await quotes()).find(x => x.id === id); if (!q) return { error: 'Báo giá không còn.' };
       await dropQuote(q.id); orderedCache = null; if (q.customerKey) App.crm?.update?.(q.customerKey, { orderStatus: '' }).catch(() => {}); App.tabs.services?.refresh?.(); App.inbox?.orderChanged?.(); return { ok: true, q }; },
     preview: (ctx, links) => bulkDialog({ ...ctx, headless: true }, links),
-    async quoteMessage(q) { await loadUids(q); const s = await settings(), inv = s.invoice || {}; const img = await invoiceImage(q, inv, 'quote').catch(() => null); return { text: img?.dataUrl ? shortText(q, inv, 'quote') : invoiceText(q, inv, 'quote'), image: img?.dataUrl || '' }; },
+    async quoteMessage(q) { await loadUids(q); const s = await settings(), inv = s.invoice || {}; const img = await invoiceImage(q, inv, 'quote').catch(() => null); return { text: img?.dataUrl ? shortText(q, inv, 'quote') : invoiceText(q, inv, 'quote'), image: img?.dataUrl || '', noQr: noQrOf(inv, img) }; },
     async orders(days = 3) { return (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && Date.now() - o.at < days * 864e5).sort((a, b) => b.at - a.at); },
     async stats() {
       const os = (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && o.status !== 'cancelled' && !o.warrantyFor), d0 = new Date(); d0.setHours(0, 0, 0, 0);

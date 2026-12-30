@@ -1,0 +1,16 @@
+TÍNH NĂNG MỚI
+• Nhập tài khoản nhận tiền **ngay trên điện thoại**: bấm Gửi báo giá mà điện thoại chưa có tài khoản ngân hàng, app mở bảng để chọn ngân hàng, nhập số tài khoản và tên. Nhập một lần, các báo giá sau tự có mã QR.
+
+SỬA LỖI
+• Ảnh báo giá thiếu mã QR:
+Trước: Điện thoại chưa có tài khoản ngân hàng thì ảnh báo giá vẫn gửi cho khách mà không có mã QR.
+Sau: App hỏi tài khoản trước rồi mới gửi báo giá, nên ảnh nào cũng có **mã QR**.
+• Tên Page trên ảnh gửi khách:
+Trước: Tên Page dài bị cắt ở đầu ảnh.
+Sau: Tên dài được viết thành hai dòng nên hiện đủ.
+• Mã đơn trên ảnh gửi khách:
+Trước: Ảnh có nhiều đơn hoặc nhiều nền tảng thì mã đơn bị cắt giữa chừng.
+Sau: Mã đơn hiện đủ; quá 4 đơn thì ghi 4 mã đầu và số đơn còn lại, ví dụ "+3".
+• Ảnh tiến độ một đơn:
+Trước: Đơn chưa có số ban đầu thì ảnh không nói gì thêm, và không ghi đơn vị.
+Sau: Ảnh ghi rõ đơn đang xếp hàng hay đang cập nhật số, và ghi đơn vị như follower, lượt thích.

@@ -6,12 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
+import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/ticket.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   final px = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
-  final page = FbPage('1', 'Shop Tăng Tương Tác Facebook TikTok Giá Rẻ', 'tok', 'https://pic.test/a.png');
+  final page = FbPage('1', 'Tăng Tương Tác,Tăng Follow,Tăng Like Facebook TikTok Uy Tín', 'tok', 'https://pic.test/a.png');
   final at = DateTime(2026, 12, 23, 5, 52).millisecondsSinceEpoch;
   Map l(String n, int q, int s, [String u = 'https://www.facebook.com/lan.nguyen']) => {'displayName': n, 'serviceName': 'x', 'qty': q, 'sell': s, 'link': u};
   Map quote([Map x = const {}]) => {
@@ -179,8 +181,26 @@ void main() {
       expect(sent, ['qr']);
       sent.clear();
       Cloud.data = {};
-      await sendQuoteTicket(c, quote());
-      expect(sent, ['png'], reason: 'chưa có tài khoản ngân hàng vẫn gửi ảnh báo giá, không có QR');
+      await expectLater(sendQuoteTicket(c, quote()), throwsA(isA<ApiError>()));
+      expect(sent, isEmpty, reason: 'chưa có tài khoản ngân hàng: báo người bán, không gửi ảnh thiếu QR');
     });
+  });
+
+  test('tài khoản nhập trên điện thoại: dùng khi kho chưa có, kho có thì theo kho, mỗi người dùng một bản', () async {
+    SharedPreferences.setMockInitialValues({});
+    addTearDown(() {
+      Cloud.uid = '';
+      Cloud.bank = {};
+    });
+    Cloud.uid = 'u1';
+    final pc = Cloud.data;
+    Cloud.data = {};
+    expect(hasBank, false);
+    await Cloud.saveBank({'bin': '970436', 'acc': '0123', 'holder': 'LAN'});
+    expect(hasBank, true);
+    expect(qrUrl(invoice, quote()), contains('970436-0123'));
+    Cloud.data = pc;
+    expect(invoice['bin'], '970422');
+    expect((await SharedPreferences.getInstance()).getKeys(), {'bankInfo:u1'});
   });
 }
