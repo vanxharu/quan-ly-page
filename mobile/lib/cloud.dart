@@ -81,6 +81,7 @@ class Cloud {
     final p = await SharedPreferences.getInstance();
     if (gen != _gen) return;
     bank = id.isEmpty ? {} : jsonDecode(p.getString('$_bankKey:$id') ?? '{}') as Map;
+    _copyBank();
     ownerUnknown = id.isEmpty && p.getKeys().any((k) => k.startsWith('$waitKey:') || (k.startsWith('orderUnsaved:') && '${p.get(k)}'.contains('"_uid":')));
     // Đọc lại mỗi lần tải: luồng nhận chuyển khoản chạy ở isolate khác, phải thấy đơn màn chính vừa giữ trên máy.
     final wait = await _readWait().catchError((_) => _wait);
@@ -89,6 +90,7 @@ class Cloud {
     data = _withWait(data);
     final r = await server('vault_get', {'userToken': userToken, 'have': _have()}, timeout: vaultTimeout);
     _merge(r['data'] as Map? ?? {}, userToken, gen);
+    if (gen == _gen) _copyBank();
     if (_wait.isNotEmpty) _serial(_sendWait).ignore(); // máy chủ đã mở lại
   }
 
@@ -110,6 +112,15 @@ class Cloud {
   /// Tài khoản nhận tiền nhập trên điện thoại { bin, acc, holder }: dùng khi kho chưa có (máy chủ khoá, đăng nhập lại). Giữ theo uid, đăng xuất
   /// không mất; người khác đăng nhập máy này không dùng nhầm. Kho có tài khoản của máy tính thì bản đó được dùng (xem [invoice]).
   static Map bank = {};
+
+  /// Chép tài khoản cài trên máy tính sang [bank]: đăng nhập lại đúng lúc máy chủ khoá thì kho trên máy đã xoá, báo giá vẫn có mã QR.
+  static void _copyBank() {
+    final v = part('svc')['invoice'];
+    if (uid.isEmpty || v is! Map || '${v['bin'] ?? ''}'.isEmpty || '${v['acc'] ?? ''}'.isEmpty) return;
+    final b = {for (final k in const ['bin', 'acc', 'holder']) k: '${v[k] ?? ''}'};
+    if (jsonEncode(b) != jsonEncode(bank)) saveBank(b).ignore();
+  }
+
   static const _bankKey = 'bankInfo';
   static Future<void> saveBank(Map b) async {
     if (uid.isEmpty && token != null) await load(token!).catchError((_) {});

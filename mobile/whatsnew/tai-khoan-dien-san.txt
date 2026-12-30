@@ -1,0 +1,4 @@
+SỬA LỖI
+• Tài khoản nhận tiền khi gửi báo giá:
+Trước: Tài khoản đã cài trên máy tính vẫn mất khỏi điện thoại nếu đăng nhập lại lúc máy chủ đang khoá, app bắt nhập lại từ đầu.
+Sau: Bảng hỏi tài khoản **điền sẵn** tài khoản của shop, bạn chỉ xem lại rồi bấm Lưu. Từ nay điện thoại giữ riêng một bản, đăng nhập lại không mất.

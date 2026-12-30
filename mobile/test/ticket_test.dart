@@ -202,5 +202,16 @@ void main() {
     Cloud.data = pc;
     expect(invoice['bin'], '970422');
     expect((await SharedPreferences.getInstance()).getKeys(), {'bankInfo:u1'});
+    // Đang có tài khoản của máy tính: chép sang máy, kho mất (đăng nhập lại lúc máy chủ khoá) vẫn còn.
+    SharedPreferences.setMockInitialValues({'vaultUid': '${'t'.hashCode.toRadixString(16)}|u1'});
+    Cloud.token = 't';
+    Cloud.data = pc;
+    client = MockClient((_) async => http.Response('{"message":"khoá"}', 402));
+    await Cloud.load('t').catchError((_) {});
+    await pumpEventQueue();
+    Cloud.data = {};
+    await Cloud.load('t').catchError((_) {});
+    expect((invoice['bin'], invoice['acc'], invoice['holder']), ('970422', '19012345678901234567', 'NGUYEN VAN A'));
+    Cloud.token = null;
   });
 }

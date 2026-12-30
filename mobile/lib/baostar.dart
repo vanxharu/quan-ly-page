@@ -111,6 +111,12 @@ Map get invoice {
 
 bool _bankOk(Map v) => '${v['bin'] ?? ''}'.isNotEmpty && '${v['acc'] ?? ''}'.isNotEmpty;
 bool get hasBank => _bankOk(invoice);
+
+/// Đang dùng tài khoản cài trên máy tính: sửa ở máy tính, không sửa trên điện thoại.
+bool get bankFromPc => _bankOk(Cloud.part('svc')['invoice'] as Map? ?? {});
+
+/// Tài khoản của shop, đang có trong kịch bản "Hướng dẫn chuyển khoản" (sampleFlows): điền sẵn vào bảng, chủ shop xem đúng thì bấm Lưu.
+const shopBank = {'bin': '970416', 'acc': '83301', 'holder': 'NGUYEN HUU VAN'};
 const noBankMsg = 'Chưa có tài khoản ngân hàng nên ảnh báo giá không có mã QR. Nhập tài khoản rồi gửi lại';
 
 /// Gọi trước khi gửi báo giá: chưa có tài khoản ngân hàng thì hỏi ngay. false = chưa nhập, không gửi gì cho khách.
@@ -125,8 +131,9 @@ class _BankSheet extends StatefulWidget {
 }
 
 class _BankSheetState extends State<_BankSheet> {
-  late String? bin = banks.containsKey(invoice['bin']) ? '${invoice['bin']}' : null;
-  late final acc = TextEditingController(text: '${invoice['acc'] ?? ''}'), holder = TextEditingController(text: '${invoice['holder'] ?? ''}');
+  final Map had = hasBank ? invoice : shopBank;
+  late String? bin = banks.containsKey(had['bin']) ? '${had['bin']}' : null;
+  late final acc = TextEditingController(text: '${had['acc'] ?? ''}'), holder = TextEditingController(text: '${had['holder'] ?? ''}');
   String err = '';
   bool saving = false;
 
@@ -165,7 +172,7 @@ class _BankSheetState extends State<_BankSheet> {
         children: [
           const Text('Tài khoản nhận tiền', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
-          const Text('Điện thoại chưa có tài khoản này nên chưa tạo được mã QR. Nhập một lần, các báo giá sau tự có QR.', style: TextStyle(color: Bs.text2)),
+          const Text('Khách sẽ chuyển tiền vào đây khi quét mã QR. Xem đúng tài khoản rồi bấm Lưu, các báo giá sau không hỏi lại.', style: TextStyle(color: Bs.text2)),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             initialValue: bin,
@@ -4107,7 +4114,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                     ),
                   ),
                   // Tài khoản của máy tính thì sửa ở máy tính; đang dùng bản nhập trên điện thoại (hoặc chưa có) thì sửa ở đây.
-                  if (stepNames.isEmpty && !widget.own && (!hasBank || Cloud.bank['acc'] == invoice['acc']))
+                  if (stepNames.isEmpty && !widget.own && !bankFromPc)
                     TextButton(
                       onPressed: busy ? null : () async => await editBank(context) && mounted ? setState(() => msg = '') : null,
                       child: Text(
