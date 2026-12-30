@@ -89,6 +89,9 @@ class Session extends ChangeNotifier {
   Future<void> refreshVault() async {
     try {
       await Cloud.load(token!);
+    } on ApiError catch (e) {
+      if (e.locked) await Cloud.seedTemplates().catchError((_) {}); // không tải được thì lần sau thử lại
+      rethrow;
     } finally {
       if (Cloud.data.isNotEmpty) {
         vault = Vault.fromData(Cloud.data);
