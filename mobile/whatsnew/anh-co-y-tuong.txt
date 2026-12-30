@@ -1,0 +1,8 @@
+TÍNH NĂNG MỚI
+• **Ảnh AI có ý tưởng riêng cho từng bài**: app vẫn gửi cả bài viết cho AI vẽ, nay yêu cầu AI nghĩ một hình ảnh ẩn dụ như áp phích quảng cáo, không vẽ cảnh chung chung.
+• **Tiêu đề ngắn trên ảnh**: AI đặt một tiêu đề khoảng 3 đến 7 từ cho ảnh. Chữ to nằm phía trên, cùng tông màu với hình, từ quan trọng có khối màu, số điện thoại là nhãn nhỏ ở góc dưới.
+
+SỬA LỖI
+• Chữ trên ảnh dài và trông như dán vào
+Trước: app chép nguyên câu đầu của bài, dài tới 4 dòng, đè lên dải tối ở đáy ảnh.
+Sau: ảnh có tiêu đề mới thật ngắn; khi AI không đặt được tiêu đề thì app lấy câu đầu rút còn tối đa 60 ký tự.

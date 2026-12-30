@@ -20,6 +20,14 @@ Future<Uint8List> _plain(int w, int h) async {
   return (await (await rec.endRecording().toImage(w, h)).toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
 }
 
+/// Trả lời riêng lượt đặt tiêu đề (chạy song song với lúc vẽ), các lượt khác giao cho [f].
+final _titles = <String>[];
+MockClient _cf(Future<http.Response> Function(http.Request) f) => MockClient((r) async {
+      if (!r.body.contains('Đặt tiêu đề')) return f(r);
+      _titles.add(jsonDecode(r.body)['messages'][0]['content'] as String);
+      return http.Response.bytes(utf8.encode('{"result":{"response":"Khách *đi đâu*?"}}'), 200);
+    });
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -30,21 +38,23 @@ void main() {
     expect(imageHeadline('🔥 #MẹoHay\n✨ **Ba cách giữ khách quen** 🎉 #KinhDoanh\nNội dung'), 'Ba cách giữ khách quen');
     expect(imageHeadline('Đừng vội giảm giá khi quán vắng. ${'Hãy hỏi khách trước. ' * 6}'), 'Đừng vội giảm giá khi quán vắng.');
     final long = imageHeadline('chữ tiếng Việt ' * 20);
-    expect(long.length, lessThanOrEqualTo(121));
+    expect(long.length, lessThanOrEqualTo(61));
     expect(long, endsWith('…'));
     expect(imageHeadline('#mot #hai'), '');
+    expect(['**Tiêu đề: Đăng đều *vẫn ế*?**', '"Đăng đều **vẫn ế**"\nGiải thích', 'Đăng *đều', 'dài ' * 30, '123'].map(imageTitleOf), ['Đăng đều *vẫn ế*?', 'Đăng đều *vẫn ế*', 'Đăng đều', '', '']);
     expect(imagePhone(defaultImagePrompt), '0899779488');
     expect(imagePhone('mã 10899779488123'), '');
   });
 
   test('sends the whole post with the content rules straight to the image model', () async {
     final seen = <http.Request>[], img = await _plain(1280, 1024);
-    gptClient = MockClient((r) async {
+    gptClient = _cf((r) async {
       seen.add(r);
       return http.Response(jsonEncode({'success': true, 'result': {'image': base64Encode(img)}}), 200);
     });
     final out = await gptMakeImage(s, 'Bài mẫu');
     expect(seen.map((r) => r.url.path.split('/ai/run/').last), [cfImageModels.first.$1]);
+    expect(_titles.single, allOf(startsWith(cfTitleAsk), contains('Bài mẫu'), endsWith(safePostRules)));
     expect(seen.every((r) => r.headers['authorization'] == 'Bearer token_token_token_token'), isTrue);
     expect(seen[0].headers['content-type'], startsWith('multipart/form-data'));
     expect(utf8.decode(seen[0].bodyBytes), allOf(contains('Bài mẫu'), contains(cfWholeRules), contains(safeImageRules), contains('name="width"')));
@@ -54,7 +64,7 @@ void main() {
 
   test('chosen model: JSON body, raw image bytes accepted', () async {
     final seen = <http.Request>[], img = await _plain(1024, 832);
-    gptClient = MockClient((r) async {
+    gptClient = _cf((r) async {
       seen.add(r);
       return http.Response.bytes(img, 200, headers: {'content-type': 'image/png'});
     });
@@ -70,7 +80,7 @@ void main() {
 
   test('paid model: GPT gets the full image prompt, the picture is downloaded from the returned link', () async {
     final seen = <http.Request>[], img = await _plain(1280, 1024);
-    gptClient = MockClient((r) async {
+    gptClient = _cf((r) async {
       seen.add(r);
       return seen.length == 1 ? http.Response('{"result":{"image":"https://x.example/a.jpg"},"state":"Completed"}', 200) : http.Response.bytes(img, 200);
     });
@@ -103,11 +113,11 @@ void main() {
 
   test('daily quota is not retried, busy is', () async {
     var n = 0;
-    gptClient = MockClient((_) async => http.Response('{"success":false,"errors":[{"code":3036,"message":"daily"}]}', (n++, 429).$2));
+    gptClient = _cf((_) async => http.Response('{"success":false,"errors":[{"code":3036,"message":"daily"}]}', (n++, 429).$2));
     await expectLater(cfMakeImage(s, 'x'), throwsA(isA<GptError>().having((e) => e.message, 'message', contains('7 giờ sáng'))));
     expect(n, 1);
     n = 0;
-    gptClient = MockClient((_) async => ++n == 1 ? http.Response('{"errors":[{"code":3040}]}', 429) : http.Response('{"errors":[{"code":10000,"message":"Authentication error"}]}', 401));
+    gptClient = _cf((_) async => ++n == 1 ? http.Response('{"errors":[{"code":3040}]}', 429) : http.Response('{"errors":[{"code":10000,"message":"Authentication error"}]}', 401));
     await expectLater(cfMakeImage(s, 'x'), throwsA(isA<GptError>().having((e) => e.message, 'message', contains('mã API'))));
     expect(n, 2);
   });
@@ -149,7 +159,7 @@ void main() {
     final seen = <http.Request>[];
     var img = await _plain(1152, 864);
     var status = 200;
-    gptClient = MockClient((r) async {
+    gptClient = _cf((r) async {
       seen.add(r);
       if (r.url.host == 'apihub.agnes-ai.com') {
         return http.Response(status == 200 ? jsonEncode({'data': [{'url': null, 'b64_json': base64Encode(img)}]}) : '{"error":{"message":"x"}}', status);
@@ -166,8 +176,9 @@ void main() {
     img = Uint8List.fromList([...img, ...List.generate(6 << 20, (i) => i * i % 251)]);
     seen.clear();
     await draw();
-    expect((seen.length, cfLive.value.first.ok, cfLive.value.first.gotBrief), (1, true, 'Ảnh'));
-    expect(cfLive.value.first.got, contains('KB]'));
+    final row = cfLive.value.firstWhere((x) => x.step == 'Vẽ ảnh bằng Agnes');
+    expect((seen.length, row.ok, row.gotBrief), (1, true, 'Ảnh'));
+    expect(row.got, contains('KB]'));
     final good = img;
     img = Uint8List.fromList([1, 2, 3]);
     await expectLater(draw(), throwsA(anything));
@@ -210,13 +221,15 @@ void main() {
     await expectLater(cfMakeImage(GptSettings(cloudImage: true), 'x'), throwsA(isA<GptError>()));
   });
 
-  test('caption is drawn at the bottom only', () async {
+  test('headline block on top, phone tag at the bottom, the middle of the picture untouched', () async {
     final f = FontLoader('Be Vietnam Pro')..addFont(rootBundle.load('fonts/BeVietnamPro-ExtraBold.ttf'));
     await f.load();
-    final img = (await (await ui.instantiateImageCodec(await captionImage(await _plain(640, 512), 'Ba cách giữ khách quen quay lại quán mỗi tuần', '0899779488'))).getNextFrame()).image;
+    final img = (await (await ui.instantiateImageCodec(await captionImage(await _plain(640, 512), '*Đăng đều* vẫn không ai mua?', '0899779488'))).getNextFrame()).image;
     final px = (await img.toByteData())!;
     int at(int x, int y) => px.getUint32((y * 1280 + x) * 4);
-    expect(at(640, 100), 0x3388CCFF);
-    expect(at(1270, 1010), isNot(0x3388CCFF));
+    expect(at(60, 70), 0xFFD23FFF); // khối màu sau từ nhấn mạnh
+    expect(at(640, 600), 0x3388CCFF);
+    expect(at(1270, 1010), 0x3388CCFF);
+    expect(at(70, 900), 0x0B1530FF);
   });
 }
