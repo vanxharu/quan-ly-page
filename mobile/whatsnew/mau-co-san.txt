@@ -1,2 +1,3 @@
 TÍNH NĂNG MỚI
-• **Có sẵn 15 mẫu tin** khi máy chủ bot bị khoá: bảng giá Facebook, TikTok, Instagram, YouTube (kèm ảnh), combo, mắt livestream, chào khách… Mở Tin mẫu trong khung chat là chọn gửi được. Mẫu bạn tự thêm hoặc sửa trên máy tính sẽ về khi máy chủ mở lại, không bị trùng.
+• **Có sẵn 15 mẫu tin** khi máy chủ bot bị khoá: bảng giá Facebook, TikTok, Instagram, YouTube (kèm ảnh), combo, chào khách… Đây là bộ gốc của app, nên xem lại giá trước khi gửi khách.
+• **Lấy mẫu từ máy tính** không cần máy chủ: trên máy tính mở Mẫu tin, bấm Chuyển sang điện thoại rồi gửi tệp qua Zalo. Trên điện thoại mở Tin mẫu trong khung chat, bấm Lấy mẫu từ máy tính và chọn tệp đó. Máy chủ mở lại thì không bị trùng mẫu.

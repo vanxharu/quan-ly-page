@@ -20,6 +20,8 @@ import 'fake_vault.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   Map<String, dynamic> store = {};
+  late Directory dir;
+  var echo = true; // false: vault_set chỉ trả phần khác bản máy gửi, như fb-admin
   var locked = false, offline = false, adds = 0;
   Map<String, dynamic> list(List<Map> items) => {
     'at': 5,
@@ -54,7 +56,8 @@ void main() {
   Future<void> settle() => Future.delayed(const Duration(milliseconds: 50));
 
   setUp(() async {
-    final dir = Directory.systemTemp.createTempSync('khoa');
+    echo = true;
+    dir = Directory.systemTemp.createTempSync('khoa');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => dir.path);
     addTearDown(() => dir.deleteSync(recursive: true));
     FlutterSecureStorage.setMockInitialValues({'baostarKey': 'k'});
@@ -74,6 +77,7 @@ void main() {
       if (locked) return http.Response('{"message":"exceed_egress_quota"}', 402);
       final b = jsonDecode(r.body) as Map;
       if (b['action'] == 'vault_set') applyParts(store, b['parts']);
+      if (b['action'] == 'vault_set' && !echo) return http.Response('{"data":{}}', 200);
       return http.Response(jsonEncode({'data': store}), 200, headers: {'content-type': 'application/json; charset=utf-8'});
     });
     await Cloud.clearCache();
@@ -238,6 +242,45 @@ void main() {
       expect((by['a'], by['b']), ('1', 'ĐT sửa'));
     });
 
+    test('tệp mẫu từ máy tính: thay bộ có sẵn, giữ mẫu tạo trên điện thoại, còn sau khi tắt app, không đè máy tính khi mở lại', () async {
+      locked = true;
+      await restart({});
+      await Cloud.seedTemplates();
+      await Cloud.saveTemplates(upsert: [{'id': 'dt', 'content': 'mới'}]);
+      for (final bad in ['x', '[]', '{"templates":[{"id":"a"}]}', '{"app":"mau-tin-may-tinh","templates":[]}']) {
+        await expectLater(Cloud.importTemplates(bad), throwsA(isA<ApiError>()));
+      }
+      final file = jsonEncode({'app': 'mau-tin-may-tinh', 'templates': [{'id': 'a', 'content': 'giá PC'}, {'id': 'pc', 'content': 'x'}], 'vars': {'phone': '09'}});
+      expect(await Cloud.importTemplates(file), 2);
+      expect(ids(Cloud.part('tpl')), 'a,dt,pc');
+      expect(Vault.fromData(Cloud.data).vars['phone'], '09');
+      // Tắt app (không đăng xuất): tệp còn trên máy.
+      final f = File('${dir.path}/vault_mau.json'), kept = f.readAsStringSync();
+      await Cloud.clearCache();
+      expect(f.existsSync(), isFalse, reason: 'đăng xuất thì xoá');
+      f.writeAsStringSync(kept);
+      await restart({});
+      f.writeAsStringSync(kept);
+      await Cloud.seedTemplates();
+      expect(Cloud.seededFromPc, isTrue);
+      expect(ids(Cloud.part('tpl')), 'a,dt,pc');
+      locked = false;
+      await Cloud.load('tok');
+      await settle();
+      expect(ids(tpl()), 'a,b,c,dt');
+      expect(Cloud.seeded, isFalse);
+    });
+
+    test('máy chủ thật không gửi trả phần nhận y nguyên: bản trên máy vẫn có mục vừa lưu', () async {
+      echo = false;
+      await Cloud.saveTemplates(upsert: [{'id': 'dt', 'content': 'mới'}]);
+      expect(ids(Cloud.part('tpl')), 'a,b,c,dt');
+      await Cloud.saveList('orders', upsert: [{'id': 'o9', 'at': 2}]);
+      expect(Cloud.items('orders').map((o) => o['id']), containsAll(['o1', 'o9']));
+      await Cloud.saveList('orders', remove: ['o9']);
+      expect(Cloud.items('orders').map((o) => o['id']), ['o1']);
+    });
+
     test('máy chủ chạy bình thường: lưu thẳng; rớt mạng thì báo lỗi, không giữ', () async {
       await Cloud.saveTemplates(upsert: [{'id': 'dt', 'content': 'mới'}], remove: ['a']);
       expect(ids(tpl()), 'b,c,dt');
@@ -260,6 +303,9 @@ void main() {
       }
     }
 
+    t.view.physicalSize = const Size(1440, 3088); // cỡ máy của Văn
+    t.view.devicePixelRatio = 3.5;
+    addTearDown(t.view.reset);
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: TemplatePicker([], canAdd: true))));
     expect(find.textContaining('dùng được ngay'), findsOneWidget);
     await t.tap(find.text('Tạo mẫu mới'));

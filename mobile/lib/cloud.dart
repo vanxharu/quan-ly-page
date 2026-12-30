@@ -155,9 +155,9 @@ class Cloud {
 
   /// Kho [d] kèm phần chưa gửi. Giữ nguyên mốc "at" của máy chủ để lần tải sau vẫn nhận đúng phần đổi.
   static Map _withWait(Map d) {
-    final tpl = d['tpl'] as Map?, had = tpl?['value'] as Map?;
-    if (_seed.isNotEmpty && tpl?['at'] == null) {
-      d = {...d, 'tpl': {'at': null, 'value': mergeTpl(_seed, {'items': had?['templates'], 'gone': had?['gone']})}};
+    if (_seed.isNotEmpty && _noTpl(d)) {
+      d = {...d, 'tpl': {'at': null, 'value': {for (final k in const ['templates', 'categories', 'tags']) k: _seed[k] ?? const []}}};
+      if (_seed['vars'] is Map && (d['vars'] as Map?)?['at'] == null) d = {...d, 'vars': {'at': null, 'value': _seed['vars']}};
     }
     return _wait.isEmpty
       ? d
@@ -173,25 +173,60 @@ class Cloud {
         };
   }
 
-  /// Bộ mẫu có sẵn của bản web (15 mẫu, cùng id với mẫu trên máy tính). Máy chủ khoá mà máy này chưa từng nhận được mẫu thì dùng tạm;
-  /// chỉ để xem / gửi, không đưa vào phần chờ gửi: máy chủ mở lại thì bộ trên máy tính thay vào, không nhân đôi, không sống lại mẫu đã xoá.
+  /// Mẫu dùng tạm khi máy chủ khoá mà máy này chưa từng nhận được mẫu: bộ có sẵn của bản web, hoặc tệp tải từ máy tính (importTemplates).
+  /// Chỉ để xem / gửi, không đưa vào phần chờ gửi: máy chủ mở lại thì bộ trên máy tính thay vào, không nhân đôi, không sống lại mẫu đã xoá.
   static Map _seed = {};
-  static bool get seeded => _seed.isNotEmpty && (data['tpl'] as Map?)?['at'] == null;
+  static bool get seeded => _seed.isNotEmpty && _noTpl(data);
+  static bool get seededFromPc => seeded && _seed['app'] == pcTplFile;
+  static const pcTplFile = 'mau-tin-may-tinh'; // khớp js/templates.js
+
+  /// Kho [d] chưa có mẫu nào từ máy chủ (mẫu tạm có "at" null).
+  static bool _noTpl(Map d) {
+    final t = d['tpl'] as Map?, v = t?['value'] as Map?;
+    return t?['at'] == null || ((v?['templates'] as List?) ?? const []).isEmpty && ((v?['gone'] as Map?) ?? const {}).isEmpty;
+  }
+  static bool get canImport => _noTpl(data);
+
+  static Future<File> _seedFile() async => File('${(await getApplicationSupportDirectory()).path}/vault_mau.json'); // tên vault_: đăng xuất là xoá
+
+  static Future<void> _saveSeed(String raw) async {
+    final f = await _seedFile();
+    await (await File('${f.path}.tmp').writeAsString(raw, flush: true)).rename(f.path); // tắt app giữa chừng không để lại tệp hỏng
+  }
 
   static Future<void> seedTemplates() async {
-    if (_seed.isNotEmpty || (data['tpl'] as Map?)?['at'] != null) return;
-    final gen = _gen, f = File('${(await getApplicationSupportDirectory()).path}/mau_co_san.json');
+    if (_seed.isNotEmpty || !_noTpl(data)) return;
+    final gen = _gen, f = await _seedFile();
     var raw = await f.exists() ? await f.readAsString() : '';
-    if (raw.isEmpty) {
+    final had = raw.isNotEmpty;
+    if (!had) {
       final r = await client.get(Uri.parse('https://vanxharu.github.io/quan-ly-page/data/default-templates.json')).timeout(const Duration(seconds: 60));
       if (r.statusCode != 200) throw ApiError('Chưa tải được bộ mẫu có sẵn (HTTP ${r.statusCode})');
       raw = utf8.decode(r.bodyBytes);
     }
     final got = await decodeJson(raw) as Map;
-    if (!await f.exists()) await (await File('${f.path}.tmp').writeAsString(raw, flush: true)).rename(f.path); // tắt app giữa chừng không để lại tệp hỏng
-    if (gen != _gen) return;
+    if (gen != _gen || _seed.isNotEmpty) return; // vừa đăng xuất, hoặc vừa nhận tệp từ máy tính
+    if (!had) await _saveSeed(raw);
     _seed = got;
     data = _withWait(data);
+  }
+
+  /// Nhận tệp mẫu tải từ máy tính (tab Mẫu tin › Chuyển sang điện thoại), thay bộ có sẵn. Mẫu tạo / sửa trên điện thoại vẫn giữ. Trả số mẫu.
+  static Future<int> importTemplates(String raw) async {
+    final gen = _gen;
+    Object? m;
+    try {
+      m = await decodeJson(raw);
+    } catch (_) {}
+    final l = m is Map && m['app'] == pcTplFile ? m['templates'] : null;
+    if (l is! List || l.isEmpty || l.any((t) => t is! Map || '${t['id'] ?? ''}'.isEmpty)) {
+      throw ApiError('Tệp này không phải tệp mẫu tin. Trên máy tính mở Mẫu tin, bấm "Chuyển sang điện thoại" để tải đúng tệp');
+    }
+    await _saveSeed(raw);
+    if (gen != _gen) throw _left;
+    _seed = m as Map;
+    data = _withWait({...data}..remove('tpl'));
+    return l.length;
   }
 
   /// Thử gửi phần còn giữ trên máy. true = không còn gì chưa gửi.
@@ -414,16 +449,23 @@ class Cloud {
 
   static Future<void> _set(String k, Map value, int gen) async {
     if (gen != _gen) throw _left; // đăng xuất giữa chừng: token giờ là của người khác
+    // Lớn hơn mốc đang có: đồng hồ máy này chậm hơn máy kia thì máy chủ vẫn nhận bản vừa sửa.
+    final at = max(now(), _num((data[k] as Map?)?['at']) + 1);
     final r = await server('vault_set', {
       'userToken': token,
       'parts': {
-        // Lớn hơn mốc đang có: đồng hồ máy này chậm hơn máy kia thì máy chủ vẫn nhận bản vừa sửa.
-        k: {'at': max(now(), _num((data[k] as Map?)?['at']) + 1), 'value': value},
+        k: {'at': at, 'value': value},
       },
       'have': _have(),
     }, timeout: vaultTimeout);
     if (gen != _gen) return; // đăng xuất trong lúc lưu: không gộp vào phiên mới
-    _merge(r['data'] as Map? ?? {}, token!, gen);
+    final got = r['data'] as Map? ?? {};
+    // Máy chủ nhận y nguyên thì không gửi trả phần vừa ghi: tự ghi vào bản trên máy. Danh sách thì giữ mốc cũ để lần tải sau vẫn lấy mục máy khác vừa thêm.
+    final cur = part(k), list = _isList(cur) && _isList(value);
+    _merge({
+      if (!got.containsKey(k)) k: list ? {'at': data[k]['at'], 'value': mergeList(value, cur)} : {'at': at, 'value': value},
+      ...got,
+    }, token!, gen);
   }
 }
 
