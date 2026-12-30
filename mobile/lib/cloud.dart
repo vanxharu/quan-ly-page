@@ -154,7 +154,12 @@ class Cloud {
   }
 
   /// Kho [d] kèm phần chưa gửi. Giữ nguyên mốc "at" của máy chủ để lần tải sau vẫn nhận đúng phần đổi.
-  static Map _withWait(Map d) => _wait.isEmpty
+  static Map _withWait(Map d) {
+    final tpl = d['tpl'] as Map?, had = tpl?['value'] as Map?;
+    if (_seed.isNotEmpty && tpl?['at'] == null) {
+      d = {...d, 'tpl': {'at': null, 'value': mergeTpl(_seed, {'items': had?['templates'], 'gone': had?['gone']})}};
+    }
+    return _wait.isEmpty
       ? d
       : {
           ...d,
@@ -166,6 +171,28 @@ class Cloud {
               'value': mergeList((d[e.key] as Map?)?['value'] as Map?, e.value as Map)..removeWhere((k, _) => k == 'gone' && !_isList((d[e.key] as Map?)?['value'] as Map? ?? {})),
             },
         };
+  }
+
+  /// Bộ mẫu có sẵn của bản web (15 mẫu, cùng id với mẫu trên máy tính). Máy chủ khoá mà máy này chưa từng nhận được mẫu thì dùng tạm;
+  /// chỉ để xem / gửi, không đưa vào phần chờ gửi: máy chủ mở lại thì bộ trên máy tính thay vào, không nhân đôi, không sống lại mẫu đã xoá.
+  static Map _seed = {};
+  static bool get seeded => _seed.isNotEmpty && (data['tpl'] as Map?)?['at'] == null;
+
+  static Future<void> seedTemplates() async {
+    if (_seed.isNotEmpty || (data['tpl'] as Map?)?['at'] != null) return;
+    final gen = _gen, f = File('${(await getApplicationSupportDirectory()).path}/mau_co_san.json');
+    var raw = await f.exists() ? await f.readAsString() : '';
+    if (raw.isEmpty) {
+      final r = await client.get(Uri.parse('https://vanxharu.github.io/quan-ly-page/data/default-templates.json')).timeout(const Duration(seconds: 60));
+      if (r.statusCode != 200) throw ApiError('Chưa tải được bộ mẫu có sẵn (HTTP ${r.statusCode})');
+      raw = utf8.decode(r.bodyBytes);
+    }
+    final got = await decodeJson(raw) as Map;
+    if (!await f.exists()) await (await File('${f.path}.tmp').writeAsString(raw, flush: true)).rename(f.path); // tắt app giữa chừng không để lại tệp hỏng
+    if (gen != _gen) return;
+    _seed = got;
+    data = _withWait(data);
+  }
 
   /// Thử gửi phần còn giữ trên máy. true = không còn gì chưa gửi.
   static Future<bool> flushWaiting() async {
@@ -272,6 +299,7 @@ class Cloud {
     data = {};
     _wait = {};
     uid = '';
+    _seed = {};
     ownerUnknown = false;
     token = null;
     _saving = Future.value(); // phiên sau không phải chờ lần lưu đang kẹt mạng (tới 2 phút) của phiên cũ

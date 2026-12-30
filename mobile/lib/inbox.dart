@@ -2433,6 +2433,8 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 }
 
+const seededNote = 'Đang dùng bộ mẫu có sẵn. Mẫu bạn tự thêm hoặc sửa trên máy tính sẽ về khi máy chủ mở lại, nên xem lại giá trước khi gửi.';
+
 class TemplatePicker extends StatefulWidget {
   final List<Template> all;
   final bool canAdd; // có nút tạo mẫu mới, tạo xong hiện ngay trong danh sách
@@ -2471,6 +2473,7 @@ class TemplatePickerState extends State<TemplatePicker> {
               title: const Text('Tạo mẫu mới', style: TextStyle(color: Bs.blue, fontWeight: FontWeight.w600)),
               onTap: _add,
             ),
+          if (Cloud.seeded) const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text(seededNote, style: TextStyle(fontSize: 12, color: Bs.amberDark))),
           if (all.isEmpty)
             EmptyState(
               icon: Icons.bolt,

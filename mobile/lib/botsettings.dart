@@ -1503,7 +1503,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
   /// Tải kho mới nhất (mẫu vừa thêm trên PC).
   Future<void> refresh() async {
     try {
-      await Cloud.load(session.token!);
+      await session.refreshVault();
     } catch (e) {
       if (mounted && !serverLocked.value) snack(context, 'Chưa tải được tin mẫu: ${friendlyError(e)}'); // bị khoá: đã có dòng báo trên màn hình
     }
@@ -1644,10 +1644,10 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
           padding: const EdgeInsets.only(bottom: 88),
           children: [
             if (serverLocked.value)
-              const ListTile(
-                leading: Icon(Icons.lock_clock_outlined, color: Bs.amberDark),
-                title: Text('Máy chủ bot đang bị khoá', style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: Text('Mẫu tạo ở đây dùng được ngay trên điện thoại này. Máy chủ mở lại thì tự gộp với mẫu trên máy tính.'),
+              ListTile(
+                leading: const Icon(Icons.lock_clock_outlined, color: Bs.amberDark),
+                title: const Text('Máy chủ bot đang bị khoá', style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text('Mẫu tạo ở đây dùng được ngay trên điện thoại này. Máy chủ mở lại thì tự gộp với mẫu trên máy tính.${Cloud.seeded ? '\n$seededNote' : ''}'),
               ),
             if (l.isEmpty && !loading)
               const Padding(

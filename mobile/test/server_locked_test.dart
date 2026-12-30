@@ -1,7 +1,9 @@
 // Máy chủ bot bị Supabase khoá (402): báo giá / đơn giữ trên máy, còn sau khi tắt app, mở lại thì đồng bộ và không tạo trùng.
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -52,6 +54,9 @@ void main() {
   Future<void> settle() => Future.delayed(const Duration(milliseconds: 50));
 
   setUp(() async {
+    final dir = Directory.systemTemp.createTempSync('khoa');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => dir.path);
+    addTearDown(() => dir.deleteSync(recursive: true));
     FlutterSecureStorage.setMockInitialValues({'baostarKey': 'k'});
     SharedPreferences.setMockInitialValues({});
     locked = offline = false;
@@ -62,6 +67,9 @@ void main() {
     };
     client = MockClient((r) async {
       if (r.url.host == 'smm.baostar.net') return http.Response(jsonEncode({'order': 7000 + ++adds}), 200);
+      if (r.url.path.endsWith('default-templates.json')) {
+        return http.Response.bytes(utf8.encode(jsonEncode({'templates': [{'id': 'a', 'content': 'gốc'}, {'id': 'b', 'content': 'gốc'}, {'id': 'cu', 'content': 'PC đã xoá'}], 'categories': [], 'tags': []})), 200);
+      }
       if (offline) throw http.ClientException('mất mạng');
       if (locked) return http.Response('{"message":"exceed_egress_quota"}', 402);
       final b = jsonDecode(r.body) as Map;
@@ -212,6 +220,24 @@ void main() {
       expect(ids(tpl()), 'a,b,c,dt');
     });
 
+    test('bộ mẫu có sẵn: hiện ngay lúc khoá, sửa / xoá được; mở lại thì theo máy tính, không nhân đôi, không sống lại mẫu đã xoá', () async {
+      locked = true;
+      await restart({});
+      await Cloud.saveTemplates(upsert: [{'id': 'dt', 'content': 'mới'}]);
+      await Cloud.seedTemplates();
+      expect(Cloud.seeded, isTrue);
+      expect(ids(Cloud.part('tpl')), 'a,b,cu,dt');
+      await Cloud.saveTemplates(upsert: [{'id': 'b', 'content': 'ĐT sửa'}]);
+      expect(ids(Cloud.part('tpl')), 'a,b,cu,dt');
+      locked = false;
+      await Cloud.load('tok');
+      expect(Cloud.seeded, isFalse);
+      await settle();
+      expect(ids(tpl()), 'a,b,c,dt');
+      final by = {for (final t in tpl()['templates'] as List) t['id']: t['content']};
+      expect((by['a'], by['b']), ('1', 'ĐT sửa'));
+    });
+
     test('máy chủ chạy bình thường: lưu thẳng; rớt mạng thì báo lỗi, không giữ', () async {
       await Cloud.saveTemplates(upsert: [{'id': 'dt', 'content': 'mới'}], remove: ['a']);
       expect(ids(tpl()), 'b,c,dt');
@@ -227,17 +253,22 @@ void main() {
     addTearDown(() => serverLocked.value = false);
     session.token = 'tok';
     session.vault = null;
+    Future<void> io() async {
+      for (var i = 0; i < 20; i++) {
+        await t.runAsync(() => Future.delayed(const Duration(milliseconds: 10))); // tải / ghi kho chạy ngoài đồng hồ giả
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    }
+
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: TemplatePicker([], canAdd: true))));
     expect(find.textContaining('dùng được ngay'), findsOneWidget);
     await t.tap(find.text('Tạo mẫu mới'));
+    await io();
     await t.pumpAndSettle();
     await t.enterText(find.widgetWithText(TextField, 'Tên mẫu'), 'Bảng giá');
     await t.enterText(find.widgetWithText(TextField, 'Nội dung'), 'Giá đây ạ');
     await t.tap(find.text('Lưu'));
-    for (var i = 0; i < 20; i++) {
-      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 10))); // tải / ghi kho chạy ngoài đồng hồ giả
-      await t.pump(const Duration(milliseconds: 100));
-    }
+    await io();
     await t.pumpAndSettle();
     expect(find.text('Bảng giá'), findsOneWidget);
     await t.pageBack();
