@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
+import 'package:quanlypage/flows.dart' show sampleFlows;
 import 'package:quanlypage/ticket.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -186,6 +187,14 @@ void main() {
     });
   });
 
+  test('điền sẵn tài khoản từ kịch bản mẫu, chưa Lưu thì báo giá không dùng', () {
+    expect(bankInText('Chuyển khoản:\nMBBank · STK 0123456 · TRAN THI B\nGhi đúng mã'), {'bin': '970422', 'acc': '0123456', 'holder': 'TRAN THI B'});
+    expect(bankInText('không có'), isEmpty);
+    expect(bankInText('${sampleFlows('')}').length, 3);
+    Cloud.data = {};
+    expect(hasBank, false);
+  });
+
   test('tài khoản nhập trên điện thoại: dùng khi kho chưa có, kho có thì theo kho, mỗi người dùng một bản', () async {
     SharedPreferences.setMockInitialValues({});
     addTearDown(() {
@@ -202,5 +211,16 @@ void main() {
     Cloud.data = pc;
     expect(invoice['bin'], '970422');
     expect((await SharedPreferences.getInstance()).getKeys(), {'bankInfo:u1'});
+    // Đang có tài khoản của máy tính: chép sang máy, kho mất (đăng nhập lại lúc máy chủ khoá) vẫn còn.
+    SharedPreferences.setMockInitialValues({'vaultUid': '${'t'.hashCode.toRadixString(16)}|u1'});
+    Cloud.token = 't';
+    Cloud.data = pc;
+    client = MockClient((_) async => http.Response('{"message":"khoá"}', 402));
+    await Cloud.load('t').catchError((_) {});
+    await pumpEventQueue();
+    Cloud.data = {};
+    await Cloud.load('t').catchError((_) {});
+    expect((invoice['bin'], invoice['acc'], invoice['holder']), ('970422', '19012345678901234567', 'NGUYEN VAN A'));
+    Cloud.token = null;
   });
 }
