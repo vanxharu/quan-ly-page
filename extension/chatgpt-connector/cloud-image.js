@@ -17,9 +17,12 @@ const CloudImage=(()=>{
     ['agnes-image-2.0-flash', 'Agnes Image 2.0 Flash', 'Bản cũ, ảnh nhỏ hơn · đang miễn phí (dùng thử) · cần mã API Agnes, lỗi thì tự vẽ bằng Cloudflare', 1280, 1024, 0],
     // Model hãng khác qua Cloudflare (developers.cloudflare.com/ai/models): trừ tiền nạp trước. Giá GPT và Nano Banana tính theo token nên chỉ là ước tính.
     ['meta/muse-image-2.0', 'Meta Muse Image 2', 'Rẻ nhất trong nhóm trả phí · trả phí khoảng 270đ/ảnh · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0],
+    // 1136x912 vừa dưới 1024x1024 điểm ảnh để Seedream tính giá mức 1K (0,016 USD), không phải 2K (0,028 USD).
+    ['bytedance/seedream-5.5', 'Seedream 5.5', 'Của ByteDance (TikTok) · trả phí khoảng 420đ/ảnh · cần nạp tiền vào Cloudflare trước', 1136, 912, 0],
+    ['klingai/kling-v4-image', 'Kling Image 4.0', 'Của Kuaishou, ảnh 2K · trả phí khoảng 1.650đ/ảnh · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0],
     ['google/nano-banana-3', 'Google Nano Banana 3', 'AI tự viết chữ lên ảnh · trả phí khoảng 1.000đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0],
-    ['openai/gpt-image-2.6-flare', 'GPT Image 2.6 Flare', 'AI tự viết chữ lên ảnh như ChatGPT · trả phí khoảng 1.200đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0],
-    ['openai/gpt-image-2.6-sunburst', 'GPT Image 2.6 Sunburst', 'Bản GPT mạnh nhất, chất lượng cao · trả phí khoảng 5.000đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0],
+    ['openai/gpt-image-2.6-flare', 'GPT Image 2.6 Flare', 'AI tự viết chữ lên ảnh như ChatGPT · trả phí khoảng 1.100đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0],
+    ['openai/gpt-image-2.6-sunburst', 'GPT Image 2.6 Sunburst', 'Bản GPT mạnh nhất, chất lượng cao · trả phí khoảng 1.300đ/ảnh (ước tính) · cần nạp tiền vào Cloudflare trước', 1280, 1024, 0],
   ];
   const imageModel=id=>IMAGE_MODELS.find(m=>m[0]===id)||IMAGE_MODELS[0];
   const DIRECT='\nChữ tiếng Việt trên ảnh phải đúng dấu.';
@@ -152,7 +155,7 @@ const CloudImage=(()=>{
   }
   // GPT và Nano Banana viết đúng chữ tiếng Việt nên nhận nguyên prompt ảnh như ChatGPT; model khác vẽ không chữ, app viết chữ lên.
   function partner(model,prompt,width,height){
-    const input=model.startsWith('google/')?{prompt,aspect_ratio:'5:4',resolution:'1K',output_format:'jpg'}:{prompt,size:`${width}x${height}`,output_format:'jpeg',...(model.startsWith('openai/')?{quality:model.endsWith('sunburst')?'high':'medium'}:{n:1})};
+    const input=model.startsWith('bytedance/')?{prompt,size:`${width}x${height}`,output_format:'jpeg',background:'opaque',watermark:false}:model.startsWith('klingai/')?{prompt,aspect_ratio:'4:3',resolution:'2k',n:1}:model.startsWith('google/')?{prompt,aspect_ratio:'5:4',resolution:'1K',output_format:'jpg'}:{prompt,size:`${width}x${height}`,output_format:'jpeg',...(model.startsWith('openai/')?{quality:model.endsWith('sunburst')?'high':'medium'}:{n:1})};
     return {headers:{'Content-Type':'application/json'},body:JSON.stringify({model,input})};
   }
   async function make(c,text,imagePrompt,ms){
@@ -170,8 +173,9 @@ const CloudImage=(()=>{
       if(model.startsWith('@cf/leonardo/'))return {headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,width,height,num_steps:steps,...(model.includes('phoenix')&&{negative_prompt:NEGATIVE})})};
       const f=new FormData();f.append('prompt',prompt);f.append('width',String(width));f.append('height',String(height));if(steps)f.append('steps',String(steps));return {body:f};
     },ms&&paid?180000:ms,useAgnes?'Agnes lỗi, vẽ bằng Cloudflare':'Vẽ ảnh');
-    if(!drawn?.bytes&&(typeof drawn?.image!=='string'||!drawn.image))throw Error('Cloudflare không trả về ảnh, thử lại.');
-    return render(drawn.bytes||await bytesOf(drawn.image,c.job),await title,direct?'':phone(imagePrompt));
+    const image=drawn?.image||drawn?.images?.[0]; // Seedream chỉ trả về danh sách images
+    if(!drawn?.bytes&&(typeof image!=='string'||!image))throw Error('Cloudflare không trả về ảnh, thử lại.');
+    return render(drawn.bytes||await bytesOf(image,c.job),await title,direct?'':phone(imagePrompt));
   }
   return {ready,writes,config,make,write,errorText,headline,titleOf,titleWords,phone,wrap,wholePost,WHOLE_RULES,WHOLE_STYLE,TITLE_ASK,NO_WEB,TEXT_MODEL,IMAGE_MODELS,NEGATIVE,DIRECT,WRITE_MODEL};
 })();

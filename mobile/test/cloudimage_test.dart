@@ -96,6 +96,23 @@ void main() {
     await expectLater(cfMakeImage(gpt, 'x'), throwsA(isA<GptError>().having((e) => e.message, 'message', contains('nạp tiền'))));
   });
 
+  test('Seedream and Kling: own input, picture taken from the images list, headline by the app', () async {
+    final img = await _plain(1136, 912);
+    for (final (model, input) in [
+      ('bytedance/seedream-5.5', {'size': '1136x912', 'output_format': 'jpeg', 'background': 'opaque', 'watermark': false}),
+      ('klingai/kling-v4-image', {'aspect_ratio': '4:3', 'resolution': '2k', 'n': 1}),
+    ]) {
+      final seen = <http.Request>[];
+      gptClient = _cf((r) async {
+        seen.add(r);
+        return seen.length == 1 ? http.Response('{"result":{"images":["https://y.example/a.jpg"]},"state":"Completed"}', 200) : http.Response.bytes(img, 200);
+      });
+      final g = GptSettings(cloudImage: true, cfAccount: s.cfAccount, cfToken: s.cfToken, cfImageModel: model);
+      expect((await (await ui.instantiateImageCodec(await cfMakeImage(g, 'Bài mẫu'))).getNextFrame()).image.width, 1280);
+      expect(jsonDecode(seen[0].body), {'model': model, 'input': {'prompt': cfWholePost(g, 'Bài mẫu'), ...input}});
+    }
+  });
+
   test('writes the post; a cut-off answer is written again by the second model', () async {
     final seen = <http.Request>[], cf = GptSettings(cloudText: true, cfAccount: 'a' * 32, cfToken: 'token_token_token_token');
     expect(cf.cloudImage, isTrue);

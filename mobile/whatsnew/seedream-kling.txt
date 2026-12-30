@@ -1,0 +1,5 @@
+TÍNH NĂNG MỚI
+• **Thêm 2 model vẽ ảnh của Trung Quốc**: Seedream 5.5 của ByteDance (khoảng 420đ/ảnh) và Kling Image 4.0 của Kuaishou (khoảng 1.650đ/ảnh). Chọn trong cài đặt AI, tab Cloudflare. Dùng tiền nạp ở Cloudflare, không cần tạo thêm tài khoản.
+
+CẢI TIẾN
+• Cập nhật giá ước tính của hai model GPT Image 2.6 trong danh sách.
