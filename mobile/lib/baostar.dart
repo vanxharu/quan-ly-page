@@ -13,6 +13,7 @@ import 'api.dart';
 import 'assets.dart';
 import 'cloud.dart';
 import 'fbuid.dart';
+import 'flows.dart' show sampleFlows;
 import 'main.dart';
 import 'taskbar.dart';
 import 'theme.dart';
@@ -115,8 +116,12 @@ bool get hasBank => _bankOk(invoice);
 /// Đang dùng tài khoản cài trên máy tính: sửa ở máy tính, không sửa trên điện thoại.
 bool get bankFromPc => _bankOk(Cloud.part('svc')['invoice'] as Map? ?? {});
 
-/// Tài khoản của shop, đang có trong kịch bản "Hướng dẫn chuyển khoản" (sampleFlows): điền sẵn vào bảng, chủ shop xem đúng thì bấm Lưu.
-const shopBank = {'bin': '970416', 'acc': '83301', 'holder': 'NGUYEN HUU VAN'};
+/// Tài khoản ghi trong kịch bản mẫu "Hướng dẫn chuyển khoản" ("ACB · STK … · TÊN"): chỉ để điền sẵn vào bảng, chưa bấm Lưu thì không dùng.
+Map bankInText(String t) {
+  final m = RegExp(r'^(.+?) · STK (\w+) · (.+)$', multiLine: true).firstMatch(t);
+  final bin = banks.entries.where((e) => e.value == m?[1]).firstOrNull?.key;
+  return bin == null ? {} : {'bin': bin, 'acc': m![2], 'holder': m[3]};
+}
 const noBankMsg = 'Chưa có tài khoản ngân hàng nên ảnh báo giá không có mã QR. Nhập tài khoản rồi gửi lại';
 
 /// Gọi trước khi gửi báo giá: chưa có tài khoản ngân hàng thì hỏi ngay. false = chưa nhập, không gửi gì cho khách.
@@ -131,7 +136,7 @@ class _BankSheet extends StatefulWidget {
 }
 
 class _BankSheetState extends State<_BankSheet> {
-  final Map had = hasBank ? invoice : shopBank;
+  final Map had = hasBank ? invoice : bankInText('${sampleFlows('')}');
   late String? bin = banks.containsKey(had['bin']) ? '${had['bin']}' : null;
   late final acc = TextEditingController(text: '${had['acc'] ?? ''}'), holder = TextEditingController(text: '${had['holder'] ?? ''}');
   String err = '';

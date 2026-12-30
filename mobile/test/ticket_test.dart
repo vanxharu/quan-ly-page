@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
+import 'package:quanlypage/flows.dart' show sampleFlows;
 import 'package:quanlypage/ticket.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -184,6 +185,14 @@ void main() {
       await expectLater(sendQuoteTicket(c, quote()), throwsA(isA<ApiError>()));
       expect(sent, isEmpty, reason: 'chưa có tài khoản ngân hàng: báo người bán, không gửi ảnh thiếu QR');
     });
+  });
+
+  test('điền sẵn tài khoản từ kịch bản mẫu, chưa Lưu thì báo giá không dùng', () {
+    expect(bankInText('Chuyển khoản:\nMBBank · STK 0123456 · TRAN THI B\nGhi đúng mã'), {'bin': '970422', 'acc': '0123456', 'holder': 'TRAN THI B'});
+    expect(bankInText('không có'), isEmpty);
+    expect(bankInText('${sampleFlows('')}').length, 3);
+    Cloud.data = {};
+    expect(hasBank, false);
   });
 
   test('tài khoản nhập trên điện thoại: dùng khi kho chưa có, kho có thì theo kho, mỗi người dùng một bản', () async {
