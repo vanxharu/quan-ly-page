@@ -301,6 +301,8 @@ void main() {
     final n = {'id': 'l2', 'displayName': 'Follow', 'qty': 500, 'link': 'https://fb.com/1'};
     final t = orderDoneText({'payCode': 'AB12', 'sell': 300000, ...v}, ['11']);
     expect(t, allOf(contains('• Vip like · 100 like / bài mới · đơn #11'), contains('bài mới sẽ tự lên'), isNot(contains('hạy xong')), isNot(contains('vài phút'))));
+    final srv = {...v, 'serviceName': 'Facebook vip like Tài nguyên Page 👍❤️🤗 | 5 bài / ngày | VN( 1 tháng )'};
+    expect(orderDoneText({'sell': 1, ...srv}, ['11']), contains('• Vip like · 100 like / bài mới · tối đa 5 bài / ngày · 1 tháng · đơn #11'));
     // Lẫn đơn thường: đơn thường vẫn hẹn báo xong. termMonths PC ghi lên cả báo giá không biến đơn thường thành gói.
     final mix = orderDoneText({'payCode': 'AB12', 'termMonths': 1, 'lines': [v, n]}, ['11', '12']);
     expect(mix, allOf(contains('• Follow · 500 · đơn #12'), contains('Chạy xong shop báo'), contains('Riêng gói VIP')));

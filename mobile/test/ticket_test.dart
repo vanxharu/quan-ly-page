@@ -83,7 +83,7 @@ void main() {
           TicketKind.paid,
           [
             quote({
-              'lines': [l('Vip like (Tăng like theo tháng)', 100, 300000, 'https://www.facebook.com/61550495772603')],
+              'lines': [{...l('Vip like (Tăng like theo tháng)', 100, 300000, 'https://www.facebook.com/61550495772603'), 'serviceName': 'Facebook vip like Tài nguyên Page 👍❤️🤗 | 5 bài / ngày | VN( 1 tháng )'}],
             }),
           ],
           ['19234413'],

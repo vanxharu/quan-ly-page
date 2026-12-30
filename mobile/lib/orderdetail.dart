@@ -258,7 +258,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           ),
           const SizedBox(height: 8),
           if ('${o['link'] ?? ''}'.isNotEmpty) _linkRow(context, '${o['link']}'),
-          if (isVipOrder(o)) _row('Gói', vipQty(o)) else _row('Số lượng', count(orderQty(o))),
+          if (isVipOrder(o)) _row('Gói', vipFull(o, months: false)) else _row('Số lượng', count(orderQty(o))),
           if (end > 0) _row('Hạn gói', '${shortDate(end)}${days > 0 ? ' · còn $days ngày' : ''}'),
           if (isOwnOrder(o))
             _row('Tiền gốc', '${money(cost)} · tài sản của tôi')
