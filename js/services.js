@@ -1458,6 +1458,8 @@
   const qrUrl = (inv, o) => inv.bin && inv.acc ? `https://img.vietqr.io/image/${inv.bin}-${encodeURIComponent(inv.acc)}-qr_only.png?amount=${amountDue(o)}&addInfo=${encodeURIComponent(payCode(o))}&accountName=${encodeURIComponent(inv.holder || '')}` : '';
   // VIP like (gói theo tháng): không có "đã lên x/y" — mỗi bài MỚI trong thời hạn được tăng đủ số like; tiến độ = còn bao nhiêu ngày.
   const isVipOrder = o => !!(o?.vipEnd || o?.termMonths) || /vip\s*(like|comment|cmt|bình luận)|theo tháng/i.test(`${o?.displayName || ''} ${o?.serviceName || ''}`);
+  const allVip = o => multi(o) ? o.lines.every(l => isVipOrder(l.order || l)) : isVipOrder(o), VIP_HOW = 'mình cứ đăng bài bình thường, bài mới sẽ tự lên ạ';
+  const vipLive = o => (multi(o) ? o.lines.map(l => l.order || l) : [o]).every(x => x.status !== 'cancelled' && !(x.vipEnd && x.vipEnd < Date.now())); // còn hạn mới hứa bài mới tự lên
   const vipPerDay = o => (String(o?.serviceName || o?.displayName || '').match(/(\d+)\s*bài\s*\/\s*ngày/i) || [])[1];
   const vipQty = o => { const n = qtyOf(o).toLocaleString('vi-VN'), d = vipPerDay(o), what = /comment|cmt|bình luận/i.test(`${o.displayName || ''} ${o.serviceName || ''}`) ? 'bình luận' : 'like';
     return `${n} ${what} / bài mới` + (d ? ` · tối đa ${d} bài / ngày` : ''); };
@@ -1476,7 +1478,7 @@
   // Lời chào thân thiện đầu tin nhắn (giọng shop nói chuyện với khách).
   const HELLO = (o, kind) => { const w = o.customer?.name || 'bạn';
     return kind === 'quote' ? (o.renewOf ? `Chào ${w} 💚 gói của bạn sắp hết hạn, shop gửi giá gia hạn nè:` : `Chào ${w} 💚 shop gửi bạn báo giá nè:`)
-      : kind === 'paid' ? `Shop nhận được tiền rồi nha ${w}, đơn đang chạy 🚀` : kind === 'new' ? `Đơn của ${w} lên rồi nè 💚` : kind === 'progress' ? `${w} ơi, đơn đang chạy tới đây rồi nè:` : ''; };
+      : kind === 'paid' ? `Shop nhận được tiền rồi nha ${w}, ${allVip(o) ? 'gói đang được kích hoạt' : 'đơn đang chạy'} 🚀` : kind === 'new' ? `Đơn của ${w} lên rồi nè 💚` : kind === 'progress' ? allVip(o) ? `${w} ơi, shop báo tình trạng gói của bạn nè:` : `${w} ơi, đơn đang chạy tới đây rồi nè:` : ''; };
   const KIND_HEAD = { done: 'HOÀN THÀNH ĐƠN HÀNG ✓', quote: 'BÁO GIÁ · CHỜ THANH TOÁN', paid: 'ĐÃ NHẬN THANH TOÁN · ĐƠN ĐANG CHẠY', progress: 'CẬP NHẬT TIẾN ĐỘ ĐƠN HÀNG', new: 'XÁC NHẬN ĐƠN HÀNG' };
   // Đơn nhiều dịch vụ: từng dòng (tên · số lượng · tiền), link riêng nếu khác link chung, đơn đã tạo thì kèm tiến độ.
   const multi = o => (o.lines?.length || 0) > 1;
@@ -1533,6 +1535,7 @@
     if (hasPayBlock(kind) && inv.acc) L.push('', `💳 Chuyển khoản ${money(amountDue(o))} vào: ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)} (ghi đúng giúp shop để lên đơn nhanh nha)`);
     if (kind === 'quote') L.push('', '👉 Chuyển khoản xong nhắn shop một tiếng, shop lên đơn liền nha!');
     else if (kind === 'paid' || kind === 'new') L.push('', '💚 Cảm ơn bạn đã ủng hộ shop! Có gì cần cứ nhắn shop nha.');
+    if (kind !== 'quote' && kind !== 'done' && allVip(o) && vipLive(o)) L.push('', '👉 Từ giờ ' + VIP_HOW + '.');
     if (inv.note) L.push('', '📌 Lưu ý: ' + inv.note.trim());
     const T = L.filter(l => l != null);
     return T.filter((l, i) => l !== '' || T[i - 1] !== '').join('\n').replace(/^\n+|\n+$/g, '');
@@ -1541,12 +1544,12 @@
   function shortText(o, inv, kind) {
     if (!['quote', 'new', 'paid'].includes(kind)) return invoiceText(o, inv, kind);
     const w = o.customer?.name || 'bạn', due = kind === 'quote' && o.paidAmount;
-    const L = [kind === 'quote' ? `Chào ${w} 💚 shop gửi bạn ${o.renewOf ? 'giá gia hạn' : 'báo giá'} trong ảnh nha.` : kind === 'paid' ? `Shop nhận được tiền rồi nha ${w}, đơn đang chạy 🚀 chi tiết trong ảnh nè.` : `Đơn của ${w} lên rồi nè 💚 chi tiết trong ảnh nha.`,
+    const L = [kind === 'quote' ? `Chào ${w} 💚 shop gửi bạn ${o.renewOf ? 'giá gia hạn' : 'báo giá'} trong ảnh nha.` : kind === 'paid' ? `Shop nhận được tiền rồi nha ${w}, ${allVip(o) ? 'gói đang được kích hoạt' : 'đơn đang chạy'} 🚀 chi tiết trong ảnh nè.` : `Đơn của ${w} lên rồi nè 💚 chi tiết trong ảnh nha.`,
       kind === 'paid' ? `✅ Đã thanh toán: ${money(o.paidAmount || orderSell(o))}` : due ? `💰 Còn phải trả: ${money(amountDue(o))}` : `💰 Tổng: ${money(orderSell(o))}`];
     L.push(...uidRows(o));
     if (hasPayBlock(kind) && inv.acc) L.push(`💳 ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)}`);
     if (kind === 'quote') L.push(`⏰ Hạn: ${fmtTime(o.expiresAt)}`, 'Chuyển khoản xong nhắn shop nha!');
-    else L.push('Cảm ơn bạn đã ủng hộ shop 💚');
+    else L.push(...(allVip(o) ? ['👉 Từ giờ ' + VIP_HOW + '.'] : []), 'Cảm ơn bạn đã ủng hộ shop 💚');
     return L.join('\n');
   }
   async function loadImg(url) {
@@ -1763,7 +1766,8 @@
     return { ...res, dataUrl: c.toDataURL('image/jpeg', 0.9), snapped: true };
   }
   async function invoiceImage0(o, inv, kind) {
-    if (kind === 'progress' || kind === 'done') return progressImage(o, inv, kind);
+    // Gói VIP không có "đã lên x/y": báo tiến độ dùng vé xác nhận (dòng Trạng thái ghi còn bao nhiêu ngày), không vẽ thanh 0%.
+    if (kind === 'done' || kind === 'progress' && !allVip(o)) return progressImage(o, inv, kind);
     const who = o.customer?.name || 'bạn', quote = kind === 'quote', paid = kind === 'paid', hasPay = hasPayBlock(kind) && inv.acc, due = quote && o.paidAmount;
     const qr = hasPay ? await loadImg(qrUrl(inv, o)) : null, total = due ? amountDue(o) : paid ? (o.paidAmount || orderSell(o)) : orderSell(o);
     // Bảng: gom theo link (mỗi link 1 dòng 🔗, dưới là các dịch vụ); tối đa 12 dòng dịch vụ.
@@ -1774,10 +1778,10 @@
       quote && o.renewEnd ? ['Gói hiện tại hết hạn', fmtTime(o.renewEnd)] : null,
       o.termMonths && quote ? ['Thời hạn', o.termMonths + ' tháng'] : null,
       !quote && o.vipEnd ? ['Dùng đến', fmtTime(o.vipEnd)] : null].filter(Boolean);
-    const dataUrl = await ticket(o, inv, { items: ls.map(l => ({ name: l.displayName, link: l.link || o.link })), tag: quote ? (o.renewOf ? 'Gia hạn' : 'Báo giá') : paid ? 'Đã nhận tiền' : 'Xác nhận đơn', code: docCode(o, kind),
+    const dataUrl = await ticket(o, inv, { items: ls.map(l => ({ name: l.displayName, link: l.link || o.link })), tag: quote ? (o.renewOf ? 'Gia hạn' : 'Báo giá') : paid ? 'Đã nhận tiền' : kind === 'progress' ? 'Gói VIP' : 'Xác nhận đơn', code: docCode(o, kind),
       label: due ? 'Còn phải trả' : quote ? 'Tổng cần thanh toán' : paid ? 'Đã thanh toán' : 'Tổng đơn', big: money(total),
       hello: quote ? (o.renewOf ? `Chào ${who}, gói của bạn sắp hết hạn, shop gửi giá gia hạn nè!` : `Chào ${who}, shop gửi bạn báo giá nè!`)
-        : paid ? `Shop nhận được tiền rồi nha ${who}, đơn đang chạy!` : `Đơn của ${who} lên rồi nè!`,
+        : paid ? `Shop nhận được tiền rồi nha ${who}, ${allVip(o) ? 'gói đang được kích hoạt' : 'đơn đang chạy'}!` : kind === 'progress' ? `${who} ơi, shop báo tình trạng gói của bạn nè!` : `Đơn của ${who} lên rồi nè!`,
       main: (p, y) => { const { L, R } = p; shownR = 0;
         for (const [lk, rows] of byLink) for (const l of rows) {
           if (shownR >= MAXR) break; shownR++;
@@ -2443,20 +2447,21 @@
   const avgHours = t => { const h = /(\d+)\s*(giờ|h\b|hour)/i.exec(t || ''), m = /(\d+)\s*(phút|min)/i.exec(t || ''), d = /(\d+)\s*(ngày|day)/i.exec(t || '');
     const v = (d ? d[1] * 24 : 0) + (h ? +h[1] : 0) + (m ? m[1] / 60 : 0); return v || 6; };
   // Đơn đứng: chạy quá 2× giờ TB của máy chủ (ít nhất 3 giờ) mà chưa lên 10%.
-  const stuckOf = (o, svc) => !['done', 'cancelled'].includes(o.status) && Date.now() - o.at > Math.max(3, avgHours(svc?.avgTime) * 2) * 36e5 && (doneOf(o) ?? 0) < qtyOf(o) * 0.1;
+  const stuckOf = (o, svc) => !isVipOrder(o) && !['done', 'cancelled'].includes(o.status) && Date.now() - o.at > Math.max(3, avgHours(svc?.avgTime) * 2) * 36e5 && (doneOf(o) ?? 0) < qtyOf(o) * 0.1;
   async function askKText(n, withImage) {
     const all = await DB.get(ORDERS, []), os = ordersOfRef(n.ref, all); if (!os.length) return null;
     let list = []; try { list = await services(); } catch {}
     const svcOf = o => list.find(x => x.id === String(o.serviceId)), name = svcName(os), avg = svcOf(os[0])?.avgTime || '';
     const line = (o, i) => { const d = doneOf(o), q = qtyOf(o);
-      return `   ${i + 1}. ${shortLink(o.link)} · ${o.status === 'done' ? `đã lên đủ ${q.toLocaleString('vi-VN')} ✓` : /pending/i.test(o.svcStatus || '') || d == null ? 'đang chờ hệ thống xử lý' : `đã lên ${d.toLocaleString('vi-VN')}/${q.toLocaleString('vi-VN')}`}`; };
+      return `   ${i + 1}. ${shortLink(o.link)} · ${isVipOrder(o) ? `${vipQty(o)} · ${progressLine(o)}` : o.status === 'done' ? `đã lên đủ ${q.toLocaleString('vi-VN')} ✓` : /pending/i.test(o.svcStatus || '') || d == null ? 'đang chờ hệ thống xử lý' : `đã lên ${d.toLocaleString('vi-VN')}/${q.toLocaleString('vi-VN')}`}`; };
     let text;
     if (n.kind === 'askdone') text = [`Dạ ${name} của mình đã lên đủ rồi ạ ✅`, ...os.map(line), '', 'Mình kiểm tra giúp em nha, có gì cần hỗ trợ cứ nhắn em ạ 🙏'].join('\n');
+    else if (os.every(isVipOrder)) text = [`Dạ gói ${name} của mình đây ạ:`, ...os.map(line), ...(os.every(vipLive) ? ['', `Gói tính cho bài mới: ${VIP_HOW} 🙏`] : [])].join('\n');
     else if (os.every(o => o.status === 'done')) text = [`Dạ ${name} của mình đã chạy xong rồi ạ ✅`, ...os.map(line), '', 'Trang có thể cập nhật số chậm vài phút, mình tải lại giúp em nha 🙏'].join('\n');
     else text = [`Dạ ${name} của mình đang chạy ạ:`, ...os.map(line), '', `${avg ? `Máy chủ ${name} thường chạy xong trong khoảng ${avg}, ` : 'Hệ thống vẫn đang chạy tiếp, '}em theo dõi và báo mình ngay khi xong ạ 🙏`].join('\n');
     const stuck = n.kind === 'askk' ? os.filter(o => stuckOf(o, svcOf(o))) : [];
     if (!withImage) return { text, hasImage: true, image: '', stuck };
-    let image = ''; try { image = (await invoiceImage(groupFrom(os), (await settings()).invoice || {}, os.every(o => o.status === 'done') ? 'done' : 'progress')).dataUrl; } catch {}
+    let image = ''; try { image = (await invoiceImage(groupFrom(os), (await settings()).invoice || {}, os.every(o => o.status === 'done' && !isVipOrder(o)) ? 'done' : 'progress')).dataUrl; } catch {}
     return { text, hasImage: true, image, stuck };
   }
   async function nudgeText(n, withImage = false) {
@@ -2485,8 +2490,9 @@
     return nudgeText1(n, o, group, q, name, link, withImage);
   }
   function nudgeText0(n, o, q, d, name, link, prog) {
-    if (n.kind === 'start' && isVipOrder(o)) return { text: `Dạ gói ${name} của mình đã kích hoạt rồi ạ 🚀${link}\n• Gói: ${vipQty(o)}${o.vipEnd ? `\n• Thời hạn: đến ${fmtTime(o.vipEnd)}` : ''}\nTừ giờ mình cứ đăng bài bình thường, bài mới sẽ tự lên ạ.` };
+    if (n.kind === 'start' && isVipOrder(o)) return { text: `Dạ gói ${name} của mình đã kích hoạt rồi ạ 🚀${link}\n• Gói: ${vipQty(o)}${o.vipEnd ? `\n• Thời hạn: đến ${fmtTime(o.vipEnd)}` : ''}\nTừ giờ ${VIP_HOW}.` };
     if (n.kind === 'start') return { text: `Dạ đơn ${name} của mình đã bắt đầu chạy rồi ạ 🚀${link}\n• Số ban đầu: ${o.startCount != null ? num(o.startCount).toLocaleString('vi-VN') : '—'}\n• Số lượng tăng: ${q.toLocaleString('vi-VN')}\nEm sẽ báo mình khi đơn hoàn thành ạ.` };
+    if (n.kind === 'ask' && isVipOrder(o)) return { text: `Dạ gói ${name} của mình: ${progressLine(o)} ạ.${link}\n• Gói: ${vipQty(o)}${vipLive(o) ? `\nGói tính cho bài mới: ${VIP_HOW} 🙏` : ''}` };
     if (n.kind === 'half') return { text: `Dạ đơn ${name} của mình ${prog()} rồi ạ 💪 Hệ thống vẫn đang chạy tiếp, xong em báo mình liền ạ.` };
     if (n.kind === 'ask') return { text: o.status === 'done' ? `Dạ đơn ${name} của mình đã hoàn thành rồi ạ ✅ Mình kiểm tra lại giúp em nha.`
       : /pending/i.test(o.svcStatus || '') || d == null ? `Dạ đơn ${name} của mình đang chờ hệ thống xử lý, thường bắt đầu chạy trong ít phút ạ. Em theo dõi và báo mình ngay khi lên ạ 🙏`

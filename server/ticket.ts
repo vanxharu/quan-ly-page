@@ -133,17 +133,19 @@ async function ticket({ shop, face, items, tag, code, label, big, hello, main, s
 // Báo giá khách tự đặt. q: báo giá trong kho; note đã lọc chữ bảo hành ở nơi gọi. Có tài khoản mà không tải được mã QR thì ném lỗi (nơi gọi gửi ảnh QR trơn).
 // paid = { code, at }: đã nhận tiền và lên đơn (inv để trống, không hiện tài khoản nữa).
 export async function quoteTicket(q, inv, note = '', paid = null) {
+  // Gói VIP (cùng luật isVip của fb-admin): số lượng tính theo mỗi bài mới, không có lúc "chạy xong".
+  const vip = l => /vip\s*(like|comment|cmt|bình luận)|theo tháng/i.test(`${l.displayName || ''} ${l.serviceName || ''}`);
   const who = q.customer?.name || 'bạn', lines = q.lines, items = lines.map(l => ({ name: l.displayName, link: l.link, service: l.serviceName })), pay = inv.bin && inv.acc;
   let qr = '';
   if (pay) { const b = await get(`https://img.vietqr.io/image/${inv.bin}-${encodeURIComponent(inv.acc)}-qr_only.png?amount=${Math.round(q.sell)}&addInfo=${encodeURIComponent(q.payCode)}&accountName=${encodeURIComponent(inv.holder || '')}`);
     if (b[0] !== 0x89 || b[1] !== 0x50) throw new Error('VietQR không trả ảnh PNG');
     qr = b64(b); }
   return ticket({ shop: q.pageName || inv.shop, face: q.face, items, tag: paid ? 'Đã nhận tiền' : 'Báo giá', code: paid ? paid.code : '#' + q.payCode, label: paid ? 'Đã thanh toán' : 'Tổng cần thanh toán', big: money(q.sell),
-    hello: paid ? `Shop nhận được tiền rồi nha ${who}, đơn đang chạy!` : `Chào ${who}, shop gửi bạn báo giá nè!`,
+    hello: paid ? `Shop nhận được tiền rồi nha ${who}, ${lines.every(vip) ? 'gói đang được kích hoạt' : 'đơn đang chạy'}!` : `Chào ${who}, shop gửi bạn báo giá nè!`,
     main: ({ th, L, R, text, wrap, fit, box, badge }, y) => {
       lines.slice(0, 12).forEach((l, i) => { const tx = badge(items[i], y + 16); y += 46; const pw = text(money(l.sell), R, y, TK.ink, 800, 28, 'right');
         wrap(l.displayName || 'Dịch vụ', R - tx - pw - 20, 800, 28).forEach((t, j) => { if (j) y += 34; text(t, tx, y, TK.ink, 800, 28); });
-        y += 34; const qw = text('SL ' + vn(l.qty), R, y, TK.gray, 600, 22, 'right'); if (l.link) text(fit(shortLink(l.link), R - tx - qw - 20, 600, 22), tx, y, th.c, 600, 22);
+        y += 34; const qw = text(vip(l) ? `${vn(l.qty)} ${/comment|cmt|bình luận/i.test(l.displayName) ? 'bình luận' : 'like'} / bài mới` : 'SL ' + vn(l.qty), R, y, TK.gray, 600, 22, 'right'); if (l.link) text(fit(shortLink(l.link), R - tx - qw - 20, 600, 22), tx, y, th.c, 600, 22);
         y += 18; box(L, y, R - L, 2, 0, TK.line); });
       if (lines.length > 12) text(`… và ${lines.length - 12} dịch vụ khác (xem trong tin nhắn nha)`, L, y += 38, TK.gray, 600, 22);
       return y; },

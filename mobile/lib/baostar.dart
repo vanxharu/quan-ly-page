@@ -1254,6 +1254,23 @@ String custLabel(Map o) {
   return emo == null ? base : '$base $emo';
 }
 
+/// VIP like / bình luận (gói theo tháng), cùng luật isVipOrder của PC: mỗi bài MỚI được tăng đủ số, không có lúc "chạy xong".
+bool isVipOrder(Map o) =>
+    ((o['vipEnd'] ?? 0) as num) > 0 ||
+    ((o['termMonths'] ?? 0) as num) > 0 ||
+    RegExp(r'vip\s*(like|comment|cmt|bình luận)|theo tháng', caseSensitive: false).hasMatch('${o['displayName'] ?? ''} ${o['serviceName'] ?? ''}');
+
+/// Mọi dịch vụ của báo giá / đơn đều là gói VIP. Nhiều dòng thì xét từng dòng: PC ghi termMonths lớn nhất lên cả báo giá.
+bool allVip(Map q) {
+  final ls = linesOf(q);
+  return ls.length > 1 ? ls.every(isVipOrder) : isVipOrder({...ls.first, 'vipEnd': q['vipEnd'], 'termMonths': q['termMonths'] ?? ls.first['termMonths']});
+}
+
+/// "100 like / bài mới"
+String vipQty(Map o) =>
+    '${count(orderQty(o))} ${RegExp('comment|cmt|bình luận', caseSensitive: false).hasMatch('${o['displayName'] ?? ''} ${o['serviceName'] ?? ''}') ? 'bình luận' : 'like'} / bài mới';
+const vipHow = 'cứ đăng bài bình thường, bài mới sẽ tự lên ạ ❤️';
+
 /// Đơn Baostar chỉ chạy được một phần rồi dừng (status chung vẫn là 'done').
 bool isPartial(Map o) => '${o['svcStatus'] ?? ''}'.toLowerCase() == 'partial';
 
@@ -1266,6 +1283,10 @@ String orderStatusMsg(Map o) {
   if (o['status'] == 'done' && isPartial(o)) {
     final p = orderProgress(o);
     return '$what chỉ chạy được một phần ạ ⚠️${p == null ? '' : ' Đã lên ${count(p.$1)}/${count(p.$2)}.'} Shop sẽ chạy bù hoặc hoàn phần còn thiếu, bạn chờ shop chút nhé.';
+  }
+  if (isVipOrder(o) && !const ['done', 'cancelled'].contains(o['status'])) {
+    final run = o['status'] == 'shipping';
+    return 'Dạ gói$id (${custLabel(o)}) của mình ${run ? 'đang chạy ạ 🚀' : 'đang chờ kích hoạt ạ ⏳'}\n• Gói: ${vipQty(o)}\n${run ? 'Mình' : 'Kích hoạt xong mình'} $vipHow$uid';
   }
   return switch (o['status']) {
     'done' => '$what đã HOÀN THÀNH rồi ạ ✅ Bạn kiểm tra giúp shop nhé, cần gì thêm cứ nhắn shop ạ ❤️',
@@ -2112,7 +2133,7 @@ Map? orderOfLink(String link, String ref, {List<Map>? orders}) {
 /// Đơn đặt trên Baostar quá 3 giờ mà chưa lên được 10%: "chờ lâu", nên nhờ Baostar kiểm tra. Đơn VIP theo tháng chạy rải ra nên không tính.
 /// Quá 30 ngày máy chủ thôi theo dõi trạng thái nên cũng bỏ.
 bool isStuck(Map o, [int? at]) {
-  final age = (at ?? now()) - ((o['at'] ?? 0) as num), vip = '${o['displayName'] ?? ''}'.endsWith(' · VIP') || ((o['termMonths'] ?? 0) as num) > 0;
+  final age = (at ?? now()) - ((o['at'] ?? 0) as num), vip = '${o['displayName'] ?? ''}'.endsWith(' · VIP') || isVipOrder(o);
   if ('${o['providerOrderId'] ?? ''}'.isEmpty || const ['done', 'cancelled'].contains(o['status']) || _final.hasMatch('${o['svcStatus']}') || vip) return false;
   return age > 3 * 3600000 && age < 30 * 86400000 && (orderPercent(o) ?? 0) < 10;
 }
@@ -2474,9 +2495,10 @@ num unitPriceOf(SmmService s) {
 String orderDoneText(Map q, List<String> ids) {
   final ls = linesOf(q), links = {for (final l in ls) '${l['link'] ?? ''}'}..remove('');
   final paid = ((q['paidAmount'] ?? 0) as num) > 0 ? q['paidAmount'] as num : ((q['sell'] ?? 0) as num);
+  final all = allVip(q), vips = [for (final l in ls) all || isVipOrder(l)];
   final rows = [
     for (var i = 0; i < ls.length; i++)
-      '• ${custLabel(ls[i])} · ${count((ls[i]['qty'] ?? 0) as num)}'
+      '• ${custLabel(ls[i])} · ${vips[i] ? vipQty(ls[i]) : count((ls[i]['qty'] ?? 0) as num)}'
           '${ids.length == ls.length ? ' · đơn #${ids[i]}' : ''}${links.length > 1 ? '\n   ${ls[i]['link']}' : ''}',
   ];
   return [
@@ -2486,7 +2508,8 @@ String orderDoneText(Map q, List<String> ids) {
     if (links.length == 1) '🔗 ${links.first}',
     ...uidRows(ls),
     if (paid > 0) '💰 Đã nhận: ${money(paid)}${'${q['payCode'] ?? ''}'.isNotEmpty ? ' (mã ${q['payCode']})' : ''}',
-    '⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️',
+    if (all) '⏳ Gói đang được kích hoạt. Từ giờ mình $vipHow' else '⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️',
+    if (!all && vips.contains(true)) '📌 Riêng gói VIP: mình $vipHow',
   ].join('\n');
 }
 
@@ -2535,8 +2558,8 @@ Future<List<Map>> freshOrders(List<Map> orders) async {
 Future<int> tellDoneOrders(List<Map> orders, {Map<String, String> psids = const {}, Future<bool> Function(Map o, String text)? send}) async {
   final groups = <String, List<Map>>{};
   for (final o in orders) {
-    // Đơn chạy thiếu: không tự nhắn "hoàn thành" (máy chủ cũng vậy), chủ shop xem rồi nhắn tay.
-    if (o['status'] != 'done' || isPartial(o) || ((o['doneSentAt'] ?? 0) as num) > 0 || o['warrantyFor'] != null) continue;
+    // Đơn chạy thiếu, gói VIP: không tự nhắn "hoàn thành" (máy chủ cũng vậy), chủ shop xem rồi nhắn tay.
+    if (o['status'] != 'done' || isPartial(o) || isVipOrder(o) || ((o['doneSentAt'] ?? 0) as num) > 0 || o['warrantyFor'] != null) continue;
     final psid = '${o['psid'] ?? ''}'.isNotEmpty ? '${o['psid']}' : psids['${o['customerKey'] ?? ''}'] ?? '';
     if (psid.isEmpty) continue;
     groups.putIfAbsent('${o['pageKey']}|$psid', () => []).add({...o, 'psid': psid});
@@ -3425,7 +3448,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     }
     var told = '';
     try {
-      if (cust != null) await sendTextTo(cust!, 'Dạ shop đã nhận ạ, đơn của mình sẽ lên lúc $when, chạy xong shop báo mình nhé ❤️');
+      if (cust != null) await sendTextTo(cust!, 'Dạ shop đã nhận ạ, ${allVip(quote) ? 'gói của mình sẽ kích hoạt lúc $when. Sau đó mình $vipHow' : 'đơn của mình sẽ lên lúc $when, chạy xong shop báo mình nhé ❤️'}');
       await _finish();
     } catch (e) {
       told = ' (nhắn khách lỗi: ${friendlyError(e)})';

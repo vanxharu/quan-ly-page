@@ -26,7 +26,12 @@ const assert=require('assert');
     if(url.includes('conversations?page_id=eq.1&psid=eq.9'))return res([{psid:'9',last_customer_at:new Date(now-2*H).toISOString()}]);
     if(url.includes('page_tokens'))return res([{token:'pt'}]);
     return res([]);};
-  const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const {scheduledOrders}=require('../../server/fb-admin.ts');require.extensions['.ts']=ext;
+  const ext=require.extensions['.ts'];require.extensions['.ts']=require.extensions['.js'];const adm=require('../../server/fb-admin.ts'),{scheduledOrders}=adm;require.extensions['.ts']=ext;
+  // Gói VIP: ghi số like mỗi bài mới, không hẹn "chạy xong shop báo"; lẫn đơn thường thì đơn thường vẫn hẹn.
+  {const {placedText}=adm,v={displayName:'Vip like (Tăng like theo tháng)',link:'https://fb.com/1',providerOrderId:'11',items:[{qty:100}]},n={...v,displayName:'Follow',providerOrderId:'12'};
+  const one=placedText({sell:1},[v]),mix=placedText({sell:1},[v,n]);
+  assert.match(one,/Vip like · 100 like \/ bài mới · đơn #11/);assert.match(one,/bài mới sẽ tự lên/);assert.doesNotMatch(one,/hạy xong|vài phút/);
+  assert.match(mix,/Follow · 100 · đơn #12/);assert.match(mix,/Chạy xong shop báo/);assert.match(mix,/Riêng gói VIP/);}
   const q=id=>quotes.value.items.find(x=>x.id===id);
 
   let r=await scheduledOrders(now);

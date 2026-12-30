@@ -463,7 +463,7 @@ async function orderWatch(now = Date.now(), rows = null) {
         if (!at || at < since || now - at > 7 * 864e5) continue;
         if (now - at < 8 * 60e3) { by(at + 8 * 60e3); continue; }
         const ref = o.payCode && Number(o.groupSize) > 1 ? 'pc:' + o.payCode : o.id;
-        if (!groups.has(ref)) groups.set(ref, ref.startsWith('pc:') ? items.filter(x => x.payCode === o.payCode) : [o]);
+        if (!groups.has(ref)) groups.set(ref, ref.startsWith('pc:') ? items.filter(x => x.payCode === o.payCode && !isVip(x)) /* gói VIP chạy cả tháng: không bắt đơn thường chờ theo */ : [o]);
       }
       for (const [ref, group] of groups) {
         if (!group.every(x => SVC_FINAL.test(x.svcStatus || ''))) continue; // báo giá nhiều dịch vụ: chờ xong hết rồi báo 1 tin
@@ -533,14 +533,16 @@ const saveScheduled = (uid, q, made, done, now) => editVault(uid, ['orders', 'qu
 });
 // Tin báo khách đơn đã lên theo giờ hẹn: từng dịch vụ · số lượng · mã đơn, link, tiền đã nhận (như orderDoneText của app).
 function placedText(q, made) {
+  const all = made.every(isVip), how = 'mình cứ đăng bài bình thường, bài mới sẽ tự lên ạ ❤️', unit = o => /comment|cmt|bình luận/i.test(`${o.displayName || ''} ${o.serviceName || ''}`) ? 'bình luận' : 'like';
   const links = [...new Set(made.map(o => o.link).filter(Boolean))], paid = Number(q.paidAmount) > 0 ? Number(q.paidAmount) : Number(q.sell || 0);
   return ['Dạ shop đã lên đơn cho mình đúng giờ hẹn rồi ạ ✅',
-    ...made.map(o => `• ${svcName(o)} · ${vn(o.items?.[0]?.qty)} · đơn #${o.providerOrderId}${links.length > 1 ? `\n   ${o.link}` : ''}`),
+    ...made.map(o => `• ${svcName(o)} · ${vn(o.items?.[0]?.qty)}${isVip(o) ? ` ${unit(o)} / bài mới` : ''} · đơn #${o.providerOrderId}${links.length > 1 ? `\n   ${o.link}` : ''}`),
     ...(links.length === 1 ? [`🔗 ${links[0]}`] : []),
     // UID app đã lấy lúc hẹn giờ; Messenger tự biến thành link bấm được.
     ...new Set(linesOfQ(q).filter(l => made.some(o => o.quoteLineId === l.id)).map(l => [l.uid, l.uidShow].find(v => /^\d{5,30}$/.test(v || ''))).filter(Boolean).map(u => `🆔 UID: ${u}\n👉 Mở: https://www.facebook.com/${u}`)),
     ...(paid > 0 ? [`💰 Đã nhận: ${vn(paid)}đ${q.payCode ? ` (mã ${q.payCode})` : ''}`] : []),
-    '⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️'].join('\n');
+    all ? `⏳ Gói đang được kích hoạt. Từ giờ ${how}` : '⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️',
+    ...(!all && made.some(isVip) ? [`📌 Riêng gói VIP: ${how}`] : [])].join('\n');
 }
 // Trạng thái bài hẹn (scheduled_posts) mà đơn tự lên trỏ tới; null = không phải bài hẹn của app.
 async function postStateOf(q) {

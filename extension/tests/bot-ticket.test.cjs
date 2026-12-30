@@ -53,6 +53,7 @@ const quote=async()=>{sent=[];uploads=[];logs=[];conv.flow={order:{cart:[{pkg:'a
   // Đơn hẹn giờ vừa lên: ảnh "Đã nhận tiền", không hiện tài khoản, không tải QR.
   qrUrl='';const placed=await ad.drawPlaced({pageName:'Shop',customer:{name:'Lan'},sell:70000,paidAmount:70000},[{displayName:'Follow',link:'https://tiktok.com/@a',providerOrderId:'77',items:[{qty:1000,price:70}]}],now)(await import('../../server/ticket.ts'));
   isPng(Buffer.from(placed));assert.equal(qrUrl,'');out('da-nhan',placed);
+  const vip=await ad.drawPlaced({pageName:'Shop',customer:{name:'Lan'},sell:300000},[{displayName:'Vip like (Tăng like theo tháng)',link:'https://www.facebook.com/61550495772603',providerOrderId:'77',items:[{qty:100,price:3000}]}],now)(await import('../../server/ticket.ts'));isPng(Buffer.from(vip));out('vip',vip);
   // Các bảng chép phải giống hệt js/services.js.
   const T=fs.readFileSync(root+'/server/ticket.ts','utf8'),S=fs.readFileSync(root+'/js/services.js','utf8').replace(/^  /gm,'');
   for(const l of T.split('// ── chép y nguyên')[1].split('// ── hết đoạn chép')[0].split('\n').slice(1))assert.ok(S.includes(l),'khác js/services.js: '+l.slice(0,80));

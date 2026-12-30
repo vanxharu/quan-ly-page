@@ -169,8 +169,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     if (ok != true) return;
     await run(() async {
       await sendTextTo(c, text.text);
-      // Đơn huỷ / chạy thiếu: chỉ nhắn chữ, không gửi ảnh tiến độ.
-      if (o['status'] != 'cancelled' && !isPartial(o)) {
+      // Đơn huỷ / chạy thiếu / gói VIP (không có tiến độ x/y): chỉ nhắn chữ, không gửi ảnh tiến độ.
+      if (o['status'] != 'cancelled' && !isPartial(o) && !isVipOrder(o)) {
         unawaited(sendOrderTicket(c.page, c.customerId, o['status'] == 'done' ? TicketKind.done : TicketKind.progress, [Map.of(o)]));
       }
       // Đã tự báo khách đơn xong: máy chủ không nhắn tin hoàn thành lần nữa.

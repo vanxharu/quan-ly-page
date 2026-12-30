@@ -355,7 +355,7 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
   double bye(_Pen p, double y, String t) => p.wrap(t, _l, y + 32, th.c, 700, 22, _r - _l, 30);
 
   if (quote || kind == TicketKind.paid) {
-    final ls = linesOf(o), renew = o['renewOf'] != null, due = quote && n('paidAmount') > 0;
+    final ls = linesOf(o), renew = o['renewOf'] != null, due = quote && n('paidAmount') > 0, vipQ = allVip(o);
     tag = quote ? (renew ? 'Gia hạn' : 'Báo giá') : 'Đã nhận tiền';
     code = ids.isEmpty ? '#${o['payCode'] ?? ''}' : _codes(ids);
     label = due
@@ -371,16 +371,16 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
           : n('sell'),
     );
     hello = !quote
-        ? 'Shop nhận được tiền rồi nha $who, đơn đang chạy!'
+        ? 'Shop nhận được tiền rồi nha $who, ${vipQ ? 'gói đang được kích hoạt' : 'đơn đang chạy'}!'
         : renew
         ? 'Chào $who, gói của bạn sắp hết hạn, shop gửi giá gia hạn nè!'
         : 'Chào $who, shop gửi bạn báo giá nè!';
     main = (p, y) {
       for (final l in ls.take(12)) {
-        final sell = (l['sell'] ?? 0) as num, vip = o['termMonths'] != null || o['vipEnd'] != null;
+        final sell = (l['sell'] ?? 0) as num, vip = vipQ || isVipOrder(l);
         final pw = p.text(sell > 0 ? money(sell) : '—', _r, y + 46, _ink, 800, 28, align: 1), x = p.badge(l, y + 16);
         y = p.wrap(custLabel(l), x, y + 46, _ink, 800, 28, _r - x - pw - 20, 34) + 34;
-        final qw = p.text(vip ? 'gói tháng' : 'SL ${count((l['qty'] ?? 0) as num)}', _r, y, _gray, 600, 22, align: 1);
+        final qw = p.text(vip ? vipQty(l) : 'SL ${count((l['qty'] ?? 0) as num)}', _r, y, _gray, 600, 22, align: 1);
         p.text(_link(l), x, y, th.c, 600, 22, maxW: _r - x - qw - 20);
         p.box(_l, y += 18, _r - _l, 2, 0, _line);
       }
@@ -413,13 +413,13 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
       }
       if (!quote) {
         p.text('Trạng thái', _l, y += 28, _gray, 600, 24);
-        p.pill('Đang chạy', y, _ink, _yellow, 22);
+        p.pill(vipQ ? 'Chờ kích hoạt' : 'Đang chạy', y, _ink, _yellow, 22);
         y += 18;
       }
       for (final (k, v) in [
         quote ? ('Hạn thanh toán', _time(o['expiresAt'])) : ('Lên đơn lúc', _time(now())),
         if (quote && o['renewEnd'] != null) ('Gói hiện tại hết hạn', _time(o['renewEnd'])),
-        if (quote && o['termMonths'] != null) ('Thời hạn', '${o['termMonths']} tháng'),
+        if (quote && n('termMonths') > 0) ('Thời hạn', '${o['termMonths']} tháng'),
       ]) {
         p.row(k, v, y += 28);
         y += 12;

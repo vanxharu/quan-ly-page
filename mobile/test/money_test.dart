@@ -296,6 +296,22 @@ void main() {
       '🔗 https://fb.com/p/1\n💰 Đã nhận: 20.000đ (mã AB12)\n⏳ Đơn đang chạy, thường bắt đầu sau vài phút. Chạy xong shop báo mình nhé ❤️',
     );
   });
+  test('gói VIP: tin ghi số like mỗi bài mới, không hẹn "chạy xong shop báo"', () {
+    final v = {'id': 'l1', 'displayName': 'Vip like (Tăng like theo tháng)', 'qty': 100, 'link': 'https://fb.com/1'};
+    final n = {'id': 'l2', 'displayName': 'Follow', 'qty': 500, 'link': 'https://fb.com/1'};
+    final t = orderDoneText({'payCode': 'AB12', 'sell': 300000, ...v}, ['11']);
+    expect(t, allOf(contains('• Vip like · 100 like / bài mới · đơn #11'), contains('bài mới sẽ tự lên'), isNot(contains('hạy xong')), isNot(contains('vài phút'))));
+    // Lẫn đơn thường: đơn thường vẫn hẹn báo xong. termMonths PC ghi lên cả báo giá không biến đơn thường thành gói.
+    final mix = orderDoneText({'payCode': 'AB12', 'termMonths': 1, 'lines': [v, n]}, ['11', '12']);
+    expect(mix, allOf(contains('• Follow · 500 · đơn #12'), contains('Chạy xong shop báo'), contains('Riêng gói VIP')));
+    expect(isVipOrder({'displayName': 'Mem vip nhanh', 'termMonths': 0, 'vipEnd': 0}), isFalse);
+    expect(orderStatusMsg({...v, 'status': 'new'}), allOf(contains('chờ kích hoạt'), contains('100 like / bài mới')));
+    expect(orderStatusMsg({...v, 'status': 'shipping', 'remains': 100}), isNot(contains('0/100')));
+  });
+  test('gói VIP: không tự nhắn khách "hoàn thành"', () async {
+    final o = {'id': 'o1', 'status': 'done', 'svcStatus': 'Completed', 'displayName': 'Vip like', 'psid': '9', 'pageKey': '1'};
+    expect(await tellDoneOrders([o], send: (_, _) async => true), 0);
+  });
   test('customer-facing service names hide the Baostar server name', () {
     const raw = 'Facebook like VN | Chọn cảm xúc like,love,care,wow,haha | Tài nguyên page | KBH( like )';
     expect(custLabel({'displayName': raw, 'serviceName': raw}), 'Like bài viết Facebook 👍');
