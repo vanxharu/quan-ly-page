@@ -32,7 +32,7 @@ const CloudImage=(()=>{
   const DIRECT='\nChữ tiếng Việt trên ảnh phải đúng dấu.';
   // Viết yêu cầu theo hướng nên vẽ gì: thử 30/12/2026, dặn "không có bóng đèn, bong bóng chat" thì model vẽ đúng những thứ đó.
   const WHOLE_RULES='Yêu cầu:\n- Ý tưởng là một phép ẩn dụ bất ngờ: đồ vật quen thuộc ở tỉ lệ hoặc tình huống khác thường, nhìn vào hiểu ngay ý chính của bài.\n- Đúng cảm xúc của bài. Nếu cần có người thì đó là nhân vật hoạt hình 3D đang ở trong tình huống ẩn dụ ấy.\n- Bố cục: một phần ba phía trên khung là nền trơn một màu, để trống hoàn toàn. Toàn bộ hình khối và nhân vật nằm gọn trong hai phần ba phía dưới, cụm chính thật nổi bật và lệch phải.\n- Bảng màu tươi, tương phản mạnh, ánh sáng studio, chất liệu 3D tinh xảo như quảng cáo đoạt giải.\n- Ảnh thuần hình phủ kín khung, hoàn toàn không có chữ và số.',WHOLE_STYLE='\n- Phong cách theo lời dặn sau, bỏ qua phần nói về chữ và số điện thoại: ';
-  const wholePost=(text,imagePrompt)=>'Thiết kế phần hình của một áp phích quảng cáo sáng tạo cho bài viết bên dưới. Đọc cả bài, nắm ý chính, rồi nghĩ ra một ý tưởng hình ảnh độc đáo chỉ hợp với riêng bài này.\n'+WHOLE_RULES+(imagePrompt&&imagePrompt!==P.IMAGE_PROMPT?WHOLE_STYLE+String(imagePrompt).slice(0,1500):'')+'\n\nBài viết:\n'+String(text).slice(0,3000)+'\n\n'+P.SAFE_IMAGE;
+  const wholePost=(text,imagePrompt,promo)=>'Thiết kế phần hình của một áp phích quảng cáo sáng tạo cho bài viết bên dưới. Đọc cả bài, nắm ý chính, rồi nghĩ ra một ý tưởng hình ảnh độc đáo chỉ hợp với riêng bài này.\n'+WHOLE_RULES+(imagePrompt&&imagePrompt!==P.IMAGE_PROMPT?WHOLE_STYLE+String(imagePrompt).slice(0,1500):'')+(promo?'\n- '+P.promoImage(promo):'')+'\n\nBài viết:\n'+String(text).slice(0,3000)+'\n\n'+P.SAFE_IMAGE;
   const TITLE_ASK='Đặt tiêu đề để in thật to lên ảnh quảng cáo của bài viết bên dưới.\n- Từ 3 đến 7 từ tiếng Việt đúng dấu, đọc lướt là hiểu ý chính.\n- Có sức gợi: chạm đúng nỗi lo của người đọc hoặc nói ngược điều họ đang nghĩ. Viết câu mới, không chép câu mở đầu.\n- Đặt 1 đến 3 từ quan trọng nhất giữa hai dấu sao, ví dụ: Khách quen *đi đâu* hết?\nChỉ trả về đúng một dòng tiêu đề.\n\nBài viết:\n';
   const NEGATIVE='text, letters, numbers, watermark, logo, blurry, low quality, deformed hands, extra fingers';
   const isAgnes=model=>model.startsWith('agnes-'),isModelScope=model=>/^(Qwen|Tongyi-MAI)\//.test(model);
@@ -179,10 +179,10 @@ const CloudImage=(()=>{
     const input=model.startsWith('bytedance/')?{prompt,size:`${width}x${height}`,output_format:'jpeg',background:'opaque',watermark:false}:model.startsWith('klingai/')?{prompt,aspect_ratio:'4:3',resolution:'2k',n:1}:model.startsWith('google/')?{prompt,aspect_ratio:'5:4',resolution:'1K',output_format:'jpg'}:{prompt,size:`${width}x${height}`,output_format:'jpeg',...(model.startsWith('openai/')?{quality:model.endsWith('sunburst')?'high':'medium'}:{n:1})};
     return {headers:{'Content-Type':'application/json'},body:JSON.stringify({model,input})};
   }
-  async function make(c,text,imagePrompt,ms){
+  async function make(c,text,imagePrompt,ms,promo){
     let [model,,,width,height,steps]=imageModel(c.model);const own=isAgnes(model)?'Agnes':isModelScope(model)?'ModelScope':'',paid=!own&&!model.startsWith('@cf/'),direct=/^(openai|google)\//.test(model);
-    const prompt=direct?P.imagePrompt({text:String(text)},{imagePrompt})+DIRECT:wholePost(text,imagePrompt);
-    const title=direct?'':makeTitle(c,text); // chạy song song với lúc vẽ
+    const prompt=direct?P.imagePrompt({text:String(text)},{imagePrompt,promo})+DIRECT:wholePost(text,imagePrompt,promo);
+    const title=direct?'':promo?P.promoTitle(promo):makeTitle(c,text); // chạy song song với lúc vẽ
     if(own){
       // Hết lượt, nghẽn hay mất mạng: vẽ bằng model Cloudflare đầu danh sách. Mã sai thì báo để sửa.
       let image;try{const wait=ms?180000:28000;image=await (own==='Agnes'?agnes(c,model,prompt,wait):modelscope(c,model,prompt,width,height,wait));return await render(await bytesOf(image,c.job),await title,phone(imagePrompt));}

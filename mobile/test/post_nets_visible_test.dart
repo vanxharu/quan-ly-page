@@ -45,12 +45,14 @@ void main() {
     await t.pumpWidget(const MaterialApp(home: PostScreen()));
     await settle();
     expect(on('Threads'), false);
+    await t.ensureVisible(find.text('Threads'));
     await t.tap(find.text('Threads'));
     await settle();
     expect(find.textContaining('Chưa đăng được lên Threads'), findsOneWidget);
     expect(find.text('Điền bài vào Business Suite'), findsOneWidget);
 
     locked = false;
+    await t.ensureVisible(find.text('Threads'));
     await t.tap(find.text('Threads'));
     await settle();
     expect(on('Threads'), true);

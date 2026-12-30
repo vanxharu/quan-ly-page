@@ -7,6 +7,7 @@ import 'package:timezone/data/latest_10y.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import 'notify.dart';
+import 'promo.dart';
 import 'theme.dart';
 
 /// Giờ vàng mặc định (phút trong ngày): sáng trước giờ làm, trưa nghỉ, tối rảnh, tối muộn lướt Facebook.
@@ -163,6 +164,45 @@ Future<bool> _syncPostRemindersNow(GoldenHours g) async {
   }
 }
 
+const _promoBase = 7200, _promoMax = 12; // mã thông báo dịp khuyến mãi: 7200 + thứ tự dịp
+
+/// Nhắc dịp khuyến mãi (bật sẵn): 9 giờ sáng ngày đầu gợi ý của mỗi dịp sắp tới. Gọi khi mở app và khi bật / tắt.
+Future<bool> syncPromoReminders() {
+  final run = _remindChain.then((_) => _syncPromoNow());
+  _remindChain = run.then((_) {}, onError: (_) {});
+  return run;
+}
+
+Future<bool> _syncPromoNow() async {
+  final plugin = FlutterLocalNotificationsPlugin();
+  try {
+    await initNotify();
+    for (var i = 0; i < _promoMax; i++) {
+      await plugin.cancel(id: _promoBase + i);
+    }
+    if (!((await SharedPreferences.getInstance()).getBool('promoRemind') ?? true)) return true;
+    final loc = await deviceLocation(), now = tz.TZDateTime.now(loc);
+    final next = [for (final d in promoDays(now)) (d.name, d.end, tz.TZDateTime(loc, d.start.year, d.start.month, d.start.day, 9))].where((d) => d.$3.isAfter(now));
+    for (final (i, (name, end, at)) in next.take(_promoMax).indexed) {
+      await plugin.zonedSchedule(
+        id: _promoBase + i,
+        scheduledDate: at,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        title: '🎁 Sắp tới dịp: $name',
+        body: 'Bấm để tạo bài khuyến mãi, app điền sẵn dịp và thời hạn đến hết ngày ${end.day}/${end.month}.',
+        payload: '{"type":"promo"}',
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails('promo', 'Nhắc dịp khuyến mãi', channelDescription: 'Nhắc tạo bài khuyến mãi khi tới dịp'),
+        ),
+      );
+    }
+    return true;
+  } catch (e) {
+    debugPrint('goldtime: không hẹn được nhắc dịp khuyến mãi: $e');
+    return false;
+  }
+}
+
 /// Cài đặt giờ vàng + nhắc lên bài.
 class GoldenHoursScreen extends StatefulWidget {
   const GoldenHoursScreen({super.key});
@@ -172,11 +212,13 @@ class GoldenHoursScreen extends StatefulWidget {
 
 class _GoldenHoursScreenState extends State<GoldenHoursScreen> {
   GoldenHours? g;
+  bool promoOn = true;
 
   @override
   void initState() {
     super.initState();
     GoldenHours.load().then((v) => mounted ? setState(() => g = v) : null);
+    SharedPreferences.getInstance().then((p) => mounted ? setState(() => promoOn = p.getBool('promoRemind') ?? true) : null);
   }
 
   Future<void> save() async {
@@ -287,6 +329,19 @@ class _GoldenHoursScreenState extends State<GoldenHoursScreen> {
                       onChanged: setRemind,
                       title: const Text('Thông báo nhắc tôi lên bài'),
                       subtitle: Text('Mỗi ngày, trước mỗi giờ vàng $remindLead phút. Bấm thông báo để mở màn Đăng bài.'),
+                    ),
+                    SwitchListTile(
+                      value: promoOn,
+                      onChanged: (on) async {
+                        setState(() => promoOn = on);
+                        await (await SharedPreferences.getInstance()).setBool('promoRemind', on);
+                        final ok = await syncPromoReminders();
+                        if (!ok && on && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Máy chưa cho hẹn thông báo. Lần mở app sau sẽ thử lại.')));
+                        }
+                      },
+                      title: const Text('Nhắc dịp khuyến mãi'),
+                      subtitle: const Text('9 giờ sáng, trước lễ, ngày sale và cuối tháng 3 ngày, trước Tết 14 ngày.'),
                     ),
                   ],
                 ),

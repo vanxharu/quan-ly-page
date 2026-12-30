@@ -181,7 +181,7 @@
         }
         if(input.images){
           await send('PROGRESS',{text:`Đang vẽ ảnh ${name}…`});
-          try{await send('IMAGE_RESULT',{key:item.key,data:await CloudImage.make(conf,post.text,input.settings.imagePrompt,90000)});}
+          try{await send('IMAGE_RESULT',{key:item.key,data:await CloudImage.make(conf,post.text,input.settings.imagePrompt,90000,input.settings.promo)});}
           catch(e){await send('IMAGE_RESULT',{key:item.key,error:e.message});throw e;}
         }
         await send('COMMIT_POST',{key:item.key});({input,index}=await send('NEXT_ITEM',{key:item.key}));
@@ -191,14 +191,22 @@
     await load().catch(()=>{});
   }
   // plan: [[page, số bài]] — nút Tạo bài (Page đã chọn × Bài/Page) hoặc nút Tạo đủ bài cho ô trống (số ô trống của từng Page).
-  const run=async(plan,auto=false)=>{try{
+  const run=async(plan,auto=false,promo=null)=>{try{
     if(!plan.length)throw Error('Chọn ít nhất một Page.');
     const items=[];for(const [page,n] of plan)for(let i=0;i<n;i++)items.push({key:'post-'+crypto.randomUUID(),pageId:page.id,pageName:page.name});
     if(!items.length||items.length>500)throw Error('Số bài phải là số nguyên dương hợp lệ.');
     if(versionMismatch)throw Error('Cần tải lại toàn bộ tiện ích để nạp bộ nền 2.6.2.');
-    $('generate').disabled=true;const result=await call('PANEL_GENERATE',{payload:{items,images:auto?autoImages:$('images').checked},transport,panelId,auto});notice('');if(result.cloud){startLive();runCloud(result.runJob);switchView('drafts');await load();return;}if(transport==='embedded'){if(!result.runJob)throw Error('Bộ nền chưa trả lệnh cho khung nhúng. Cần tải lại tiện ích.');await mountFrame(result.runJob);}switchView('gpt');await load();
+    $('generate').disabled=true;const result=await call('PANEL_GENERATE',{payload:{items,images:auto?autoImages:$('images').checked,promo},transport,panelId,auto});notice('');if(result.cloud){startLive();runCloud(result.runJob);switchView('drafts');await load();return;}if(transport==='embedded'){if(!result.runJob)throw Error('Bộ nền chưa trả lệnh cho khung nhúng. Cần tải lại tiện ích.');await mountFrame(result.runJob);}switchView('gpt');await load();
   }catch(e){notice(e.message,true);await load().catch(()=>{});}};
-  $('generate').onclick=()=>{const pages=selected(),n=count();if(!Number.isSafeInteger(n)||!Number.isSafeInteger(pages.length*n))return notice('Số bài phải là số nguyên dương hợp lệ.',true);return run(pages.map(page=>[page,n]));};
+  $('generate').onclick=()=>{const pages=selected(),n=count();if(!Number.isSafeInteger(n)||!Number.isSafeInteger(pages.length*n))return notice('Số bài phải là số nguyên dương hợp lệ.',true);const promo=offer();if(promo)chrome.storage.local.set({studioPromoPercent:promo.percent});return run(pages.map(page=>[page,n]),false,promo);};
+  // Loại bài: thường ngày hoặc khuyến mãi. Bấm một dịp đang tới là điền sẵn tên dịp và thời hạn.
+  const offer=()=>$('postKind').value?{kind:$('postKind').value,occasion:$('promoOccasion').value,percent:$('promoPercent').value,until:$('promoUntil').value}:null;
+  function drawPromo(){const kind=$('postKind').value;$('promoBox').hidden=!kind;$('promoOccasionField').hidden=kind!=='dip';}
+  function usePromoDay(d){$('postKind').value='dip';$('promoOccasion').value=d.name;$('promoUntil').value=`đến hết ngày ${d.end.getDate()}/${d.end.getMonth()+1}`;drawPromo();}
+  function drawPromoDays(){const days=P.promoNow(new Date());$('promoDays').hidden=!days.length;$('promoDays').replaceChildren('Sắp tới dịp: ',...days.flatMap(d=>[node('button',{type:'button',className:'text-btn',textContent:'🎁 '+d.name,onclick:()=>usePromoDay(d)}),' ']));}
+  $('postKind').append(...P.PROMO_KINDS.map(([id,name])=>node('option',{value:id,textContent:'Khuyến mãi: '+name.toLowerCase()})));
+  $('postKind').onchange=()=>{const [day]=P.promoNow(new Date());$('promoUntil').value='';if($('postKind').value==='dip'&&day&&!$('promoOccasion').value)usePromoDay(day);else drawPromo();};
+  drawPromo();drawPromoDays();setInterval(drawPromoDays,3600000);chrome.storage.local.get('studioPromoPercent').then(p=>{if(p.studioPromoPercent)$('promoPercent').value=p.studioPromoPercent;});
   // Lịch đăng có ô trống (Dò bài thiếu): tạo đúng số bài còn thiếu cho từng Page; khi đưa sang web bài tự điền vào các ô đó.
   const gapPlan=()=>(state.pageCatalog?.pages||[]).filter(p=>p.gaps>0).map(p=>[p,p.gaps]);
   function drawGaps(){const plan=gapPlan(),total=plan.reduce((a,[,n])=>a+n,0),b=$('fillGaps');b.hidden=view!=='compose'||!total||!!busy()||!!ready().length;b.textContent=`📅 Tạo đủ bài cho ${total} ô trống`;b.title=plan.map(([p,n])=>`${p.name}: ${n}`).join('\n');}
@@ -257,7 +265,7 @@
       autoImages=req.images!==false;notice(`🤖 Lịch tự động: tạo ${req.count} bài cho ${pages.length} Page…`);await run(pages.map(p=>[p,req.count]),true);
     }catch(e){notice('Lịch tự động: '+e.message,true);call('PANEL_AUTO_SEEN',{error:e.message}).catch(()=>{});}finally{autoBusy=false;}
   }
-  chrome.runtime.onMessage.addListener((m,_sender,respond)=>{if(m?.channel==='STUDIO_DRAW'&&m.panelId===panelId){if(!liveSince)startLive();cloudConf().then(c=>CloudImage.make(c,m.text,m.imagePrompt,90000)).then(data=>respond({data}),e=>respond({error:e.message}));return true;}if(m?.channel==='STUDIO_AUTO')load().then(autoTick).catch(()=>{});});
+  chrome.runtime.onMessage.addListener((m,_sender,respond)=>{if(m?.channel==='STUDIO_DRAW'&&m.panelId===panelId){if(!liveSince)startLive();cloudConf().then(c=>CloudImage.make(c,m.text,m.imagePrompt,90000,m.promo)).then(data=>respond({data}),e=>respond({error:e.message}));return true;}if(m?.channel==='STUDIO_AUTO')load().then(autoTick).catch(()=>{});});
   setInterval(()=>load().then(autoTick).catch(()=>{}),15000);
   (async()=>{const prefs=await chrome.storage.local.get(['studioChoices','studioTransport','studioPostCount','studioImages']);if(prefs.studioPostCount)$('count').value=Math.max(1,Math.trunc(Number(prefs.studioPostCount))||1);if(typeof prefs.studioImages==='boolean')$('images').checked=prefs.studioImages;choices=prefs.studioChoices||{};transport=prefs.studioTransport==='tab'?'tab':'embedded';await call('PANEL_ATTACH',{panelId}).catch(()=>{});await load();switchView('compose');})().catch(e=>notice(e.message,true));
 })();

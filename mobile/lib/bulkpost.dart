@@ -23,6 +23,7 @@ import 'msgbutton.dart' show bookedTimes;
 import 'post.dart';
 import 'posts.dart';
 import 'taskbar.dart';
+import 'promo.dart';
 import 'theme.dart';
 
 class BulkItem {
@@ -257,6 +258,7 @@ class BulkPostScreen extends StatefulWidget {
 class _BulkPostScreenState extends State<BulkPostScreen> {
   final chosen = <String>{};
   final topics = TextEditingController();
+  final promo = PromoForm();
   final items = <BulkItem>[];
   int perPage = 2;
   bool withImage = true, button = true;
@@ -296,6 +298,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
   void dispose() {
     saveDraft();
     topics.dispose();
+    promo.dispose();
     for (final i in items) {
       i.text.dispose();
     }
@@ -397,6 +400,8 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     final sel = pages.where((p) => chosen.contains(p.id)).toList();
     if (sel.isEmpty || working.isNotEmpty) return;
     if (gpt.useApi && gpt.apiKey.trim().isEmpty) return toast('Chưa có khoá OpenAI để viết bài: vào Đăng bài › ⚙, dán khoá hoặc chọn "ChatGPT" / "Cloudflare".');
+    if (promo.missing case final m?) return toast(m);
+    final offer = promo.take();
     final list = topics.text.split('\n').map((t) => t.trim()).where((t) => t.isNotEmpty).toList();
     final jobs = [
       for (var nth = 0; nth < perPage; nth++)
@@ -423,9 +428,9 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         Uint8List? image;
         try {
           if (gpt.useApi || gpt.cloudText) {
-            text = await gptWritePost(gpt, topic: topic, pageName: job.page.name);
+            text = await gptWritePost(gpt..promo = offer, topic: topic, pageName: job.page.name, vary: offer == null);
           } else {
-            final prompt = await freshPrompt(postMessages(gpt, topic, job.page.name));
+            final prompt = await freshPrompt(postMessages(gpt..promo = offer, topic, job.page.name), vary: offer == null);
             if (!mounted) break;
             final r = await Navigator.push<GptWebResult>(
               context,
@@ -467,7 +472,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                 prog = (k + 0.5) / jobs.length;
               });
             }
-            image = await gptMakeImage(gpt, text);
+            image = await gptMakeImage(gpt..promo = offer, text);
           }
         } catch (e) {
           if (mounted) toast('Bài ${k + 1}: ${friendlyError(e)}');
@@ -916,6 +921,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             ],
           ),
           const SizedBox(height: 8),
+          PromoPicker(promo, lock: lock),
           TextField(
             controller: topics,
             enabled: !lock,

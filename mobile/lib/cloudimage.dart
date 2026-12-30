@@ -65,7 +65,7 @@ const cfWholeStyle = '\n- Phong cách theo lời dặn sau, bỏ qua phần nói
 /// Cả bài viết kèm yêu cầu, cho model vẽ không chữ.
 String cfWholePost(GptSettings s, String post) {
   final own = s.imagePrompt.trim(), style = own.isEmpty || own == defaultImagePrompt ? '' : '$cfWholeStyle${own.length > 1500 ? own.substring(0, 1500) : own}';
-  return 'Thiết kế phần hình của một áp phích quảng cáo sáng tạo cho bài viết bên dưới. Đọc cả bài, nắm ý chính, rồi nghĩ ra một ý tưởng hình ảnh độc đáo chỉ hợp với riêng bài này.\n$cfWholeRules$style\n\nBài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n\n$safeImageRules';
+  return 'Thiết kế phần hình của một áp phích quảng cáo sáng tạo cho bài viết bên dưới. Đọc cả bài, nắm ý chính, rồi nghĩ ra một ý tưởng hình ảnh độc đáo chỉ hợp với riêng bài này.\n$cfWholeRules$style${s.promo == null ? '' : '\n- ${s.promo!.image}'}\n\nBài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n\n$safeImageRules';
 }
 
 const cfNegative = 'text, letters, numbers, watermark, logo, blurry, low quality, deformed hands, extra fingers';
@@ -342,7 +342,7 @@ Future<Uint8List> cfMakeImage(GptSettings s, String post) async {
   final prompt = direct
       ? imageMessage(s, post) + cfDirect
       : cfWholePost(s, post);
-  final title = direct ? Future.value('') : _makeTitle(s, post); // chạy song song với lúc vẽ
+  final title = direct ? Future.value('') : s.promo != null ? Future.value(s.promo!.title) : _makeTitle(s, post); // chạy song song với lúc vẽ
   http.Request json(Uri u, Map body) => http.Request('POST', u)
     ..headers['content-type'] = 'application/json'
     ..body = jsonEncode(body);

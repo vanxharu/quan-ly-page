@@ -16,10 +16,10 @@ import 'botsettings.dart';
 import 'cloud.dart';
 import 'automation.dart' show AutomationScreen, automationKey;
 import 'comments.dart';
-import 'goldtime.dart' show resyncPostReminders;
+import 'goldtime.dart' show resyncPostReminders, syncPromoReminders;
 import 'more.dart';
 import 'assets.dart' show AssetsScreen, orderAskedPost;
-import 'notify.dart' show initNotify, launchData, launchNewPost, onBankTap, onNewPostTap, onPostReminderTap;
+import 'notify.dart' show initNotify, launchData, launchNewPost, onBankTap, onNewPostTap, onPostReminderTap, onPromoTap;
 import 'post.dart' show PostScreen, loadZaloPhone;
 import 'posts.dart' show PostsScreen, postsKey;
 import 'pricelist.dart';
@@ -264,6 +264,7 @@ void main() {
     session.signOut(keepBaostar: true);
   };
   onPostReminderTap = () => navKey.currentState?.push(MaterialPageRoute(builder: (_) => const PostScreen()));
+  onPromoTap = () => navKey.currentState?.push(MaterialPageRoute(builder: (_) => const PostScreen(promo: true)));
   Watch.init(() => session.token);
   loadZaloPhone();
   onBankTap = () => navKey.currentState?.push(MaterialPageRoute(builder: (_) => const BankLogScreen()));
@@ -276,12 +277,14 @@ void main() {
       await initNotify();
       final type = session.token == null ? null : (await launchData())?['type'];
       if (type == 'postReminder') onPostReminderTap?.call();
+      if (type == 'promo') onPromoTap?.call();
       if (type == 'bankLog') onBankTap?.call();
       final np = session.token == null ? null : await launchNewPost();
       if (np != null) onNewPostTap?.call(np.$1, np.$2);
     } catch (_) {}
     // Hẹn lại nhắc giờ vàng theo múi giờ hiện tại của máy (đổi múi giờ / giờ mùa hè từ lần hẹn trước).
     await resyncPostReminders().catchError((e) => debugPrint('main: hẹn lại nhắc giờ vàng lỗi: $e'));
+    await syncPromoReminders();
     Updater.whatsNew().whenComplete(() => Updater.check(silent: true));
   });
   runApp(const App());
