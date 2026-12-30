@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Bảng **Tin mẫu** trong khung chat gọn hơn: bỏ mục Lấy mẫu từ máy tính và dòng nhắc màu vàng. Danh sách mẫu và nút Tạo mẫu mới giữ nguyên.

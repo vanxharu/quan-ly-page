@@ -229,46 +229,15 @@ void main() {
       await restart({});
       await Cloud.saveTemplates(upsert: [{'id': 'dt', 'content': 'mới'}]);
       await Cloud.seedTemplates();
-      expect(Cloud.seeded, isTrue);
       expect(ids(Cloud.part('tpl')), 'a,b,cu,dt');
       await Cloud.saveTemplates(upsert: [{'id': 'b', 'content': 'ĐT sửa'}]);
       expect(ids(Cloud.part('tpl')), 'a,b,cu,dt');
       locked = false;
       await Cloud.load('tok');
-      expect(Cloud.seeded, isFalse);
       await settle();
       expect(ids(tpl()), 'a,b,c,dt');
       final by = {for (final t in tpl()['templates'] as List) t['id']: t['content']};
       expect((by['a'], by['b']), ('1', 'ĐT sửa'));
-    });
-
-    test('tệp mẫu từ máy tính: thay bộ có sẵn, giữ mẫu tạo trên điện thoại, còn sau khi tắt app, không đè máy tính khi mở lại', () async {
-      locked = true;
-      await restart({});
-      await Cloud.seedTemplates();
-      await Cloud.saveTemplates(upsert: [{'id': 'dt', 'content': 'mới'}]);
-      for (final bad in ['x', '[]', '{"templates":[{"id":"a"}]}', '{"app":"mau-tin-may-tinh","templates":[]}']) {
-        await expectLater(Cloud.importTemplates(bad), throwsA(isA<ApiError>()));
-      }
-      final file = jsonEncode({'app': 'mau-tin-may-tinh', 'templates': [{'id': 'a', 'content': 'giá PC'}, {'id': 'pc', 'content': 'x'}], 'vars': {'phone': '09'}});
-      expect(await Cloud.importTemplates(file), 2);
-      expect(ids(Cloud.part('tpl')), 'a,dt,pc');
-      expect(Vault.fromData(Cloud.data).vars['phone'], '09');
-      // Tắt app (không đăng xuất): tệp còn trên máy.
-      final f = File('${dir.path}/vault_mau.json'), kept = f.readAsStringSync();
-      await Cloud.clearCache();
-      expect(f.existsSync(), isFalse, reason: 'đăng xuất thì xoá');
-      f.writeAsStringSync(kept);
-      await restart({});
-      f.writeAsStringSync(kept);
-      await Cloud.seedTemplates();
-      expect(Cloud.seededFromPc, isTrue);
-      expect(ids(Cloud.part('tpl')), 'a,dt,pc');
-      locked = false;
-      await Cloud.load('tok');
-      await settle();
-      expect(ids(tpl()), 'a,b,c,dt');
-      expect(Cloud.seeded, isFalse);
     });
 
     test('máy chủ thật không gửi trả phần nhận y nguyên: bản trên máy vẫn có mục vừa lưu', () async {

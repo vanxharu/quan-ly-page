@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -2434,8 +2433,6 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 }
 
-const seededNote = 'Đang dùng bộ mẫu có sẵn. Mẫu và giá bạn đã sửa trên máy tính chưa có ở đây, nên xem lại giá trước khi gửi.';
-
 class TemplatePicker extends StatefulWidget {
   final List<Template> all;
   final bool canAdd; // có nút tạo mẫu mới, tạo xong hiện ngay trong danh sách
@@ -2446,28 +2443,11 @@ class TemplatePicker extends StatefulWidget {
 
 class TemplatePickerState extends State<TemplatePicker> {
   String q = '';
-  String info = ''; // kết quả lấy tệp: hiện trong bảng, SnackBar bị bảng này che
   late List<Template> all = widget.all;
 
   Future<void> _add() async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const QuickRepliesScreen(add: true)));
     if (mounted) setState(() => all = session.vault?.templates ?? const []);
-  }
-
-  Future<void> _import() async {
-    try {
-      final f = await openFile();
-      if (f == null) return;
-      final n = await Cloud.importTemplates(await f.readAsString());
-      session.vault = Vault.fromData(Cloud.data);
-      if (!mounted) return;
-      setState(() {
-        all = session.vault!.templates;
-        info = 'Đã nhận $n mẫu từ máy tính';
-      });
-    } catch (e) {
-      if (mounted) setState(() => info = 'Chưa lấy được: ${friendlyError(e)}');
-    }
   }
 
   @override
@@ -2491,15 +2471,6 @@ class TemplatePickerState extends State<TemplatePicker> {
               title: const Text('Tạo mẫu mới', style: TextStyle(color: Bs.blue, fontWeight: FontWeight.w600)),
               onTap: _add,
             ),
-          if (widget.canAdd && serverLocked.value && Cloud.canImport)
-            ListTile(
-              leading: const Icon(Icons.computer, color: Bs.blue),
-              title: const Text('Lấy mẫu từ máy tính', style: TextStyle(color: Bs.blue, fontWeight: FontWeight.w600)),
-              subtitle: const Text('Trên máy tính: Mẫu tin › Chuyển sang điện thoại, gửi tệp qua Zalo, tải về rồi chọn ở đây'),
-              onTap: _import,
-            ),
-          if (info.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text(info, style: const TextStyle(fontWeight: FontWeight.w600))),
-          if (Cloud.seeded && !Cloud.seededFromPc) const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text(seededNote, style: TextStyle(fontSize: 12, color: Bs.amberDark))),
           if (all.isEmpty)
             EmptyState(
               icon: Icons.bolt,
