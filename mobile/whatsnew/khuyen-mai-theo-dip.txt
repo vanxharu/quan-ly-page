@@ -1,0 +1,4 @@
+TÍNH NĂNG MỚI
+• Đăng bài và Tạo nhiều bài: chọn **Bài thường ngày** hoặc **Khuyến mãi** trước khi nhờ AI viết. Khuyến mãi có 5 kiểu: theo dịp, giảm giá, combo, giờ vàng, tri ân khách cũ. Bạn nhập mức giảm và thời hạn, AI chép đúng, bài chỉ nói giảm bao nhiêu phần trăm dịch vụ.
+• Tới dịp lễ, Tết, ngày sale hay cuối tháng lãnh lương, app tự gợi ý ngay trên ô soạn. Bấm một cái là **điền sẵn dịp và thời hạn**, bài và ảnh viết đúng không khí dịp đó.
+• Thông báo lúc 9 giờ sáng, trước mỗi dịp 3 ngày (Tết trước 14 ngày). Bấm thông báo để mở màn Đăng bài đã điền sẵn. Tắt tại Giờ vàng & nhắc lên bài.

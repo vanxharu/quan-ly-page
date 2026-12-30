@@ -31,6 +31,7 @@ void Function(Map<String, dynamic> data)? onNotificationTap;
 
 /// Bấm thông báo nhắc lên bài: app mở màn Đăng bài. Gán trong main.dart.
 void Function()? onPostReminderTap;
+void Function()? onPromoTap;
 
 /// Bấm thông báo tiền vào chưa khớp: app mở Lịch sử nhận tiền để gán. Gán trong main.dart.
 void Function()? onBankTap;
@@ -233,6 +234,7 @@ Future<void> showMessage(Map<String, dynamic> d) async {
 void _onResponse(NotificationResponse r) {
   final d = _decode(r.payload);
   if (d == null) return;
+  if (d['type'] == 'promo') return onPromoTap?.call();
   if (d['type'] == 'postReminder') return onPostReminderTap?.call();
   if (d['type'] == 'bankLog') return onBankTap?.call();
   if (d['type'] == 'newPost') {

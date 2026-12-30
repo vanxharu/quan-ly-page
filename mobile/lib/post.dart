@@ -28,6 +28,7 @@ import 'pageapi.dart';
 import 'posts.dart';
 import 'social.dart';
 import 'taskbar.dart';
+import 'promo.dart';
 import 'theme.dart';
 import 'ticket.dart' show NetLogo;
 
@@ -306,7 +307,8 @@ Future<String> shareToBusinessSuite(String text, Uint8List? image, {bool fallbac
 bool isPng(List<int> b) => b.length > 4 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47;
 
 class PostScreen extends StatefulWidget {
-  const PostScreen({super.key, this.page});
+  const PostScreen({super.key, this.page, this.promo = false});
+  final bool promo; // mở từ thông báo tới dịp khuyến mãi: điền sẵn dịp
   final FbPage? page; // chọn sẵn Page này (mở từ Thông tin chi tiết), null = Page đầu tiên
   @override
   State<PostScreen> createState() => _PostScreenState();
@@ -324,6 +326,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   String gptBusy = ''; // "" | "text" | "image" | "both"
   String gptWhat = ''; // việc đã bấm (gptBusy đổi sang "image" khi tới bước vẽ ảnh)
   GptSettings gpt = GptSettings();
+  final promo = PromoForm();
   String gptAccount = ''; // tài khoản ChatGPT đã đăng nhập trong app ('' = chưa)
   // Đăng thêm Threads / Instagram (máy chủ đăng) và tự bình luận sau khi đăng (gộp từ màn Đăng 3 nền tảng).
   Set<String> extra = {};
@@ -359,6 +362,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    if (widget.promo) promo.set(on: true);
     if (widget.page ?? session.pages.firstOrNull case final p?) chosen.add(p.id);
     GptSettings.load().then((g) => mounted ? setState(() => gpt = g) : null);
     pullKeys();
@@ -453,7 +457,9 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   String? chainPrompt(String title) {
     final to = nets.isEmpty ? const ['facebook'] : nets;
     if (!withComments) return to.length == 1 && to.first == 'facebook' ? null : fillSocialPrompt(postMessages(gpt, title, pageName), nets: to);
-    final i = splitIdea(title), ids = defaultSocialPrompts.map((p) => p.id).toList();
+    final i = splitIdea(title);
+    if (gpt.promo != null) return fillSocialPrompt('${postMessages(gpt, i.topic, pageName)}\nLink: {link}', link: i.link, nets: to, parts: comments.length);
+    final ids = defaultSocialPrompts.map((p) => p.id).toList();
     final tpl = defaultSocialPrompts.firstWhere((p) => p.id == pickTemplate(title, ids, 'tang'));
     final nLinks = i.link.split(' ').where((x) => x.isNotEmpty).length;
     while (comments.length < nLinks - 1 && comments.length < maxSocialComments) {
@@ -659,6 +665,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     saveDraft();
     text.dispose();
     topic.dispose();
+    promo.dispose();
     for (final c in comments) {
       c.dispose();
     }
@@ -699,6 +706,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       await openGptSettings(needKey: true);
       if (!mounted || gpt.useApi && gpt.apiKey.trim().isEmpty) return;
     }
+    if (promo.missing case final m?) return toast(m);
+    final offer = promo.take(); // chụp trước: cài đặt AI có thể được nạp lại trong lúc đang tạo
     if (what == 'image' && text.text.trim().isEmpty) return toast('Viết hoặc tạo bài trước, ảnh sẽ vẽ theo nội dung bài.');
     if (what != 'image' && text.text.trim().isNotEmpty) {
       final ok = await bsDialog<bool>(
@@ -715,7 +724,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       if (ok != true) return;
     }
     if (!gpt.useApi && !gpt.cloudText && !(what == 'image' && gpt.cloudImage)) {
-      final ask = what == 'image' ? null : await freshPrompt(chainPrompt(topic.text) ?? postMessages(gpt, topic.text, pageName), vary: !withComments);
+      gpt.promo = offer;
+      final ask = what == 'image' ? null : await freshPrompt(chainPrompt(topic.text) ?? postMessages(gpt, topic.text, pageName), vary: !withComments && offer == null);
       if (!mounted) return;
       final r = await Navigator.push<GptWebResult>(
         context,
@@ -756,7 +766,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     try {
       var body = text.text.trim(), title = topic.text; // chụp trước: rời màn giữa chừng thì ô soạn đã bị huỷ
       if (what != 'image') {
-        final t = await gptWritePost(gpt, topic: title, pageName: pageName, prompt: chainPrompt(title), vary: !withComments);
+        gpt.promo = offer;
+        final t = await gptWritePost(gpt, topic: title, pageName: pageName, prompt: chainPrompt(title), vary: !withComments && offer == null);
         body = _readAnswer(t).first.post.trim();
         if (mounted) {
           setState(() => applyGptText(t));
@@ -768,7 +779,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       if (what != 'text') {
         if (mounted) setState(() => gptBusy = 'image');
         await GptWebScreenBg.update('Đang tạo ảnh…');
-        final img = await gptMakeImage(gpt, body);
+        final img = await gptMakeImage(gpt..promo = offer, body);
         if (mounted) {
           setImage(img, isPng(img) ? 'chatgpt.png' : 'chatgpt.jpg');
         } else {
@@ -1653,6 +1664,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
 
   /// Ô ý tưởng + nút to để ChatGPT viết bài và vẽ ảnh.
   List<Widget> ideaBox(bool lock) => [
+    PromoPicker(promo, lock: lock),
     TextField(
       controller: topic,
       enabled: !lock,

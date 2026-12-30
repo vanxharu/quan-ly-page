@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'cloudimage.dart';
+import 'promo.dart';
 
 const openaiBase = 'https://api.openai.com/v1';
 
@@ -51,6 +52,7 @@ const safeImageRules =
 /// Cài đặt ChatGPT: nguồn (tài khoản ChatGPT / khoá API), khoá API (bộ nhớ an toàn), mô hình và prompt (SharedPreferences).
 class GptSettings {
   String apiKey, textModel, imageModel, postPrompt, imagePrompt, cfAccount, cfToken, cfImageModel, agnesKey, msKey;
+  Promo? promo; // bài khuyến mãi đang tạo, null = bài thường ngày; không lưu
   bool cloudText; // viết bài bằng Cloudflare; khi bật thì ảnh cũng vẽ bằng Cloudflare
   bool cloudImage; // vẽ ảnh bằng Cloudflare (miễn phí) thay cho ChatGPT, dù bài viết bằng nguồn nào
   bool useApi; // false: tài khoản ChatGPT đăng nhập trong app (mặc định)
@@ -159,9 +161,9 @@ String cleanPostText(String s) => s.trim().replaceFirst(RegExp(r'^```[a-zA-Z]*\s
 
 /// Lời nhắn gửi ChatGPT để viết bài.
 String postMessages(GptSettings s, String topic, String pageName) =>
-    '${s.postPrompt}\n'
+    '${s.promo?.post ?? '${s.postPrompt}\n$everydayRule'}\n'
     '${pageName.isEmpty ? '' : 'Page đăng bài: $pageName.\n'}'
-    '${topic.trim().isEmpty ? 'Tự chọn một chủ đề hữu ích, mới mẻ cho Page.' : 'Chủ đề / yêu cầu thêm: ${topic.trim()}'}\n'
+    '${topic.trim().isEmpty ? (s.promo != null ? '' : 'Tự chọn một chủ đề hữu ích, mới mẻ cho Page.') : 'Chủ đề / yêu cầu thêm: ${topic.trim()}'}\n'
     'Hashtag viết tiếng Việt CÓ DẤU, liền chữ (ví dụ #KinhDoanhOnline #MẹoFanpage), không viết không dấu.\n'
     '$safePostRules\n'
     'Chỉ trả về đúng nội dung bài đăng (kèm hashtag), không lời dẫn, không giải thích, không dùng Markdown như **, #tiêu đề hay khối mã.';
@@ -256,6 +258,7 @@ String imageMessage(GptSettings s, String post, {bool followUp = false}) =>
     'Bài viết:\n${post.length > 3000 ? post.substring(0, 3000) : post}\n'
     '$imageMatchRules\n'
     'Cách trình bày: ${s.imagePrompt}\n'
+    '${s.promo == null ? '' : '${s.promo!.image} Tiêu đề trên ảnh viết đúng nguyên văn: "${s.promo!.title.replaceAll('*', '')}".\n'}'
     'Khi phần trình bày chưa nói rõ thì tự chọn phong cách và màu hợp với bài, khác các ảnh trước.\n'
     'Nếu có nhân vật thì theo phong cách minh hoạ/hoạt hình/3D, không vẽ người giống thật hay giống người nổi tiếng. '
     '\n$safeImageRules';
