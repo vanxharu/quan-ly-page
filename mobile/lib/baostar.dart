@@ -13,6 +13,7 @@ import 'api.dart';
 import 'assets.dart';
 import 'cloud.dart';
 import 'fbuid.dart';
+import 'lineedit.dart';
 import 'flows.dart' show sampleFlows;
 import 'main.dart';
 import 'taskbar.dart';
@@ -397,6 +398,9 @@ const lockedAsk = 'Máy chủ đang bị khoá nên điện thoại không biế
 /// Báo giá đã thu, máy chủ đã nhận giờ hẹn mà CHƯA tới giờ: máy chủ mở lại kịp thì tự lên đơn, trước khi biết điện thoại đã tạo hay huỷ.
 /// Tới giờ thì điện thoại tạo được: đơn trễ quá 15 phút máy chủ không tự lên nữa (LATE_MS trong fb-admin.ts).
 bool serverWillPlace(Map q) => q['state'] == 'paid' && scheduledLater(q) && !Cloud.isMine('quotes', q['id']);
+
+/// Báo giá đã thu mà chưa lên đủ đơn: sửa được dòng còn thiếu rồi lên lại.
+bool canFix(Map q) => q['state'] == 'paid' && !scheduledLater(q) && linesOf(q).any((l) => lineOrderId(l).isEmpty);
 const serverWillPlaceMsg = 'Báo giá này đã hẹn giờ trên máy chủ. Máy chủ đang khoá, tới giờ hẹn thì nút Tạo đơn sẽ mở để bấm tay (tránh trừ tiền 2 lần)';
 
 /// Báo giá đang ở bước khoá (chưa lưu xong creatingAt) trong app này.
@@ -590,8 +594,50 @@ Future<List<String>> placeQuote(
   throw PlaceError(
     ids,
     '${ids.isEmpty ? '' : 'Đã tạo đơn ${ids.map((i) => '#$i').join(', ')}. '}Còn ${errors.length} dòng lỗi: ${errors.toSet().join('; ')}. '
-    'Báo giá ở "Đã thu, chưa tạo đơn": nạp tiền / sửa xong vào tab Đơn hàng bấm "Chạy lại báo giá lỗi".',
+    'Báo giá ở "Đã thu, chưa tạo đơn" trong tab Đơn hàng: bấm vào để sửa link, UID, máy chủ rồi lên lại; thiếu tiền thì nạp xong bấm "Chạy lại báo giá lỗi".',
   );
+}
+
+/// Chép bản mới nhất của báo giá vào [q]: nơi gọi báo khách đúng link / dịch vụ vừa sửa.
+void _copyQuote(Map from, Map q) {
+  if (!identical(from, q)) from.forEach((k, v) => q['$k'] = v);
+}
+
+/// Sửa một dòng lỗi của báo giá đã thu (link, UID, máy chủ, số lượng) rồi lưu. Giữ nguyên mã báo giá, mã dòng và tiền khách trả;
+/// tiền gốc tính lại. Dòng đã có đơn thì không cho sửa. [svc] null = giữ máy chủ cũ.
+Future<void> saveLineEdit(Map quote, String lineId, {required String link, String uid = '', SmmService? svc, required int qty, String comments = ''}) async {
+  final f = await freshQuote(quote);
+  await flushOrders().catchError((_) {});
+  final multi = (f['lines'] as List?)?.isNotEmpty == true, lines = linesOf(f), l = lines.where((x) => '${x['id']}' == lineId).firstOrNull;
+  if (l == null) throw ApiError('Dòng này không còn trong báo giá. Tải lại tab Đơn hàng.');
+  final placed = placedId(f, l, Cloud.items('orders'), multi: multi) ?? _placed['${f['payCode']}|$lineId'];
+  if (placed != null) throw ApiError('Dòng này đã có đơn #$placed trên Baostar, không lên lại nữa.');
+  final moved = svc != null && svc.id != lineServer(l);
+  final next = {
+    ...withQty(l, qty),
+    'sell': l['sell'],
+    if (svc != null) 'cost': svc.cost(qty).round(),
+    if (moved) ...{'serviceId': svc.id, 'serviceName': svc.name, 'reaction': l['reaction'] ?? ''}, // gói VIP không tự tách lại theo máy chủ Văn vừa chọn
+    'link': link,
+    'uid': uid,
+    'comments': comments,
+    'error': '',
+  }..remove('uidShow');
+  final ls = [for (final x in lines) identical(x, l) ? next : x], first = ls.first;
+  num sum(String k) => ls.fold<num>(0, (t, x) => t + ((x[k] ?? 0) as num));
+  final q = {
+    ...f,
+    'lines': ls,
+    for (final k in const ['link', 'serviceId', 'serviceName', 'comments']) k: first[k],
+    'qty': sum('qty'),
+    'cost': sum('cost'),
+  };
+  await Cloud.saveList('quotes', upsert: [q]);
+  if (uid.isNotEmpty) {
+    uidCache[link] = uid;
+    if (!needsUid(lineServer(next), '${next['serviceName'] ?? ''}')) await setNeedsUid([lineServer(next)], true);
+  }
+  _copyQuote(q, quote);
 }
 
 /// Tạo đơn cho báo giá và hiện danh sách từng đơn: chờ / đang tạo / đã tạo #mã / lỗi. Xong hết thì tự đóng,
@@ -602,6 +648,8 @@ Future<List<String>> placeWithProgress(
   void Function(int done, int total)? onProgress,
   bool isNew = false,
   VoidCallback? onHide,
+  Map<String, String> pressed = const {}, // {link: UID} vừa bấm "Dùng UID … rồi lên lại"
+  bool lockedYes = false, // đã trả lời [lockedAsk] ở lần lên trước đó
 }) async {
   // Dòng "chưa rõ" (QA-501): hỏi Văn trước khi tạo lại, vì Baostar có thể đã tạo và trừ tiền.
   final unsure = uncertainLines(quote);
@@ -627,10 +675,10 @@ Future<List<String>> placeWithProgress(
     if (!context.mounted) throw PlaceError(const [], uncertainMsg);
   }
   final lockedOk = serverLocked.value && !isNew;
-  if (lockedOk && !serverWillPlace(quote) && !Cloud.isMine('quotes', quote['id'])) {
+  if (lockedOk && !lockedYes && !serverWillPlace(quote) && !Cloud.isMine('quotes', quote['id'])) {
     if (!await confirm(context, 'Máy tính chưa tạo đơn này?', '$lockedAsk.') || !context.mounted) throw PlaceError(const [], 'Chưa tạo đơn');
   }
-  final uids = await askUids(context, linesOf(quote));
+  final uids = await askUids(context, linesOf(quote), pressed: pressed);
   if (uids == null || !context.mounted) throw PlaceError(const [], 'Chưa tạo đơn: máy chủ này cần UID');
   final tick = ValueNotifier(0);
   var lines = linesOf(quote), running = <Map>{};
@@ -638,7 +686,8 @@ Future<List<String>> placeWithProgress(
   var finished = false;
   Route? route; // bảng đang hiện, null = đã thu nhỏ / đã đóng
   var hidden = false;
-  Future<bool?> show(BuildContext at) => showModalBottomSheet<bool>(
+  // Trả về: {link: UID} (dùng UID này), {} (hỏi UID), dòng cần sửa (String mã dòng); null = đóng.
+  Future<Object?> show(BuildContext at) => showModalBottomSheet<Object>(
     context: at,
     isDismissible: false,
     enableDrag: false,
@@ -654,7 +703,9 @@ Future<List<String>> placeWithProgress(
             finished,
             err,
             onClose: () => Navigator.pop(c),
-            onUid: hidden ? null : () => Navigator.pop(c, true), // đã thu nhỏ: nơi gọi không còn chờ, lấy UID ở tab Đơn hàng
+            // Đã thu nhỏ / đã đóng: nơi gọi không còn chờ, sửa ở tab Đơn hàng.
+            onUid: hidden ? null : (m) => Navigator.pop(c, m),
+            onEdit: hidden ? null : (l) => Navigator.pop(c, '${l['id']}'),
             onHide: () {
               hidden = true;
               Navigator.pop(c);
@@ -712,10 +763,23 @@ Future<List<String>> placeWithProgress(
     bump();
     task.end(friendlyError(e));
     if (hidden) rethrow;
-    final again = await sheet; // để Văn xem dòng nào lỗi
-    if (again != true || !context.mounted) rethrow;
-    // Lấy UID: hỏi UID rồi chạy lại các dòng chưa có đơn, theo báo giá mới nhất trên kho.
-    return placeWithProgress(context, Cloud.items('quotes').where((q) => q['id'] == quote['id']).firstOrNull ?? quote, onProgress: onProgress, onHide: onHide);
+    final act = await sheet; // để Văn xem dòng nào lỗi
+    hidden = true;
+    if (act == null || !context.mounted) rethrow;
+    // Chạy lại các dòng chưa có đơn, theo báo giá mới nhất trên kho (cùng mã báo giá).
+    if (Cloud.items('quotes').where((q) => q['id'] == quote['id']).firstOrNull case final f?) _copyQuote(f, quote);
+    if (act is String) {
+      final l = linesOf(quote).where((l) => '${l['id']}' == act).firstOrNull;
+      if (l == null || !await editLine(context, quote, l) || !context.mounted) rethrow;
+    }
+    return placeWithProgress(
+      context,
+      quote,
+      onProgress: onProgress,
+      onHide: onHide,
+      pressed: act is Map ? act.cast<String, String>() : const {},
+      lockedYes: lockedOk,
+    );
   }
 }
 
@@ -727,8 +791,9 @@ class _PlaceList extends StatefulWidget {
   final bool finished;
   final Object? err;
   final VoidCallback onClose, onHide;
-  final VoidCallback? onUid;
-  const _PlaceList(this.lines, this.running, this.finished, this.err, {required this.onClose, required this.onHide, this.onUid});
+  final void Function(Map<String, String> pressed)? onUid;
+  final void Function(Map line)? onEdit;
+  const _PlaceList(this.lines, this.running, this.finished, this.err, {required this.onClose, required this.onHide, this.onUid, this.onEdit});
 
   @override
   State<_PlaceList> createState() => _PlaceListState();
@@ -831,15 +896,7 @@ class _PlaceListState extends State<_PlaceList> {
                     ),
                     Padding(
                       padding: const EdgeInsets.all(12),
-                      child: widget.onUid == null || uidLines(lines).isEmpty
-                          ? FilledButton(onPressed: widget.onClose, child: const Text('Đóng'))
-                          : Row(
-                              children: [
-                                TextButton(onPressed: widget.onClose, child: const Text('Đóng')),
-                                const SizedBox(width: 8),
-                                Expanded(child: FilledButton(onPressed: widget.onUid, child: const Text('Lấy UID rồi tạo lại'))),
-                              ],
-                            ),
+                      child: _failButtons(lines),
                     ),
                   ],
                 ),
@@ -847,6 +904,30 @@ class _PlaceListState extends State<_PlaceList> {
           ],
         ),
       ),
+    );
+  }
+
+  /// Nút khi có dòng lỗi: dùng UID có sẵn trong link (một chạm), sửa dòng lỗi, đóng.
+  Widget _failButtons(List<Map> lines) {
+    final bad = [for (final l in lines) if (lineOrderId(l).isEmpty) l], need = uidLines(lines);
+    final links = {for (final l in need) '${l['link'] ?? ''}'}, one = links.length == 1 ? sureUid(links.first) : '';
+    final use = one.isNotEmpty && need.every((l) => '${l['uid'] ?? ''}' != one); // UID này vừa bị chê thì để Văn nhập số khác
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.onUid case final f? when need.isNotEmpty)
+          FilledButton(
+            onPressed: () => f(use ? {links.first: one} : const {}),
+            child: Text(use ? 'Dùng UID $one rồi lên lại' : 'Lấy UID rồi tạo lại'),
+          ),
+        if (widget.onEdit case final f? when bad.isNotEmpty)
+          FilledButton.tonalIcon(
+            onPressed: () => f(bad.first),
+            icon: const Icon(Icons.edit_outlined, size: 18),
+            label: Text(bad.length > 1 ? 'Sửa dòng lỗi đầu tiên rồi lên lại' : 'Sửa link, UID, máy chủ rồi lên lại'),
+          ),
+        TextButton(onPressed: widget.onClose, child: const Text('Đóng')),
+      ],
     );
   }
 
@@ -873,50 +954,54 @@ class _PlaceListState extends State<_PlaceList> {
       child: AnimatedOpacity(
         duration: Motion.normal,
         opacity: !done && !bad && !running && !widget.finished ? .55 : 1, // dòng chờ mờ đi
-        child: ListTile(
-          dense: true,
-          leading: platformLogo('${l['displayName']} ${l['serviceName']} ${l['link']}', size: 24),
-          title: Text('${l['displayName']} · SL ${count((l['qty'] ?? 0) as num)}', maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(_shortLink('${l['link']}'), maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: StatusSwap(
-            child: done
-                ? Row(
-                    key: const ValueKey('ok'),
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.check_circle_rounded, color: Bs.green, size: 18),
-                      const SizedBox(width: 4),
-                      Text(
-                        '#$id',
-                        style: const TextStyle(color: Bs.greenDark, fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  )
-                : bad
-                ? const Row(
-                    key: ValueKey('bad'),
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.error_rounded, color: Bs.red, size: 18),
-                      SizedBox(width: 4),
-                      Text(
-                        'Lỗi',
-                        style: TextStyle(color: Bs.red, fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  )
-                : running
-                ? const SizedBox(
-                    key: ValueKey('run'),
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2.2, strokeCap: StrokeCap.round),
-                  )
-                : const Text(
-                    'Chờ',
-                    key: ValueKey('wait'),
-                    style: TextStyle(color: Bs.text3),
-                  ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: ListTile(
+            dense: true,
+            onTap: widget.finished && bad && widget.onEdit != null ? () => widget.onEdit!(l) : null, // chạm dòng lỗi để sửa
+            leading: platformLogo('${l['displayName']} ${l['serviceName']} ${l['link']}', size: 24),
+            title: Text('${l['displayName']} · SL ${count((l['qty'] ?? 0) as num)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(_shortLink('${l['link']}'), maxLines: 1, overflow: TextOverflow.ellipsis),
+            trailing: StatusSwap(
+              child: done
+                  ? Row(
+                      key: const ValueKey('ok'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.check_circle_rounded, color: Bs.green, size: 18),
+                        const SizedBox(width: 4),
+                        Text(
+                          '#$id',
+                          style: const TextStyle(color: Bs.greenDark, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    )
+                  : bad
+                  ? const Row(
+                      key: ValueKey('bad'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.error_rounded, color: Bs.red, size: 18),
+                        SizedBox(width: 4),
+                        Text(
+                          'Lỗi',
+                          style: TextStyle(color: Bs.red, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    )
+                  : running
+                  ? const SizedBox(
+                      key: ValueKey('run'),
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2.2, strokeCap: StrokeCap.round),
+                    )
+                  : const Text(
+                      'Chờ',
+                      key: ValueKey('wait'),
+                      style: TextStyle(color: Bs.text3),
+                    ),
+            ),
           ),
         ),
       ),
@@ -1469,6 +1554,20 @@ class _OrdersScreenState extends State<OrdersScreen> {
     reload();
   }
 
+  /// Đơn lỗi: sửa link, UID, máy chủ rồi lên lại, vẫn mã báo giá cũ. Nhiều dòng thì mở chi tiết để chọn dòng.
+  Future<void> fix(Map q) async {
+    final left = [for (final l in linesOf(q)) if (lineOrderId(l).isEmpty) l];
+    if (left.length != 1) return _open(q);
+    if (await editLine(context, q, left.first) && mounted) await paid(q);
+  }
+
+  Future<void> _open(Map q) => Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      builder: (_) => QuoteDetailScreen(q, _pic(q), onPaid: paid, onExtend: extend, onCancel: cancel),
+    ),
+  );
+
   /// Như PC: báo giá hết hạn mà khách vẫn chuyển → gia hạn thêm 24h.
   Future<void> extend(Map q) async {
     try {
@@ -1797,12 +1896,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         : (quoteExpired(q) ? 'Hết hạn' : 'Chờ chuyển khoản${scheduleOf(q) > 0 ? ' · hẹn ${whenText(scheduleOf(q))}' : ''}'),
                     color: q['state'] == 'paid' ? Bs.blue : (quoteExpired(q) ? Bs.text3 : Bs.amber),
                     extra: '${linesOf(q).length > 1 ? '${linesOf(q).length} dịch vụ' : 'SL ${count((q['qty'] ?? 0) as num)}'} · ${q['payCode']}',
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => QuoteDetailScreen(q, _pic(q), onPaid: paid, onExtend: extend, onCancel: cancel),
-                      ),
-                    ),
+                    onTap: () => _open(q),
                     trailing: busy.contains('${q['id']}')
                         ? Padding(
                             padding: const EdgeInsets.all(8),
@@ -1828,8 +1922,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             ),
                           )
                         : PopupMenuButton<String>(
-                            onSelected: (v) => v == 'paid' ? paid(q) : (v == 'extend' ? extend(q) : cancel(q)),
+                            onSelected: (v) => v == 'fix' ? fix(q) : v == 'paid' ? paid(q) : (v == 'extend' ? extend(q) : cancel(q)),
                             itemBuilder: (_) => [
+                              if (canFix(q)) const PopupMenuItem(value: 'fix', child: Text('Sửa link, UID, máy chủ → lên lại')),
                               PopupMenuItem(
                                 value: 'paid',
                                 enabled: !(serverLocked.value && serverWillPlace(q)),
@@ -2840,6 +2935,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
   /// Gắn UID vào các dòng cần UID trước khi lưu báo giá / tạo đơn. false = Văn huỷ.
   /// [wait] = lấy xong UID để hiện mới đi tiếp (báo giá, đơn hẹn giờ); tạo ngay thì lấy ở nền, tin báo khách mới cần.
   Future<bool> _uidsOk(List<Map> lines, {bool wait = true}) async {
+    // Số có sẵn trong link đang hiện ngay dưới link: Văn xem rồi bấm tạo đơn là dùng số đó, khỏi hỏi thêm.
+    for (final l in uidLines(lines)) {
+      final id = sureUid('${l['link'] ?? ''}');
+      if (id.isNotEmpty) l['uid'] = id;
+    }
     final uids = await askUids(context, lines);
     if (uids == null || !mounted) return false;
     for (final l in lines) {
@@ -3810,7 +3910,11 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Máy chủ này cần UID'),
                   subtitle: Text(
-                    _needsUid ? 'Tạo đơn thì app hỏi UID: có nút Lấy UID và Mở thử, hoặc dán tay.' : 'Đang gửi link. Baostar báo cần UID thì app hỏi UID ngay.',
+                    _needsUid
+                        ? (_targets.isNotEmpty && _targets.every((l) => sureUid(l).isNotEmpty)
+                              ? 'Sẽ gửi UID ${_targets.length > 1 ? 'của từng link ở trên' : sureUid(_targets.first)} thay cho link. Xem đúng rồi bấm tạo đơn.'
+                              : 'Tạo đơn thì app hỏi UID: có nút Lấy UID và Mở thử, hoặc dán tay.')
+                        : 'Đang gửi link. Baostar báo cần UID thì app hỏi UID ngay.',
                     style: const TextStyle(fontSize: 12),
                   ),
                   value: _needsUid,

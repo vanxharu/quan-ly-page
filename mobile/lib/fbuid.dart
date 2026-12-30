@@ -14,19 +14,20 @@ import 'theme.dart';
 /// Baostar từ chối đơn vì cần UID ("Baostar: …" = đã trả lời là không tạo).
 bool uidError(Object e) => e is ApiError && RegExp(r'^Baostar: .*\buid\b', caseSensitive: false).hasMatch(e.message);
 
+/// Lỗi ghi ở dòng báo giá cho thấy phải gửi UID: nhắc UID, hoặc "Không thể chuyển đổi sang id. Vui lòng nhập thủ công".
+bool wantsUidText(Object? error) => RegExp(r'\buid\b|sang id\b', caseSensitive: false).hasMatch('${error ?? ''}');
+
 /// Máy chủ cần UID: Văn đã đánh dấu (svc.uidServers) → ghi chú trên web do PC đọc (svcweb.uid) → tên máy chủ có chữ UID.
 bool needsUid(String id, String name) {
+  if (Cloud.uidWait[id] case final bool on) return on;
   final set = Cloud.part('svc')['uidServers'];
   if (set is Map && set[id] is bool) return set[id] as bool;
   final web = Cloud.part('svcweb')['uid'];
   return web is List && web.any((x) => '$x' == id) || RegExp(r'\buid\b', caseSensitive: false).hasMatch(name);
 }
 
-/// Nhớ máy chủ cần / không cần UID (dùng chung với PC và máy chủ bot).
-Future<void> setNeedsUid(Iterable<String> ids, bool on) => Cloud.updatePart('svc', (cur) => {
-  ...cur,
-  'uidServers': {...?(cur['uidServers'] as Map?), for (final id in ids) id: on},
-});
+/// Nhớ máy chủ cần / không cần UID (dùng chung với PC và máy chủ bot). Máy chủ bot khoá thì nhớ trên máy này trước.
+Future<void> setNeedsUid(Iterable<String> ids, bool on) => Cloud.saveUidServers({for (final id in ids) id: on});
 
 bool _isFb(Uri u) => RegExp(r'(^|\.)(facebook\.com|fb\.com|fb\.me|fb\.watch)$').hasMatch(u.host.toLowerCase());
 
@@ -58,6 +59,13 @@ String linkUid(String link) {
   if (segs.isEmpty || segs.first == 'share') return '';
   if (segs.first == 'profile.php') return num(u.queryParameters['id']);
   return num(segs.last);
+}
+
+/// UID đọc chắc được ngay từ link trang cá nhân / Page / nhóm (số nằm trong link), hoặc số Văn đã bấm dùng cho link đó.
+/// Link bài viết → '': số trong đó là mã bài, để Văn xem rồi bấm.
+String sureUid(String link) {
+  final u = _uri(link);
+  return linkUid(link).isEmpty || u != null && _isPost(u) ? '' : uidCache[link] ?? linkUid(link);
 }
 
 /// Đọc UID từ trang Facebook công khai của [link]. Chỉ nhận dấu hiệu gắn đúng trang đó; không chắc → '' (để hỏi Văn).
@@ -92,25 +100,59 @@ String ownUid(String link) => RegExp(r'^(?:https?://(?:www\.|m\.)?facebook\.com/
 /// UID đã lấy trong lần mở app này.
 final uidCache = <String, String>{};
 
+final _fetching = <String, Future<String>>{};
+
 /// Link → UID: có sẵn trong link, không thì mở trang công khai (không đăng nhập). Không lấy được / lỗi mạng → ''.
-Future<String> fetchUid(String link) async {
+/// Nhiều nơi hỏi cùng một link lúc này thì dùng chung một lần tải.
+Future<String> fetchUid(String link) {
   final had = uidCache[link] ?? linkUid(link);
-  if (had.isNotEmpty) return had;
+  if (had.isNotEmpty) return Future.value(had);
   final u = _uri(link);
-  if (u == null || !_isFb(u) || _isComment(u)) return '';
+  if (u == null || !_isFb(u) || _isComment(u)) return Future.value('');
+  return _fetching[link] ??= _fetchUid(u.replace(scheme: 'https'), link).whenComplete(() {
+    _fetching.remove(link); // không trả future ra: whenComplete sẽ chờ chính nó
+  });
+}
+
+/// Trang thường trước; 2 giây chưa xong hoặc không thấy UID thì hỏi thêm trang bản điện thoại, bên nào ra trước lấy bên đó.
+Future<String> _fetchUid(Uri u, String link) async {
+  final done = Completer<String>();
+  var left = 2;
+  Future<void> ask(Uri at) async {
+    final id = await _readUid(at, link);
+    left--;
+    if (!done.isCompleted && (id.isNotEmpty || left == 0)) done.complete(id);
+  }
+
+  final alt = RegExp(r'(^|\.)facebook\.com$').hasMatch(u.host.toLowerCase()) ? u.replace(host: u.host.toLowerCase() == 'm.facebook.com' ? 'www.facebook.com' : 'm.facebook.com') : null;
+  if (alt == null) left = 1;
+  var second = alt == null;
+  void more() {
+    if (second || done.isCompleted) return;
+    second = true;
+    ask(alt!).ignore();
+  }
+
+  final wait = Timer(const Duration(seconds: 2), more);
+  ask(u).then((_) => more()).ignore();
+  final id = await done.future;
+  wait.cancel();
+  return id.isEmpty ? '' : uidCache[link] = id;
+}
+
+Future<String> _readUid(Uri at, String link) async {
   try {
     final r = await client
         .get(
-          u.replace(scheme: 'https'),
+          at,
           headers: {
             'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36',
             'accept': 'text/html',
             'accept-language': 'vi,en;q=0.8',
           },
         )
-        .timeout(httpTimeout);
-    final id = uidFromHtml(r.body, link);
-    return id.isEmpty ? '' : uidCache[link] = id;
+        .timeout(const Duration(seconds: 10));
+    return uidFromHtml(r.body, link);
   } catch (_) {
     return '';
   }
@@ -143,36 +185,53 @@ String lineServer(Map l) {
 List<Map> uidLines(List<Map> lines) => [
   for (final l in lines)
     if ('${l['providerOrderId'] ?? (l['done'] as Map?)?['providerOrderId'] ?? ''}'.isEmpty &&
-        (RegExp(r'\buid\b', caseSensitive: false).hasMatch('${l['error'] ?? ''}') ||
+        (wantsUidText(l['error']) ||
             needsUid(lineServer(l), '${l['serviceName'] ?? ''}') && '${l['uid'] ?? ''}'.isEmpty && ownUid('${l['link'] ?? ''}').isEmpty))
       l,
 ];
 
-/// Hỏi UID cho từng link của [uidLines]. Trả {mã dòng: UID}; null = Văn bấm Huỷ.
-Future<Map<String, String>?> askUids(BuildContext context, List<Map> lines) async {
+/// Hỏi UID cho từng link của [uidLines]. Trả {mã dòng: UID}; null = Văn bấm Huỷ. [pressed] = {link: UID} Văn vừa bấm dùng, khỏi hỏi lại.
+Future<Map<String, String>?> askUids(BuildContext context, List<Map> lines, {Map<String, String> pressed = const {}}) async {
   final need = uidLines(lines), got = <String, String>{};
   for (final l in {for (final l in need) '${l['link'] ?? ''}'}) {
     if (!context.mounted) return null;
-    final v = await _uidDialog(context, l);
+    final v = pressed[l] ?? await _uidDialog(context, l);
     if (v == null) return null;
     got[l] = v;
     if (v != l) uidCache[l] = v; // tin gửi khách cũng ghi đúng UID này
   }
-  // Lỗi do máy chủ bot ghi lại: máy chủ dịch vụ này chưa được nhớ là cần UID.
-  final fresh = {for (final l in need) if (!needsUid(lineServer(l), '${l['serviceName'] ?? ''}')) lineServer(l)};
+  // Dùng UID cho máy chủ chưa được nhớ là cần UID: nhớ luôn, đơn sau app tự điền UID.
+  final fresh = {for (final l in need) if (got['${l['link'] ?? ''}'] != '${l['link'] ?? ''}' && !needsUid(lineServer(l), '${l['serviceName'] ?? ''}')) lineServer(l)};
   if (fresh.isNotEmpty) await setNeedsUid(fresh, true);
   return {for (final l in need) '${l['id']}': got['${l['link'] ?? ''}']!};
 }
 
 /// Hộp nhập UID: Lấy UID (tự điền) hoặc dán tay → Mở thử → Dùng UID này. Trả UID, hoặc chính [link] khi Văn chọn gửi link; null = huỷ.
 Future<String?> _uidDialog(BuildContext context, String link) {
-  final c = TextEditingController();
-  var note = '', busy = false;
+  final had = linkUid(link), c = TextEditingController(text: had);
+  var note = had.isEmpty ? '' : 'Số này có sẵn trong link. Bấm Mở thử nếu muốn xem lại.', busy = false;
+  var auto = had.isEmpty; // mở hộp là tự lấy luôn, khỏi bấm
   return bsDialog<String>(
     context: context,
     builder: (d) => StatefulBuilder(
       builder: (d, set) {
         final id = linkUid(c.text);
+        Future<void> get() async {
+          set(() => (busy, note) = (true, 'Đang lấy UID…'));
+          final v = await fetchUid(link);
+          if (!d.mounted) return;
+          set(() {
+            busy = false;
+            if (c.text.trim().isNotEmpty && c.text != had) return; // Văn đã dán số trong lúc chờ
+            if (v.isNotEmpty) c.text = v;
+            note = v.isEmpty ? 'Chưa tự lấy được UID của link này, dán tay giúp nhé.' : 'Bấm Mở thử xem đúng người, đúng bài chưa.';
+          });
+        }
+
+        if (auto) {
+          auto = false;
+          WidgetsBinding.instance.addPostFrameCallback((_) => d.mounted ? get() : null);
+        }
         return AlertDialog(
           title: const Text('Máy chủ này cần UID'),
           content: SingleChildScrollView(
@@ -185,25 +244,14 @@ Future<String?> _uidDialog(BuildContext context, String link) {
                 TextField(
                   controller: c,
                   keyboardType: TextInputType.url,
-                  onChanged: (_) => set(() => note = ''),
+                  onChanged: (_) => set(() => busy ? null : note = ''),
                   decoration: const InputDecoration(hintText: 'Dán UID (dãy số)'),
                 ),
                 Wrap(
                   spacing: 8,
                   children: [
                     TextButton.icon(
-                      onPressed: busy
-                          ? null
-                          : () async {
-                              set(() => (busy, note) = (true, 'Đang lấy UID…'));
-                              final v = await fetchUid(link);
-                              if (!d.mounted) return;
-                              set(() {
-                                busy = false;
-                                if (v.isNotEmpty) c.text = v;
-                                note = v.isEmpty ? 'Chưa tự lấy được UID của link này, dán tay giúp nhé.' : 'Bấm Mở thử xem đúng người, đúng bài chưa.';
-                              });
-                            },
+                      onPressed: busy ? null : get,
                       icon: const Icon(Icons.search, size: 16),
                       label: const Text('Lấy UID'),
                     ),
@@ -226,7 +274,7 @@ Future<String?> _uidDialog(BuildContext context, String link) {
           actions: [
             TextButton(onPressed: () => Navigator.pop(d), child: const Text('Huỷ')),
             TextButton(onPressed: () => Navigator.pop(d, link), child: const Text('Vẫn gửi link')),
-            FilledButton(onPressed: busy || id.isEmpty ? null : () => Navigator.pop(d, id), child: const Text('Dùng UID này')),
+            FilledButton(onPressed: id.isEmpty ? null : () => Navigator.pop(d, id), child: const Text('Dùng UID này')),
           ],
         );
       },

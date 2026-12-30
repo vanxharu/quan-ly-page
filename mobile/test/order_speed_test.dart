@@ -141,7 +141,7 @@ void main() {
     final l = {'link': 'https://www.facebook.com/shop.khong.lay.duoc'};
     await loadUids([l]);
     await loadUids([l]);
-    expect(asked, 1);
+    expect(asked, 2); // trang thường + bản điện thoại, chỉ một lượt
   });
 
   test('đơn chờ lâu: quá 3 giờ chưa lên 10%; đã nhờ hỗ trợ trong 24 giờ thì không nhắc', () {
