@@ -1484,7 +1484,8 @@ class _PageBotScreenState extends State<PageBotScreen> {
 
 /// Tin nhắn nhanh (tin mẫu "/"): dùng chung với PC (phần 'tpl' trong kho).
 class QuickRepliesScreen extends StatefulWidget {
-  const QuickRepliesScreen({super.key});
+  final bool add; // mở luôn ô soạn mẫu mới (từ khung chat)
+  const QuickRepliesScreen({super.key, this.add = false});
   @override
   State<QuickRepliesScreen> createState() => _QuickRepliesScreenState();
 }
@@ -1496,6 +1497,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
   void initState() {
     super.initState();
     refresh();
+    if (widget.add) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? edit() : null);
   }
 
   /// Tải kho mới nhất (mẫu vừa thêm trên PC).
@@ -1503,21 +1505,20 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
     try {
       await Cloud.load(session.token!);
     } catch (e) {
-      if (mounted) snack(context, 'Chưa tải được tin mẫu: ${friendlyError(e)}');
+      if (mounted && !serverLocked.value) snack(context, 'Chưa tải được tin mẫu: ${friendlyError(e)}'); // bị khoá: đã có dòng báo trên màn hình
     }
     if (mounted) setState(() => loading = false);
   }
 
   List<Map> get list => (Cloud.part('tpl')['templates'] as List? ?? []).whereType<Map>().toList();
 
-  /// Sửa trên bản mới nhất vừa tải về (không dùng bản cũ trong máy, kẻo mất mẫu PC vừa thêm / kho chưa tải được).
-  Future<bool> _save(List<Map> Function(List<Map> fresh) change) async {
+  Future<bool> _save({List<Map> upsert = const [], List<String> remove = const []}) async {
     setState(() => saving = true);
     var ok = true;
     try {
-      await Cloud.updatePart('tpl', (tpl) => {...tpl, 'templates': change(list)});
+      await Cloud.saveTemplates(upsert: upsert, remove: remove);
       session.vault = Vault.fromData(Cloud.data);
-      if (mounted) snack(context, 'Đã lưu, PC cũng thấy');
+      if (mounted) snack(context, Cloud.waiting('tpl') > 0 ? 'Đã lưu trên điện thoại, dùng được ngay' : 'Đã lưu, PC cũng thấy');
     } catch (e) {
       ok = false;
       if (mounted) snack(context, 'Chưa lưu được: ${friendlyError(e)}');
@@ -1627,7 +1628,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
     } else {
       item['imageData'] = image;
     }
-    final saved = await _save((l) => !l.any((x) => x['id'] == item['id']) ? [...l, item] : [for (final x in l) x['id'] == item['id'] ? item : x]);
+    final saved = await _save(upsert: [item]);
     if (!saved && mounted) await edit(item); // lỗi mạng: mở lại với chữ vừa soạn
   }
 
@@ -1642,6 +1643,12 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
         child: ListView(
           padding: const EdgeInsets.only(bottom: 88),
           children: [
+            if (serverLocked.value)
+              const ListTile(
+                leading: Icon(Icons.lock_clock_outlined, color: Bs.amberDark),
+                title: Text('Máy chủ bot đang bị khoá', style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text('Mẫu tạo ở đây dùng được ngay trên điện thoại này. Máy chủ mở lại thì tự gộp với mẫu trên máy tính.'),
+              ),
             if (l.isEmpty && !loading)
               const Padding(
                 padding: EdgeInsets.all(32),
@@ -1663,12 +1670,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
                           ? null
                           : () async {
                               if (await confirm(context, 'Xoá mẫu?', '${t['title']}'))
-                                _save(
-                                  (l) => [
-                                    for (final x in l)
-                                      if (x['id'] != t['id']) x,
-                                  ],
-                                );
+                                _save(remove: ['${t['id']}']);
                             },
                     ),
                   ],

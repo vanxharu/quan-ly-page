@@ -28,6 +28,14 @@ const assert=require('assert');
   // Phần không phải danh sách: bản cũ hơn không đè bản mới.
   await set({svc:{at:5,value:{apiKey:'cũ'}}});assert.equal(row.data.svc.value.apiKey,'K');
 
+  // Tin mẫu: máy gửi chưa thấy mẫu máy kia vừa thêm thì gộp, mẫu đã xoá không quay lại; bản app cũ (thiếu gone) vẫn thay cả phần.
+  const tp=()=>row.data.tpl.value.templates.map(t=>t.id).join();
+  row.data.tpl={at:7,value:{templates:[{id:'a'},{id:'dt',updatedAt:9}],categories:[{id:'c'}],gone:{x:1}}};
+  const t9=Date.now();let rt=await set({tpl:{at:t9,value:{templates:[{id:'a',content:'sửa'},{id:'pc'},{id:'x'}],gone:{}}}});
+  assert.equal(tp(),'a,pc,dt');assert.equal(row.data.tpl.value.templates[0].content,'sửa');assert.equal(row.data.tpl.value.categories.length,1);assert.ok(rt.data.tpl.at>t9,'sender gets the merged part');
+  await set({tpl:{at:row.data.tpl.at+5,value:{templates:[{id:'a'},{id:'dt'}],gone:{x:1,pc:t9}}}});assert.equal(tp(),'a,dt');
+  await set({tpl:{at:row.data.tpl.at+5,value:{templates:[{id:'z'}]}}});assert.equal(tp(),'z');
+
   // Máy đã có bản sao (have): ghi kho không đọc cả kho, chỉ đọc phần đang ghi và mốc các phần khác; phần khác đổi thì trả về.
   fullReads=0;row.data.tpl={at:7,value:{img:'x'.repeat(1e5)}};
   const r=await serve(new Request('https://x',{method:'POST',body:JSON.stringify({action:'vault_set',userToken:'T',parts:{svc:{at:Date.now(),value:{apiKey:'mới'}}},have:{orders:row.data.orders.at,svc:900,tpl:1}})})).then(r=>r.json());

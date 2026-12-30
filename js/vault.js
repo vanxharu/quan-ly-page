@@ -31,9 +31,10 @@
     crm: listPart('metaCrmV1', 'nhãn & ghi chú khách',
       m => Object.entries(m || {}).map(([id, c]) => ({ ...c, id, updatedAt: Math.max(c.updatedAt || 0, c.readAt || 0) })),
       items => Object.fromEntries(items.map(({ id, ...c }) => [id, c]))),
-    tpl: { name: 'tin mẫu', keys: ['templates', 'categories', 'tags'],
-      get: async () => ({ templates: await DB.get('templates', []), categories: await DB.get('categories', []), tags: await DB.get('tags', []) }),
-      set: async v => { for (const k of ['templates', 'categories', 'tags']) if (Array.isArray(v?.[k])) await DB.set(k, v[k]); },
+    // "gone" = mẫu đã xoá (như danh sách), để gộp từng mẫu với bản điện thoại (mergeTpl).
+    tpl: { name: 'tin mẫu', keys: ['templates', 'categories', 'tags'], setItems: items => DB.set('templates', items),
+      get: async () => ({ gone: (await DB.get(GONE, {})).templates || {}, templates: await DB.get('templates', []), categories: await DB.get('categories', []), tags: await DB.get('tags', []) }),
+      set: async v => { await DB.set(GONE, { ...(await DB.get(GONE, {})), templates: v?.gone || {} }); for (const k of ['templates', 'categories', 'tags']) if (Array.isArray(v?.[k])) await DB.set(k, v[k]); },
       empty: v => !v?.templates?.length },
     vars: { name: 'biến mẫu tin', keys: ['settings'],
       get: async () => (await DB.get('settings', {})).templateVars || {},
@@ -125,7 +126,20 @@
   // mục nào sửa ở đây lấy ở đây, còn lại lấy của máy kia; không gửi cả cục đè mất gói / giá / API key vừa sửa trên điện thoại.
   const base = {};
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // Tin mẫu: gộp từng mẫu theo id, bản sửa sau thắng, giữ thứ tự của máy chủ (mẫu mới ở máy này nằm cuối). Hai bản khác nhau mà cùng mốc
+  // (sửa trước khi có mốc từng mẫu) thì lấy bản máy này và đóng mốc mới, để các máy không đè qua đè lại.
+  function mergeTpl(local, remote) {
+    const m = mergeList({ items: local.templates, gone: local.gone }, { items: remote.templates, gone: remote.gone });
+    const there = new Map((remote.templates || []).map((x, i) => [x.id, [x, i]])), at = x => there.get(x.id)?.[1] ?? 1e9;
+    const templates = m.items.map(x => { const r = there.get(x.id)?.[0]; return r && stamp(r) === stamp(x) && canon(r) !== canon(x) ? { ...x, updatedAt: Date.now() } : x; });
+    // Nhóm / thẻ: sửa ở máy này thì lấy ở đây; chưa rõ (mới mở app) thì lấy của máy chủ, thêm nhóm chỉ có ở máy này.
+    const id = x => x?.id || x, add = key => { const r = remote[key] || [], had = new Set(r.map(id)); return [...r, ...(local[key] || []).filter(x => !had.has(id(x)))]; };
+    const pick = key => base.tpl && !same(local[key], base.tpl.value?.[key]) ? local[key] : add(key);
+    const out = { ...remote, categories: pick('categories'), tags: pick('tags'), templates: templates.sort((a, b) => at(a) - at(b)), gone: m.gone };
+    return canon(out) === canon(local) ? local : out; // không đổi gì thì trả đúng bản cũ: khỏi ghi lại vài MB ảnh
+  }
   function merge3(k, local, remote) {
+    if (k === 'tpl' && remote?.value?.gone) return mergeTpl(local, remote.value);
     const b = base[k]; if (!b || k === 'svcweb' || !remote?.value || !(remote.at > b.at)) return local;
     const out = { ...remote.value };
     for (const key of new Set([...Object.keys(local), ...Object.keys(b.value)])) if (!same(local[key], b.value[key])) { if (key in local) out[key] = local[key]; else delete out[key]; }
@@ -165,13 +179,14 @@
   // Sửa trên app → đánh dấu phần đó vừa đổi (mốc giờ mới) rồi lưu.
   for (const [k, p] of Object.entries(PARTS)) for (const key of p.keys) App.on(key, async () => {
     if (applying) return;
+    const rows = v => (p.list ? v.items : k === 'tpl' && v.templates) || [];
     let cur = await p.get(), now = JSON.stringify(cur); if (now === last[k]) return; // vd đổi cài đặt khác trong "settings", biến mẫu tin không đổi
-    if (p.list && last[k]) { // id có trước mà giờ mất = vừa xoá → ghi "gone" để máy khác xoá theo
-      const prev = new Map((JSON.parse(last[k]).items || []).map(x => [x.id, x]));
+    if (p.setItems && last[k]) { // id có trước mà giờ mất = vừa xoá → ghi "gone" để máy khác xoá theo
+      const prev = new Map(rows(JSON.parse(last[k])).map(x => [x.id, x]));
       // Đơn sửa mà không đổi mốc (vd ghi bảo hành) → đóng mốc sửa để máy khác nhận bản này khi gộp.
-      const bumped = cur.items.map(x => { const o = prev.get(x.id); return o && stamp(x) <= stamp(o) && JSON.stringify(o) !== JSON.stringify(x) ? { ...x, updatedAt: Date.now() } : x; });
-      if (bumped.some((x, i) => x !== cur.items[i])) { applying = true; try { await p.setItems(bumped); } finally { applying = false; } cur = { ...cur, items: bumped }; now = JSON.stringify(cur); }
-      const ids = new Set(cur.items.map(x => x.id)), lost = [...prev.keys()].filter(id => id && !ids.has(id));
+      const bumped = rows(cur).map(x => { const o = prev.get(x.id); return o && stamp(x) <= stamp(o) && JSON.stringify(o) !== JSON.stringify(x) ? { ...x, updatedAt: Date.now() } : x; });
+      if (bumped.some((x, i) => x !== rows(cur)[i])) { applying = true; try { await p.setItems(bumped); } finally { applying = false; } cur = await p.get(); now = JSON.stringify(cur); }
+      const ids = new Set(rows(cur).map(x => x.id)), lost = [...prev.keys()].filter(id => id && !ids.has(id));
       if (lost.length) { const g = await DB.get(GONE, {}), key = p.keys[0]; g[key] = { ...(g[key] || {}), ...Object.fromEntries(lost.map(id => [id, Date.now()])) }; await DB.set(GONE, g); cur = await p.get(); now = JSON.stringify(cur); }
     }
     const was = last[k]; last[k] = now;
@@ -201,6 +216,12 @@
           const added = m.items.length - local.items.length;
           if (JSON.stringify(m) !== JSON.stringify(local)) { await p.set(m); if (added > 0) got.push(`${added} ${p.name}`); }
           at[k] = Date.now(); continue; }
+        // Máy này và máy chủ đều có bộ mẫu của tài khoản này: gộp từng mẫu, không lấy trọn một bên (điện thoại thêm mẫu lúc máy chủ khoá).
+        if (k === 'tpl' && mine[k] && remote[k]?.value?.gone) {
+          const local = await p.get(), v = mergeTpl(local, remote[k].value);
+          if (!same(local, v)) { await p.set(v); got.push(p.name); }
+          at[k] = canon(v) === canon(remote[k].value) ? remote[k].at : Math.max(remote[k].at, mine[k]) + 1; base[k] = remote[k]; continue;
+        }
         const best = [file[k], remote[k]].filter(x => x && typeof x.at === 'number' && !p.empty(x.value)).sort((a, b) => b.at - a.at)[0];
         const local = await p.get();
         if (best && (best.at > (mine[k] || 0) || p.empty(local))) {

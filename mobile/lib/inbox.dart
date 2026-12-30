@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'api.dart';
 import 'baostar.dart';
+import 'botsettings.dart' show QuickRepliesScreen;
 import 'cloud.dart';
 import 'crm.dart';
 import 'flows.dart' show flowsCall, stepLabel;
@@ -1550,15 +1551,8 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       if (!mounted) return;
       messenger.hideCurrentSnackBar();
-      if (_templates.isEmpty) {
-        messenger.showSnackBar(SnackBar(
-          duration: const Duration(seconds: 6),
-          content: Text(serverLocked.value
-              ? 'Máy chủ bot đang bị Supabase tạm khoá nên app chưa nhận được tin mẫu từ web. Máy chủ mở lại thì app tự nhận.'
-              : err != null
-              ? 'Chưa tải được tin mẫu: ${friendlyError(err)}'
-              : 'Chưa có tin mẫu. Tạo ở tab Mẫu tin trên web, app tự đồng bộ.'),
-        ));
+      if (_templates.isEmpty && err != null && !serverLocked.value) {
+        messenger.showSnackBar(SnackBar(duration: const Duration(seconds: 6), content: Text('Chưa tải được tin mẫu: ${friendlyError(err)}')));
         return;
       }
     }
@@ -1566,7 +1560,7 @@ class _ChatScreenState extends State<ChatScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => TemplatePicker(_templates),
+      builder: (_) => TemplatePicker(_templates, canAdd: true),
     );
     if (t != null) _useTemplate(t);
   }
@@ -2441,16 +2435,24 @@ class _ChatScreenState extends State<ChatScreen> {
 
 class TemplatePicker extends StatefulWidget {
   final List<Template> all;
-  const TemplatePicker(this.all, {super.key});
+  final bool canAdd; // có nút tạo mẫu mới, tạo xong hiện ngay trong danh sách
+  const TemplatePicker(this.all, {super.key, this.canAdd = false});
   @override
   State<TemplatePicker> createState() => TemplatePickerState();
 }
 
 class TemplatePickerState extends State<TemplatePicker> {
   String q = '';
+  late List<Template> all = widget.all;
+
+  Future<void> _add() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const QuickRepliesScreen(add: true)));
+    if (mounted) setState(() => all = session.vault?.templates ?? const []);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final list = widget.all.where((t) => foldVi('${t.title} ${t.shortcut} ${t.content}').contains(q)).toList();
+    final list = all.where((t) => foldVi('${t.title} ${t.shortcut} ${t.content}').contains(q)).toList();
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * .7,
       child: Column(
@@ -2458,12 +2460,26 @@ class TemplatePickerState extends State<TemplatePicker> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: TextField(
-              autofocus: true,
+              autofocus: all.isNotEmpty,
               decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Tìm tin mẫu'),
               onChanged: (v) => setState(() => q = foldVi(v.trim())),
             ),
           ),
-          if (list.isEmpty) const EmptyState(icon: Icons.search_off, text: 'Không có tin mẫu khớp.'),
+          if (widget.canAdd)
+            ListTile(
+              leading: const Icon(Icons.add, color: Bs.blue),
+              title: const Text('Tạo mẫu mới', style: TextStyle(color: Bs.blue, fontWeight: FontWeight.w600)),
+              onTap: _add,
+            ),
+          if (all.isEmpty)
+            EmptyState(
+              icon: Icons.bolt,
+              text: serverLocked.value
+                  ? 'Máy chủ bot đang bị khoá nên chưa lấy được mẫu từ máy tính. Mẫu tạo ở đây dùng được ngay, máy chủ mở lại thì tự gộp.'
+                  : 'Chưa có tin mẫu.',
+            )
+          else if (list.isEmpty)
+            const EmptyState(icon: Icons.search_off, text: 'Không có tin mẫu khớp.'),
           Expanded(
             child: ListView.builder(
               itemCount: list.length,
