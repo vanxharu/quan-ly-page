@@ -1,0 +1,7 @@
+TÍNH NĂNG MỚI
+• **Tạo mẫu tin ngay trong khung chat**: bấm nút tia sét, chọn Tạo mẫu mới, soạn chữ và thêm ảnh rồi Lưu. Mẫu hiện ngay trong danh sách để gửi khách.
+
+SỬA LỖI
+• Mẫu tin khi máy chủ bot bị khoá: nay dùng được trên điện thoại.
+Trước: máy chủ bị khoá thì bấm Tin mẫu chỉ hiện thông báo, không tạo hay sửa mẫu được.
+Sau: tạo, sửa, xoá và gửi mẫu **ngay trên điện thoại**. Máy chủ mở lại thì app tự gộp với mẫu trên máy tính, giữ mẫu của cả hai bên.

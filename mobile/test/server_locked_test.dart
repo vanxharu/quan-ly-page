@@ -1,6 +1,7 @@
 // Máy chủ bot bị Supabase khoá (402): báo giá / đơn giữ trên máy, còn sau khi tắt app, mở lại thì đồng bộ và không tạo trùng.
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -8,6 +9,8 @@ import 'package:http/testing.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
 import 'package:quanlypage/cloud.dart';
+import 'package:quanlypage/inbox.dart';
+import 'package:quanlypage/main.dart' hide main;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fake_vault.dart';
@@ -155,5 +158,91 @@ void main() {
     await settle();
     expect(vault('orders').single['status'], 'done');
     expect(Cloud.items('orders').single['status'], 'done');
+  });
+
+  group('tin mẫu', () {
+    Map tpl() => store['tpl']['value'] as Map;
+    String ids(Map v) => ((v['templates'] as List).map((t) => '${t['id']}').toList()..sort()).join(',');
+    setUp(() async {
+      store['tpl'] = {
+        'at': 5,
+        'value': {
+          'templates': [{'id': 'a', 'title': 'A', 'content': '1'}, {'id': 'b', 'title': 'B', 'content': '1'}, {'id': 'c', 'title': 'C', 'content': '1'}],
+          'categories': [{'id': 'g'}],
+        },
+      };
+      await Cloud.load('tok');
+    });
+
+    test('tạo / sửa / xoá lúc khoá: dùng được ngay, còn sau khi tắt app, mở lại thì gộp với mẫu máy tính vừa thêm', () async {
+      final had = jsonDecode(jsonEncode(store)) as Map;
+      locked = true;
+      await Cloud.saveTemplates(upsert: [{'id': 'dt', 'title': 'ĐT', 'content': 'mới', 'imageData': 'data:image/jpeg;base64,AA=='}]);
+      await Cloud.saveTemplates(upsert: [{'id': 'b', 'title': 'B', 'content': 'ĐT sửa'}]);
+      await Cloud.saveTemplates(remove: ['c']);
+      await restart(had);
+      expect(ids(Cloud.part('tpl')), 'a,b,dt');
+      expect(Vault.fromData(Cloud.data).templates.map((t) => t.title), containsAll(['ĐT', 'B']));
+      // Máy tính gửi bản của nó lên trước.
+      store['tpl'] = {
+        'at': now() + 60000,
+        'value': {...tpl(), 'templates': [{'id': 'a', 'content': 'PC sửa'}, tpl()['templates'][1], tpl()['templates'][2], {'id': 'pc', 'content': 'x'}]},
+      };
+      locked = false;
+      await Cloud.load('tok');
+      await settle();
+      expect(ids(tpl()), 'a,b,dt,pc');
+      final by = {for (final t in tpl()['templates'] as List) t['id']: t['content']};
+      expect((by['a'], by['b']), ('PC sửa', 'ĐT sửa'));
+      expect(tpl()['categories'], hasLength(1));
+      expect((tpl()['gone'] as Map).keys, ['c']);
+      expect(tpl().containsKey('items'), isFalse);
+      expect(ids(Cloud.part('tpl')), 'a,b,dt,pc');
+      expect(await waiting(), isNull);
+    });
+
+    test('máy chưa từng tải được mẫu: vẫn tạo được, mở lại không đè mẫu trên máy chủ', () async {
+      locked = true;
+      await restart({});
+      await Cloud.saveTemplates(upsert: [{'id': 'dt', 'content': 'mới'}]);
+      expect(ids(Cloud.part('tpl')), 'dt');
+      locked = false;
+      await Cloud.load('tok');
+      await settle();
+      expect(ids(tpl()), 'a,b,c,dt');
+    });
+
+    test('máy chủ chạy bình thường: lưu thẳng; rớt mạng thì báo lỗi, không giữ', () async {
+      await Cloud.saveTemplates(upsert: [{'id': 'dt', 'content': 'mới'}], remove: ['a']);
+      expect(ids(tpl()), 'b,c,dt');
+      offline = true;
+      await expectLater(Cloud.saveTemplates(remove: ['b']), throwsA(anything));
+      expect(await waiting(), isNull);
+    });
+  });
+
+  testWidgets('khung chọn mẫu trống lúc khoá: có nút tạo, soạn xong hiện ngay trong danh sách', (t) async {
+    locked = true;
+    serverLocked.value = true;
+    addTearDown(() => serverLocked.value = false);
+    session.token = 'tok';
+    session.vault = null;
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: TemplatePicker([], canAdd: true))));
+    expect(find.textContaining('dùng được ngay'), findsOneWidget);
+    await t.tap(find.text('Tạo mẫu mới'));
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextField, 'Tên mẫu'), 'Bảng giá');
+    await t.enterText(find.widgetWithText(TextField, 'Nội dung'), 'Giá đây ạ');
+    await t.tap(find.text('Lưu'));
+    for (var i = 0; i < 20; i++) {
+      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 10))); // tải / ghi kho chạy ngoài đồng hồ giả
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    await t.pumpAndSettle();
+    expect(find.text('Bảng giá'), findsOneWidget);
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('Bảng giá'), findsOneWidget);
+    expect(find.text('Giá đây ạ'), findsOneWidget);
   });
 }

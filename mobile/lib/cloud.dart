@@ -37,6 +37,13 @@ Map<String, dynamic> mergeList(Map? a, Map? b) {
   return {'items': by.values.toList(), 'gone': gone};
 }
 
+/// Gộp tin mẫu của hai bên theo từng mẫu, như [mergeList]: bản sửa sau thắng, mẫu đã xoá không quay lại. [change] = { items, gone }.
+/// Phần 'tpl' giữ dạng { templates, categories, tags } (máy chủ và PC đọc thẳng), thêm "gone" = mẫu đã xoá.
+Map<String, dynamic> mergeTpl(Map tpl, Map change) {
+  final m = mergeList({'items': tpl['templates'], 'gone': tpl['gone']}, change);
+  return {...tpl, 'templates': m['items'], 'gone': m['gone']};
+}
+
 class Cloud {
   // Kho có cả ảnh tin mẫu (vài MB): mạng yếu cần lâu hơn 20 giây.
   static const vaultTimeout = Duration(seconds: 120);
@@ -84,7 +91,7 @@ class Cloud {
     if (_wait.isNotEmpty) _serial(_sendWait).ignore(); // máy chủ đã mở lại
   }
 
-  // ── Máy chủ bị khoá (402): thay đổi của danh sách (báo giá, đơn, nhãn khách) giữ trên máy, mở lại thì gửi ──
+  // ── Máy chủ bị khoá (402): thay đổi của danh sách (báo giá, đơn, nhãn khách) và tin mẫu giữ trên máy, mở lại thì gửi ──
 
   /// Mã người dùng Facebook của phiên này, '' = chưa hỏi được. Phần giữ trên máy ghi kèm mã này: đăng nhập tài khoản khác thì nằm yên chờ
   /// đúng chủ, không gửi vào kho của người mới.
@@ -154,6 +161,7 @@ class Cloud {
           for (final e in _wait.entries)
             e.key: {
               'at': (d[e.key] as Map?)?['at'],
+              if (e.key == 'tpl') 'value': mergeTpl((d['tpl'] as Map?)?['value'] as Map? ?? {}, e.value as Map) else
               // Máy chủ chưa có danh sách dạng gộp được: bỏ "gone" để lần lưu sau vẫn gửi đủ cả danh sách.
               'value': mergeList((d[e.key] as Map?)?['value'] as Map?, e.value as Map)..removeWhere((k, _) => k == 'gone' && !_isList((d[e.key] as Map?)?['value'] as Map? ?? {})),
             },
@@ -200,7 +208,7 @@ class Cloud {
       final sent = _wait[k];
       if (sent == null) continue;
       final mine = {'items': sent['items'], 'gone': sent['gone']};
-      await _set('$k', _isList(part('$k')) ? mine : mergeList(part('$k'), mine), gen);
+      await _set('$k', k == 'tpl' ? mergeTpl(part('tpl'), mine) : _isList(part('$k')) ? mine : mergeList(part('$k'), mine), gen);
       if (gen != _gen) return;
       // Đọc lại: luồng nhận chuyển khoản (isolate khác) có thể vừa giữ thêm đơn trong lúc gửi, phần đó để lần sau gửi, không xoá.
       final left = await _readWait();
@@ -330,9 +338,9 @@ class Cloud {
   }
 
   static void _stampNew(String k, List<Map> upsert) {
-    final t = now();
+    final t = now(), had = part(k)[k == 'tpl' ? 'templates' : 'items'];
     // Bản sửa phải có mốc lớn hơn bản đang lưu: hai lần ghi cùng một mili giây (vd khoá tạo đơn rồi mở khoá ngay) thì bản sau vẫn thắng.
-    final old = {for (final x in (part(k)['items'] as List? ?? const []).whereType<Map>()) '${x['id']}': _stamp(x)};
+    final old = {for (final x in (had as List? ?? const []).whereType<Map>()) '${x['id']}': _stamp(x)};
     for (final x in upsert) {
       x['updatedAt'] = max(t, (old['${x['id']}'] ?? 0) + 1);
     }
@@ -347,7 +355,23 @@ class Cloud {
     await _set(k, cur, gen);
   });
 
-  /// Ghi đè cả một phần (vd tin mẫu 'tpl', như PC: bản có mốc mới hơn thắng).
+  /// Thêm / sửa / xoá tin mẫu trên bản mới nhất. Máy chủ bị khoá (402) thì giữ trên máy, dùng được ngay, mở lại thì gộp với mẫu trên máy tính.
+  // shortcut: mẫu chờ gửi (có ảnh) nằm chung SharedPreferences với đơn chờ; giữ vài chục MB ảnh thì tách ra tệp riêng.
+  static Future<void> saveTemplates({List<Map> upsert = const [], List<String> remove = const []}) => _serial(() async {
+    final gen = _gen;
+    try {
+      await load(token!);
+      if (gen != _gen) throw _left;
+      _stampNew('tpl', upsert);
+      final t = now();
+      await _set('tpl', mergeTpl(part('tpl'), {'items': upsert, 'gone': {for (final id in remove) id: t}}), gen);
+    } on ApiError catch (e) {
+      if (!e.locked) rethrow;
+      await _keep('tpl', upsert, remove, gen);
+    }
+  });
+
+  /// Ghi đè cả một phần (bản có mốc mới hơn thắng).
   static Future<void> savePart(String k, Map value) => _serial(() => _set(k, value, _gen));
 
   /// Sửa một phần trên bản mới nhất: tải kho rồi [change] ngay trong hàng chờ ghi, nên hai lần sửa cùng phần

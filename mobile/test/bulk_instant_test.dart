@@ -54,7 +54,7 @@ void main() {
     });
     // Lưu nháp là ghi tệp thật, nhanh chậm tuỳ máy: chờ tới khi thấy [until].
     Future<void> settle([Finder? until]) async {
-      for (var i = 0; i < (until == null ? 12 : 150) && !(until?.evaluate().isNotEmpty ?? false); i++) {
+      for (var i = 0; i < (until == null ? 12 : 600) && !(until?.evaluate().isNotEmpty ?? false); i++) {
         await t.runAsync(() => Future.delayed(const Duration(milliseconds: 20)));
         await t.pump(const Duration(milliseconds: 100));
       }

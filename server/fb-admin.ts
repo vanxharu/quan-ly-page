@@ -695,6 +695,15 @@ function mergeLists(mine, cur) {
   for (const x of [...mine.items, ...cur.items]) { if (!x?.id || x.id in gone && !revived(x, gone[x.id])) continue; const c = by.get(x.id); if (!c || stamp(x) > stamp(c)) by.set(x.id, x); }
   return { ...cur, ...mine, items: [...by.values()], gone };
 }
+// Tin mẫu { templates, categories, tags, gone }: gộp theo từng mẫu (điện thoại và PC cùng thêm mẫu lúc máy chủ khoá thì giữ cả hai).
+// Bản app cũ (một trong hai bên thiếu "gone") thì vẫn thay cả phần như trước. Gộp xong y hệt bản vừa gửi thì giữ mốc của máy gửi, khỏi trả lại vài MB ảnh.
+const isTpl = v => Array.isArray(v?.templates);
+function mergeTpl(v, cur) {
+  const m = mergeLists({ items: v.value.templates, gone: v.value.gone }, { items: cur.value.templates, gone: cur.value.gone });
+  const same = v.at > (cur.at || 0) && m.items.length === v.value.templates.length && m.items.every((x, i) => x === v.value.templates[i]) && Object.keys(m.gone).length === Object.keys(v.value.gone).length;
+  const value = { ...cur.value, ...v.value, templates: m.items, gone: m.gone };
+  return same ? { at: v.at, value } : bump(cur, v.at + 1, value);
+}
 // Ghi từng phần (parts: { tên: { at, value } }). Danh sách thì gộp (máy kia vừa thêm đơn, hoặc đồng hồ hai máy lệch nhau, không mất đơn nào);
 // phần khác thì bản trên máy chủ mới hơn được giữ.
 async function vault_set({ userToken, parts, have }) {
@@ -706,6 +715,7 @@ async function vault_set({ userToken, parts, have }) {
     for (const k of keys) {
       const v = parts[k];
       if (isList(v.value) && isList(d[k]?.value)) d[k] = bump(d[k], v.at, mergeLists(v.value, d[k].value));
+      else if (isTpl(v.value) && v.value.gone && isTpl(d[k]?.value) && d[k].value.gone) d[k] = mergeTpl(v, d[k]);
       else if (!d[k] || v.at >= (d[k].at || 0)) d[k] = { at: v.at, value: v.value };
     }
   }) : {};
