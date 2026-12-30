@@ -871,7 +871,7 @@ class _PageDetailScreenState extends State<PageDetailScreen> {
               ),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrderDetailScreen(o, p.picture))).then((_) => mounted ? setState(() {}) : null),
               trailing: BsTag(
-                statusVi('${o['status'] ?? ''}'),
+                vipStatus(o) ?? statusVi('${o['status'] ?? ''}'),
                 color: statusColor('${o['status'] ?? ''}'),
               ),
             ),

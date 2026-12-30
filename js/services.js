@@ -1459,15 +1459,18 @@
   // VIP like (gói theo tháng): không có "đã lên x/y" — mỗi bài MỚI trong thời hạn được tăng đủ số like; tiến độ = còn bao nhiêu ngày.
   const isVipOrder = o => !!(o?.vipEnd || o?.termMonths) || /vip\s*(like|comment|cmt|bình luận)|theo tháng/i.test(`${o?.displayName || ''} ${o?.serviceName || ''}`);
   const allVip = o => multi(o) ? o.lines.every(l => isVipOrder(l.order || l)) : isVipOrder(o), VIP_HOW = 'mình cứ đăng bài bình thường, bài mới sẽ tự lên ạ';
-  const vipLive = o => (multi(o) ? o.lines.map(l => l.order || l) : [o]).every(x => x.status !== 'cancelled' && !(x.vipEnd && x.vipEnd < Date.now())); // còn hạn mới hứa bài mới tự lên
+  const vipLive = o => (multi(o) ? o.lines.map(l => l.order || l) : [o]).every(x => x.status !== 'cancelled' && !(vipEndOf(x) && vipEndOf(x) < Date.now())); // còn hạn mới hứa bài mới tự lên
   const vipPerDay = o => (String(o?.serviceName || o?.displayName || '').match(/(\d+)\s*bài\s*\/\s*ngày/i) || [])[1];
   const vipQty = o => { const n = qtyOf(o).toLocaleString('vi-VN'), d = vipPerDay(o), what = /comment|cmt|bình luận/i.test(`${o.displayName || ''} ${o.serviceName || ''}`) ? 'bình luận' : 'like';
     return `${n} ${what} / bài mới` + (d ? ` · tối đa ${d} bài / ngày` : ''); };
-  const vipLeft = o => { if (!o.vipEnd) return ''; const d = Math.ceil((o.vipEnd - Date.now()) / 864e5);
-    return d > 0 ? `còn ${d} ngày (đến ${fmtTime(o.vipEnd)})` : `đã hết hạn ${fmtTime(o.vipEnd)}`; };
+  // Đơn tạo từ app Android không lưu hạn: tính từ ngày tạo + số tháng trong tên gói.
+  const vipEndOf = o => { if (o.vipEnd || !o.at || !isVipOrder(o)) return o.vipEnd || 0; const t = `${o.serviceName || ''} ${o.displayName || ''}`, m = o.termMonths || termOf({ name: t, category: t }); return m ? addMonths(o.at, m) : 0; };
+  const vipLeft = o => { const end = vipEndOf(o); if (!end) return ''; const d = Math.ceil((end - Date.now()) / 864e5);
+    return d > 0 ? `còn ${d} ngày (đến ${fmtTime(end)})` : `đã hết hạn ${fmtTime(end)}`; };
+  const vipState = o => o.status === 'cancelled' ? statusVi(o.svcStatus) : vipEndOf(o) && vipEndOf(o) < Date.now() ? 'Hết hạn' : /pending/i.test(o.svcStatus || '') ? 'Chờ kích hoạt' : 'Đang chạy gói tháng';
   const progressLine = o => { if (o.payCode && !o.providerOrderId) return o.paidAmount ? `Đã nhận ${money(o.paidAmount)} · còn thiếu ${money(amountDue(o))}` : 'Chờ thanh toán';
     if (isVipOrder(o)) { const ex = (() => { try { return JSON.parse(o.svcExtra || '{}'); } catch { return {}; } })(), posts = ex.posts ?? ex.post ?? ex.count_post;
-      const st0 = /pending/i.test(o.svcStatus || '') ? 'Chờ kích hoạt' : o.status === 'cancelled' ? statusVi(o.svcStatus) : o.vipEnd && o.vipEnd < Date.now() ? 'Hết hạn' : 'Đang chạy gói tháng', st = st0;
+      const st = vipState(o);
       // Baostar (API + web) chỉ có "đã chạy x/y" chung cho cả gói, không có từng bài: chỉ hiện khi đã nhích khỏi 0.
       const q = qtyOf(o), ran = o.remains != null && num(o.remains) < q ? q - num(o.remains) : 0;
       return [st, o.status === 'cancelled' ? '' : vipLeft(o), posts != null && posts !== '' ? `đã tăng ${posts} bài` : ran ? `Baostar ghi đã chạy ${ran.toLocaleString('vi-VN')}/${q.toLocaleString('vi-VN')}` : 'tự tăng khi có bài mới'].filter(Boolean).join(' · '); }
@@ -2793,11 +2796,11 @@
           h('td', {}, h('b', { textContent: o.customer?.name || '—' }), h('div', { className: 'hint', textContent: `${fmtTime(o.at)} · ${App.pageById(o.pageKey)?.name || ''}` })),
           h('td', {}, h('span', { className: 'svc-name-cell' }, platOfOrder(o) ? platBadge(platOfOrder(o), 18) : null, h('span', { textContent: o.displayName || o.serviceName || '' })),
             h('div', { className: 'hint' }, o.serviceId ? 'MC ' + o.serviceId + ' · ' : '', o.link ? h('button', { type: 'button', className: 'svc-linkbtn', title: o.link, textContent: '📋 ' + shortLink(o.link), onclick: () => navigator.clipboard.writeText(o.link).then(() => toast('Đã copy link.')) }) : '')),
-          h('td', { textContent: (o.items?.[0]?.qty || 0).toLocaleString('vi-VN') }),
+          h('td', { textContent: isVipOrder(o) ? vipQty(o) : (o.items?.[0]?.qty || 0).toLocaleString('vi-VN') }),
           h('td', {}, h('b', { textContent: money(sell) }), h('div', { className: 'hint', textContent: `gốc ${money(cost)}${o.charge ? '' : ' ≈'}` }),
             h('div', { className: sell - cost < 0 ? 'neg' : 'pos', textContent: `lời ${money(sell - cost)}` }),
             (d => d ? h('div', { className: 'hint ' + (d < 0 ? 'neg' : 'pos'), title: 'So với giá gói / bảng giá ' + money(o.listPrice), textContent: `${d > 0 ? '+' : ''}${money(d)} so với giá gói` }) : null)(vsList(o))),
-          h('td', {}, h('span', { className: 'status ' + (o.status === 'done' ? 'ok' : o.status === 'cancelled' ? 'err' : 'pending'), textContent: statusVi(o.svcStatus) }),
+          h('td', {}, h('span', { className: 'status ' + (o.status === 'done' ? 'ok' : o.status === 'cancelled' ? 'err' : 'pending'), textContent: isVipOrder(o) ? vipState(o) : statusVi(o.svcStatus) }),
             o.vipEnd ? h('div', { className: 'hint' + (!o.renewedBy && o.vipEnd - Date.now() < 864e5 ? ' neg' : ''), textContent: o.renewedBy ? '🔁 đã gia hạn' : '🔔 hạn ' + fmtTime(o.vipEnd) }) : null,
             o.status === 'cancelled' && (o.paidAmount || o.payCode) ? h('div', { className: 'neg hint', textContent: `⚠ Đã thu ${money(o.paidAmount || orderSell(o))}: tạo lại hoặc hoàn tiền khách` }) : null,
             /^partial$/i.test(o.svcStatus) ? h('div', { className: 'neg hint', textContent: `⚠ Chạy thiếu ${num(o.remains).toLocaleString('vi-VN')}` }) : null,

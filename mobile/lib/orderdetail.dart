@@ -147,7 +147,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       // Không báo "Lỗi" chung chung: khách có thể đã được nhắn, chỉ còn bước lưu.
       return '${told > 0 ? 'Đã báo khách nhưng ' : ''}chưa lưu được trạng thái lên máy chủ (${friendlyError(e)}). Bấm Cập nhật lại để lưu, không nhắn khách lần nữa.';
     }
-    return 'Đã cập nhật: ${statusVi('${o['svcStatus']}')}${told > 0 ? ' · đã báo khách' : ''}$refillMsg';
+    return 'Đã cập nhật: ${orderStatusVi(o)}${told > 0 ? ' · đã báo khách' : ''}$refillMsg';
   }
 
   Future<void> tell() async {
@@ -234,6 +234,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   Widget build(BuildContext context) {
     final st = '${o['svcStatus'] ?? o['status'] ?? ''}', color = statusColor(st), sell = orderSell(o), cost = orderCost(o);
     final service = '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
+    final vip = vipStatus(o), end = vip == null ? 0 : vipEndOf(o), days = ((end - now()) / 86400000).ceil();
     final hasId = o['providerOrderId'] != null, conv = customerConv(o), refills = (o['refills'] as List? ?? []).whereType<Map>();
     return Scaffold(
       appBar: AppBar(title: Text(hasId ? 'Đơn #${o['providerOrderId']}' : 'Chi tiết đơn'), bottom: loadingBar(busy)),
@@ -257,7 +258,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           ),
           const SizedBox(height: 8),
           if ('${o['link'] ?? ''}'.isNotEmpty) _linkRow(context, '${o['link']}'),
-          _row('Số lượng', count(orderQty(o))),
+          if (isVipOrder(o)) _row('Gói', vipQty(o)) else _row('Số lượng', count(orderQty(o))),
+          if (end > 0) _row('Hạn gói', '${shortDate(end)}${days > 0 ? ' · còn $days ngày' : ''}'),
           if (isOwnOrder(o))
             _row('Tiền gốc', '${money(cost)} · tài sản của tôi')
           else ...[
@@ -283,13 +285,16 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 child: AnimatedDefaultTextStyle(
                   duration: Motion.off(context) ? Duration.zero : Motion.normal,
                   style: TextStyle(color: color, fontWeight: FontWeight.w700),
-                  child: Text(statusVi(st)),
+                  child: Text(orderStatusVi(o)),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  [if (o['startCount'] != null) 'bắt đầu ${o['startCount']}', if (o['remains'] != null) 'còn ${o['remains']}'].join(' · '),
+                  // Gói VIP: "bắt đầu / còn" của Baostar không có nghĩa, mỗi bài mới tính riêng.
+                  vip != null
+                      ? const {'Chờ kích hoạt': 'Baostar chưa báo gói đã chạy', 'Đang chạy gói': 'tự tăng khi có bài mới'}[vip] ?? ''
+                      : [if (o['startCount'] != null) 'bắt đầu ${o['startCount']}', if (o['remains'] != null) 'còn ${o['remains']}'].join(' · '),
                   style: const TextStyle(color: Bs.text2),
                 ),
               ),
