@@ -110,9 +110,12 @@ async function ticket({ shop, face, items, tag, code, label, big, hello, main, s
   box(L, M + 20, 60, 60, 30, '', '#fff', 3);
   const lx = R + 8 - th.logos.length * 48; th.logos.forEach((pl, i) => mark(pl, lx + i * 48, M + 93, 40));
   const sx = L + 76, tw = pill(tag, R, M + 59, th.c, '#fff', 24);
-  let ns = 28; while (ns > 20 && width(shop, 800, ns) > R - sx - tw - 20) ns--; // tên dài: thu nhỏ chữ trước, vẫn không vừa mới cắt
-  text(fit(shop, R - sx - tw - 20, 800, ns), sx, M + 60, '#fff', 800, ns);
-  const lw = text(label, L, M + 122, '#fff', 600, 24); if (code) { text('·', L + lw + 8, M + 122, '#fff', 600, 24); text(fit(code, lx - L - lw - 40, 600, 24), L + lw + 24, M + 122, '#fff', 600, 24); }
+  // Tên Page dài: thu nhỏ một chút, vẫn không vừa thì viết hai dòng (không cắt mất tên).
+  const room = R - sx - tw - 20; let ns = 28; while (ns > 24 && width(shop, 800, ns) > room) ns--;
+  if (width(shop, 800, ns) <= room) text(shop, sx, M + 60, '#fff', 800, ns);
+  else { ns = 22; let nl = wrap(shop, room, 800, ns); while (nl.length > 2 && ns > 15) nl = wrap(shop, room, 800, --ns);
+    [nl[0], nl.slice(1).join(' ')].filter(Boolean).forEach((t, i, a) => text(fit(t, room, 800, ns), sx, M + (a.length > 1 ? 46 + i * (ns + 5) : 60), '#fff', 800, ns)); }
+  const lw = text(label, L, M + 122, '#fff', 600, 24); if (code) { text('·', L + lw + 8, M + 122, '#fff', 600, 24); whole(code, L + lw + 24, M + 122, '#fff', 600, 24, lx - L - lw - 40); }
   whole(big, L, M + 212, th.a, 800, 84, R - L);
   let y = M + 254 + 20;
   for (const l of wrap(hello, R - L, 700, 26)) { y += 36; text(l, L, y, TK.ink, 700, 26); }

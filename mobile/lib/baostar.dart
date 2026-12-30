@@ -103,7 +103,93 @@ const banks = {
   '970431': 'Eximbank', '970426': 'MSB', '970448': 'OCB', '970440': 'SeABank', '970449': 'LPBank', '963388': 'Timo', '546034': 'CAKE',
 };
 
-Map get invoice => Cloud.part('svc')['invoice'] as Map? ?? {};
+/// Tài khoản nhận tiền: của máy tính (kho chung) trước, kho chưa có thì bản nhập trên điện thoại.
+Map get invoice {
+  final v = Cloud.part('svc')['invoice'] as Map? ?? {};
+  return _bankOk(v) ? v : {...v, ...Cloud.bank};
+}
+
+bool _bankOk(Map v) => '${v['bin'] ?? ''}'.isNotEmpty && '${v['acc'] ?? ''}'.isNotEmpty;
+bool get hasBank => _bankOk(invoice);
+const noBankMsg = 'Chưa có tài khoản ngân hàng nên ảnh báo giá không có mã QR. Nhập tài khoản rồi gửi lại';
+
+/// Gọi trước khi gửi báo giá: chưa có tài khoản ngân hàng thì hỏi ngay. false = chưa nhập, không gửi gì cho khách.
+Future<bool> ensureBank(BuildContext context) async => hasBank || await editBank(context);
+Future<bool> editBank(BuildContext context) async =>
+    await showModalBottomSheet<bool>(context: context, isScrollControlled: true, builder: (_) => const _BankSheet()) ?? false;
+
+class _BankSheet extends StatefulWidget {
+  const _BankSheet();
+  @override
+  State<_BankSheet> createState() => _BankSheetState();
+}
+
+class _BankSheetState extends State<_BankSheet> {
+  late String? bin = banks.containsKey(invoice['bin']) ? '${invoice['bin']}' : null;
+  late final acc = TextEditingController(text: '${invoice['acc'] ?? ''}'), holder = TextEditingController(text: '${invoice['holder'] ?? ''}');
+  String err = '';
+  bool saving = false;
+
+  @override
+  void dispose() {
+    acc.dispose();
+    holder.dispose();
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    final a = acc.text.replaceAll(RegExp(r'\s+'), '');
+    if (bin == null) return setState(() => err = 'Chọn ngân hàng.');
+    if (!RegExp(r'^[0-9A-Za-z]{4,19}$').hasMatch(a)) return setState(() => err = 'Số tài khoản gồm 4 đến 19 chữ số, không có dấu.');
+    setState(() => saving = true);
+    try {
+      await Cloud.saveBank({'bin': bin, 'acc': a, 'holder': holder.text.trim().toUpperCase()});
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          saving = false;
+          err = friendlyError(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Tài khoản nhận tiền', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          const Text('Điện thoại chưa có tài khoản này nên chưa tạo được mã QR. Nhập một lần, các báo giá sau tự có QR.', style: TextStyle(color: Bs.text2)),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: bin,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Ngân hàng'),
+            items: [for (final e in banks.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+            onChanged: (v) => setState(() => bin = v),
+          ),
+          const SizedBox(height: 10),
+          TextField(controller: acc, keyboardType: TextInputType.visiblePassword, autocorrect: false, decoration: const InputDecoration(labelText: 'Số tài khoản')),
+          const SizedBox(height: 10),
+          TextField(controller: holder, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Tên chủ tài khoản (không dấu)')),
+          if (err.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(err, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ),
+          const SizedBox(height: 14),
+          FilledButton(onPressed: saving ? null : save, child: const Text('Lưu tài khoản')),
+        ],
+      ),
+    ),
+  );
+}
 
 /// Tỉ giá USD trong cài đặt dịch vụ của PC (phần 'svc' trong kho); trống/0 → 27000 như PC.
 num get usdRate {
@@ -3159,12 +3245,13 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final lines = _lines();
     if (lines == null) return;
     if (lines.any((l) => (l['sell'] as num) <= 0)) return setState(() => msg = 'Nhập giá bán cho từng dòng.');
-    if (!await _dupOk(lines) || !mounted || !await _uidsOk(lines)) return;
+    if (!await ensureBank(context)) return mounted ? setState(() => msg = noBankMsg) : null;
+    if (!mounted || !await _dupOk(lines) || !mounted || !await _uidsOk(lines)) return;
     final quote = _quote(lines)..['sentAt'] = now();
     _startSteps([
       serverLocked.value ? 'Lưu báo giá trên máy này' : 'Lưu báo giá (PC cũng thấy)',
       'Gửi tin báo giá cho ${cust!.customerName}',
-      'Gửi ảnh báo giá${qrUrl(invoice, quote).isEmpty ? '' : ' + QR'} ${money(quoteDue(quote))}',
+      'Gửi ảnh báo giá + QR ${money(quoteDue(quote))}',
     ]);
     var saved = false;
     try {
@@ -3573,7 +3660,6 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     final totalCost = cart.fold<num>(0, (t, l) => t + ((l['cost'] ?? 0) as num)) + (_draft ? cost : 0);
     final split = {for (final (x, k) in parts) x.id: k};
     var step = 0;
-    final hasBank = '${invoice['acc'] ?? ''}'.isNotEmpty;
     return Column(
       children: [
         Expanded(
@@ -4012,7 +4098,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                                   child: FilledButton.icon(
                                     onPressed: busy ? null : sendQuote,
                                     icon: const Icon(Icons.send, size: 18),
-                                    label: Text(busy ? 'Đang gửi…' : (hasBank ? 'Gửi báo giá + QR' : 'Gửi báo giá')),
+                                    label: Text(busy ? 'Đang gửi…' : 'Gửi báo giá + QR'),
                                     style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
                                   ),
                                 ),
@@ -4020,10 +4106,14 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                             ),
                     ),
                   ),
-                  if (!hasBank && stepNames.isEmpty && !widget.own)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 4),
-                      child: Text('Chưa có tài khoản ngân hàng ở PC nên chưa kèm QR.', style: TextStyle(fontSize: 11, color: Bs.text2)),
+                  // Tài khoản của máy tính thì sửa ở máy tính; đang dùng bản nhập trên điện thoại (hoặc chưa có) thì sửa ở đây.
+                  if (stepNames.isEmpty && !widget.own && (!hasBank || Cloud.bank['acc'] == invoice['acc']))
+                    TextButton(
+                      onPressed: busy ? null : () async => await editBank(context) && mounted ? setState(() => msg = '') : null,
+                      child: Text(
+                        hasBank ? 'Nhận tiền: ${banks[invoice['bin']] ?? ''} · ${invoice['acc']} · Đổi' : 'Chưa có tài khoản ngân hàng để tạo QR · Nhập',
+                        style: const TextStyle(fontSize: 12),
+                      ),
                     ),
                 ],
               ),

@@ -272,14 +272,23 @@ double _draw(_Pen p, Paint bg, String? mark, ui.Image? logo, String shop, String
   for (final (i, plat) in p.logos.indexed) {
     p.logo(plat, lx + i * 48, _m + 93, 40);
   }
-  // Tên Page dài: thu nhỏ chữ trước, vẫn không vừa mới cắt.
+  // Tên Page dài: thu nhỏ một chút, vẫn không vừa thì viết hai dòng (không cắt mất tên).
   const sx = _l + 76;
   final room = _r - sx - p.pill(tag, _m + 59, p.th.c, _white, 24) - 20, full = p._tp(shop, _white, 800, 28).width;
-  p.text(shop, sx, _m + 60, _white, 800, full > room ? max(20, 28 * room / full * .99) : 28, maxW: room);
+  if (full * 24 / 28 <= room) {
+    p.whole(shop, sx, _m + 60, _white, 800, 28, room);
+  } else {
+    var ns = 22.0;
+    int lines() => p._tp(shop, _white, 800, ns, maxW: room, lines: null).computeLineMetrics().length;
+    while (ns > 15 && lines() > 2) {
+      ns--;
+    }
+    lines() > 2 ? p.text(shop, sx, _m + 60, _white, 800, ns, maxW: room) : p.wrap(shop, sx, _m + 46, _white, 800, ns, room, ns + 5);
+  }
   final lw = p.text(label, _l, _m + 122, _white, 600, 24);
   if (code.isNotEmpty) {
     p.text('·', _l + lw + 8, _m + 122, _white, 600, 24);
-    p.text(code, _l + lw + 24, _m + 122, _white, 600, 24, maxW: lx - _l - lw - 40);
+    p.whole(code, _l + lw + 24, _m + 122, _white, 600, 24, lx - _l - lw - 40);
   }
   p.whole(big, _l, _m + 212, p.th.a, 800, 84, _r - _l);
   var y = p.wrap(hello, _l, _m + 254 + 56, _ink, 700, 26, _r - _l, 36);
@@ -293,10 +302,17 @@ double _draw(_Pen p, Paint bg, String? mark, ui.Image? logo, String shop, String
   return stub(p, y + 36) + 34;
 }
 
+const _unit = {'follow': 'follower', 'like': 'lượt thích', 'tim': 'lượt thích', 'cmt': 'bình luận', 'share': 'chia sẻ', 'view': 'lượt xem', 'live': 'lượt xem'};
 String _two(int v) => v.toString().padLeft(2, '0');
 String _time(dynamic ms) {
   final d = DateTime.fromMillisecondsSinceEpoch(ms is num && ms > 0 ? ms.toInt() : now());
   return '${_two(d.hour)}:${_two(d.minute)} ${_two(d.day)}/${_two(d.month)}/${d.year}';
+}
+
+/// Mã đơn trên đầu vé: 4 mã đầu, còn lại ghi "+n".
+String _codes(Iterable ids) {
+  final a = {for (final i in ids) if ('${i ?? ''}'.isNotEmpty) '#$i'}.toList();
+  return a.take(4).join(', ') + (a.length > 4 ? ' +${a.length - 4}' : '');
 }
 
 String _link(Map o) {
@@ -341,7 +357,7 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
   if (quote || kind == TicketKind.paid) {
     final ls = linesOf(o), renew = o['renewOf'] != null, due = quote && n('paidAmount') > 0;
     tag = quote ? (renew ? 'Gia hạn' : 'Báo giá') : 'Đã nhận tiền';
-    code = ids.isEmpty ? '#${o['payCode'] ?? ''}' : ids.map((i) => '#$i').join(', ');
+    code = ids.isEmpty ? '#${o['payCode'] ?? ''}' : _codes(ids);
     label = due
         ? 'Còn phải trả'
         : quote
@@ -420,7 +436,7 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
   } else if (kind == TicketKind.warranty) {
     final bu = items.length == 1 ? (o['bu'] ?? 0) as num : 0;
     tag = 'Bảo hành';
-    code = items.map((it) => '#${it['providerOrderId']}').join(', ');
+    code = _codes(items.map((it) => it['providerOrderId']));
     label = bu > 0 ? 'Shop bù thêm' : 'Đã nhận bảo hành';
     big = bu > 0 ? '+${count(bu)}' : '${items.length} đơn';
     hello = 'Shop đã nhận bảo hành đơn cho $who rồi nha!';
@@ -460,10 +476,7 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
         }(),
     ];
     tag = done ? 'Hoàn thành' : 'Tiến độ đơn';
-    code = [
-      for (final it in items)
-        if ('${it['providerOrderId'] ?? ''}'.isNotEmpty) '#${it['providerOrderId']}',
-    ].join(', ');
+    code = _codes(items.map((it) => it['providerOrderId']));
     label = done
         ? 'Đã chạy đủ'
         : one && o['status'] != 'shipping'
@@ -499,6 +512,8 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
             p.text(count(v), x, y + 74, _ink, 800, 32, align: a);
           }
           y += 84;
+        } else if (!done) {
+          y = p.wrap(o['status'] == 'shipping' ? 'Đang cập nhật số ban đầu…' : 'Hệ thống đang xếp đơn, thường bắt đầu chạy trong ít phút', _l, y + 32, _gray, 600, 22, _r - _l, 32);
         }
       }
       if (rows.length > 12) p.text('… và ${rows.length - 12} đơn khác (xem trong tin nhắn nha)', _l, y += 38, _gray, 600, 22);
@@ -506,7 +521,7 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
     };
     stub = (p, y) {
       if (one) {
-        p.row('Đã lên', '${count(rows.first.d)} / ${count(rows.first.total)}', y += 26);
+        p.row('Đã lên', '${count(rows.first.d)} / ${count(rows.first.total)} ${_unit[_kind(o)] ?? ''}'.trim(), y += 26);
         y += 18;
       }
       final at = done ? items.map((it) => (it['completedAt'] ?? 0) as num).reduce(max) : 0;
@@ -526,13 +541,15 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
 }
 
 /// Gửi ảnh vé báo giá kèm QR; không vẽ / không gửi được thì gửi riêng ảnh QR như trước (khách vẫn quét được).
+/// Không có tài khoản ngân hàng, hoặc cả ảnh QR cũng không gửi được: ném lỗi để người bán biết khách chưa có QR.
 Future<void> sendQuoteTicket(Conversation c, Map q) async {
+  final qr = qrUrl(invoice, q);
+  if (qr.isEmpty) throw ApiError(noBankMsg);
   try {
     final png = await ticketPng(TicketKind.quote, [q], page: c.page);
     if (png != null) return await sendImageTo(c.page, c.customerId, png, 'bao-gia.png');
   } catch (_) {}
-  final qr = qrUrl(invoice, q);
-  if (qr.isNotEmpty) await sendImageUrl(c, qr);
+  await sendImageUrl(c, qr);
 }
 
 /// Gửi ảnh vé sau tin chữ báo đơn. Tin chữ đã đủ thông tin nên ảnh lỗi thì bỏ qua, không báo là nhắn khách lỗi.

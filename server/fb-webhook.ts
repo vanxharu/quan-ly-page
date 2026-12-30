@@ -500,7 +500,7 @@ async function makeBotQuote(ctx, order, uid, invoice) {
   })().catch(e => { log(ctx.pageId, 'error', { where: 'quote_image', message: e.message }); return ''; });
   if (pic) await send(ctx, { attachment: { type: 'image', payload: { attachment_id: pic } } });
   else { const img = qrOf(invoice, q); if (img) await sendImage(ctx, img); }
-  await pushNewMessage(ctx.pageId, ctx.psid, ctx.name, `🧾 Bot đã báo giá ${q.payCode} · ${vnd(q.sell)} (${q.displayName})`).catch(() => {});
+  await pushNewMessage(ctx.pageId, ctx.psid, ctx.name, `🧾 Bot đã báo giá ${q.payCode} · ${vnd(q.sell)} (${q.displayName})${invoice?.bin && invoice?.acc ? '' : ' ⚠️ Khách chưa nhận được mã QR: chưa có tài khoản ngân hàng, nhập trên máy tính ở Dịch vụ › Cài đặt › Hoá đơn gửi khách'}`).catch(() => {});
   return send(ctx, { attachment: { type: 'template', payload: { template_type: 'button', text: 'Chuyển khoản xong mình bấm nút dưới giúp shop nhé 👇',
     buttons: [{ type: 'postback', title: '✅ Đã chuyển khoản', payload: `ORDER:paid:${q.id}` }, { type: 'postback', title: '❌ Huỷ báo giá', payload: `ORDER:cancel:${q.id}` }] } } });
 }
