@@ -725,7 +725,7 @@ async function vault_set({ userToken, parts, have }) {
   return { user: id, data: { ...rest.data, ...out } };
 }
 
-// Mã API AI (Cloudflare, Agnes) điền trên máy tính, app Android cùng tài khoản Facebook tự nhận. Tách khỏi user_vault vì kho được giữ dạng chữ thường
+// Mã API AI (Cloudflare, Agnes, ModelScope) điền trên máy tính, app Android cùng tài khoản Facebook tự nhận. Tách khỏi user_vault vì kho được giữ dạng chữ thường
 // trên các máy. Mã hoá AES-GCM bằng khoá suy từ FB_APP_SECRET (không nằm trong CSDL), gắn với uid nên bản của người này không giải được cho người khác.
 const aiKeyCipher = async () => crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ai-keys|' + env('FB_APP_SECRET'))), 'AES-GCM', false, ['encrypt', 'decrypt']);
 const b64 = u8 => btoa(String.fromCharCode(...u8)), unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -733,7 +733,7 @@ async function ai_keys({ userToken, value, have }) {
   const uid = await fbUser(userToken), key = `aikeys:${uid}`, aad = new TextEncoder().encode(uid);
   if (value) {
     const v = {}, ok = (k, re) => { if (re.test(String(value[k] || ''))) v[k] = String(value[k]); };
-    ok('account', /^[a-f0-9]{32}$/i); ok('token', /^[\w-]{20,200}$/); ok('agnes', /^[\x21-\x7e]{10,300}$/);
+    ok('account', /^[a-f0-9]{32}$/i); ok('token', /^[\w-]{20,200}$/); ok('agnes', /^[\x21-\x7e]{10,300}$/); ok('modelscope', /^[\x21-\x7e]{10,300}$/);
     if (!v.account || !v.token) throw new Error('Mã API Cloudflare không đúng dạng.');
     const iv = crypto.getRandomValues(new Uint8Array(12)), at = Date.now();
     const enc = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, await aiKeyCipher(), new TextEncoder().encode(JSON.stringify(v))));

@@ -216,6 +216,37 @@ void main() {
     cfLive.value = [];
   });
 
+  test('ModelScope: own key, waits for the task, the Chinese site after a 401, Cloudflare when the task fails', () async {
+    msPollEvery = Duration.zero;
+    final seen = <http.Request>[], img = await _plain(1472, 1104);
+    var state = 'SUCCEED', polls = 0, bad = false;
+    gptClient = _cf((r) async {
+      seen.add(r);
+      final u = r.url;
+      if (bad || u.host == 'api-inference.modelscope.ai') return http.Response('{"errors":{"message":"bind Alibaba Cloud"}}', 401);
+      if (u.path == '/v1/images/generations') return http.Response('{"task_id":"t1"}', 200);
+      if (u.path == '/v1/tasks/t1') return http.Response('{"task_status":"${polls++ == 0 ? 'PENDING' : state}","output_images":["http://z.example/a.png"]}', 200);
+      if (u.host == 'z.example') return http.Response.bytes(img, 200);
+      return http.Response(jsonEncode({'result': {'image': base64Encode(img)}}), 200);
+    });
+    final g = GptSettings(cloudImage: true, cfAccount: s.cfAccount, cfToken: s.cfToken, cfImageModel: 'Qwen/Qwen-Image-2512', msKey: 'ms-key-1234567');
+    Future<int> width() async => (await (await ui.instantiateImageCodec(await cfMakeImage(g, 'Bài mẫu'))).getNextFrame()).image.width;
+    expect(await width(), 1280);
+    expect(seen.map((r) => '${r.url}'), ['https://api-inference.modelscope.ai/v1/images/generations', 'https://api-inference.modelscope.cn/v1/images/generations', ...List.filled(2, 'https://api-inference.modelscope.cn/v1/tasks/t1'), 'https://z.example/a.png']);
+    expect(jsonDecode(seen[1].body), {'model': 'Qwen/Qwen-Image-2512', 'prompt': cfWholePost(g, 'Bài mẫu'), 'size': '1472x1104'});
+    expect(seen.take(4).every((r) => r.headers['authorization'] == 'Bearer ms-key-1234567'), isTrue);
+    expect(seen.last.headers['authorization'], isNull);
+    state = 'FAILED';
+    expect(await width(), 1280);
+    expect(seen.last.url.path, endsWith(cfImageModels.first.$1));
+    bad = true;
+    await expectLater(width(), throwsA(isA<GptError>().having((e) => e.message, 'message', allOf(contains('ModelScope không nhận mã'), contains('bind Alibaba')))));
+    expect((await SharedPreferences.getInstance()).getStringList('cfLog')!.join(), isNot(contains('ms-key-1234567')));
+    g.msKey = '';
+    await expectLater(width(), throwsA(isA<GptError>().having((e) => e.message, 'message', contains('cần mã API ModelScope'))));
+    cfLive.value = [];
+  });
+
   test('keys typed on the PC arrive once; keys edited on the phone stay until the PC changes them', () async {
     FlutterSecureStorage.setMockInitialValues({'cfToken': 'old', 'agnesKey': 'agnes_on_phone'});
     final asked = <Map>[], old = client;
@@ -223,11 +254,11 @@ void main() {
     client = MockClient((r) async {
       final b = jsonDecode(r.body) as Map;
       asked.add(b);
-      return http.Response(jsonEncode(b['have'] == 5 ? {'at': 5} : {'at': 5, 'value': {'account': 'b' * 32, 'token': 'token_from_the_computer'}}), 200);
+      return http.Response(jsonEncode(b['have'] == 5 ? {'at': 5} : {'at': 5, 'value': {'account': 'b' * 32, 'token': 'token_from_the_computer', 'modelscope': 'ms_from_the_computer'}}), 200);
     });
     expect(await GptSettings.pullKeys('fb'), isTrue);
     final g = await GptSettings.load();
-    expect((g.cfAccount, g.cfToken, g.agnesKey), ('b' * 32, 'token_from_the_computer', 'agnes_on_phone'));
+    expect((g.cfAccount, g.cfToken, g.agnesKey, g.msKey), ('b' * 32, 'token_from_the_computer', 'agnes_on_phone', 'ms_from_the_computer'));
     expect(await GptSettings.pullKeys('fb'), isFalse);
     expect(asked.map((b) => (b['action'], b['userToken'], b['have'])), [('ai_keys', 'fb', 0), ('ai_keys', 'fb', 5)]);
   });
