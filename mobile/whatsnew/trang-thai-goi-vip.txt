@@ -1,0 +1,4 @@
+SỬA LỖI
+• Đơn VIP like: trạng thái hiện theo gói tháng
+Trước: chi tiết đơn ghi "Số lượng 100", "Chờ chạy", "bắt đầu 0 · còn 100", thẻ trong khung chat có thanh tiến độ như đơn chạy một lần.
+Sau: ghi **100 like / bài mới**, hạn gói còn bao nhiêu ngày, và trạng thái gói: **Chờ kích hoạt, Đang chạy gói hoặc Hết hạn**. Danh sách đơn và đơn của từng khách cũng vậy.

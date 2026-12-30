@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quanlypage/api.dart';
 import 'package:quanlypage/baostar.dart';
+import 'package:quanlypage/orderdetail.dart';
 
 void main() {
   Map order(String status, {String svc = '', Object? remains, int qty = 1000, int at = 0, int done = 0, String id = '19139771'}) => {
@@ -33,6 +34,43 @@ void main() {
     expect(orderProgress(order('cancelled', svc: 'Canceled', remains: 1000)), isNull);
     // Baostar trả "còn" lớn hơn số lượng (đếm lại): không âm.
     expect(orderProgress(order('shipping', remains: 1200)), (0, 1000));
+  });
+
+  group('gói VIP like', () {
+    Map vip(String status, String svc, {int? at}) => {
+      ...order(status, svc: svc, remains: 100, qty: 100, at: at ?? DateTime.now().millisecondsSinceEpoch),
+      'startCount': 0,
+      'displayName': 'Vip like (Tăng like theo tháng)',
+    };
+
+    test('trạng thái theo gói, không có tiến độ x/y', () {
+      expect(orderProgressLabel(vip('new', 'Pending')), 'Chờ kích hoạt');
+      expect(orderProgressLabel(vip('shipping', 'In progress')), 'Đang chạy gói');
+      expect(orderStatusVi(vip('done', 'Completed')), 'Đang chạy gói');
+      expect(orderStatusMsg(vip('done', 'Completed')), isNot(contains('HOÀN THÀNH')));
+      expect(orderStatusVi(vip('cancelled', 'Canceled')), 'Đã huỷ');
+      final old = vip('shipping', 'In progress', at: DateTime(2026, 1, 31, 9).millisecondsSinceEpoch);
+      expect(DateTime.fromMillisecondsSinceEpoch(vipEndOf(old)), DateTime(2026, 2, 28, 9));
+      expect(vipEndOf({...old, 'serviceName': 'Vip like ( 2 tháng )'}), DateTime(2026, 3, 31, 9).millisecondsSinceEpoch);
+      expect(orderStatusVi(old), 'Hết hạn');
+      expect(orderStatusMsg(old), contains('hết hạn'));
+      expect(vipEndOf({...old, 'displayName': 'Vip like'}), 0);
+    });
+
+    testWidgets('chi tiết đơn và thẻ trong khung chat', (t) async {
+      final o = vip('new', 'Pending');
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: OrderProgressCard(o))));
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.textContaining('100 like / bài mới · đến'), findsOneWidget);
+      expect(t.getSize(find.byType(OrderProgressCard)).height, lessThan(60));
+      t.view.physicalSize = const Size(1200, 3000);
+      addTearDown(t.view.reset);
+      await t.pumpWidget(MaterialApp(home: OrderDetailScreen(o, '')));
+      expect(find.text('Chờ kích hoạt'), findsOneWidget);
+      expect(find.text('100 like / bài mới'), findsOneWidget);
+      expect(find.textContaining('còn 100'), findsNothing);
+      expect(find.textContaining(RegExp(r'còn (28|29|30|31) ngày')), findsOneWidget);
+    });
   });
 
   test('orderOfLink: theo mã đơn trước, không có thì theo link', () {

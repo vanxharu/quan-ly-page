@@ -1269,6 +1269,36 @@ bool allVip(Map q) {
 /// "100 like / bài mới"
 String vipQty(Map o) =>
     '${count(orderQty(o))} ${RegExp('comment|cmt|bình luận', caseSensitive: false).hasMatch('${o['displayName'] ?? ''} ${o['serviceName'] ?? ''}') ? 'bình luận' : 'like'} / bài mới';
+
+/// Số tháng của gói: đã lưu, không thì đọc từ tên ("2 tháng"; "theo tháng" = 1 tháng, như termOf của PC). 0 = không rõ.
+int vipMonths(Map o) {
+  final saved = ((o['termMonths'] ?? 0) as num).toInt(), t = '${o['serviceName'] ?? ''} ${o['displayName'] ?? ''}'.toLowerCase();
+  if (saved > 0) return saved;
+  return int.tryParse(RegExp(r'(\d+)\s*tháng').firstMatch(t)?[1] ?? '') ?? (t.contains('theo tháng') ? 1 : 0);
+}
+
+/// Lúc gói hết hạn (ms), 0 = không rõ. 31/1 + 1 tháng = 28/2, không tràn sang tháng 3.
+int vipEndOf(Map o) {
+  final end = ((o['vipEnd'] ?? 0) as num).toInt(), m = vipMonths(o), at = ((o['at'] ?? 0) as num).toInt();
+  if (end > 0 || m == 0 || at == 0) return end;
+  final d = DateTime.fromMillisecondsSinceEpoch(at), last = DateTime(d.year, d.month + m + 1, 0).day;
+  return DateTime(d.year, d.month + m, min(d.day, last), d.hour, d.minute).millisecondsSinceEpoch;
+}
+
+bool vipExpired(Map o) => vipEndOf(o) > 0 && vipEndOf(o) < now();
+
+/// Trạng thái gói VIP như PC. null = không phải gói VIP, hoặc gói đã huỷ (ghi như đơn thường).
+/// Baostar báo "Completed" khi còn hạn thì gói vẫn đang tính cho bài mới.
+String? vipStatus(Map o) => !isVipOrder(o) || o['status'] == 'cancelled'
+    ? null
+    : vipExpired(o)
+    ? 'Hết hạn'
+    : (o['status'] ?? 'new') == 'new'
+    ? 'Chờ kích hoạt'
+    : 'Đang chạy gói';
+
+/// Trạng thái đơn theo chữ Baostar, gói VIP thì theo gói.
+String orderStatusVi(Map o) => vipStatus(o) ?? statusVi('${o['svcStatus'] ?? o['status'] ?? ''}');
 const vipHow = 'cứ đăng bài bình thường, bài mới sẽ tự lên ạ ❤️';
 
 /// Đơn Baostar chỉ chạy được một phần rồi dừng (status chung vẫn là 'done').
@@ -1284,8 +1314,9 @@ String orderStatusMsg(Map o) {
     final p = orderProgress(o);
     return '$what chỉ chạy được một phần ạ ⚠️${p == null ? '' : ' Đã lên ${count(p.$1)}/${count(p.$2)}.'} Shop sẽ chạy bù hoặc hoàn phần còn thiếu, bạn chờ shop chút nhé.';
   }
-  if (isVipOrder(o) && !const ['done', 'cancelled'].contains(o['status'])) {
-    final run = o['status'] == 'shipping';
+  if (vipStatus(o) != null) {
+    if (vipExpired(o)) return 'Dạ gói$id (${custLabel(o)}) của mình đã hết hạn ạ ⏰ Mình muốn gia hạn cứ nhắn shop nhé ❤️';
+    final run = vipStatus(o) == 'Đang chạy gói';
     return 'Dạ gói$id (${custLabel(o)}) của mình ${run ? 'đang chạy ạ 🚀' : 'đang chờ kích hoạt ạ ⏳'}\n• Gói: ${vipQty(o)}\n${run ? 'Mình' : 'Kích hoạt xong mình'} $vipHow$uid';
   }
   return switch (o['status']) {
@@ -1980,7 +2011,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     o,
                     // Đơn tài sản của mình: không bán, hiện tiền gốc đã chi thay cho tiền khách trả / lãi.
                     amount: isOwnOrder(o) ? 'gốc ${money(orderCost(o))}' : money(orderSell(o)),
-                    status: '${statusVi('${o['svcStatus'] ?? o['status'] ?? ''}')}${isStuck(o) ? ' · chờ lâu' : ''}',
+                    status: '${orderStatusVi(o)}${isStuck(o) ? ' · chờ lâu' : ''}',
                     color: statusColor('${o['svcStatus'] ?? o['status'] ?? ''}'),
                     profit: isOwnOrder(o) ? null : orderSell(o) - orderCost(o),
                     extra: '${o['providerOrderId'] != null ? '#${o['providerOrderId']} · ' : ''}${shortDate(o['at'])}',
@@ -2120,8 +2151,9 @@ Map? orderOfLink(String link, String ref, {List<Map>? orders}) {
   return null;
 }
 
-/// Tiến độ đơn (đã lên, tổng): đơn xong trọn = đủ; đang chạy cần Baostar trả "còn" (remains). null = chưa biết.
+/// Tiến độ đơn (đã lên, tổng): đơn xong trọn = đủ; đang chạy cần Baostar trả "còn" (remains). null = chưa biết, hoặc gói VIP (không có tiến độ).
 (int, int)? orderProgress(Map o) {
+  if (isVipOrder(o)) return null;
   final qty = orderQty(o), rem = num.tryParse('${o['remains'] ?? ''}');
   if (qty <= 0) return null;
   final st = '${o['svcStatus'] ?? ''}'.toLowerCase();
@@ -2167,6 +2199,7 @@ Future<void> askSupport(BuildContext context, List<Map> orders) async {
 
 /// Tên trạng thái đơn ngắn gọn cho khung chat: Chờ chạy / Đang chạy / Xong / Chạy một phần / Đã huỷ / Hoàn tiền.
 String orderStatusName(Map o) {
+  if (vipStatus(o) case final v?) return v;
   final st = '${o['svcStatus'] ?? ''}'.toLowerCase();
   return switch (o['status']) {
     'done' => st == 'partial' ? 'Chạy một phần' : 'Xong',
@@ -2241,7 +2274,7 @@ class OrderProgressCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = orderProgress(o), pct = orderPercent(o), qty = orderQty(o);
+    final p = orderProgress(o), pct = orderPercent(o), qty = orderQty(o), vip = isVipOrder(o), end = vip ? vipEndOf(o) : 0;
     final service = '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
     final id = o['providerOrderId'] != null ? '#${o['providerOrderId']}' : '';
     // Gọn 2 dòng: [logo] tên · #mã ........ [trạng thái] / thanh tiến độ ..... 508/1.000 · 50%
@@ -2291,7 +2324,15 @@ class OrderProgressCard extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 5),
-                    Row(
+                    // Gói VIP không có thanh tiến độ: ghi số like mỗi bài mới và hạn gói.
+                    if (vip)
+                      Text(
+                        '${vipQty(o)}${end > 0 ? ' · đến ${shortDate(end).split(' ').first}' : ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Bs.text2),
+                      )
+                    else Row(
                       children: [
                         Expanded(
                           child: ClipRRect(
@@ -4285,7 +4326,7 @@ Future<void> showCustomerHistory(BuildContext context, Conversation c) async {
                             final quote = x.containsKey('state');
                             final st = quote
                                 ? (x['state'] == 'paid' ? 'Đã thu, chưa tạo đơn' : (quoteExpired(x) ? 'Báo giá hết hạn' : 'Chờ chuyển khoản'))
-                                : statusVi('${x['svcStatus'] ?? x['status'] ?? ''}');
+                                : orderStatusVi(x);
                             final color = quote
                                 ? (x['state'] == 'paid' ? Bs.blue : (quoteExpired(x) ? Bs.text3 : Bs.amber))
                                 : statusColor('${x['svcStatus'] ?? x['status'] ?? ''}');
