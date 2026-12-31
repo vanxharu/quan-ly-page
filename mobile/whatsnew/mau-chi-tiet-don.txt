@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Màn chi tiết đơn **có màu, dễ nhìn hơn**: phần đầu đổi màu theo trạng thái (xanh dương đang chạy, xanh lá xong, vàng chờ, đỏ huỷ); Bán, Gốc, Lãi nằm trong 3 ô màu riêng; mỗi dòng có biểu tượng màu; mỗi nút một màu. Hạn gói còn từ 3 ngày trở xuống hoặc có bài thiếu like thì tô đỏ.
