@@ -196,6 +196,20 @@ void main() {
     });
   });
 
+  test('số tài khoản, mã CK: mỗi thứ một tin riêng để khách nhấn giữ là chép đúng', () async {
+    final texts = <String>[];
+    client = MockClient((r) async {
+      texts.add('${(jsonDecode(r.body) as Map)['message']['text']}');
+      return http.Response('{"message_id":"m"}', 200);
+    });
+    await sendPayCopy(Conversation(page, '', '', '99', 'Lan', DateTime.now(), 0), quote());
+    expect(texts, ['19012345678901234567', 'DVABC234']);
+    expect(quoteText(quote()), allOf(contains('Số tài khoản: 19012345678901234567\n'), contains('2 tin bên dưới')));
+    Cloud.data = {};
+    expect(payCopy(quote()), isEmpty);
+    expect(quoteText(quote()), isNot(contains('2 tin bên dưới')));
+  });
+
   test('điền sẵn tài khoản từ kịch bản mẫu, chưa Lưu thì báo giá không dùng', () {
     expect(bankInText('Chuyển khoản:\nMBBank · STK 0123456 · TRAN THI B\nGhi đúng mã'), {'bin': '970422', 'acc': '0123456', 'holder': 'TRAN THI B'});
     expect(bankInText('không có'), isEmpty);

@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Báo giá gửi khách: số tài khoản và nội dung chuyển khoản được **gửi thành 2 tin riêng**, mỗi tin chỉ có đúng dãy đó. Khách nhấn giữ tin rồi chọn Sao chép là dán thẳng vào app ngân hàng, không phải xoá chữ thừa.

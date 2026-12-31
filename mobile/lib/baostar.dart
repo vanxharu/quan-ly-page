@@ -1351,12 +1351,25 @@ String? doneNote(Map o) {
   return null;
 }
 
+/// Số tài khoản, nội dung CK mỗi thứ một tin chỉ có đúng dãy đó: Messenger nhấn giữ là chép cả tin, để chung với chữ khác thì khách phải xoá bớt.
+/// Cùng lời và thứ tự với payCopy ở js/services.js, server/fb-webhook.ts.
+List<String> payCopy(Map q) {
+  final acc = '${invoice['acc'] ?? ''}'.trim();
+  return acc.isEmpty ? [] : [acc, '${q['payCode']}'];
+}
+
+Future<void> sendPayCopy(Conversation c, Map q) async {
+  for (final t in payCopy(q)) {
+    await sendTextTo(c, t);
+  }
+}
+
 String quoteText(Map q) {
   final inv = invoice;
   // PC lưu ô trống là '' (không phải null) → kiểm tra rỗng như PC.
   final bank = '${inv['acc'] ?? ''}'.isEmpty
       ? ''
-      : '\n🏦 ${banks['${inv['bin']}'] ?? 'Ngân hàng'} · STK ${inv['acc']}${'${inv['holder'] ?? ''}'.isNotEmpty ? ' · ${inv['holder']}' : ''}';
+      : '\n🏦 ${banks['${inv['bin']}'] ?? 'Ngân hàng'}${'${inv['holder'] ?? ''}'.isNotEmpty ? ' · ${inv['holder']}' : ''}\n💳 Số tài khoản: ${inv['acc']}';
   final lines = (q['lines'] as List? ?? []).whereType<Map>().toList();
   final what = lines.length > 1
       ? '🧾 Báo giá ${lines.length} dịch vụ:\n${lines.map((l) => '• ${custLabel(l)} · SL ${count(l['qty'] as num)} · ${money((l['sell'] ?? 0) as num)}').join('\n')}\n'
@@ -1365,6 +1378,7 @@ String quoteText(Map q) {
       '💰 Thành tiền: ${money(quoteDue(q))}$bank\n'
       '⚠️ Nội dung chuyển khoản BẮT BUỘC ghi đúng: ${q['payCode']}\n'
       '(ghi sai/thiếu mã shop không tự nhận được tiền)\n'
+      '${bank.isEmpty ? '' : '👇 Shop gửi riêng số tài khoản và nội dung ở 2 tin bên dưới, bạn nhấn giữ từng tin rồi chọn Sao chép là đúng ngay ạ\n'}'
       '${scheduleOf(q) > 0 ? 'Bạn chuyển khoản xong báo shop, shop lên đơn đúng ${whenText(scheduleOf(q))} ạ ❤️' : 'Bạn chuyển khoản xong shop tự nhận tiền và chạy đơn ngay ạ ❤️'}';
 }
 
@@ -3397,6 +3411,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       serverLocked.value ? 'Lưu báo giá trên máy này' : 'Lưu báo giá (PC cũng thấy)',
       'Gửi tin báo giá cho ${cust!.customerName}',
       'Gửi ảnh báo giá + QR ${money(quoteDue(quote))}',
+      'Gửi riêng số tài khoản, nội dung CK để khách copy',
     ]);
     var saved = false;
     try {
@@ -3406,6 +3421,8 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       await sendTextTo(cust!, quoteText(quote));
       _advance();
       await sendQuoteTicket(cust!, quote);
+      _advance();
+      await sendPayCopy(cust!, quote);
       await _finish();
       if (mounted) Navigator.pop(context, OrderResult(quote: quote));
     } catch (e) {

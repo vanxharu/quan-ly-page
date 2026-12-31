@@ -526,6 +526,7 @@ class _QuoteDetailScreenState extends State<QuoteDetailScreen> {
       await loadUids(linesOf(widget.q));
       await sendTextTo(c, quoteText(widget.q));
       await sendQuoteTicket(c, widget.q);
+      await sendPayCopy(c, widget.q);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã gửi lại báo giá cho khách.')));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gửi lỗi: ${friendlyError(e)}')));

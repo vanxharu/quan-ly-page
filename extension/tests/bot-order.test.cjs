@@ -105,8 +105,10 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   assert.deepEqual(q.lines.map(l=>[l.serviceId,l.qty,l.sell,l.link]),[['11',500,15000,'https://facebook.com/lan/posts/1'],['13',1000,90000,'https://tiktok.com/@lan']]);
   assert.match(sent[0].text,new RegExp('BẮT BUỘC ghi đúng: '+q.payCode));
   assert.match(sent[1].attachment.payload.url,/img\.vietqr\.io\/image\/970416-83301-.*amount=105000&addInfo=DV/);
-  assert.deepEqual(sent[2].attachment.payload.buttons.map(b=>b.payload),['ORDER:paid:'+q.id,'ORDER:cancel:'+q.id]);
-  assert.ok(sent[2].attachment.payload.buttons.every(b=>b.title.length<=20),'button titles ≤ 20 chars (Messenger limit)');
+  // Khách nhấn giữ tin là chép cả tin: số tài khoản, mã CK phải đứng một mình trong tin.
+  assert.deepEqual(sent.slice(2,4).map(m=>m.text),['83301',q.payCode]);
+  assert.deepEqual(sent[4].attachment.payload.buttons.map(b=>b.payload),['ORDER:paid:'+q.id,'ORDER:cancel:'+q.id]);
+  assert.ok(sent[4].attachment.payload.buttons.every(b=>b.title.length<=20),'button titles ≤ 20 chars (Messenger limit)');
   assert.equal(state.conv.flow,null);
   // Khách bấm đã chuyển khoản → ghi saidPaidAt (máy chủ nhắn chờ admin sau 10 phút nếu app chưa nhận tiền)
   sent.length=0;await post('ORDER:paid:'+q.id);
@@ -163,7 +165,9 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   const img=sent.filter(m=>m.attachment?.type==='image');
   assert.equal(img.length,1);assert.match(img[0].attachment.payload.url,/img\.vietqr\.io\/image\/970416-83301-compact2\.png\?accountName=NGUYEN/);
   assert.doesNotMatch(img[0].attachment.payload.url,/amount=/);
+  assert.equal(sent.at(-1).text,'83301','chưa có báo giá: chỉ có số tài khoản');
   vault.quotes.value.items=qs;sent.length=0;await post('STEP:f1:ck');
+  assert.deepEqual(sent.slice(-2).map(m=>m.text),['83301','DVNEW222']);
   const u2=sent.find(m=>m.attachment?.type==='image').attachment.payload.url;
   assert.match(u2,/amount=90000&addInfo=DVNEW222/);assert.ok(sent.some(m=>/DVNEW222 · 90\.000đ/.test(m.text||'')));
   // Chưa có tài khoản ngân hàng: không gửi ảnh hỏng.

@@ -352,15 +352,22 @@ async function sendPayQr(ctx) {
   const q = openQuoteOf(v.quotes.items, ctx.psid), img = q ? qrOf(inv, q) : accQrOf(inv);
   if (!img) return log(ctx.pageId, 'error', { where: 'pay_qr', message: 'Chưa có tài khoản ngân hàng (Dịch vụ › Hoá đơn) nên bot không gửi được mã QR.' });
   if (q) await send(ctx, { text: `🧾 Mã QR cho báo giá ${q.payCode} · ${vnd(q.sell)}: quét là có sẵn số tiền và nội dung ${q.payCode} ạ.` });
-  return sendImage(ctx, img);
+  await sendImage(ctx, img);
+  return sendPayCopy(ctx, inv, q);
 }
+// Số tài khoản, nội dung CK mỗi thứ một tin chỉ có đúng dãy đó: Messenger nhấn giữ là chép cả tin, để chung với chữ khác thì khách phải xoá bớt.
+// Cùng lời và thứ tự với payCopy ở js/services.js, mobile/lib/baostar.dart.
+const COPY_HINT = '👇 Shop gửi riêng số tài khoản và nội dung ở 2 tin bên dưới, bạn nhấn giữ từng tin rồi chọn Sao chép là đúng ngay ạ';
+const payCopy = (inv, q) => inv?.acc ? [String(inv.acc).trim(), q?.payCode].filter(Boolean) : [];
+async function sendPayCopy(ctx, inv, q) { for (const text of payCopy(inv, q)) await send(ctx, { text }); }
 function quoteTextOf(q, inv) {
   const ls = q.lines || [];
   return [ls.length > 1 ? `🧾 Báo giá ${ls.length} dịch vụ:` : '🧾 Báo giá:',
     ...ls.map(l => `• ${l.displayName} · SL ${Number(l.qty).toLocaleString('vi-VN').replace(/,/g, '.')} · ${vnd(l.sell)}\n   ${cutLink(l.link)}`),
     `💰 Thành tiền: ${vnd(q.sell)}`,
-    ...(inv?.acc ? [`🏦 ${BANKS[inv.bin] || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`] : []),
+    ...(inv?.acc ? [`🏦 ${BANKS[inv.bin] || 'Ngân hàng'}${inv.holder ? ' · ' + inv.holder : ''}`, `💳 Số tài khoản: ${inv.acc}`] : []),
     `⚠️ Nội dung chuyển khoản BẮT BUỘC ghi đúng: ${q.payCode}`,
+    ...(inv?.acc ? [COPY_HINT] : []),
     'Chuyển đúng số tiền + đúng mã là đơn TỰ CHẠY ngay, không cần chờ shop ạ ❤️'].join('\n');
 }
 const PAY = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => PAY[b % PAY.length]).join('');
@@ -500,6 +507,7 @@ async function makeBotQuote(ctx, order, uid, invoice) {
   })().catch(e => { log(ctx.pageId, 'error', { where: 'quote_image', message: e.message }); return ''; });
   if (pic) await send(ctx, { attachment: { type: 'image', payload: { attachment_id: pic } } });
   else { const img = qrOf(invoice, q); if (img) await sendImage(ctx, img); }
+  await sendPayCopy(ctx, invoice, q);
   await pushNewMessage(ctx.pageId, ctx.psid, ctx.name, `🧾 Bot đã báo giá ${q.payCode} · ${vnd(q.sell)} (${q.displayName})${invoice?.bin && invoice?.acc ? '' : ' ⚠️ Khách chưa nhận được mã QR: chưa có tài khoản ngân hàng, nhập trên máy tính ở Dịch vụ › Cài đặt › Hoá đơn gửi khách'}`).catch(() => {});
   return send(ctx, { attachment: { type: 'template', payload: { template_type: 'button', text: 'Chuyển khoản xong mình bấm nút dưới giúp shop nhé 👇',
     buttons: [{ type: 'postback', title: '✅ Đã chuyển khoản', payload: `ORDER:paid:${q.id}` }, { type: 'postback', title: '❌ Huỷ báo giá', payload: `ORDER:cancel:${q.id}` }] } } });
