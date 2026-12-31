@@ -249,7 +249,10 @@ Future<String?> _uidDialog(BuildContext context, String link) {
                   controller: c,
                   keyboardType: TextInputType.url,
                   onChanged: (_) => set(() => busy ? null : note = ''),
-                  decoration: const InputDecoration(hintText: 'Dán UID (dãy số)'),
+                  decoration: InputDecoration(
+                    hintText: 'Dán UID (dãy số)',
+                    suffixIcon: CopyPaste(c, onChanged: (_) => set(() => busy ? null : note = '')),
+                  ),
                 ),
                 Wrap(
                   spacing: 8,

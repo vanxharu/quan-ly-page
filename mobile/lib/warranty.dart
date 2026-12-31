@@ -495,7 +495,10 @@ class _WarrantySheetState extends State<WarrantySheet> {
                         enabled: !locked,
                         keyboardType: TextInputType.url,
                         onChanged: (_) => setState(() => i.error = ''),
-                        decoration: const InputDecoration(labelText: 'Link'),
+                        decoration: InputDecoration(
+                          labelText: 'Link',
+                          suffixIcon: locked ? null : CopyPaste(i.link, onChanged: (_) => setState(() => i.error = '')),
+                        ),
                       ),
                       const SizedBox(height: 8),
                       TextField(

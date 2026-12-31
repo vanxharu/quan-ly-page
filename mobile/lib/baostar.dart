@@ -3947,6 +3947,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   decoration: InputDecoration(
                     hintText: widget.own ? 'Dán link, mỗi dòng 1 link' : 'Dán link, hoặc chạm link bên dưới',
                     prefixIcon: const Icon(Icons.link),
+                    suffixIcon: CopyPaste(link, many: widget.own, onChanged: (_) => setState(() {})),
                   ),
                 ),
                 for (final l in _targets)

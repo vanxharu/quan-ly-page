@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'motion.dart';
 
@@ -481,3 +482,63 @@ Widget searchBox(TextEditingController box, String hint, VoidCallback onChanged)
     ),
   ),
 );
+
+/// Nút Chép và Dán cuối ô nhập link / UID (đặt vào suffixIcon). Dán thay cả ô; [many] = ô nhiều link: thêm xuống dòng mới.
+/// Kết quả hiện ngay trên nút, vì SnackBar bị bảng trượt che mất.
+class CopyPaste extends StatefulWidget {
+  const CopyPaste(this.box, {super.key, required this.onChanged, this.many = false});
+  final TextEditingController box;
+  final ValueChanged<String> onChanged;
+  final bool many;
+  @override
+  State<CopyPaste> createState() => _CopyPasteState();
+}
+
+class _CopyPasteState extends State<CopyPaste> {
+  var copied = false, nothing = false; // vừa chép xong / bộ nhớ tạm không có chữ
+
+  Future<void> _flash({bool copy = false}) async {
+    if (!mounted) return;
+    setState(() {
+      copied = copy;
+      nothing = !copy;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    if (mounted) setState(() => copied = nothing = false);
+  }
+
+  Future<void> _copy() async {
+    final t = widget.box.text.trim();
+    if (t.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: t));
+    await _flash(copy: true);
+  }
+
+  Future<void> _paste() async {
+    final t = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim() ?? '';
+    if (!mounted) return;
+    if (t.isEmpty) return _flash();
+    final old = widget.box.text.trimRight(), v = widget.many && old.isNotEmpty ? '$old\n$t' : t;
+    widget.box.value = TextEditingValue(text: v, selection: TextSelection.collapsed(offset: v.length));
+    widget.onChanged(v);
+  }
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      IconButton(
+        tooltip: 'Chép',
+        visualDensity: VisualDensity.compact,
+        icon: Icon(copied ? Icons.check : Icons.copy, size: 20, color: copied ? Bs.green : Bs.blue),
+        onPressed: _copy,
+      ),
+      IconButton(
+        tooltip: nothing ? 'Chưa chép gì để dán' : 'Dán',
+        visualDensity: VisualDensity.compact,
+        icon: Icon(nothing ? Icons.content_paste_off : Icons.content_paste, size: 20, color: nothing ? Bs.red : Bs.blue),
+        onPressed: _paste,
+      ),
+    ],
+  );
+}
