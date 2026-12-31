@@ -868,24 +868,58 @@ Future<void> sendImageUrl(Conversation c, String url) => fbPost('/${c.page.id}/m
   },
 });
 
+/// Page (id + trang) đã có trong danh sách tên miền được phép của Page, hỏi Facebook một lần mỗi lượt mở app.
+final _allowedSites = <String>{};
+
+/// Thêm trang vào danh sách tên miền được phép của Page (cần cho messenger_extensions). Lệnh ghi thay cả danh sách nên phải giữ các tên miền cũ.
+Future<bool> _allowSite(FbPage page, String site) async {
+  final key = '${page.id} $site';
+  if (_allowedSites.contains(key)) return true;
+  try {
+    return await () async {
+      final rows = (await fbGet('/me/messenger_profile', page.token, {'fields': 'whitelisted_domains'}))['data'] as List;
+      final had = [for (final r in rows) ...?((r as Map)['whitelisted_domains'] as List?)].cast<String>();
+      if (!had.any((d) => d == site || d == '$site/')) {
+        await fbPost('/me/messenger_profile', page.token, {'whitelisted_domains': [...had, site]});
+      }
+      return _allowedSites.add(key);
+    }().timeout(const Duration(seconds: 8));
+  } catch (_) {
+    return false; // vẫn gửi tin, chỉ là trang có thể mở cả màn hình
+  }
+}
+
 /// Tin chữ có một nút mở trang web ngay dưới tin ([text] ≤ 640 ký tự, [title] ≤ 20 ký tự).
-Future<void> sendUrlButton(Conversation c, String text, String title, String url) => fbPost('/${c.page.id}/messages', c.page.token, {
-  'recipient': {'id': c.customerId},
-  'messaging_type': 'RESPONSE',
-  'message': {
-    'attachment': {
-      'type': 'template',
-      'payload': {
-        'template_type': 'button',
-        'text': text,
-        'buttons': [
-          // tall: trang trượt lên khoảng 3/4 màn hình ngay trên khung chat (mặc định là cả màn hình).
-          {'type': 'web_url', 'title': title, 'url': url, 'webview_height_ratio': 'tall', 'webview_share_button': 'hide'},
-        ],
+Future<void> sendUrlButton(Conversation c, String text, String title, String url) async {
+  Future<void> send(bool ext) => fbPost('/${c.page.id}/messages', c.page.token, {
+    'recipient': {'id': c.customerId},
+    'messaging_type': 'RESPONSE',
+    'message': {
+      'attachment': {
+        'type': 'template',
+        'payload': {
+          'template_type': 'button',
+          'text': text,
+          'buttons': [
+            // tall: trang trượt lên khoảng 3/4 màn hình ngay trên khung chat. Chỉ có tall thì máy thật vẫn mở cả màn hình (31/12/2026) → thêm messenger_extensions.
+            {
+              'type': 'web_url', 'title': title, 'url': url, 'webview_height_ratio': 'tall', 'webview_share_button': 'hide', //
+              if (ext) ...{'messenger_extensions': true, 'fallback_url': url},
+            },
+          ],
+        },
       },
     },
-  },
-});
+  });
+  final ext = await _allowSite(c.page, Uri.parse(url).origin);
+  try {
+    await send(ext);
+  } on ApiError catch (e) {
+    // Mã 100 = Facebook từ chối nội dung nút, tin chắc chắn chưa đi. Lỗi khác (mạng, 24 giờ) không gửi lại kẻo trùng tin.
+    if (!ext || e.code != 100) rethrow;
+    await send(false);
+  }
+}
 
 /// Gửi tin cho một khách theo PSID (gửi hàng loạt). Chỉ trong 24 giờ kể từ tin cuối của khách.
 /// test: tin "Gửi thử", gắn mã bot để máy chủ không cho bot im lặng 30 phút với chính bạn.

@@ -1,0 +1,4 @@
+SỬA LỖI
+• Nút Copy trong tin báo giá: thử cách khác để trang Copy trượt lên trên khung chat.
+Trước: khách bấm nút Copy thì trang vẫn chiếm cả màn hình.
+Sau: app đăng ký trang Copy với Page của bạn để Messenger có thể mở ngay trên khung chat. Áp dụng cho **báo giá gửi mới từ bản này**.
