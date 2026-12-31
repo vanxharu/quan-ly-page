@@ -879,7 +879,8 @@ Future<void> sendUrlButton(Conversation c, String text, String title, String url
         'template_type': 'button',
         'text': text,
         'buttons': [
-          {'type': 'web_url', 'title': title, 'url': url},
+          // tall: trang trượt lên khoảng 3/4 màn hình ngay trên khung chat (mặc định là cả màn hình).
+          {'type': 'web_url', 'title': title, 'url': url, 'webview_height_ratio': 'tall', 'webview_share_button': 'hide'},
         ],
       },
     },

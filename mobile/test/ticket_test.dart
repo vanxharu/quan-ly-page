@@ -207,6 +207,7 @@ void main() {
     final p = msgs.single['attachment']['payload'], b = p['buttons'].single;
     expect(p['text'], contains('BẮT BUỘC ghi đúng: DVABC234'));
     expect('${b['title']}'.length, lessThanOrEqualTo(20));
+    expect(b['webview_height_ratio'], 'tall');
     expect(Uri.parse(b['url']).queryParameters, {'b': 'MBBank', 'n': 'NGUYEN VAN A', 'a': '19012345678901234567', 'm': '30000', 'c': 'DVABC234'});
     await sendQuoteText(c, quote({'lines': [for (var i = 0; i < 20; i++) l('Theo dõi trang cá nhân $i', 1000, 25000)]}));
     expect(msgs.last['text'], contains('copy.html?'));
