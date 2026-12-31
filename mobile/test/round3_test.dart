@@ -111,7 +111,7 @@ void main() {
     tearDown(() => root.deleteSync(recursive: true));
 
     DraftRow row(String page, String text, [List<int>? img]) =>
-        (page: page, text: text, image: img == null ? null : Uint8List.fromList(img), at: DateTime.fromMillisecondsSinceEpoch(1700000000000), want: img == null, unsure: img == null);
+        (page: page, text: text, image: img == null ? null : Uint8List.fromList(img), at: DateTime.fromMillisecondsSinceEpoch(1700000000000), want: img == null, unsure: img == null, topic: '');
 
     test('ghi rồi đọc lại đủ chữ, ảnh, giờ; không để lại thư mục tạm', () async {
       final dir = Directory('${root.path}/bulk-draft');
