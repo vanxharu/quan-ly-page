@@ -33,15 +33,15 @@ Widget _who(Map o, String pic) {
   );
 }
 
-Widget _row(String label, String value, {Widget? trailing, IconData? icon, Color color = Bs.blue, Color? ink}) => Padding(
+Widget _row(String label, String value, {Widget? trailing, IconData? icon, Color? ink}) => Padding(
   padding: const EdgeInsets.symmetric(vertical: 4),
   child: Row(
     children: [
-      if (icon != null) ...[BsIcon(icon, color: color, size: 28), const SizedBox(width: 10)],
+      if (icon != null) ...[BsIcon(icon, color: ink ?? Bs.blue, size: 28), const SizedBox(width: 10)],
       if (label.isNotEmpty)
         SizedBox(
           width: icon == null ? 96 : 90,
-          child: Text(label, style: const TextStyle(color: Bs.text2)),
+          child: Text(label, style: TextStyle(color: ink ?? Bs.text2)),
         ),
       Expanded(child: SelectableText(value, style: ink == null ? null : TextStyle(color: ink, fontWeight: FontWeight.w600))),
       ?trailing,
@@ -73,10 +73,26 @@ Widget _linkRow(BuildContext context, String link) => _row(
   ),
 );
 
+/// Màu chữ theo màu trạng thái, bản đậm để đọc rõ trên nền trắng.
+Color _ink(Color status) => switch (status) {
+  Bs.green => Bs.greenDark,
+  Bs.red => const Color(0xFFB3152F),
+  Bs.amber => Bs.amberDark,
+  _ => Bs.blueDark,
+};
+
+/// Màu trạng thái một yêu cầu bảo hành.
+Color _refillInk(String s) => switch (s.toLowerCase()) {
+  'completed' => Bs.greenDark,
+  'rejected' || 'canceled' || 'cancelled' || 'error' => Bs.red,
+  'in progress' || 'processing' => Bs.blueDark,
+  _ => Bs.amberDark,
+};
+
 /// Nền đầu màn theo màu trạng thái: đủ đậm cho chữ trắng, riêng vàng thì sáng và dùng chữ đậm.
 List<Color> _headGrad(Color status) => switch (status) {
   Bs.green => Bs.gradMoney,
-  Bs.red => const [Color(0xFFB3152F), Bs.red],
+  Bs.red => [_ink(Bs.red), Bs.red],
   Bs.amber => const [Color(0xFFFFD54F), Color(0xFFFFE79A)],
   _ => const [Bs.blueDark, Bs.blue],
 };
@@ -345,12 +361,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final st = '${o['svcStatus'] ?? o['status'] ?? ''}', color = statusColor(st), sell = orderSell(o), cost = orderCost(o);
+    final st = '${o['svcStatus'] ?? o['status'] ?? ''}', color = statusColor(st), ink = _ink(color), sell = orderSell(o), cost = orderCost(o);
     final service = '${o['displayName'] ?? o['serviceName'] ?? (o['items'] as List?)?.firstOrNull?['name'] ?? 'Đơn'}';
     final vip = vipStatus(o), end = vip == null ? 0 : vipEndOf(o), days = ((end - now()) / 86400000).ceil();
     final hasId = o['providerOrderId'] != null, conv = customerConv(o), refills = (o['refills'] as List? ?? []).whereType<Map>();
     return Scaffold(
-      appBar: AppBar(title: Text(hasId ? 'Đơn #${o['providerOrderId']}' : 'Chi tiết đơn'), bottom: loadingBar(busy)),
+      appBar: AppBar(title: Text(hasId ? 'Đơn #${o['providerOrderId']}' : 'Chi tiết đơn', style: TextStyle(color: ink)), bottom: loadingBar(busy)),
       // Kéo xuống để cập nhật trạng thái đơn (như nút Cập nhật trạng thái).
       body: RefreshIndicator(
         notificationPredicate: (n) => hasId && n.depth == 0,
@@ -370,22 +386,21 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                   platformLogo('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}', size: 28),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Text(service, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                    child: Text(service, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: ink)),
                   ),
                 ],
               ),
               const SizedBox(height: 4),
               if ('${o['link'] ?? ''}'.isNotEmpty) _linkRow(context, '${o['link']}'),
               if (isVipOrder(o))
-                _row('Gói', vipFull(o, months: false), icon: Icons.inventory_2_outlined, color: Bs.teal)
+                _row('Gói', vipFull(o, months: false), icon: Icons.inventory_2_outlined, ink: ink)
               else
-                _row('Số lượng', count(orderQty(o)), icon: Icons.tag, color: Bs.teal),
+                _row('Số lượng', count(orderQty(o)), icon: Icons.tag, ink: ink),
               if (end > 0)
                 _row(
                   'Hạn gói',
                   '${shortDate(end)}${days > 0 ? ' · còn $days ngày' : ''}',
                   icon: Icons.event_outlined,
-                  color: days > 3 ? Bs.green : Bs.red,
                   ink: days > 3 ? Bs.greenDark : Bs.red,
                 ),
             ],
@@ -414,6 +429,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                   'Mã Baostar',
                   '#${o['providerOrderId']}',
                   icon: Icons.receipt_long_outlined,
+                  ink: ink,
                   trailing: IconButton(
                     tooltip: 'Chép mã',
                     visualDensity: VisualDensity.compact,
@@ -421,18 +437,17 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                     onPressed: () => _copy(context, '${o['providerOrderId']}'),
                   ),
                 ),
-              if ('${o['payCode'] ?? ''}'.isNotEmpty) _row('Mã CK', '${o['payCode']}', icon: Icons.payments_outlined, color: Bs.green),
-              _row('Ngày tạo', shortDate(o['at']), icon: Icons.schedule, color: Bs.teal),
-              if (doneNote(o) != null) _row('Báo khách', doneNote(o)!, icon: Icons.mark_chat_read_outlined, color: Bs.green),
+              if ('${o['payCode'] ?? ''}'.isNotEmpty) _row('Mã CK', '${o['payCode']}', icon: Icons.payments_outlined, ink: ink),
+              _row('Ngày tạo', shortDate(o['at']), icon: Icons.schedule, ink: ink),
+              if (doneNote(o) != null) _row('Báo khách', doneNote(o)!, icon: Icons.mark_chat_read_outlined, ink: ((o['doneSentAt'] ?? 0) as num) > 0 ? Bs.greenDark : Bs.amberDark),
               for (final r in refills)
-                _row('Bảo hành', 'Mã ${r['id']} · ${refillVi('${r['status'] ?? ''}')} · ${shortDate(r['at'])}', icon: Icons.shield_outlined, color: Bs.green),
-              if (o['supportAt'] != null) _row('Hỗ trợ', 'Đã gửi Baostar lúc ${shortDate(o['supportAt'])}', icon: Icons.support_agent, color: Bs.amberDark),
+                _row('Bảo hành', 'Mã ${r['id']} · ${refillVi('${r['status'] ?? ''}')} · ${shortDate(r['at'])}', icon: Icons.shield_outlined, ink: _refillInk('${r['status'] ?? ''}')),
+              if (o['supportAt'] != null) _row('Hỗ trợ', 'Đã gửi Baostar lúc ${shortDate(o['supportAt'])}', icon: Icons.support_agent, ink: Bs.amberDark),
               if (vipLine.isNotEmpty)
                 _row(
                   'Like từng bài',
                   vipLine,
                   icon: Icons.thumb_up_outlined,
-                  color: vipShort ? Bs.red : Bs.green,
                   ink: vipShort ? Bs.red : Bs.greenDark,
                 ),
             ],

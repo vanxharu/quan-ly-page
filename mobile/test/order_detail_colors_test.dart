@@ -53,4 +53,12 @@ void main() {
     expect(red('còn 30 ngày'), Bs.greenDark);
     expect(red('192.000'), Bs.greenDark);
   });
+
+  testWidgets('chữ đổi màu theo trạng thái đơn', (t) async {
+    for (final (st, c) in [('In progress', Bs.blueDark), ('Completed', Bs.greenDark), ('Pending', Bs.amberDark), ('Canceled', const Color(0xFFB3152F))]) {
+      await t.pumpWidget(MaterialApp(home: OrderDetailScreen(order(st), '', key: UniqueKey())));
+      await t.pump(const Duration(seconds: 1));
+      expect(t.widget<Text>(find.text('Vip like (Tăng like theo tháng)')).style?.color, c, reason: st);
+    }
+  });
 }
