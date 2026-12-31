@@ -228,6 +228,7 @@ class _WarrantySheetState extends State<WarrantySheet> {
         for (final i in todo)
           '• ${vip ? _vipBuName : custLabel(i.o)}: ${i.free ? 'yêu cầu Baostar bù miễn phí đơn #${i.o['providerOrderId']}' : 'tạo đơn bù ${count(i.q)}, máy chủ #${i.serviceId}, gốc ~${money(_cost(i))}\n${i.target}'}'
               '${i.risky ? '\n⚠️ Lần trước mất kết nối, có thể đã gửi rồi: xem Lịch sử trên Baostar trước khi gửi lại.' : ''}',
+        if (vip && widget.c != null) 'Lên đơn xong app tự gửi khách tin báo kèm ảnh.',
       ].join('\n\n'),
     );
     if (!ok || !mounted || busy) return;
@@ -349,7 +350,7 @@ class _WarrantySheetState extends State<WarrantySheet> {
     patch.forEach((k, v) => i.o[k] = v);
   }
 
-  /// Báo khách đã nhận bảo hành: chữ sửa được, chỉ gửi khi bấm Gửi.
+  /// Báo khách. Bảo hành: chữ sửa được, chỉ gửi khi bấm Gửi. Bù bài VIP: tự gửi, nên chữ và ảnh không nhắc bảo hành.
   Future<void> _tell(List<_Item> sent) async {
     final text = TextEditingController(
       text: vip
@@ -364,7 +365,8 @@ class _WarrantySheetState extends State<WarrantySheet> {
         'Hệ thống đang bù, xong em báo mình ngay ạ 🙏',
       ].join('\n'),
     );
-    final ok = await bsDialog<bool>(
+    // Bù bài VIP: Văn đã bấm lên đơn thì gửi luôn (chốt 31/12/2026).
+    final ok = vip && widget.c != null || await bsDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
         title: const Text('Nhắn khách'),
@@ -387,8 +389,8 @@ class _WarrantySheetState extends State<WarrantySheet> {
           FilledButton(onPressed: () => Navigator.pop(d, true), child: Text(widget.c == null ? 'Chép tin' : 'Gửi khách')),
         ],
       ),
-    );
-    if (ok != true || !mounted) return;
+    ) == true;
+    if (!ok || !mounted) return;
     final m = ScaffoldMessenger.of(context), c = widget.c;
     if (c == null) {
       await Clipboard.setData(ClipboardData(text: text.text));
@@ -402,16 +404,17 @@ class _WarrantySheetState extends State<WarrantySheet> {
           for (final i in sent)
             {
               ...i.o,
-              if (vip) 'displayName': _vipBuName,
+              if (vip) ...{'displayName': _vipBuName, 'vipPost': i.post!.id},
               'customer': {'name': c.customerName},
               'link': i.free ? i.o['link'] : i.target,
               'bu': i.free ? 0 : i.q,
             },
         ]),
       );
-      m.showSnackBar(const SnackBar(content: Text('Đã nhắn khách.')));
+      m.showSnackBar(SnackBar(content: Text(vip ? 'Đã lên ${sent.length} đơn bù và nhắn khách.' : 'Đã nhắn khách.')));
     } catch (e) {
-      m.showSnackBar(SnackBar(content: Text('Đã bảo hành, nhưng nhắn khách lỗi: ${friendlyError(e)}')));
+      if (vip) await Clipboard.setData(ClipboardData(text: text.text)).catchError((_) {});
+      m.showSnackBar(SnackBar(duration: const Duration(seconds: 8), content: Text(vip ? 'Đã lên đơn bù, nhưng chưa nhắn được khách: ${friendlyError(e)}. Tin đã chép sẵn để dán.' : 'Đã bảo hành, nhưng nhắn khách lỗi: ${friendlyError(e)}')));
     }
   }
 
