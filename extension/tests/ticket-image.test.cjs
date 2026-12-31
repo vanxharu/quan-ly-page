@@ -21,7 +21,7 @@ const draw=async(o,kind,inv={})=>{drawn=[];const r=await ctx.App.image({customer
   assert.ok((await draw({lines:[ln(0,'done'),ln(1,'shipping')]},'progress')).t.has('99%'),'not 100% while one order still runs');
   assert.ok((await draw({lines:[ln(0,'done'),ln(0,'done')]},'done')).t.has('Đã chạy đủ'));
   const pt=(await draw({lines:[ln(0,'done'),{...ln(400,'done'),order:{...ln(400,'done').order,svcStatus:'Partial'}},{...ln(9,'cancelled'),displayName:'Huỷ'}]},'done')).t;
-  for(const s of ['80%','600 / 1.000','Một phần'])assert.ok(pt.has(s),'partial order shows real count '+s);
+  for(const s of ['80%','600',' / 1.000','Một phần'])assert.ok(pt.has(s),'partial order shows real count '+s);
   assert.ok(!pt.has('100%')||!pt.has('Đã chạy đủ'));assert.ok(!pt.has('Huỷ'),'cancelled order is not drawn');
   // Gói VIP: không ghi "đơn đang chạy", không vẽ tiến độ 0%; hết hạn thì không hứa bài mới tự lên.
   {const v={displayName:'Vip like (Tăng like theo tháng)',qty:100,sell:300000,at:Date.now(),status:'new',svcStatus:'Pending',providerOrderId:'19',customer:{name:'Lan'}},[short,full,nudge]=ctx.App.text,img=async k=>[...(await draw(v,k)).t].join('|');

@@ -1,0 +1,8 @@
+CẢI TIẾN
+• Ảnh gửi khách (báo giá, đã nhận tiền, tiến độ, hoàn thành, bảo hành, bù like) vẽ lại **chi tiết hơn, nhiều màu hơn**: tên khách, tên dịch vụ, giá, số lượng, tài khoản ngân hàng mỗi thứ một màu dễ nhìn.
+• Ảnh có thêm **các bước của đơn** (ví dụ Báo giá, Thanh toán, Đang chạy, Hoàn thành) để khách biết đơn đang ở đâu. Báo giá ghi thêm số tiền cạnh mã QR, tổng khi có nhiều dịch vụ; ảnh tiến độ ghi thêm số còn lại.
+
+SỬA LỖI
+• Link trên ảnh báo giá:
+Trước: Link dài bị cắt bớt để nhường chỗ cho số lượng.
+Sau: Link hiện đủ, số lượng tự xuống dòng dưới.
