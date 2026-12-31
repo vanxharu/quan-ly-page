@@ -2,7 +2,7 @@
 // API Baostar chỉ có một số chung cho cả gói, không có từng bài, nên số like đọc trên chính Facebook, KHÔNG đăng nhập (Văn chốt 31/12/2026):
 // Page mình quản lý thì hỏi Graph; trang của khách thì mở trang công khai như người lạ xem. Facebook chỉ cho người lạ thấy bài mới nhất
 // và các reel gần đây, nên bài ảnh / chữ chỉ bắt được khi đang là bài mới nhất lúc quét; đã thấy rồi thì giữ lại và đo tiếp.
-// Tự quét mỗi ngày lúc 22:00 ngay trên điện thoại, và mỗi khi mở màn thống kê.
+// Tự quét mỗi ngày lúc 22:00 ngay trên điện thoại, khi mở hội thoại của khách, và khi mở màn thống kê.
 import 'dart:convert';
 import 'dart:math';
 import 'dart:ui';
@@ -20,7 +20,9 @@ import 'cloud.dart';
 import 'fbuid.dart';
 import 'main.dart';
 import 'notify.dart' show plainAlert, savedPage;
+import 'orderdetail.dart' show customerConv;
 import 'theme.dart';
+import 'warranty.dart';
 
 /// Gói VIP tính theo like (gói bình luận không đo ở đây).
 bool isVipLike(Map o) => isVipOrder(o) && vipQty(o).contains('like');
@@ -115,6 +117,12 @@ String vipSummary(Map<VipPost, VipState> s) {
     if (c(VipState.over) > 0) '${c(VipState.over)} quá giới hạn ngày',
   ].join(' · ')}';
 }
+
+/// Đơn like lẻ đã lên để bù cho bài [p] (đơn bị huỷ không tính).
+Map? vipBu(VipPost p) => Cloud.items('orders').where((o) => '${o['vipPost'] ?? ''}' == p.id && o['status'] != 'cancelled').lastOrNull;
+
+/// Bài thiếu còn phải lo: chưa có đơn bù, và chưa gửi Baostar hoặc gửi quá một ngày mà vẫn thiếu.
+bool vipTodo(VipPost p) => vipBu(p) == null && now() - p.reportedAt > 86400000;
 
 /// Nội dung gửi Baostar: mã đơn, gói, rồi từng bài thiếu kèm số like (không có tên khách, giá bán).
 String vipSupportText(List<Map> packs, List<VipPost> posts) => [
@@ -263,8 +271,81 @@ Future<List<VipPost>> savedVipPosts(Map o) async {
   return s == null ? [] : [for (final j in jsonDecode(s) as List) VipPost.fromJson(j as Map)];
 }
 
-Future<void> _save(Map o, List<VipPost> posts) async =>
-    (await SharedPreferences.getInstance()).setString('$vipPostsPref${o['id']}', jsonEncode([for (final p in posts) p.toJson()]));
+Future<void> _save(Map o, List<VipPost> posts) async {
+  await (await SharedPreferences.getInstance()).setString('$vipPostsPref${o['id']}', jsonEncode([for (final p in posts) p.toJson()]));
+  _saved.value++;
+}
+
+final _saved = ValueNotifier(0); // vừa đo xong: thẻ đơn trong khung chat đọc lại
+
+/// "2/2 bài đủ" / "1 thiếu · 4/5 đủ" theo lần đo gần nhất, ở góc phải thẻ đơn VIP trong khung chat. Chưa quét lần nào thì để trống.
+class VipPostsNote extends StatefulWidget {
+  final Map o;
+  const VipPostsNote(this.o, {super.key});
+  @override
+  State<VipPostsNote> createState() => _VipPostsNoteState();
+}
+
+class _VipPostsNoteState extends State<VipPostsNote> {
+  int all = 0, enough = 0, short = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _saved.addListener(_read);
+    _read();
+  }
+
+  @override
+  void didUpdateWidget(VipPostsNote old) {
+    super.didUpdateWidget(old);
+    if (old.o['id'] != widget.o['id']) _read();
+  }
+
+  @override
+  void dispose() {
+    _saved.removeListener(_read);
+    super.dispose();
+  }
+
+  Future<void> _read() async {
+    final o = widget.o, posts = await savedVipPosts(o).catchError((_) => <VipPost>[]);
+    if (!mounted || o != widget.o) return;
+    final s = vipStates(posts, vipPackages(o)).values.where((v) => v != VipState.outside);
+    setState(() {
+      all = s.length;
+      enough = s.where((v) => v == VipState.enough).length;
+      short = s.where((v) => v == VipState.short).length;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: vipScanning,
+    builder: (context, scanning, _) {
+      final busy = scanning.contains('${widget.o['link']}'), color = short > 0 ? VipState.short.color : VipState.enough.color;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (busy) const Padding(padding: EdgeInsets.only(right: 5), child: SizedBox(width: 10, height: 10, child: CircularProgressIndicator(strokeWidth: 1.5))),
+          if (all == 0 && busy) const Text('Đang đọc bài…', style: TextStyle(fontSize: 11.5, color: Bs.text2)),
+          if (all > 0)
+            InkWell(
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VipPostsScreen(widget.o))),
+              child: Container(
+                padding: short > 0 ? const EdgeInsets.symmetric(horizontal: 6, vertical: 1) : null,
+                decoration: short > 0 ? BoxDecoration(color: Bs.redSoft, borderRadius: BorderRadius.circular(10)) : null,
+                child: Text(
+                  short > 0 ? '$short thiếu · $enough/$all đủ' : '$enough/$all bài đủ',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: color),
+                ),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}
 
 /// Đọc bài của trang trong đơn [o]: Page mình ([own]) hỏi Graph, trang khách thì mở trang công khai bằng [reader]. Trả danh sách mới và số bài chưa đo xong.
 Future<(List<VipPost>, int)> readVipPosts(Map o, List<Map> packs, List<VipPost> posts, FbPage? own, FbReader Function() reader, void Function(String) tell, bool Function() stopped) async {
@@ -293,50 +374,92 @@ Future<Map> _nightMarks() async {
   return jsonDecode(prefs.getString(_nightKey) ?? '{}') as Map;
 }
 
+bool vipLive(Map o) => isVipLike(o) && o['status'] != 'cancelled' && '${o['providerOrderId'] ?? ''}'.isNotEmpty && !vipExpired(o);
+
 /// Gói đang chạy, có từ trước 22:00 gần nhất mà chưa được quét cho lượt đó.
 List<Map> vipDue(List<Map> orders, Map marks, DateTime n) {
   final ten = lastTen(n).millisecondsSinceEpoch;
   return [
     for (final o in orders)
-      if (isVipLike(o) && o['status'] != 'cancelled' && '${o['providerOrderId'] ?? ''}'.isNotEmpty && !vipExpired(o))
-        if (isFbLink('${o['link'] ?? ''}') && _start(o) < ten && ((marks['${o['id']}'] ?? 0) as num) < ten) o,
+      if (vipLive(o) && isFbLink('${o['link'] ?? ''}') && _start(o) < ten && ((marks['${o['id']}'] ?? 0) as num) < ten) o,
   ];
 }
 
-/// Quét các gói tới lượt, mỗi trang một lần, và báo trang nào có bài thiếu chưa gửi Baostar.
+/// Quét trang của đơn [o] không cần mở màn thống kê, lưu cho mọi gói đang chạy cùng link. Trả số bài thiếu còn phải lo. Đọc lỗi thì vẫn lưu phần đã đo rồi báo lỗi.
+Future<int> _scanOrder(Map o, List<Map> orders, FbReader Function() reader, bool Function() stopped) async {
+  final packs = vipPackages(o, orders), same = [for (final x in packs) if (identical(x, o) || vipLive(x)) x];
+  var posts = await savedVipPosts(o).catchError((_) => <VipPost>[]);
+  Object? error;
+  try {
+    (posts, _) = await readVipPosts(o, packs, posts, await savedPage(linkUid('${o['link']}')), reader, (_) {}, stopped);
+  } catch (e) {
+    error = e;
+  }
+  // Trong lúc quét có thể vừa bấm Gửi Baostar ở màn thống kê: giữ dấu đã gửi.
+  final sent = {for (final p in await savedVipPosts(o).catchError((_) => <VipPost>[])) p.id: p.reportedAt};
+  for (final p in posts) {
+    p.reportedAt = max(p.reportedAt, sent[p.id] ?? 0);
+  }
+  for (final x in same) {
+    await _save(x, posts);
+  }
+  if (!stopped()) {
+    // Ghi từng trang một: Android dừng việc nền giữa chừng thì lần chạy sau làm tiếp, không quét lại từ đầu.
+    final prefs = await SharedPreferences.getInstance(), marks = await _nightMarks(), live = {for (final x in orders) '${x['id']}'};
+    await prefs.setString(_nightKey, jsonEncode({for (final e in marks.entries) if (live.contains(e.key)) e.key: e.value, for (final x in same) '${x['id']}': now()}));
+  }
+  if (error != null) throw error;
+  final states = vipStates(posts, packs);
+  return posts.where((p) => states[p] == VipState.short && vipTodo(p)).length;
+}
+
+/// Quét các gói tới lượt, mỗi trang một lần, và báo trang nào có bài thiếu chưa xử lý.
 Future<void> vipNight({FbReader? reader, Future<void> Function(Map o, int short)? alert}) async {
   final orders = Cloud.items('orders'), seen = <String>{};
-  final list = vipDue(orders, await _nightMarks(), DateTime.now());
   try {
-    for (final o in list) {
+    for (final o in vipDue(orders, await _nightMarks(), DateTime.now())) {
       if (!seen.add('${o['link']}')) continue; // gói tách cảm xúc: đã quét cùng đơn đầu
-      final packs = vipPackages(o, orders);
-      var posts = await savedVipPosts(o).catchError((_) => <VipPost>[]);
-      final own = await savedPage(linkUid('${o['link']}'));
       try {
-        (posts, _) = await readVipPosts(o, packs, posts, own, () => reader ??= FbReader(), (_) {}, () => false);
+        final short = await _scanOrder(o, orders, () => reader ??= FbReader(), () => false);
+        if (short > 0) await (alert ?? _nightAlert)(o, short);
       } catch (e) {
         debugPrint('vipNight: ${friendlyError(e)}'); // trang này không đọc được: tối mai quét lại
       }
-      final states = vipStates(posts, packs), short = posts.where((p) => states[p] == VipState.short && p.reportedAt == 0).length;
-      final prefs = await SharedPreferences.getInstance(), marks = await _nightMarks(), n = now();
-      final same = list.where((x) => x['link'] == o['link']).toList();
-      for (final x in same) {
-        await _save(x, posts);
-      }
-      // Ghi từng trang một: Android dừng việc nền giữa chừng thì lần chạy sau làm tiếp, không quét lại từ đầu.
-      final live = {for (final x in orders) '${x['id']}'};
-      await prefs.setString(_nightKey, jsonEncode({for (final e in marks.entries) if (live.contains(e.key)) e.key: e.value, for (final x in same) '${x['id']}': n}));
-      if (short > 0) await (alert ?? _nightAlert)(o, short);
     }
   } finally {
     reader?.close();
   }
 }
 
+/// Link đang quét từ khung chat: thẻ đơn hiện vòng xoay.
+final vipScanning = ValueNotifier<Set<String>>({});
+const _recentMs = 15 * 60000; // vừa quét xong thì mở lại hội thoại không quét nữa, tránh Facebook chặn
+Future<bool> _recent(Map o) async => now() - (((await _nightMarks())['${o['id']}'] ?? 0) as num) < _recentMs;
+Future<void> _chatScan = Future.value(); // mở nhiều hội thoại liền nhau: quét lần lượt
+
+/// Khung chat: quét bài của các gói VIP like trong [list]. [force] = bấm nút tải lại. [stopped] = đã rời hội thoại.
+Future<void> refreshVip(List<Map> list, bool Function() stopped, {bool force = false, FbReader? reader}) {
+  final job = _chatScan.catchError((_) {}).then((_) async {
+    final seen = <String>{};
+    try {
+      for (final o in list) {
+        final link = '${o['link'] ?? ''}';
+        if (stopped() || !vipLive(o) || !isFbLink(link) || !seen.add(link) || !force && await _recent(o)) continue;
+        vipScanning.value = {link};
+        await _scanOrder(o, Cloud.items('orders'), () => reader ??= FbReader(), stopped);
+      }
+    } finally {
+      vipScanning.value = {};
+      reader?.close();
+    }
+  });
+  _chatScan = job;
+  return job;
+}
+
 Future<void> _nightAlert(Map o, int short) => plainAlert(
   '$short bài VIP chưa đủ like',
-  '${o['customer']?['name'] ?? 'Khách'} · đơn #${o['providerOrderId']}. Bấm để xem từng bài và gửi Baostar bảo hành.',
+  '${o['customer']?['name'] ?? 'Khách'} · đơn #${o['providerOrderId']}. Bấm để xem từng bài, gửi Baostar bảo hành hoặc lên gói bù.',
   channel: 'vip',
   channelName: 'Bài VIP thiếu like',
   payload: jsonEncode({'type': 'vipShort', 'orderId': o['id']}),
@@ -400,10 +523,13 @@ class _VipPostsScreenState extends State<VipPostsScreen> {
   @override
   void initState() {
     super.initState();
-    savedVipPosts(widget.o).catchError((_) => <VipPost>[]).then((v) {
+    savedVipPosts(widget.o).catchError((_) => <VipPost>[]).then((v) async {
+      final recent = v.isNotEmpty && await _recent(widget.o).catchError((_) => false);
       if (!mounted) return;
       posts = v;
-      scan();
+      if (!recent) return scan();
+      _pickShort();
+      setState(() => note = 'Đo lúc ${shortDate(v.map((p) => p.checkedAt).reduce(max))}. Bấm nút tải lại ở góc trên để đo tiếp.');
     });
   }
 
@@ -418,7 +544,7 @@ class _VipPostsScreenState extends State<VipPostsScreen> {
     final s = vipStates(posts, packs);
     picked
       ..clear()
-      ..addAll(posts.where((p) => s[p] == VipState.short && now() - p.reportedAt > 86400000));
+      ..addAll(posts.where((p) => s[p] == VipState.short && vipTodo(p)));
   }
 
   Future<void> scan() async {
@@ -463,8 +589,22 @@ class _VipPostsScreenState extends State<VipPostsScreen> {
     }
   }
 
+  /// Baostar không bù thì lên đơn like lẻ cho từng bài, xong nhắn khách tin mẫu kèm ảnh.
+  Future<void> makeUp() async {
+    final o = widget.o;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => WarrantySheet(customerConv(o), vip: [
+          for (final p in posts.where(picked.contains)) (o: o, id: p.id, link: p.link, text: p.text, miss: vipNeed(packs, p.at) - (p.likes ?? 0)),
+        ]),
+      ),
+    );
+    if (mounted) setState(_pickShort);
+  }
+
   Widget _tile(VipPost p, VipState s) {
-    final can = s == VipState.short, need = vipNeed(packs, p.at);
+    final bu = vipBu(p), can = s == VipState.short, need = vipNeed(packs, p.at);
     return CheckboxListTile(
       value: picked.contains(p),
       onChanged: can && !busy ? (v) => setState(() => v == true ? picked.add(p) : picked.remove(p)) : null,
@@ -479,6 +619,7 @@ class _VipPostsScreenState extends State<VipPostsScreen> {
             ),
             TextSpan(text: '\nĐăng ${shortDate(p.at)}'),
             if (p.reportedAt > 0) TextSpan(text: '\nĐã gửi Baostar ${shortDate(p.reportedAt)}'),
+            if (bu != null) TextSpan(text: '\nĐã lên gói bù #${bu['providerOrderId']} · ${count(orderQty(bu))} like · ${shortDate(bu['at'])}'),
           ],
         ),
       ),
@@ -540,10 +681,22 @@ class _VipPostsScreenState extends State<VipPostsScreen> {
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-          child: FilledButton.icon(
-            onPressed: busy || picked.isEmpty ? null : send,
-            icon: const Icon(Icons.support_agent),
-            label: Text(picked.isEmpty ? 'Chọn bài thiếu để gửi Baostar' : 'Gửi Baostar bảo hành ${picked.length} bài'),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FilledButton.icon(
+                onPressed: busy || picked.isEmpty ? null : send,
+                icon: const Icon(Icons.support_agent),
+                label: Text(picked.isEmpty ? 'Chọn bài thiếu để gửi Baostar' : 'Gửi Baostar bảo hành ${picked.length} bài'),
+              ),
+              if (picked.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: busy ? null : makeUp,
+                  icon: const Icon(Icons.add_shopping_cart),
+                  label: Text('Lên gói lẻ bù ${picked.length} bài cho khách'),
+                ),
+            ],
           ),
         ),
       ),

@@ -616,6 +616,7 @@ Map<String, dynamic> orderRecord({required String providerOrderId, required Stri
         ? 'Đơn bù bảo hành cho #${line['warrantyCode']} (khách không trả tiền; tiền gốc là chi phí bảo hành)'
         : 'Đơn dịch vụ #$providerOrderId · ${quote['payCode'] ?? 'tạo từ app Android'}',
     if (line['warrantyFor'] != null) 'warrantyFor': line['warrantyFor'], // như PC: không báo khách / nhắc như đơn mua
+    if (line['vipPost'] != null) 'vipPost': line['vipPost'], // đơn lẻ bù cho một bài của gói VIP (mã bài Facebook)
     if (quote['own'] == true) 'own': true, // tài sản của mình: không tính doanh thu / lãi
   };
 }

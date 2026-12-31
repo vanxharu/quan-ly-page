@@ -1,6 +1,7 @@
 // Gói VIP like: xếp loại từng bài theo gói, nội dung gửi Baostar, và cả vòng quét với trang Facebook giả.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quanlypage/baostar.dart' show OrderProgressCard;
 import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/vipposts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -141,6 +142,25 @@ void main() {
     expect(r.opened.length, 2);
   });
 
+  test('mở hội thoại thì quét, vừa quét xong thì thôi, bấm tải lại thì quét nữa', () async {
+    final o = vip(at: DateTime.now().subtract(const Duration(days: 2)).millisecondsSinceEpoch);
+    final r = FakeReader({
+      home: {
+        '1': {'at': DateTime.now().subtract(const Duration(hours: 10)).millisecondsSinceEpoch ~/ 1000, 'link': 'L1', 'likes': 100},
+      },
+      reels: {},
+    });
+    await refreshVip([o], () => false, reader: r);
+    await refreshVip([o], () => false, reader: r);
+    expect(r.opened, [home, reels]);
+    await refreshVip([o], () => false, force: true, reader: r);
+    expect(r.opened.length, 4);
+    await refreshVip([o], () => true, force: true, reader: r);
+    expect(r.opened.length, 4, reason: 'đã rời hội thoại');
+    expect((await savedVipPosts(o)).single.likes, 100);
+    expect(vipScanning.value, isEmpty);
+  });
+
   testWidgets('màn thống kê: chọn sẵn bài thiếu; Facebook chặn thì báo, không đòi đăng nhập', (t) async {
     final o = vip(at: DateTime.now().subtract(const Duration(days: 2)).millisecondsSinceEpoch);
     final r = FakeReader({
@@ -153,6 +173,12 @@ void main() {
     expect(find.text('1 bài: 0 đủ · 1 thiếu'), findsOneWidget);
     expect(find.textContaining('4/100 like · Thiếu'), findsOneWidget);
     expect(find.text('Gửi Baostar bảo hành 1 bài'), findsOneWidget);
+    expect(find.text('Lên gói lẻ bù 1 bài cho khách'), findsOneWidget);
+    // Kết quả vừa đo hiện trên thẻ đơn trong khung chat.
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: SizedBox(width: 340, child: OrderProgressCard(o)))));
+    await t.pumpAndSettle();
+    expect(find.text('1 thiếu · 0/1 đủ'), findsOneWidget);
+    expect(t.takeException(), isNull);
 
     SharedPreferences.setMockInitialValues({});
     await t.pumpWidget(MaterialApp(home: VipPostsScreen(o, key: UniqueKey(), reader: FakeReader({}))));

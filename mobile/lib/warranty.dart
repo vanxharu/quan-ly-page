@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'baostar.dart';
@@ -51,6 +53,13 @@ List<Map> warrantyOrders(Conversation c, {List<Map>? orders, int? at}) =>
         )
         .toList();
 
+/// Bài của gói VIP [o] còn thiếu [miss] like, cần một đơn like lẻ bù. [id] = mã bài Facebook.
+typedef VipShort = ({Map o, String id, String link, String text, int miss});
+
+// Không chứa "vip like" / "theo tháng": tên đó làm app và máy chủ coi đơn bù là gói tháng.
+const _vipBuName = 'Bù like bài viết';
+const _vipBuSvcKey = 'vipBuSvc'; // máy chủ like lẻ dùng lần trước
+
 /// Một đơn cũ trong màn bảo hành: máy chủ, link, số lượng nhớ theo đơn đó, sửa được khi tạo đơn bù.
 class _Item {
   final Map o;
@@ -61,7 +70,15 @@ class _Item {
   _Item(this.o)
     : link = TextEditingController(text: '${o['link']}'),
       qty = TextEditingController(text: '${orderQty(o)}'),
-      serviceId = '${o['serviceId'] ?? ''}';
+      serviceId = '${o['serviceId'] ?? ''}',
+      post = null;
+  _Item.vip(VipShort p)
+    : o = p.o,
+      link = TextEditingController(text: p.link),
+      qty = TextEditingController(text: '${p.miss}'),
+      serviceId = '',
+      post = p;
+  final VipShort? post; // bù cho một bài của gói VIP
 
   String get target {
     final l = link.text.trim();
@@ -71,17 +88,20 @@ class _Item {
   int get q => parseMoney(qty.text);
 
   /// Lúc (ms) tạo đơn bù lần trước mà chưa rõ Baostar đã nhận, 0 = không. Lưu ở đơn gốc, chung với PC: đóng màn, tắt app hay sang máy khác vẫn còn.
-  int get buUnsure => (num.tryParse('${o['buUnsure'] ?? 0}') ?? 0).toInt();
+  /// Gói VIP có nhiều bài nên dấu ghi riêng từng bài.
+  int get buUnsure => _at('buUnsure', 'buPosts');
+  int _at(String k, String posts) => (num.tryParse('${(post == null ? o[k] : (o[posts] as Map?)?[post!.id]) ?? 0}') ?? 0).toInt();
 
   /// Lúc (ms) Văn xác nhận đơn bù đó đã có trên Baostar, 0 = chưa. Chung với PC: hết cảnh báo nhưng không tích sẵn để bù lần nữa.
-  int get buSeenAt => (num.tryParse('${o['buSeenAt'] ?? 0}') ?? 0).toInt();
+  int get buSeenAt => _at('buSeenAt', 'buSeenPosts');
   bool get risky => free ? unsure : buUnsure > 0;
 }
 
 /// Bảo hành đơn cho khách ngay trong hội thoại: chọn đơn cũ → gửi yêu cầu bù miễn phí (refill) hoặc tạo đơn bù (khách không trả tiền).
 class WarrantySheet extends StatefulWidget {
-  final Conversation c;
-  const WarrantySheet(this.c, {super.key});
+  final Conversation? c; // null chỉ khi bù bài VIP của đơn không gắn khách Messenger
+  final List<VipShort> vip; // có = chỉ lên đơn like lẻ bù cho các bài này
+  const WarrantySheet(this.c, {this.vip = const [], super.key});
   @override
   State<WarrantySheet> createState() => _WarrantySheetState();
 }
@@ -91,6 +111,7 @@ class _WarrantySheetState extends State<WarrantySheet> {
   Map<String, SmmService> svcs = {};
   bool loading = true, busy = false;
   String msg = '';
+  bool get vip => widget.vip.isNotEmpty;
 
   @override
   void initState() {
@@ -111,12 +132,19 @@ class _WarrantySheetState extends State<WarrantySheet> {
     await Cloud.load(session.token!).catchError((_) {}); // lỗi mạng: dùng bản đã lưu trên máy
     if (!mounted) return;
     setState(() {
-      items = [for (final o in warrantyOrders(widget.c)) _Item(o)];
-      if (items.length == 1 && items.first.buUnsure == 0 && items.first.buSeenAt == 0) items.first.on = true;
+      items = vip ? [for (final p in widget.vip) _Item.vip(p)] : [for (final o in warrantyOrders(widget.c!)) _Item(o)];
+      for (final i in items) {
+        if (vip && _made(i) == null && i.buUnsure == 0 && i.buSeenAt == 0) i.on = true;
+      }
+      if (!vip && items.length == 1 && items.first.buUnsure == 0 && items.first.buSeenAt == 0) items.first.on = true;
     });
     try {
       final all = items.isEmpty ? <SmmService>[] : await (await BaostarStore.load()).services(usdRate: usdRate);
       svcs = {for (final s in all) s.id: s};
+      final last = svcs[vip ? (await SharedPreferences.getInstance()).getString(_vipBuSvcKey) : null];
+      for (final i in items) {
+        if (last != null) _use(i, last);
+      }
     } catch (e) {
       msg = 'Chưa tải được máy chủ Baostar: ${friendlyError(e)}';
     }
@@ -124,9 +152,15 @@ class _WarrantySheetState extends State<WarrantySheet> {
     setState(() {
       loading = false;
       for (final i in items) {
-        i.free = _state(i).$1; // còn bảo hành thì chọn sẵn cách miễn phí
+        i.free = !vip && _state(i).$1; // còn bảo hành thì chọn sẵn cách miễn phí
       }
     });
+  }
+
+  void _use(_Item i, SmmService s) {
+    i.serviceId = s.id;
+    i.error = '';
+    if (vip && i.q < s.min) i.qty.text = '${s.min}'; // thiếu ít hơn mức tối thiểu của máy chủ
   }
 
   (bool, String) _state(_Item i) => warrantyState(i.o, svcs['${i.o['serviceId']}']);
@@ -134,11 +168,13 @@ class _WarrantySheetState extends State<WarrantySheet> {
   /// Đơn bù đã tạo cho đơn này trước đây (trên điện thoại hoặc PC), mới nhất trước.
   Map? _made(_Item i) => (Cloud.items(
     'orders',
-  ).where((o) => '${o['warrantyFor'] ?? ''}' == '${i.o['id']}').toList()..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num))).firstOrNull;
+  ).where((o) => i.post != null ? '${o['vipPost']}' == i.post!.id && o['status'] != 'cancelled' : '${o['warrantyFor'] ?? ''}' == '${i.o['id']}').toList()..sort((a, b) => ((b['at'] ?? 0) as num).compareTo((a['at'] ?? 0) as num))).firstOrNull;
 
   String? _check(_Item i) {
     if (i.free) return _state(i).$1 ? null : _state(i).$2;
     final s = svcs[i.serviceId];
+    if (vip && i.serviceId.isEmpty) return 'Chưa chọn máy chủ like lẻ, bấm Chọn.';
+    if (vip && s != null && isVipOrder({'serviceName': s.name})) return 'Đây là gói theo tháng, hãy chọn máy chủ tăng like bài viết.';
     if (s == null) return 'Máy chủ cũ #${i.serviceId} không còn trên Baostar, bấm Đổi để chọn máy chủ khác.';
     if (!RegExp(r'^https?://\S+$').hasMatch(i.target)) return 'Link chưa đúng.';
     if (i.q < s.min || i.q > s.max) return 'Số lượng phải từ ${count(s.min)} đến ${count(s.max)}.';
@@ -158,9 +194,11 @@ class _WarrantySheetState extends State<WarrantySheet> {
     if (s == null || !mounted) return;
     setState(() {
       svcs[s.id] = s;
-      i.serviceId = s.id;
-      i.error = '';
+      for (final x in vip ? items.where((x) => x.done.isEmpty) : [i]) {
+        _use(x, s); // các bài bù cùng một loại like: chọn một lần
+      }
     });
+    if (vip) (await SharedPreferences.getInstance()).setString(_vipBuSvcKey, s.id).ignore();
   }
 
   Future<void> _go() async {
@@ -179,15 +217,16 @@ class _WarrantySheetState extends State<WarrantySheet> {
         busy = false;
         for (final (k, i) in todo.indexed) {
           i.o['buUnsure'] = fresh[k]['buUnsure'] ?? 0;
+          i.o['buPosts'] = fresh[k]['buPosts'];
         }
       });
     }
     final ok = await confirm(
       context,
-      'Bảo hành ${todo.length} đơn?',
+      vip ? 'Lên gói lẻ bù ${todo.length} bài?' : 'Bảo hành ${todo.length} đơn?',
       [
         for (final i in todo)
-          '• ${custLabel(i.o)}: ${i.free ? 'yêu cầu Baostar bù miễn phí đơn #${i.o['providerOrderId']}' : 'tạo đơn bù ${count(i.q)}, máy chủ #${i.serviceId}, gốc ~${money(_cost(i))}\n${i.target}'}'
+          '• ${vip ? _vipBuName : custLabel(i.o)}: ${i.free ? 'yêu cầu Baostar bù miễn phí đơn #${i.o['providerOrderId']}' : 'tạo đơn bù ${count(i.q)}, máy chủ #${i.serviceId}, gốc ~${money(_cost(i))}\n${i.target}'}'
               '${i.risky ? '\n⚠️ Lần trước mất kết nối, có thể đã gửi rồi: xem Lịch sử trên Baostar trước khi gửi lại.' : ''}',
       ].join('\n\n'),
     );
@@ -245,8 +284,9 @@ class _WarrantySheetState extends State<WarrantySheet> {
         qty: i.q,
         sell: 0,
         comments: s.needsComments ? '${i.o['comments'] ?? ''}' : '',
-        displayName: '🛡 Bù bảo hành · ${custLabel(i.o)}',
+        displayName: '🛡 ${vip ? _vipBuName : 'Bù bảo hành · ${custLabel(i.o)}'}',
       ),
+      'vipPost': ?i.post?.id,
       'warrantyFor': i.o['id'],
       'warrantyCode': i.o['providerOrderId'],
     };
@@ -262,12 +302,16 @@ class _WarrantySheetState extends State<WarrantySheet> {
     final String id;
     try {
       id = await placeLine({
-        'customerKey': crmKey(c.page.id, c.customerName),
-        'psid': c.customerId,
-        'pageKey': c.page.id,
-        'pageName': c.page.name,
-        'pageAvatar': c.page.picture,
-        'customer': {'name': c.customerName},
+        if (c == null || vip)
+          for (final k in const ['customerKey', 'psid', 'pageKey', 'pageName', 'pageAvatar', 'customer']) k: i.o[k]
+        else ...{
+          'customerKey': crmKey(c.page.id, c.customerName),
+          'psid': c.customerId,
+          'pageKey': c.page.id,
+          'pageName': c.page.name,
+          'pageAvatar': c.page.picture,
+          'customer': {'name': c.customerName},
+        },
         'paidAmount': 0,
       }, line);
     } catch (e) {
@@ -294,15 +338,27 @@ class _WarrantySheetState extends State<WarrantySheet> {
   Future<void> _mark(_Item i, int at, {int? seen}) async {
     if (!mounted) throw ApiError('Màn bảo hành đã đóng'); // đang gửi thì không tự đóng được: đã đăng xuất, không ghi vào kho người khác
     final o = Cloud.items('orders').where((o) => o['id'] == i.o['id']).firstOrNull ?? i.o;
-    await Cloud.saveList('orders', upsert: [{...o, 'buUnsure': at, 'buSeenAt': ?seen}]);
-    i.o['buUnsure'] = at;
-    if (seen != null) i.o['buSeenAt'] = seen;
+    final id = i.post?.id;
+    final patch = id == null
+        ? {'buUnsure': at, 'buSeenAt': ?seen}
+        : {
+            'buPosts': {...?(o['buPosts'] as Map?), id: at},
+            if (seen != null) 'buSeenPosts': {...?(o['buSeenPosts'] as Map?), id: seen},
+          };
+    await Cloud.saveList('orders', upsert: [{...o, ...patch}]);
+    patch.forEach((k, v) => i.o[k] = v);
   }
 
   /// Báo khách đã nhận bảo hành: chữ sửa được, chỉ gửi khi bấm Gửi.
   Future<void> _tell(List<_Item> sent) async {
     final text = TextEditingController(
-      text: [
+      text: vip
+          ? [
+              'Dạ gói VIP like có ${sent.length} bài lên chưa đủ, shop đã lên thêm like bù cho mình rồi ạ, mình không phải trả thêm nha:',
+              for (final i in sent) '• Bù ${count(i.q)} like\n${i.target}',
+              'Like đang lên dần, mình để ý giúp shop nhé ❤️',
+            ].join('\n')
+          : [
         'Dạ shop đã nhận bảo hành ${sent.length} đơn cho mình ạ:',
         for (final i in sent) '• ${custLabel(i.o)}${i.free ? '' : ': bù ${count(i.q)}'}\n${i.free ? i.o['link'] : i.target}',
         'Hệ thống đang bù, xong em báo mình ngay ạ 🙏',
@@ -323,25 +379,31 @@ class _WarrantySheetState extends State<WarrantySheet> {
             const SizedBox(height: 12),
             Flexible(child: TextField(controller: text, maxLines: 8, minLines: 3)),
             const SizedBox(height: 8),
-            const Text('Gửi kèm ảnh thông báo bảo hành.', style: TextStyle(fontSize: 13, color: Bs.text2)),
+            Text(widget.c == null ? 'Đơn này không gắn khách Messenger: chép tin rồi gửi khách ở nơi mình đang nhắn.' : 'Gửi kèm ảnh thông báo bảo hành.', style: TextStyle(fontSize: 13, color: Bs.text2)),
           ],
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Không nhắn')),
-          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Gửi khách')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: Text(widget.c == null ? 'Chép tin' : 'Gửi khách')),
         ],
       ),
     );
     if (ok != true || !mounted) return;
-    final m = ScaffoldMessenger.of(context);
+    final m = ScaffoldMessenger.of(context), c = widget.c;
+    if (c == null) {
+      await Clipboard.setData(ClipboardData(text: text.text));
+      m.showSnackBar(const SnackBar(content: Text('Đã chép tin.')));
+      return;
+    }
     try {
-      await sendTextTo(widget.c, text.text);
+      await sendTextTo(c, text.text);
       unawaited(
-        sendOrderTicket(widget.c.page, widget.c.customerId, TicketKind.warranty, [
+        sendOrderTicket(c.page, c.customerId, TicketKind.warranty, [
           for (final i in sent)
             {
               ...i.o,
-              'customer': {'name': widget.c.customerName},
+              if (vip) 'displayName': _vipBuName,
+              'customer': {'name': c.customerName},
               'link': i.free ? i.o['link'] : i.target,
               'bu': i.free ? 0 : i.q,
             },
@@ -368,9 +430,9 @@ class _WarrantySheetState extends State<WarrantySheet> {
               onChanged: locked ? null : (v) => setState(() => i.on = v!),
               controlAffinity: ListTileControlAffinity.leading,
               contentPadding: EdgeInsets.zero,
-              title: Text('${custLabel(o)} · ${count(orderQty(o))}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              title: Text(i.post == null ? '${custLabel(o)} · ${count(orderQty(o))}' : i.post!.text.isEmpty ? '(bài không có chữ)' : i.post!.text, maxLines: i.post == null ? null : 2, style: const TextStyle(fontWeight: FontWeight.w600)),
               subtitle: Text(
-                '#${o['providerOrderId'] ?? ''} · ${shortDate(o['at'])} · ${statusVi('${o['svcStatus'] ?? o['status'] ?? ''}')}\n${o['link']}',
+                i.post != null ? 'Thiếu ${count(i.post!.miss)} like · gói #${o['providerOrderId'] ?? ''}\n${i.post!.link}' : '#${o['providerOrderId'] ?? ''} · ${shortDate(o['at'])} · ${statusVi('${o['svcStatus'] ?? o['status'] ?? ''}')}\n${o['link']}',
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -403,7 +465,7 @@ class _WarrantySheetState extends State<WarrantySheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Wrap(
+                    if (!vip) Wrap(
                       spacing: 8,
                       children: [
                         ChoiceChip(
@@ -414,18 +476,18 @@ class _WarrantySheetState extends State<WarrantySheet> {
                         ChoiceChip(label: const Text('Tạo đơn bù'), selected: !i.free, onSelected: locked ? null : (_) => setState(() => i.free = false)),
                       ],
                     ),
-                    Text(i.free ? '$why. Baostar bù đúng đơn cũ nên không cần sửa gì.' : why, style: small),
+                    if (!vip) Text(i.free ? '$why. Baostar bù đúng đơn cũ nên không cần sửa gì.' : why, style: small),
                     if (!i.free) ...[
                       Row(
                         children: [
                           Expanded(
                             child: Text(
-                              s == null ? 'Máy chủ #${i.serviceId}: ${loading ? 'đang tải…' : 'không còn trên Baostar'}' : 'Máy chủ #${s.id} · ${s.name}',
+                              s == null && i.serviceId.isEmpty ? (loading ? 'Đang tải máy chủ…' : 'Chưa chọn máy chủ like lẻ') : s == null ? 'Máy chủ #${i.serviceId}: ${loading ? 'đang tải…' : 'không còn trên Baostar'}' : 'Máy chủ #${s.id} · ${s.name}',
                               maxLines: 3,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          TextButton(onPressed: locked ? null : () => _pick(i), child: const Text('Đổi')),
+                          TextButton(onPressed: locked ? null : () => _pick(i), child: Text(i.serviceId.isEmpty ? 'Chọn' : 'Đổi')),
                         ],
                       ),
                       TextField(
@@ -471,7 +533,7 @@ class _WarrantySheetState extends State<WarrantySheet> {
       child: Scaffold(
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          title: Text('Bảo hành · ${widget.c.customerName}'),
+          title: Text('${vip ? 'Lên gói lẻ bù' : 'Bảo hành'} · ${widget.c?.customerName ?? 'Khách'}'),
           bottom: loadingBar(loading || busy),
           actions: [IconButton(tooltip: 'Đóng', onPressed: busy ? null : () => Navigator.pop(context), icon: const Icon(Icons.close))],
         ),
@@ -481,7 +543,7 @@ class _WarrantySheetState extends State<WarrantySheet> {
                 padding: const EdgeInsets.all(12),
                 children: [
                   if (msg.isNotEmpty) Text(msg, style: const TextStyle(color: Bs.red)),
-                  const Text('Chọn đơn cũ cần bảo hành. Khách không trả thêm tiền, tiền gốc của đơn bù tính vào chi phí.', style: TextStyle(color: Bs.text2)),
+                  Text('${vip ? 'Mỗi bài lên một đơn like lẻ cho đủ số của gói' : 'Chọn đơn cũ cần bảo hành'}. Khách không trả thêm tiền, tiền gốc của đơn bù tính vào chi phí.', style: TextStyle(color: Bs.text2)),
                   for (final i in items) _card(i),
                 ],
               ),
@@ -493,7 +555,7 @@ class _WarrantySheetState extends State<WarrantySheet> {
                   child: FilledButton.icon(
                     onPressed: busy || loading || todo.isEmpty ? null : _go,
                     icon: const Icon(Icons.shield_outlined),
-                    label: Text(todo.isEmpty ? 'Chọn đơn để bảo hành' : 'Bảo hành ${todo.length} đơn${cost > 0 ? ' · gốc ~${money(cost)}' : ''}'),
+                    label: Text(todo.isEmpty ? (vip ? 'Chọn bài để lên gói bù' : 'Chọn đơn để bảo hành') : '${vip ? 'Lên gói bù ${todo.length} bài' : 'Bảo hành ${todo.length} đơn'}${cost > 0 ? ' · gốc ~${money(cost)}' : ''}'),
                   ),
                 ),
               ),
