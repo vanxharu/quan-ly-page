@@ -124,6 +124,20 @@ Map? vipBu(VipPost p) => Cloud.items('orders').where((o) => '${o['vipPost'] ?? '
 /// Bài thiếu còn phải lo: chưa có đơn bù, và chưa gửi Baostar hoặc gửi quá một ngày mà vẫn thiếu.
 bool vipTodo(VipPost p) => vipBu(p) == null && now() - p.reportedAt > 86400000;
 
+/// Kết quả từng bài để báo khách, bài mới trước, tối đa 10 bài. '' = chưa đo được bài nào.
+String vipReport(List<VipPost> posts, List<Map> packs, [int? nowMs]) {
+  final states = vipStates(posts, packs, nowMs);
+  final list = posts.where((p) => p.likes != null && const {VipState.enough, VipState.short, VipState.fresh}.contains(states[p])).toList()..sort((a, b) => b.at.compareTo(a.at));
+  if (list.isEmpty) return '';
+  final enough = list.where((p) => states[p] == VipState.enough).length;
+  return [
+    '• Từ lúc mua gói: ${list.length} bài mới, $enough bài đã đủ like',
+    for (final p in list.take(10))
+      '${states[p] == VipState.enough ? '✅ ${count(p.likes!)} like' : '⏳ ${count(p.likes!)}/${count(vipNeed(packs, p.at))} like, ${states[p] == VipState.fresh ? 'đang lên' : 'shop đang xử lý'}'} · đăng ${shortDate(p.at)}\n${p.link}',
+    if (list.length > 10) '… và ${list.length - 10} bài trước đó',
+  ].join('\n');
+}
+
 /// Nội dung gửi Baostar: mã đơn, gói, rồi từng bài thiếu kèm số like (không có tên khách, giá bán).
 String vipSupportText(List<Map> packs, List<VipPost> posts) => [
   'Nhờ shop bảo hành giúp gói VIP like, các bài dưới đây chưa lên đủ like:',

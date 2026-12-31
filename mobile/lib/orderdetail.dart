@@ -223,13 +223,22 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   Future<void> tell() async {
     final c = customerConv(o)!;
     await loadUids([o]);
+    var posts = '';
+    if (mounted && vipLive(o)) {
+      // Số like mới nhất cho khách; quét quá lâu hoặc lỗi thì dùng lần đo trước.
+      setState(() => busy = true);
+      await refreshVip([o], () => !mounted).timeout(const Duration(seconds: 40)).catchError((_) {});
+      posts = vipReport(await savedVipPosts(o).catchError((_) => <VipPost>[]), vipPackages(o));
+      if (mounted) setState(() => busy = false);
+      _loadVip().ignore();
+    }
     if (!mounted) return;
-    final text = TextEditingController(text: orderStatusMsg(o));
+    final text = TextEditingController(text: orderStatusMsg(o, vipPosts: posts));
     final ok = await bsDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
         title: const Text('Nhắn khách'),
-        content: TextField(controller: text, maxLines: 6, minLines: 3),
+        content: TextField(controller: text, maxLines: 12, minLines: 3),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Huỷ')),
           FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Gửi')),

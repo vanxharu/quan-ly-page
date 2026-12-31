@@ -1,7 +1,7 @@
 // Gói VIP like: xếp loại từng bài theo gói, nội dung gửi Baostar, và cả vòng quét với trang Facebook giả.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:quanlypage/baostar.dart' show OrderProgressCard;
+import 'package:quanlypage/baostar.dart' show OrderProgressCard, orderStatusMsg;
 import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/vipposts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -72,6 +72,17 @@ void main() {
     expect(vipNeed(packs, ms(31, 1)), 100);
     expect(vipNeed(packs, ms(1, 1)), 0);
     expect(isVipLike(vip()..['displayName'] = 'Vip comment'), isFalse);
+  });
+
+  test('tin báo khách: số bài đủ like, số like và link từng bài, hạn gói; bài trước ngày mua không kể', () {
+    final o = vip(at: DateTime.now().subtract(const Duration(days: 2)).millisecondsSinceEpoch);
+    int ago(int h) => DateTime.now().subtract(Duration(hours: h)).millisecondsSinceEpoch;
+    final posts = [VipPost('a', 'LA', ago(30), likes: 102), VipPost('b', 'LB', ago(10), likes: 40), VipPost('c', 'LC', ago(1), likes: 5), VipPost('d', 'LD', ago(90), likes: 1)];
+    final t = orderStatusMsg(o, vipPosts: vipReport(posts, [o]));
+    expect(t, allOf(contains('đang chạy'), contains('3 bài mới, 1 bài đã đủ like'), contains('✅ 102 like'), contains('40/100 like, shop đang xử lý'), contains('5/100 like, đang lên')));
+    expect(t, allOf(contains(RegExp(r'Hạn gói: đến \d+/\d+ \(còn \d+ ngày\)')), contains('LA'), isNot(contains('LD')), isNot(contains('bảo hành'))));
+    expect(t.indexOf('LC'), lessThan(t.indexOf('LA')));
+    expect(vipReport([], [o]), '');
   });
 
   test('nội dung gửi Baostar có mã đơn, link từng bài và số like', () {
