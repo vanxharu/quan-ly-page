@@ -1,0 +1,4 @@
+CẢI TIẾN
+• Bài AI viết: câu kết của bài thường ngày nay **mời khách nhắn tin tham khảo dịch vụ**.
+Trước: câu kết chỉ mời khách nhắn tin kể chuyện của mình, khách không biết Page có dịch vụ.
+Sau: câu kết mời khách nhắn tin cho Page để tham khảo dịch vụ, mỗi bài một cách nói.
