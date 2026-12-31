@@ -359,7 +359,7 @@ async function sendPayQr(ctx) {
 // Link trang copy.html: khách bấm là copy đúng số tài khoản, số tiền, nội dung CK (Messenger chỉ cho chép cả tin). '' = chưa có tài khoản.
 // Cùng tham số với copyUrl ở js/services.js, mobile/lib/baostar.dart.
 const copyUrl = (inv, q) => inv?.acc ? 'https://vanxharu.github.io/quan-ly-page/copy.html?' + new URLSearchParams({ b: BANKS[inv.bin] || '', n: inv.holder || '', a: String(inv.acc).trim(), m: String(Math.round(q.sell)), c: q.payCode }) : '';
-const copyBtn = (inv, q) => inv?.acc ? [{ type: 'web_url', title: '📋 Copy STK + mã CK', url: copyUrl(inv, q) }] : [];
+const copyBtn = (inv, q) => inv?.acc ? [{ type: 'web_url', title: '📋 Copy STK + mã CK', url: copyUrl(inv, q), webview_height_ratio: 'tall', webview_share_button: 'hide' }] : []; // tall: trang trượt lên khoảng 3/4 màn hình, vẫn thấy khung chat
 function quoteTextOf(q, inv) {
   const ls = q.lines || [];
   return [ls.length > 1 ? `🧾 Báo giá ${ls.length} dịch vụ:` : '🧾 Báo giá:',

@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Trang Copy khách mở từ nút trong báo giá: vẽ lại cùng kiểu với ảnh báo giá, có **logo thật của ngân hàng**, số tiền to, ô nội dung chuyển khoản tô vàng. Trang được cài để **trượt lên khoảng 3/4 màn hình** ngay trên khung chat, không chiếm cả màn hình.

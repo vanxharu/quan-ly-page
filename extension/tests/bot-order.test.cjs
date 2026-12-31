@@ -104,7 +104,7 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   assert.match(q.payCode,/^DV[A-Z2-9]{6}$/);
   assert.deepEqual(q.lines.map(l=>[l.serviceId,l.qty,l.sell,l.link]),[['11',500,15000,'https://facebook.com/lan/posts/1'],['13',1000,90000,'https://tiktok.com/@lan']]);
   const qp=sent[0].attachment.payload;assert.match(qp.text,new RegExp('STK 83301.*\\n.*BẮT BUỘC ghi đúng: '+q.payCode));
-  assert.equal(qp.buttons.length,1);assert.ok(qp.buttons[0].title.length<=20);assert.match(qp.buttons[0].url,new RegExp('copy\\.html\\?b=ACB&n=.+&a=83301&m=105000&c='+q.payCode+'$'));
+  assert.equal(qp.buttons.length,1);assert.equal(qp.buttons[0].webview_height_ratio,'tall');assert.ok(qp.buttons[0].title.length<=20);assert.match(qp.buttons[0].url,new RegExp('copy\\.html\\?b=ACB&n=.+&a=83301&m=105000&c='+q.payCode+'$'));
   assert.match(sent[1].attachment.payload.url,/img\.vietqr\.io\/image\/970416-83301-.*amount=105000&addInfo=DV/);
   assert.deepEqual(sent[2].attachment.payload.buttons.map(b=>b.payload),['ORDER:paid:'+q.id,'ORDER:cancel:'+q.id]);
   assert.ok(sent[2].attachment.payload.buttons.every(b=>b.title.length<=20),'button titles ≤ 20 chars (Messenger limit)');
