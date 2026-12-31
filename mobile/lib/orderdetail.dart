@@ -13,6 +13,7 @@ import 'lineedit.dart';
 import 'main.dart';
 import 'theme.dart';
 import 'ticket.dart';
+import 'vipposts.dart';
 
 /// Hội thoại để nhắn khách của đơn/báo giá (Page + PSID đã lưu); null khi đơn tạo ở PC không có khách Messenger.
 Conversation? customerConv(Map o) {
@@ -89,6 +90,18 @@ class OrderDetailScreen extends StatefulWidget {
 class _OrderDetailScreenState extends State<OrderDetailScreen> {
   bool busy = false;
   Map get o => widget.o;
+  String vipLine = ''; // kết quả đo like từng bài lần gần nhất
+
+  @override
+  void initState() {
+    super.initState();
+    if (isVipLike(o)) _loadVip();
+  }
+
+  Future<void> _loadVip() async {
+    final posts = await savedVipPosts(o).catchError((_) => <VipPost>[]);
+    if (mounted && posts.isNotEmpty) setState(() => vipLine = vipSummary(vipStates(posts, vipPackages(o))));
+  }
 
   void snack(String m) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
@@ -303,7 +316,16 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           if (doneNote(o) != null) _row('Báo khách', doneNote(o)!),
           for (final r in refills) _row('Bảo hành', 'Mã ${r['id']} · ${refillVi('${r['status'] ?? ''}')} · ${shortDate(r['at'])}'),
           if (o['supportAt'] != null) _row('Hỗ trợ', 'Đã gửi Baostar lúc ${shortDate(o['supportAt'])}'),
+          if (vipLine.isNotEmpty) _row('Like từng bài', vipLine),
           const SizedBox(height: 16),
+          if (hasId && vip != null && isVipLike(o)) ...[
+            FilledButton.icon(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VipPostsScreen(o))).then((_) => _loadVip()),
+              icon: const Icon(Icons.thumb_up_outlined),
+              label: const Text('Thống kê like từng bài'),
+            ),
+            const SizedBox(height: 8),
+          ],
           if (hasId)
             FilledButton.tonalIcon(
               onPressed: busy ? null : () => run(updateStatus).then((_) => mounted ? setState(() {}) : null),

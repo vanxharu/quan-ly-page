@@ -2199,8 +2199,9 @@ String supportText(List<Map> orders) => [
 ].join('\n');
 
 /// Mở trang Hỗ trợ Baostar cho các đơn; Văn báo đã gửi thì ghi giờ gửi (supportAt).
-Future<void> askSupport(BuildContext context, List<Map> orders) async {
-  if (!await openBaostarSupport(context, supportText(orders))) return;
+/// [text] = nội dung riêng (vd các bài VIP thiếu like). Trả true khi Văn báo đã gửi.
+Future<bool> askSupport(BuildContext context, List<Map> orders, {String? text}) async {
+  if (!await openBaostarSupport(context, text ?? supportText(orders))) return false;
   final at = now();
   // Máy chủ có thể đã cập nhật trạng thái trong lúc đó: ghi trên bản mới nhất.
   final fresh = await freshOrders(orders);
@@ -2208,6 +2209,7 @@ Future<void> askSupport(BuildContext context, List<Map> orders) async {
     o['supportAt'] = at;
   }
   await Cloud.saveList('orders', upsert: fresh);
+  return true;
 }
 
 /// Tên trạng thái đơn ngắn gọn cho khung chat: Chờ chạy / Đang chạy / Xong / Chạy một phần / Đã huỷ / Hoàn tiền.
