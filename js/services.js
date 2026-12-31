@@ -1522,10 +1522,9 @@
     if (kind !== 'progress') out.push(`• Tổng tiền: ${money(orderSell(o))}`);
     return out;
   }
-  // Số tài khoản, nội dung CK mỗi thứ một tin chỉ có đúng dãy đó: Messenger nhấn giữ là chép cả tin, để chung với chữ khác thì khách phải xoá bớt.
-  // Cùng lời và thứ tự với payCopy ở mobile/lib/baostar.dart, server/fb-webhook.ts.
-  const COPY_HINT = '👇 Shop gửi riêng số tài khoản và nội dung ở 2 tin bên dưới, bạn nhấn giữ từng tin rồi chọn Sao chép là đúng ngay ạ';
-  const payCopy = (o, inv, kind) => hasPayBlock(kind) && inv.acc ? [String(inv.acc).trim(), payCode(o)] : [];
+  // Link trang copy.html: khách bấm là copy đúng số tài khoản, số tiền, nội dung CK (Messenger chỉ cho chép cả tin). '' = chưa có tài khoản.
+  // Để dạng link vì Business Suite không gửi được tin có nút. Cùng tham số với copyUrl ở mobile/lib/baostar.dart, server/fb-webhook.ts.
+  const copyLine = (o, inv) => '📋 Bấm để copy số tài khoản, nội dung: https://vanxharu.github.io/quan-ly-page/copy.html?' + new URLSearchParams({ b: bankName(inv.bin) || '', n: inv.holder || '', a: String(inv.acc).trim(), m: String(amountDue(o)), c: payCode(o) });
   function invoiceText(o, inv, kind) {
     const q = qtyOf(o), name = o.displayName || o.items?.[0]?.name || 'Dịch vụ';
     const L = [`${kind === 'quote' && o.renewOf ? '🔔 GIA HẠN DỊCH VỤ' : KIND_TITLE[kind] || KIND_TITLE.new} ${docCode(o, kind)}`, HELLO(o, kind) || null,
@@ -1539,7 +1538,7 @@
       L.push(`⏰ Bạn thanh toán trước ${fmtTime(o.expiresAt)} giúp shop nha`);
     } else if (kind === 'paid') L.push(`• Đã thanh toán: ${money(o.paidAmount || orderSell(o))}`, `• Lên đơn lúc: ${fmtTime(o.at)}`, o.vipEnd ? `• Hạn sử dụng đến: ${fmtTime(o.vipEnd)}` : null, multi(o) ? null : `• Trạng thái: ${progressLine(o)}`);
     else L.push(`• Tạo lúc: ${fmtTime(o.at)}`, multi(o) ? null : `• Trạng thái: ${progressLine(o)}`);
-    if (hasPayBlock(kind) && inv.acc) L.push('', `💳 Chuyển khoản ${money(amountDue(o))} vào: ${bankName(inv.bin) || 'Ngân hàng'}${inv.holder ? ' · ' + inv.holder : ''}`, `   Số tài khoản: ${inv.acc}`, `   Nội dung CK: ${payCode(o)} (ghi đúng giúp shop để lên đơn nhanh nha)`, COPY_HINT);
+    if (hasPayBlock(kind) && inv.acc) L.push('', `💳 Chuyển khoản ${money(amountDue(o))} vào: ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)} (ghi đúng giúp shop để lên đơn nhanh nha)`, copyLine(o, inv));
     if (kind === 'quote') L.push('', '👉 Chuyển khoản xong nhắn shop một tiếng, shop lên đơn liền nha!');
     else if (kind === 'paid' || kind === 'new') L.push('', '💚 Cảm ơn bạn đã ủng hộ shop! Có gì cần cứ nhắn shop nha.');
     if (kind !== 'quote' && kind !== 'done' && allVip(o) && vipLive(o)) L.push('', '👉 Từ giờ ' + VIP_HOW + '.');
@@ -1555,7 +1554,7 @@
       kind === 'paid' ? `✅ Đã thanh toán: ${money(o.paidAmount || orderSell(o))}` : due ? `💰 Còn phải trả: ${money(amountDue(o))}` : `💰 Tổng: ${money(orderSell(o))}`];
     if (!multi(o) && isVipOrder(o)) L.push(`• Gói: ${vipQty(o)}`);
     L.push(...uidRows(o));
-    if (hasPayBlock(kind) && inv.acc) L.push(`💳 ${bankName(inv.bin) || 'Ngân hàng'}${inv.holder ? ' · ' + inv.holder : ''}`, `   Số tài khoản: ${inv.acc}`, `   Nội dung CK: ${payCode(o)}`, COPY_HINT);
+    if (hasPayBlock(kind) && inv.acc) L.push(`💳 ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)}`, copyLine(o, inv));
     if (kind === 'quote') L.push(`⏰ Hạn: ${fmtTime(o.expiresAt)}`, 'Chuyển khoản xong nhắn shop nha!');
     else L.push(...(allVip(o) ? ['👉 Từ giờ ' + VIP_HOW + '.'] : []), 'Cảm ơn bạn đã ủng hộ shop 💚');
     return L.join('\n');
@@ -1860,15 +1859,12 @@
       onclick: async () => { sendBtn.disabled = true; sendBtn.textContent = 'Đang gửi…';
         // Ảnh còn phải thu tiền mà thiếu QR: vẽ lại một lần, vẫn thiếu thì báo chứ không gửi.
         if (noQr && withImg.checked) { await render().catch(() => {}); if (noQr) { sendBtn.disabled = false; sendBtn.textContent = '📨 Gửi cho khách'; return toast('Chưa gửi: ' + noQr, 9000); } }
-        let sentText = text.value.trim(), ok = await App.inbox.compose({ key: o.customerKey, text: sentText, image: withImg.checked ? image : '' });
+        let ok = await App.inbox.compose({ key: o.customerKey, text: text.value.trim(), image: withImg.checked ? image : '' });
         // Ảnh không vào được Business Suite (chưa gửi gì): hỏi gửi chữ trước, ảnh gửi tay bằng Copy ảnh.
         if (ok !== true && withImg.checked && /ảnh/i.test(String(ok)) && !/Chữ đã gửi/.test(String(ok)) && confirm(`${ok}\n\nGửi riêng phần chữ (không kèm ảnh) ngay bây giờ?`)) {
-          withImg.checked = false; withImg.onchange(); sentText = text.value.trim(); ok = await App.inbox.compose({ key: o.customerKey, text: sentText, image: '' });
+          withImg.checked = false; withImg.onchange(); ok = await App.inbox.compose({ key: o.customerKey, text: text.value.trim(), image: '' });
           if (ok === true) toast('Đã gửi chữ. Ảnh: bấm Copy ảnh rồi dán vào hội thoại trong cột Meta.', 8000);
         }
-        // Bạn đã xoá số tài khoản / mã khỏi tin thì cũng không gửi tin riêng.
-        if (ok === true) for (const t of payCopy(o, inv, kind).every(t => sentText.includes(t)) ? payCopy(o, inv, kind) : []) {
-          const r = await App.inbox.compose({ key: o.customerKey, text: t }); if (r !== true) { toast(`Đơn đã gửi, riêng tin "${t}" để khách copy chưa gửi được: ${r}`, 9000); break; } }
         if (ok === true) { toast('Đã gửi đơn vào hội thoại.'); await markSent(o, kind); dlg.close(); }
         else { sendBtn.disabled = false; sendBtn.textContent = '📨 Gửi cho khách'; toast(`Chưa gửi được: ${typeof ok === 'string' ? ok : 'hội thoại của khách không còn mở trong Hộp thư.'}`, 8000); } } });
     const TITLE = { quote: o.renewOf ? 'Gửi giá gia hạn' : 'Gửi báo giá', paid: 'Báo khách đã nhận tiền', progress: 'Báo tiến độ', done: 'Báo hoàn thành' }[kind] || 'Gửi xác nhận đơn';
@@ -1886,7 +1882,7 @@
           h('label', { className: 'inv-check' }, withImg, 'Gửi kèm ảnh hoá đơn'))),
       h('div', { className: 'inv-foot' },
         h('div', { className: 'inv-tools' },
-          ghost('📋 Copy chữ', () => navigator.clipboard.writeText(text.value.replace('\n' + COPY_HINT, '')).then(() => toast('Đã copy tin nhắn.'))),
+          ghost('📋 Copy chữ', () => navigator.clipboard.writeText(text.value).then(() => toast('Đã copy tin nhắn.'))),
           ghost('🖼 Copy ảnh', async () => { try { const b = await (await fetch(image)).blob(); await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]); toast('Đã copy ảnh.'); } catch { toast('Không copy được ảnh, dùng Tải ảnh.', 5000); } }),
           ghost('⬇ Tải ảnh', () => { const a = h('a', { href: image, download: `don-${payCode(o)}.png` }); a.click(); })),
         sendBtn));
@@ -3492,7 +3488,7 @@
     async cancel(id) { const q = (await quotes()).find(x => x.id === id); if (!q) return { error: 'Báo giá không còn.' };
       await dropQuote(q.id); orderedCache = null; if (q.customerKey) App.crm?.update?.(q.customerKey, { orderStatus: '' }).catch(() => {}); App.tabs.services?.refresh?.(); App.inbox?.orderChanged?.(); return { ok: true, q }; },
     preview: (ctx, links) => bulkDialog({ ...ctx, headless: true }, links),
-    async quoteMessage(q) { await loadUids(q); const s = await settings(), inv = s.invoice || {}; const img = await invoiceImage(q, inv, 'quote').catch(() => null); return { text: img?.dataUrl ? shortText(q, inv, 'quote') : invoiceText(q, inv, 'quote'), image: img?.dataUrl || '', more: payCopy(q, inv, 'quote'), noQr: noQrOf(inv, img) }; },
+    async quoteMessage(q) { await loadUids(q); const s = await settings(), inv = s.invoice || {}; const img = await invoiceImage(q, inv, 'quote').catch(() => null); return { text: img?.dataUrl ? shortText(q, inv, 'quote') : invoiceText(q, inv, 'quote'), image: img?.dataUrl || '', noQr: noQrOf(inv, img) }; },
     async orders(days = 3) { return (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && Date.now() - o.at < days * 864e5).sort((a, b) => b.at - a.at); },
     async stats() {
       const os = (await DB.get(ORDERS, [])).filter(o => o.source === 'service' && o.status !== 'cancelled' && !o.warrantyFor), d0 = new Date(); d0.setHours(0, 0, 0, 0);

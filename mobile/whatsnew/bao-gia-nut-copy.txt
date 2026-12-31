@@ -1,0 +1,2 @@
+TÍNH NĂNG MỚI
+• Báo giá gửi khách: ngay dưới tin có **nút Copy STK + mã CK**. Khách bấm vào là mở trang có sẵn số tài khoản, số tiền, nội dung chuyển khoản; chạm ô nào là copy đúng dãy đó. Không gửi thêm tin nào. Báo giá nhiều dòng quá dài thì thay nút bằng một link ở cuối tin.

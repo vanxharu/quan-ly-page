@@ -103,12 +103,11 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   assert.equal(q.state,'quote');assert.equal(q.sell,105000);assert.equal(q.source,'bot');assert.equal(q.psid,'U');assert.equal(q.pageKey,'P');
   assert.match(q.payCode,/^DV[A-Z2-9]{6}$/);
   assert.deepEqual(q.lines.map(l=>[l.serviceId,l.qty,l.sell,l.link]),[['11',500,15000,'https://facebook.com/lan/posts/1'],['13',1000,90000,'https://tiktok.com/@lan']]);
-  assert.match(sent[0].text,new RegExp('BẮT BUỘC ghi đúng: '+q.payCode));
+  const qp=sent[0].attachment.payload;assert.match(qp.text,new RegExp('STK 83301.*\\n.*BẮT BUỘC ghi đúng: '+q.payCode));
+  assert.equal(qp.buttons.length,1);assert.ok(qp.buttons[0].title.length<=20);assert.match(qp.buttons[0].url,new RegExp('copy\\.html\\?b=ACB&n=.+&a=83301&m=105000&c='+q.payCode+'$'));
   assert.match(sent[1].attachment.payload.url,/img\.vietqr\.io\/image\/970416-83301-.*amount=105000&addInfo=DV/);
-  // Khách nhấn giữ tin là chép cả tin: số tài khoản, mã CK phải đứng một mình trong tin.
-  assert.deepEqual(sent.slice(2,4).map(m=>m.text),['83301',q.payCode]);
-  assert.deepEqual(sent[4].attachment.payload.buttons.map(b=>b.payload),['ORDER:paid:'+q.id,'ORDER:cancel:'+q.id]);
-  assert.ok(sent[4].attachment.payload.buttons.every(b=>b.title.length<=20),'button titles ≤ 20 chars (Messenger limit)');
+  assert.deepEqual(sent[2].attachment.payload.buttons.map(b=>b.payload),['ORDER:paid:'+q.id,'ORDER:cancel:'+q.id]);
+  assert.ok(sent[2].attachment.payload.buttons.every(b=>b.title.length<=20),'button titles ≤ 20 chars (Messenger limit)');
   assert.equal(state.conv.flow,null);
   // Khách bấm đã chuyển khoản → ghi saidPaidAt (máy chủ nhắn chờ admin sau 10 phút nếu app chưa nhận tiền)
   sent.length=0;await post('ORDER:paid:'+q.id);
@@ -133,6 +132,8 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   // Chữ lưu cho tin có nút / thẻ (app hiện thay vì "Tin có nút bấm"):
   assert.equal(wh.shownText({attachment:{type:'template',payload:{template_type:'generic',elements:[{title:'FB',buttons:[{title:'Xem'}]},{title:'TT'}]}}}),'🃏 FB\n[Xem]\n🃏 TT');
   assert.equal(wh.shownText({text:'Hi',quick_replies:[{title:'A'},{title:'B'}]}),'Hi\n[A] [B]');
+  assert.equal(wh.echoText({attachments:[{type:'template',payload:{template_type:'button',text:'Báo giá',buttons:[{title:'Copy'}]}}]}),'Báo giá\n[Copy]');
+  assert.equal(wh.echoText({attachments:[{type:'image',payload:{url:'x'}}]}),'[ảnh]');assert.equal(wh.echoText({text:'a'}),'a');assert.equal(wh.echoText({}),'');
   // Link dài: giỏ vẫn hiện tạm tính (≤ 640 ký tự), báo giá 10 dòng vẫn ≤ 2000 ký tự và còn mã chuyển khoản.
   const long='https://facebook.com/lan/posts/1?'+'x'.repeat(700);
   await post('ORDER:reset');await post('ORDER:k:a');await say(long);await say('500');
@@ -165,11 +166,9 @@ const post=p=>ev({postback:{payload:p,title:'x'}}),say=t=>ev({message:{mid:'c'+M
   const img=sent.filter(m=>m.attachment?.type==='image');
   assert.equal(img.length,1);assert.match(img[0].attachment.payload.url,/img\.vietqr\.io\/image\/970416-83301-compact2\.png\?accountName=NGUYEN/);
   assert.doesNotMatch(img[0].attachment.payload.url,/amount=/);
-  assert.equal(sent.at(-1).text,'83301','chưa có báo giá: chỉ có số tài khoản');
   vault.quotes.value.items=qs;sent.length=0;await post('STEP:f1:ck');
-  assert.deepEqual(sent.slice(-2).map(m=>m.text),['83301','DVNEW222']);
   const u2=sent.find(m=>m.attachment?.type==='image').attachment.payload.url;
-  assert.match(u2,/amount=90000&addInfo=DVNEW222/);assert.ok(sent.some(m=>/DVNEW222 · 90\.000đ/.test(m.text||'')));
+  assert.match(u2,/amount=90000&addInfo=DVNEW222/);assert.ok(sent.some(m=>/DVNEW222 · 90\.000đ/.test(m.attachment?.payload.text||'')&&/a=83301&m=90000&c=DVNEW222/.test(m.attachment.payload.buttons[0].url)));
   // Chưa có tài khoản ngân hàng: không gửi ảnh hỏng.
   const inv=vault.svc.value.invoice;vault.svc.value.invoice={};sent.length=0;await post('STEP:f1:ck');
   assert.equal(sent.filter(m=>m.attachment?.type==='image').length,0);vault.svc.value.invoice=inv;

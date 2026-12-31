@@ -154,6 +154,8 @@ function cleanMessage(message) {
     ...(p.elements ? { elements: p.elements.map(({ subtitle, ...e }) => { const s = noWarranty(subtitle || ''); return { ...e, title: cut(noWarrantyTitle(e.title), 80), ...(s ? { subtitle: s } : {}), ...(e.buttons ? { buttons: btns(e.buttons) } : {}) }; }) } : {}) } };
   return out;
 }
+// Tin Page gửi từ nơi khác vọng lại: tin có nút (vd báo giá từ app) lưu đúng chữ, không ghi "[ảnh]".
+const echoText = m => m.text || (m.attachments?.length ? shownText({ attachment: m.attachments[0] }) : '');
 async function send(ctx, message) {
   message = cleanMessage(message);
   if (message.text?.length > 2000) { // nút trả lời nhanh đi với phần cuối
@@ -351,23 +353,20 @@ async function sendPayQr(ctx) {
   const uid = await ownerOf(ctx.pageId), v = await vaultOf(uid, ['svc', 'quotes']), inv = v.svc.invoice || {};
   const q = openQuoteOf(v.quotes.items, ctx.psid), img = q ? qrOf(inv, q) : accQrOf(inv);
   if (!img) return log(ctx.pageId, 'error', { where: 'pay_qr', message: 'Chưa có tài khoản ngân hàng (Dịch vụ › Hoá đơn) nên bot không gửi được mã QR.' });
-  if (q) await send(ctx, { text: `🧾 Mã QR cho báo giá ${q.payCode} · ${vnd(q.sell)}: quét là có sẵn số tiền và nội dung ${q.payCode} ạ.` });
-  await sendImage(ctx, img);
-  return sendPayCopy(ctx, inv, q);
+  if (q) await send(ctx, { attachment: { type: 'template', payload: { template_type: 'button', text: `🧾 Mã QR cho báo giá ${q.payCode} · ${vnd(q.sell)}: quét là có sẵn số tiền và nội dung ${q.payCode} ạ.`, buttons: copyBtn(inv, q) } } });
+  return sendImage(ctx, img);
 }
-// Số tài khoản, nội dung CK mỗi thứ một tin chỉ có đúng dãy đó: Messenger nhấn giữ là chép cả tin, để chung với chữ khác thì khách phải xoá bớt.
-// Cùng lời và thứ tự với payCopy ở js/services.js, mobile/lib/baostar.dart.
-const COPY_HINT = '👇 Shop gửi riêng số tài khoản và nội dung ở 2 tin bên dưới, bạn nhấn giữ từng tin rồi chọn Sao chép là đúng ngay ạ';
-const payCopy = (inv, q) => inv?.acc ? [String(inv.acc).trim(), q?.payCode].filter(Boolean) : [];
-async function sendPayCopy(ctx, inv, q) { for (const text of payCopy(inv, q)) await send(ctx, { text }); }
+// Link trang copy.html: khách bấm là copy đúng số tài khoản, số tiền, nội dung CK (Messenger chỉ cho chép cả tin). '' = chưa có tài khoản.
+// Cùng tham số với copyUrl ở js/services.js, mobile/lib/baostar.dart.
+const copyUrl = (inv, q) => inv?.acc ? 'https://vanxharu.github.io/quan-ly-page/copy.html?' + new URLSearchParams({ b: BANKS[inv.bin] || '', n: inv.holder || '', a: String(inv.acc).trim(), m: String(Math.round(q.sell)), c: q.payCode }) : '';
+const copyBtn = (inv, q) => inv?.acc ? [{ type: 'web_url', title: '📋 Copy STK + mã CK', url: copyUrl(inv, q) }] : [];
 function quoteTextOf(q, inv) {
   const ls = q.lines || [];
   return [ls.length > 1 ? `🧾 Báo giá ${ls.length} dịch vụ:` : '🧾 Báo giá:',
     ...ls.map(l => `• ${l.displayName} · SL ${Number(l.qty).toLocaleString('vi-VN').replace(/,/g, '.')} · ${vnd(l.sell)}\n   ${cutLink(l.link)}`),
     `💰 Thành tiền: ${vnd(q.sell)}`,
-    ...(inv?.acc ? [`🏦 ${BANKS[inv.bin] || 'Ngân hàng'}${inv.holder ? ' · ' + inv.holder : ''}`, `💳 Số tài khoản: ${inv.acc}`] : []),
+    ...(inv?.acc ? [`🏦 ${BANKS[inv.bin] || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`] : []),
     `⚠️ Nội dung chuyển khoản BẮT BUỘC ghi đúng: ${q.payCode}`,
-    ...(inv?.acc ? [COPY_HINT] : []),
     'Chuyển đúng số tiền + đúng mã là đơn TỰ CHẠY ngay, không cần chờ shop ạ ❤️'].join('\n');
 }
 const PAY = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => PAY[b % PAY.length]).join('');
@@ -500,17 +499,18 @@ async function makeBotQuote(ctx, order, uid, invoice) {
     customer: { name: ctx.name || '' }, psid: ctx.psid };
   await saveQuote(uid, q.id, q);
   await setFlow(ctx, null);
-  await send(ctx, { text: quoteTextOf(q, invoice) });
+  // Nút copy ngay dưới tin báo giá; tin có nút tối đa 640 ký tự, báo giá dài hơn thì nút nằm ở tin "Đã chuyển khoản" bên dưới.
+  const text = quoteTextOf(q, invoice), copy = copyBtn(invoice, q), inQuote = copy.length && text.length <= 640;
+  await send(ctx, inQuote ? { attachment: { type: 'template', payload: { template_type: 'button', text, buttons: copy } } } : { text });
   // Ảnh vé (cùng mẫu PC/app); vẽ hoặc tải lên lỗi thì gửi ảnh QR trơn để khách vẫn chuyển khoản được.
   const pic = await (async () => { const { quoteTicket, pageFace } = await import('./ticket.ts');
     return uploadImage(ctx, await quoteTicket({ ...q, face: await pageFace(ctx.pageId, ctx.token), lines: lines.map(l => ({ ...l, displayName: noWarranty(l.displayName) || 'Dịch vụ' })) }, invoice, noWarranty(invoice.note || '')), 'image/png');
   })().catch(e => { log(ctx.pageId, 'error', { where: 'quote_image', message: e.message }); return ''; });
   if (pic) await send(ctx, { attachment: { type: 'image', payload: { attachment_id: pic } } });
   else { const img = qrOf(invoice, q); if (img) await sendImage(ctx, img); }
-  await sendPayCopy(ctx, invoice, q);
   await pushNewMessage(ctx.pageId, ctx.psid, ctx.name, `🧾 Bot đã báo giá ${q.payCode} · ${vnd(q.sell)} (${q.displayName})${invoice?.bin && invoice?.acc ? '' : ' ⚠️ Khách chưa nhận được mã QR: chưa có tài khoản ngân hàng, nhập trên máy tính ở Dịch vụ › Cài đặt › Hoá đơn gửi khách'}`).catch(() => {});
   return send(ctx, { attachment: { type: 'template', payload: { template_type: 'button', text: 'Chuyển khoản xong mình bấm nút dưới giúp shop nhé 👇',
-    buttons: [{ type: 'postback', title: '✅ Đã chuyển khoản', payload: `ORDER:paid:${q.id}` }, { type: 'postback', title: '❌ Huỷ báo giá', payload: `ORDER:cancel:${q.id}` }] } } });
+    buttons: [...(inQuote ? [] : copy), { type: 'postback', title: '✅ Đã chuyển khoản', payload: `ORDER:paid:${q.id}` }, { type: 'postback', title: '❌ Huỷ báo giá', payload: `ORDER:cancel:${q.id}` }] } } });
 }
 
 // ── Tin nhắn ───────────────────────────────────────────────
@@ -595,7 +595,7 @@ async function onMessaging(pageId, token, settings, ev, noBot = false, later = [
   }
   if (ev.message?.is_echo) {
     const psid = ev.recipient.id;
-    const said = ev.message.text || (ev.message.attachments ? '[ảnh]' : '');
+    const said = echoText(ev.message);
     // Tin có thẻ bot (bot, gửi thử, gửi hàng loạt): vẫn lưu (send() đã lưu thì trùng mid, bỏ qua) nhưng không làm bot im lặng.
     // Không đặt by_bot (gửi hàng loạt không được tính là "bot đã trả lời" → vẫn có câu mặc định); đánh dấu trong payload.
     const tagged = ev.message.metadata === BOT_TAG;
@@ -851,7 +851,7 @@ async function handleEntries(body, later) {
       if (ev.message?.is_echo) {
         // Câu trả lời của app kia (AI của Meta): lưu để app/trang web thấy, không làm bot im lặng.
         const psid = String(ev.recipient?.id || ''); if (!psid) continue;
-        const said = ev.message.text || (ev.message.attachments ? '[ảnh]' : '');
+        const said = echoText(ev.message);
         await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: entry.id, psid, from_page: true, mid: ev.message.mid, text: said } }).catch(() => {});
         await db(`conversations?page_id=eq.${entry.id}&psid=eq.${psid}`, { method: 'PATCH', body: { last_text: said, last_at: new Date().toISOString() } }).catch(() => {});
         continue;
@@ -889,4 +889,4 @@ async function serve(req) {
   return new Response('ok');
 }
 if (globalThis.Deno) Deno.serve(serve);
-if (typeof module !== 'undefined') module.exports = { noWarranty, cleanMessage, serve, handle, isNewPagePost, keywordRecent, hasBannedWord, shownText, pushNewMessage, matchRule, ruleMessage, linkOf, sharedLink, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };
+if (typeof module !== 'undefined') module.exports = { echoText, noWarranty, cleanMessage, serve, handle, isNewPagePost, keywordRecent, hasBannedWord, shownText, pushNewMessage, matchRule, ruleMessage, linkOf, sharedLink, stepMessage, cardsMessage, fill, orderMenu, linePrice, parseQty, quoteTextOf, splitTier, wantsPayQr, openQuoteOf, accQrOf, looksLikeAnswer, validSignature, VERIFY_TOKEN };

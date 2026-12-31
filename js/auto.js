@@ -306,15 +306,12 @@
   const say = (c, text, extra = {}) => tgApi('sendMessage', { chat_id: c.tg.chat, text: String(text).slice(0, 4000), ...(c.thread ? { message_thread_id: c.thread } : {}), ...extra }, c);
   // Chặn gửi trùng: cùng khách + cùng nội dung trong 90 giây (bấm ✅ Gửi 2 lần, Telegram giao lại tin).
   const sentRecent = new Map();
-  async function tgSendToCustomer(c, key, text, image = '', more = []) {
+  async function tgSendToCustomer(c, key, text, image = '') {
     const A = App.inbox.auto, x = convOf(key); if (!x) return say(c, '✗ Không tìm thấy khách trong danh sách hội thoại (có thể đã cũ).');
     const sig = key + '|' + String(text || '').trim() + '|' + String(image).length;
     if (Date.now() - (sentRecent.get(sig) || 0) < 90e3) return say(c, '↩️ Tin này vừa gửi cho khách rồi, bỏ qua để không gửi trùng.');
     sentRecent.set(sig, Date.now());
-    try { await A.send(x, text, image); let last = text;
-      // Tin riêng để khách copy (số tài khoản, nội dung CK): lỗi thì báo, không coi là báo giá chưa gửi.
-      for (const t of more) try { await A.send(x, t); last = t; } catch (e) { await say(c, `⚠️ Báo giá đã gửi, riêng tin "${t}" để khách copy chưa gửi được: ${e.message}`); break; }
-      if (c.thread) { RC.top.last[key] = sigOf({ isCustomer: false, text: last, pic: '' }); topSave(); RC.seen[x.id] = null; } await log('reply', 'ok', `📱 Từ Telegram → ${x.other.name || 'Khách'}: ${text.slice(0, 120)}`); return say(c, `✓ Đã gửi cho ${nm(x)}`); }
+    try { await A.send(x, text, image); if (c.thread) { RC.top.last[key] = sigOf({ isCustomer: false, text, pic: '' }); topSave(); RC.seen[x.id] = null; } await log('reply', 'ok', `📱 Từ Telegram → ${x.other.name || 'Khách'}: ${text.slice(0, 120)}`); return say(c, `✓ Đã gửi cho ${nm(x)}`); }
     catch (e) { sentRecent.delete(sig); await log('reply', 'err', `📱 Từ Telegram → ${x.other.name || 'Khách'}: ${e.message}`); return say(c, '✗ Chưa gửi được: ' + e.message); }
   }
   async function tgWaiting(c) {
@@ -488,10 +485,10 @@
         if (act === 'qp') return confirmAsk(c, `✅ Xác nhận đã nhận ${money(Math.max(0, qq.sell - (qq.paidAmount || 0)))} cho #${qq.payCode} (${qq.customer?.name || 'Khách'}) và TẠO ĐƠN trên Baostar (trừ tiền số dư)?`,
           async () => { const r = await S_().payAndCreate(id); if (r?.error) return '✗ ' + r.error; await log('orders', r.fail ? 'err' : 'ok', `📱 Telegram: #${qq.payCode} tạo ${r.ok}/${r.total} đơn${r.fail ? ', lỗi ' + r.fail : ''}`); return `🧾 #${qq.payCode}: tạo ${r.ok}/${r.total} đơn${r.fail ? ` · ⚠️ ${r.fail} lỗi (${r.last})` : ' ✓'}`; });
         if (act === 'qc') return confirmAsk(c, `❌ Huỷ báo giá #${qq.payCode} (${money(qq.sell)})?${qq.paidAmount ? ` Khách đã chuyển ${money(qq.paidAmount)}: nhớ hoàn tiền.` : ''}`, async () => { const r = await S_().cancel(id); return r.error ? '✗ ' + r.error : `Đã huỷ #${qq.payCode}.`; });
-        if (act === 'qs') { if (!qq.customerKey) return say(c, 'Báo giá này không gắn với khách nào trong hộp thư.'); const mm = await S_().quoteMessage(qq); if (mm.noQr) return say(c, '✗ Chưa gửi khách: ' + mm.noQr); return tgSendToCustomer(c, qq.customerKey, mm.text, mm.image, mm.more); } }
+        if (act === 'qs') { if (!qq.customerKey) return say(c, 'Báo giá này không gắn với khách nào trong hộp thư.'); const mm = await S_().quoteMessage(qq); if (mm.noQr) return say(c, '✗ Chưa gửi khách: ' + mm.noQr); return tgSendToCustomer(c, qq.customerKey, mm.text, mm.image); } }
       if (['qn', 'qg', 'qx'].includes(act)) { const d = RC.q[k]; delete RC.q[k]; if (!d?.make) return say(c, 'Hết hạn, gửi lại link.'); if (act === 'qx') return say(c, '✖ Đã bỏ.');
         const qq = await d.make(); await log('orders', 'ok', `📱 Telegram: tạo báo giá #${qq.payCode} ${money(qq.sell)}`);
-        if (act === 'qg' && d.key) { const mm = await S_().quoteMessage(qq); if (mm.noQr) await say(c, '✗ Chưa gửi khách: ' + mm.noQr); else await tgSendToCustomer(c, d.key, mm.text, mm.image, mm.more); }
+        if (act === 'qg' && d.key) { const mm = await S_().quoteMessage(qq); if (mm.noQr) await say(c, '✗ Chưa gửi khách: ' + mm.noQr); else await tgSendToCustomer(c, d.key, mm.text, mm.image); }
         const kk = rid(); RC.q[kk] = qq.id;
         return say(c, `🧾 Đã tạo báo giá #${qq.payCode} · ${money(qq.sell)} · nội dung CK: ${qq.payCode}`, { reply_markup: kb([[B('✅ Đã nhận tiền → tạo đơn', 'qp|' + kk)]]) }); }
       // Bài đăng
