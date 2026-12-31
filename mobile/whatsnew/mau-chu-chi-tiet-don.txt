@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Màn chi tiết đơn: **chữ cũng đổi màu theo trạng thái** (xanh dương đang chạy, xanh lá xong, vàng chờ, đỏ huỷ). Dòng Bảo hành và Báo khách có màu theo kết quả của chính dòng đó.
