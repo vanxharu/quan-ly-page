@@ -13,13 +13,21 @@ enum TicketKind { quote, paid, progress, done, warranty }
 
 const _yellow = Color(0xFFFFD23F), _ink = Color(0xFF0E1B3D), _gray = Color(0xFF4C5A7D);
 const _line = Color(0xFFE3EAFB), _white = Color(0xFFFFFFFF);
+// Màu chữ (giống TK, TKC, TKD, TKB của js/services.js): theo loại dịch vụ, chấm màu đầu vé (x, y, bán kính, màu), các bước của đơn.
+const _navy = Color(0xFF1D4ED8), _hot = Color(0xFFE11D48), _orange = Color(0xFFC2410C), _green = Color(0xFF15803D), _purple = Color(0xFF7C3AED), _pink = Color(0xFFBE185D), _teal = Color(0xFF0F766E);
+const _kindColor = {'follow': _purple, 'like': _navy, 'tim': _hot, 'view': _orange, 'cmt': _teal, 'live': _pink, 'share': _green};
+const _dots = [
+  (584.0, 264.0, 9.0, Color(0xFFFF6B9D)), (540.0, 274.0, 6.0, _yellow), (600.0, 182.0, 7.0, Color(0xFF4ADE80)), (656.0, 236.0, 10.0, Color(0xFF60A5FA)), //
+  (562.0, 224.0, 5.0, _white), (492.0, 272.0, 5.0, Color(0xFFC084FC)), (668.0, 272.0, 5.0, Color(0xFFFB923C)),
+];
+const _stepColors = [_navy, _orange, _purple, _green];
 const _w = 720.0, _m = 32.0, _l = _m + 40, _r = _w - _l;
 
 /// Màu vé theo nền tảng (Văn chọn 25/12/2026), giống TKP của js/services.js. bg = nền từ trên xuống, c = chữ và link, b = nền nhạt, a = số to và nút chạy.
 class TicketTheme {
   final List<Color> bg, logo;
-  final Color head, c, b, a, bar;
-  const TicketTheme(this.bg, this.head, this.c, this.b, this.bar, {this.a = _yellow, this.logo = const []});
+  final Color head, c, b, a, a2, bar;
+  const TicketTheme(this.bg, this.head, this.c, this.b, this.bar, {this.a = _yellow, this.a2 = const Color(0xFFFF9F43), this.logo = const []});
 }
 
 const _plain = TicketTheme([Color(0xFFDCE7FF)], Color(0xFF1240AB), Color(0xFF1240AB), Color(0xFFC9D6F5), Color(0xFF1240AB));
@@ -33,6 +41,7 @@ const _themes = {
     Color(0xFFE9EBF0),
     Color(0xFFFE2C55), //
     a: Color(0xFF25F4EE),
+    a2: Color(0xFFB8F35A),
     logo: [Color(0xFF010101)],
   ),
   'Instagram': TicketTheme(
@@ -138,10 +147,10 @@ class _Pen {
   final List<String> logos;
   _Pen(this.canvas, this.th, this.logos);
 
-  TextPainter _tp(String t, Color c, int w, double size, {double maxW = double.infinity, int? lines = 1}) => TextPainter(
+  TextPainter _tp(String t, Color c, int w, double size, {double maxW = double.infinity, int? lines = 1, Paint? fill}) => TextPainter(
     text: TextSpan(
       text: t,
-      style: TextStyle(fontFamily: 'Be Vietnam Pro', fontWeight: FontWeight.values[w ~/ 100 - 1], fontSize: size, color: c),
+      style: TextStyle(fontFamily: 'Be Vietnam Pro', fontWeight: FontWeight.values[w ~/ 100 - 1], fontSize: size, color: fill == null ? c : null, foreground: fill),
     ),
     textDirection: TextDirection.ltr,
     maxLines: lines,
@@ -149,16 +158,104 @@ class _Pen {
   )..layout(maxWidth: max(0, maxW));
 
   /// Một dòng, dài quá [maxW] thì cắt "…". Trả bề rộng chữ.
-  double text(String t, double x, double y, Color c, int w, double size, {double maxW = double.infinity, double align = 0}) {
-    final p = _tp(t, c, w, size, maxW: maxW);
+  double text(String t, double x, double y, Color c, int w, double size, {double maxW = double.infinity, double align = 0, Paint? fill}) {
+    final p = _tp(t, c, w, size, maxW: maxW, fill: fill);
     if (canvas != null) p.paint(canvas!, Offset(x - p.width * align, y - p.computeDistanceToActualBaseline(TextBaseline.alphabetic)));
     return p.width;
   }
 
   /// Số tiền, số tài khoản, mã chuyển khoản: không được cắt, dài quá thì thu nhỏ chữ.
-  double whole(String t, double x, double y, Color c, int w, double size, double maxW) {
+  double whole(String t, double x, double y, Color c, int w, double size, double maxW, {double align = 0, Paint? fill}) {
     final full = _tp(t, c, w, size).width;
-    return text(t, x, y, c, w, full > maxW ? size * maxW / full * .99 : size);
+    return text(t, x, y, c, w, full > maxW ? size * maxW / full * .99 : size, align: align, fill: fill);
+  }
+
+  /// Đoạn chữ nhiều màu, tự xuống dòng. Trả chân dòng cuối.
+  double rich(List<(String, Color)> segs, double x, double y, int w, double size, double maxW, double gap) {
+    double wide(String t) => _tp(t, _ink, w, size).width;
+    final sp = wide('a a') - wide('aa');
+    var cx = x;
+    for (final (t, c) in segs) {
+      var run = '', rx = cx;
+      void put() {
+        if (run.isNotEmpty) text(run.trimRight(), rx, y, c, w, size);
+        run = '';
+      }
+
+      for (final m in RegExp(r'\s+|\S+').allMatches(t)) {
+        final k = m[0]!;
+        if (k.trim().isEmpty) {
+          if (cx == x) continue;
+          cx += sp;
+          run.isEmpty ? rx = cx : run += ' ';
+          continue;
+        }
+        final kw = wide(k);
+        if (cx > x && cx + kw > x + maxW) {
+          put();
+          cx = rx = x;
+          y += gap;
+        }
+        run += k;
+        cx += kw;
+      }
+      put();
+    }
+    return y;
+  }
+
+  /// Tiêu đề mục có vạch màu.
+  double sect(String t, double y, Color c) {
+    box(_l, y + 14, 8, 26, 4, c);
+    text(t, _l + 20, y + 35, c, 800, 22);
+    return y + 44;
+  }
+
+  /// Nhãn số lượng nền nhạt, mép phải ở [_r].
+  double chip(String t, double y, Color c) => pill(t, y, c, c.withValues(alpha: .1), 20);
+
+  /// Tên dịch vụ + tiền, link, số lượng. Link dài không đứng chung dòng với số lượng được thì số lượng xuống dòng, không cắt link.
+  double service(Map o, String right, Color rc, String qty, double y) {
+    final c = _kindColor[_kind(o)] ?? _ink, pw = text(right, _r, y + 46, rc, 800, 28, align: 1), x = badge(o, y + 16);
+    y = wrap(custLabel(o), x, y + 46, c, 800, 28, _r - x - pw - 20, 34) + 36;
+    final lw = text(_link(o), x, y, th.c, 600, 22, maxW: _r - x);
+    if (qty.isNotEmpty) {
+      if (lw > _r - x - _tp(qty, c, 800, 20).width - 52) y += 38;
+      chip(qty, y, c == _ink ? _navy : c);
+    }
+    box(_l, y += 22, _r - _l, 2, 0, _line);
+    return y;
+  }
+
+  /// Ba ô số: ban đầu, hiện tại, mục tiêu.
+  double cells(List<(String, String, Color)> list, double y) {
+    final w = (_r - _l - 12 * (list.length - 1)) / list.length;
+    for (final (i, (k, v, c)) in list.indexed) {
+      final x = _l + i * (w + 12);
+      box(x, y, w, 88, 16, c.withValues(alpha: .08));
+      text(k, x + w / 2, y + 32, c, 700, 20, align: .5);
+      whole(v, x + w / 2, y + 70, c, 800, 32, w - 16, align: .5);
+    }
+    return y + 88;
+  }
+
+  /// Các bước của đơn: đã qua có dấu tick, đang ở có vòng sáng, chưa tới màu xám.
+  double steps(List<String> names, int at, double y) {
+    box(_l, y, _r - _l, 104, 18, const Color(0xFFF6F8FE));
+    final n = names.length, d = (_r - _l - 132) / (n - 1), cols = n == 4 ? _stepColors : [_stepColors[0], _stepColors[2], _stepColors[3]];
+    for (final (i, t) in names.indexed) {
+      final cx = _l + 66 + i * d, on = i <= at, c = on ? cols[i] : _gray;
+      if (i > 0) box(cx - d + 26, y + 36, d - 52, 5, 2.5, on ? c : const Color(0xFFD5DCEC));
+      if (i == at) dot(cx, y + 38, 27, c.withValues(alpha: .2));
+      dot(cx, y + 38, 20, on ? c : const Color(0xFFE3E8F4));
+      if (i < at) {
+        canvas?.drawPath(Path()..addPolygon([Offset(cx - 9, y + 39), Offset(cx - 3, y + 45), Offset(cx + 9, y + 32)], false), _stroke(_white, 5));
+      } else {
+        text('${i + 1}', cx, y + 46, on ? _white : _gray, 800, 22, align: .5);
+      }
+      text(t, cx, y + 88, c, i == at ? 800 : 600, 18, align: .5);
+    }
+    return y + 104;
   }
 
   /// Nhiều dòng tự xuống hàng; [y] là chân dòng đầu. Trả chân dòng cuối.
@@ -225,9 +322,9 @@ class _Pen {
     return _l + 94;
   }
 
-  void row(String k, String v, double y) {
+  void row(String k, String v, double y, [Color c = _ink]) {
     final w = text(k, _l, y, _gray, 600, 24);
-    text(v, _r, y, _ink, 800, 24, maxW: _r - _l - w - 20, align: 1);
+    text(v, _r, y, c, 800, 24, maxW: _r - _l - w - 20, align: 1);
   }
 
   void image(ui.Image img, Rect to) => canvas?.drawImageRect(img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), to, Paint()..filterQuality = FilterQuality.medium);
@@ -245,7 +342,7 @@ Paint _fill(List<Color> cs, Rect r, Alignment from, Alignment to) =>
 
 typedef _Part = double Function(_Pen p, double y);
 
-double _draw(_Pen p, Paint bg, String? mark, ui.Image? logo, String shop, String tag, String code, String label, String big, String hello, _Part main, _Part stub) {
+double _draw(_Pen p, Paint bg, String? mark, ui.Image? logo, String shop, String tag, String code, String label, String big, String hello, String who, (List<String>, int)? steps, _Part main, _Part stub) {
   final head = RRect.fromRectAndCorners(const Rect.fromLTWH(_m, _m, _w - _m * 2, 254), topLeft: const Radius.circular(28), topRight: const Radius.circular(28));
   p.canvas?.drawRRect(head, Paint()..color = p.th.head);
   if (mark != null && p.logos.isNotEmpty && p.canvas != null) {
@@ -268,6 +365,9 @@ double _draw(_Pen p, Paint bg, String? mark, ui.Image? logo, String shop, String
     p.canvas!.restore();
   }
   p.canvas?.drawCircle(const Offset(_l + 30, _m + 50), 30, _stroke(_white, 3));
+  for (final (x, y, r, c) in _dots) {
+    p.dot(x, y, r, c);
+  }
   final lx = _r + 8 - p.logos.length * 48;
   for (final (i, plat) in p.logos.indexed) {
     p.logo(plat, lx + i * 48, _m + 93, 40);
@@ -288,10 +388,13 @@ double _draw(_Pen p, Paint bg, String? mark, ui.Image? logo, String shop, String
   final lw = p.text(label, _l, _m + 122, _white, 600, 24);
   if (code.isNotEmpty) {
     p.text('·', _l + lw + 8, _m + 122, _white, 600, 24);
-    p.whole(code, _l + lw + 24, _m + 122, _white, 600, 24, lx - _l - lw - 40);
+    p.whole(code, _l + lw + 24, _m + 122, p.th.a, 800, 24, lx - _l - lw - 40);
   }
-  p.whole(big, _l, _m + 212, p.th.a, 800, 84, _r - _l);
-  var y = p.wrap(hello, _l, _m + 254 + 56, _ink, 700, 26, _r - _l, 36);
+  p.whole(big, _l, _m + 212, p.th.a, 800, 84, _r - _l, fill: Paint()..shader = LinearGradient(colors: [p.th.a, p.th.a2]).createShader(const Rect.fromLTWH(_l, _m, 380, 254)));
+  // Lời chào: tên khách màu nổi (kèm dấu câu liền sau).
+  final hi = hello.indexOf(who), he = hi + who.length + (hello.startsWith(RegExp('[,!]'), hi + who.length) ? 1 : 0);
+  var y = p.rich([(hello.substring(0, hi), _ink), (hello.substring(hi, he), _hot), (hello.substring(he), _ink)], _l, _m + 254 + 56, 700, 26, _r - _l, 36);
+  if (steps != null) y = p.steps(steps.$1, steps.$2, y + 20);
   y = main(p, y + 14) + 38;
   // Đường xé vé
   for (var x = _m + 44; x < _w - _m - 44; x += 20) {
@@ -352,7 +455,11 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
   num n(String k) => (o[k] ?? 0) as num;
   final String tag, code, label, big, hello;
   final _Part main, stub;
-  double bye(_Pen p, double y, String t) => p.wrap(t, _l, y + 32, th.c, 700, 22, _r - _l, 30);
+  (List<String>, int)? steps;
+  double bye(_Pen p, double y, String t) {
+    p.icon('tim', _l, y + 13, 23, _hot);
+    return p.rich([(t, _pink)], _l + 34, y + 32, 700, 22, _r - _l - 34, 30);
+  }
 
   if (quote || kind == TicketKind.paid) {
     final ls = linesOf(o), renew = o['renewOf'] != null, due = quote && n('paidAmount') > 0, vipQ = allVip(o);
@@ -375,39 +482,43 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
         : renew
         ? 'Chào $who, gói của bạn sắp hết hạn, shop gửi giá gia hạn nè!'
         : 'Chào $who, shop gửi bạn báo giá nè!';
+    steps = (['Báo giá', 'Thanh toán', ...vipQ ? ['Kích hoạt', 'Bài mới tự lên'] : ['Đang chạy', 'Hoàn thành']], quote ? 1 : 2);
     main = (p, y) {
+      y = p.sect(ls.length > 1 ? '${ls.length} DỊCH VỤ' : 'DỊCH VỤ', y, th.c);
       for (final l in ls.take(12)) {
-        final sell = (l['sell'] ?? 0) as num, vip = vipQ || isVipOrder(l);
-        final pw = p.text(sell > 0 ? money(sell) : '—', _r, y + 46, _ink, 800, 28, align: 1), x = p.badge(l, y + 16);
-        y = p.wrap(custLabel(l), x, y + 46, _ink, 800, 28, _r - x - pw - 20, 34) + 34;
-        final qw = p.text(vip ? vipQty(l) : 'SL ${count((l['qty'] ?? 0) as num)}', _r, y, _gray, 600, 22, align: 1);
-        p.text(_link(l), x, y, th.c, 600, 22, maxW: _r - x - qw - 20);
-        p.box(_l, y += 18, _r - _l, 2, 0, _line);
+        final sell = (l['sell'] ?? 0) as num, n = count((l['qty'] ?? 0) as num), unit = _unit[_kind(l)];
+        y = p.service(l, sell > 0 ? money(sell) : '—', _hot, vipQ || isVipOrder(l) ? vipQty(l) : unit == null ? 'SL $n' : '$n $unit', y);
       }
       if (ls.length > 12) p.text('… và ${ls.length - 12} dịch vụ khác (xem trong tin nhắn nha)', _l, y += 38, _gray, 600, 22);
       if (due) {
-        p.row('Tổng đơn', money(n('sell')), y += 42);
-        p.row('Đã nhận', '− ${money(n('paidAmount'))}', y += 38);
+        p.row('Tổng đơn', money(n('sell')), y += 42, _purple);
+        p.row('Đã nhận', '− ${money(n('paidAmount'))}', y += 38, _green);
+      } else if (ls.length > 1) {
+        p.row('Tổng ${ls.length} dịch vụ', money(n('sell')), y += 42, _hot);
       }
       return y;
     };
     stub = (p, y) {
       if (qr != null) {
-        const rx = _l + 282;
+        y = p.sect('QUÉT MÃ ĐỂ CHUYỂN KHOẢN', y - 14, _green) + 12;
+        const rx = _l + 270, tx = rx + 16;
         final rows = [
-          ('Ngân hàng', banks['${inv['bin']}'] ?? '${inv['bin']}'),
-          ('Số tài khoản', '${inv['acc']}'),
-          if ('${inv['holder'] ?? ''}'.isNotEmpty) ('Chủ tài khoản', '${inv['holder']}'),
-          ('Nội dung chuyển khoản', '${o['payCode']}'),
+          ('Ngân hàng', banks['${inv['bin']}'] ?? '${inv['bin']}', _navy),
+          ('Số tài khoản', '${inv['acc']}', _hot),
+          if ('${inv['holder'] ?? ''}'.isNotEmpty) ('Chủ tài khoản', '${inv['holder']}', _purple),
+          ('Số tiền', money(quoteDue(o)), _green),
+          ('Nội dung chuyển khoản', '${o['payCode']}', _orange),
         ];
-        const bh = 256.0;
-        p.box(_l + 2, y + 4, 248, 248, 20, _white, stroke: th.c);
-        p.image(qr, Rect.fromLTWH(_l + 16, y + 18, 220, 220));
-        for (final (i, (k, v)) in rows.indexed) {
+        final bh = max(300.0, rows.length * 64.0), qy = y + (bh - 300) / 2;
+        p.box(_l + 2, qy + 2, 248, 248, 20, _white, stroke: th.c);
+        p.image(qr, Rect.fromLTWH(_l + 16, qy + 16, 220, 220));
+        p.text('Quét bằng app ngân hàng', _l + 126, qy + 284, _green, 700, 19, align: .5);
+        for (final (i, (k, v, c)) in rows.indexed) {
           final ry = y + i * 64 + (bh - rows.length * 64) / 2, last = i == rows.length - 1;
-          p.text(k, rx, ry + 20, _gray, 600, 20);
-          if (last) p.box(rx, ry + 26, min(_r - rx, p._tp(v, _ink, 800, 26).width + 24), 36, 8, _yellow);
-          p.whole(v, last ? rx + 12 : rx, ry + 52, _ink, 800, 26, _r - rx - (last ? 24 : 0));
+          p.box(rx, ry + 4, 5, 52, 2.5, c);
+          p.text(k, tx, ry + 20, _gray, 600, 20);
+          if (last) p.box(tx, ry + 26, min(_r - tx, p._tp(v, _ink, 800, 26).width + 24), 36, 8, _yellow);
+          p.whole(v, last ? tx + 12 : tx, ry + 52, last ? _ink : c, 800, 26, _r - tx - (last ? 24 : 0));
         }
         y += bh + 10;
       }
@@ -421,14 +532,14 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
         if (quote && o['renewEnd'] != null) ('Gói hiện tại hết hạn', _time(o['renewEnd'])),
         if (vipQ && ls.length == 1 && vipLimit(ls.first).isNotEmpty) ('Gói', vipLimit(ls.first)) else if (quote && n('termMonths') > 0) ('Thời hạn', '${o['termMonths']} tháng'),
       ]) {
-        p.row(k, v, y += 28);
+        p.row(k, v, y += 28, k == 'Hạn thanh toán' ? _hot : _navy);
         y += 12;
       }
-      final note = '${inv['note'] ?? ''}'.trim();
+      final note = '${inv['note'] ?? ''}'.trim().replaceAll(RegExp(r'\s+'), ' ');
       if (note.isNotEmpty) {
-        final end = _Pen(null, th, logos).wrap('Lưu ý: $note', _l + 18, y + 43, _ink, 600, 20, _r - _l - 36, 28);
+        final end = _Pen(null, th, logos).rich([('Lưu ý: $note', _ink)], _l + 18, y + 43, 600, 20, _r - _l - 36, 28);
         p.box(_l, y + 10, _r - _l, end - y + 8, 14, const Color(0xFFFFF3C4));
-        p.wrap('Lưu ý: $note', _l + 18, y + 43, _ink, 600, 20, _r - _l - 36, 28);
+        p.rich([('Lưu ý:', _orange), (' $note', _ink)], _l + 18, y + 43, 600, 20, _r - _l - 36, 28);
         y = end + 22;
       }
       return bye(p, y, quote ? 'Chuyển khoản xong nhắn shop một tiếng nha' : 'Cảm ơn $who đã ủng hộ shop');
@@ -441,12 +552,12 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
     label = bu > 0 ? 'Shop bù thêm' : vip ? 'Shop bù like' : 'Đã nhận bảo hành';
     big = bu > 0 ? '+${count(bu)}' : '${items.length} ${vip ? 'bài' : 'đơn'}';
     hello = vip ? 'Shop đã lên thêm like bù cho $who rồi nha!' : 'Shop đã nhận bảo hành đơn cho $who rồi nha!';
+    steps = (const ['Đã nhận', 'Đang bù', 'Bù xong'], 1);
     main = (p, y) {
+      y = p.sect('CHI TIẾT BÙ', y, th.c);
       for (final it in items.take(12)) {
-        final b = (it['bu'] ?? 0) as num, w = p.text(b > 0 ? '+${count(b)}' : 'Bù số tụt', _r, y + 46, _ink, 800, 26, align: 1), x = p.badge(it, y + 16);
-        y = p.wrap(custLabel(it), x, y + 46, _ink, 800, 28, _r - x - w - 20, 34) + 34;
-        p.text(_link(it), x, y, th.c, 600, 22, maxW: _r - x);
-        p.box(_l, y += 18, _r - _l, 2, 0, _line);
+        final b = (it['bu'] ?? 0) as num;
+        y = p.service(it, b > 0 ? '+${count(b)}' : 'Bù số tụt', _green, '', y);
       }
       if (items.length > 12) p.text('… và ${items.length - 12} đơn khác (xem trong tin nhắn nha)', _l, y += 38, _gray, 600, 22);
       return y;
@@ -454,7 +565,7 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
     stub = (p, y) {
       p.text('Trạng thái', _l, y += 28, _gray, 600, 24);
       p.pill('Đang bù', y, _ink, _yellow, 22);
-      p.row('Nhận lúc', _time(now()), y += 46);
+      p.row('Nhận lúc', _time(now()), y += 46, _navy);
       return bye(p, y + 12, vip ? 'Like đang lên dần, cảm ơn $who nha' : 'Bù xong shop báo bạn liền, cảm ơn $who nha');
     };
   } else {
@@ -485,10 +596,12 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
         : 'Đã chạy được';
     big = '${rows.fold(0, (t, r) => t + r.pct) ~/ rows.length}%';
     hello = done ? 'Đơn của $who chạy xong rồi nha!' : '$who ơi, đơn đang chạy tới đây rồi nè!';
+    steps = (['Nhận đơn', !done && items.every((it) => it['status'] != 'shipping') ? 'Chờ chạy' : 'Đang chạy', 'Hoàn thành'], done ? 3 : 1);
     main = (p, y) {
+      y = p.sect(one ? 'DỊCH VỤ' : '${rows.length} DỊCH VỤ', y, th.c);
       for (final r in rows.take(12)) {
         final sz = one ? 32.0 : 26.0, x = one ? _l : p.badge(r.o, y + 12);
-        y = p.wrap(custLabel(r.o), x, y + 36, _ink, 800, sz, _r - x, 36);
+        y = p.wrap(custLabel(r.o), x, y + 36, _kindColor[_kind(r.o)] ?? _ink, 800, sz, _r - x, 36);
         if ('${r.o['link'] ?? ''}'.isNotEmpty) p.text(_link(r.o), x, y += 32, th.c, 600, 22, maxW: _r - x);
         final ty = y + 54, w = _r - _l - 28, cx = _l + 14 + w * r.pct / 100, own = _themes[_plat(r.o)] ?? th, k = _kind(r.o);
         p.box(_l + 14, ty - 5, w, 10, 5, own.b);
@@ -504,15 +617,12 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
         y = ty + 28;
         final start = num.tryParse('${r.o['startCount'] ?? ''}');
         if (!one) {
-          p.text('${count(r.d)} / ${count(r.total)}', _l, y += 30, _ink, 800, 24);
+          final dw = p.text(count(r.d), _l, y += 30, _green, 800, 24);
+          p.text('/ ${count(r.total)}', _l + dw + 7, y, _gray, 800, 24);
           p.text('${r.pct}%', _r, y, th.c, 800, 24, align: 1);
           y += 22;
         } else if (start != null) {
-          for (final (k, v, x, a) in [('Ban đầu', start, _l, 0.0), ('Hiện tại', start + r.d, _w / 2, .5), ('Mục tiêu', start + r.total, _r, 1.0)]) {
-            p.text(k, x, y + 36, _gray, 600, 22, align: a);
-            p.text(count(v), x, y + 74, _ink, 800, 32, align: a);
-          }
-          y += 84;
+          y = p.cells([('Ban đầu', count(start), _orange), ('Hiện tại', count(start + r.d), _green), ('Mục tiêu', count(start + r.total), _purple)], y + 12) + 6;
         } else if (!done) {
           y = p.wrap(o['status'] == 'shipping' ? 'Đang cập nhật số ban đầu…' : 'Hệ thống đang xếp đơn, thường bắt đầu chạy trong ít phút', _l, y + 32, _gray, 600, 22, _r - _l, 32);
         }
@@ -522,16 +632,18 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
     };
     stub = (p, y) {
       if (one) {
-        p.row('Đã lên', '${count(rows.first.d)} / ${count(rows.first.total)} ${_unit[_kind(o)] ?? ''}'.trim(), y += 26);
-        y += 18;
+        final r = rows.first, unit = _unit[_kind(o)] ?? '';
+        p.row('Đã lên', '${count(r.d)} / ${count(r.total)} $unit'.trim(), y += 26, _green);
+        if (r.d < r.total) p.row('Còn lại', '${count(r.total - r.d)} $unit'.trim(), y += 40, _orange);
+        y += 12;
       }
       final at = done ? items.map((it) => (it['completedAt'] ?? 0) as num).reduce(max) : 0;
-      p.row(at > 0 ? 'Xong lúc' : 'Cập nhật lúc', _time(at), y += 28);
-      return bye(p, y + 16, done ? 'Cảm ơn $who, cần thêm cứ nhắn shop nha' : 'Chạy xong shop báo bạn liền');
+      p.row(at > 0 ? 'Xong lúc' : 'Cập nhật lúc', _time(at), y += 28, _navy);
+      return bye(p, y + 14, done ? 'Cảm ơn $who, cần thêm cứ nhắn shop nha' : 'Chạy xong shop báo bạn liền');
     };
   }
 
-  double draw(Canvas? c, Paint bg) => _draw(_Pen(c, th, logos), bg, mark, logo, shop, tag, code, label, big, hello, main, stub);
+  double draw(Canvas? c, Paint bg) => _draw(_Pen(c, th, logos), bg, mark, logo, shop, tag, code, label, big, hello, who, steps, main, stub);
   final h = draw(null, Paint()).ceilToDouble(), all = Rect.fromLTWH(0, 0, _w, h + _m), bg = _fill(th.bg, all, Alignment.topCenter, Alignment.bottomCenter);
   final rec = ui.PictureRecorder(), c = Canvas(rec)..scale(2);
   c.drawRect(all, bg);
