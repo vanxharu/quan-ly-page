@@ -37,12 +37,18 @@ function glyphs(buf) {
 }
 
 // ── chép y nguyên từ js/services.js (test bot-ticket.test.cjs so hai bản) ──
-const TK = { blue: '#1240AB', yellow: '#FFD23F', ink: '#0E1B3D', gray: '#4C5A7D', bg: '#DCE7FF', dim: '#C9D6F5', line: '#E3EAFB', red: '#C81E1E' };
+const TK = { blue: '#1240AB', yellow: '#FFD23F', ink: '#0E1B3D', gray: '#4C5A7D', bg: '#DCE7FF', dim: '#C9D6F5', line: '#E3EAFB', red: '#C81E1E',
+  navy: '#1D4ED8', hot: '#E11D48', orange: '#C2410C', green: '#15803D', purple: '#7C3AED', pink: '#BE185D', teal: '#0F766E' };
+// Màu chữ theo loại dịch vụ; chấm màu ở đầu vé [x, y, bán kính, màu]; màu các bước.
+const TKC = { follow: TK.purple, like: TK.navy, tim: TK.hot, view: TK.orange, cmt: TK.teal, live: TK.pink, share: TK.green };
+const TKD = [[584, 264, 9, '#FF6B9D'], [540, 274, 6, '#FFD23F'], [600, 182, 7, '#4ADE80'], [656, 236, 10, '#60A5FA'], [562, 224, 5, '#FFFFFF'], [492, 272, 5, '#C084FC'], [668, 272, 5, '#FB923C']];
+const TKB = [TK.navy, TK.orange, TK.purple, TK.green];
+// c = chữ, link; b = nền nhạt; a = số to và nút chạy; stops = nền chuyển màu từ trên xuống.
 const TKP = {
   '': { bg: TK.bg, head: TK.blue, c: TK.blue, b: TK.dim, a: TK.yellow, bar: TK.blue },
   mix: { bg: '#1B2A5C', head: '#101A3D', c: '#1B2A5C', b: '#E3E8F7', a: TK.yellow, bar: '#1B2A5C' },
   facebook: { bg: '#1877F2', head: '#0A3F9C', c: '#0F56C4', b: '#DCE9FF', a: TK.yellow, bar: '#1877F2', logo: ['#1877F2'] },
-  tiktok: { bg: '#010101', head: '#22232B', c: '#C2123D', b: '#E9EBF0', a: '#25F4EE', bar: '#FE2C55', logo: ['#010101'] },
+  tiktok: { bg: '#010101', head: '#22232B', c: '#C2123D', b: '#E9EBF0', a: '#25F4EE', a2: '#B8F35A', bar: '#FE2C55', logo: ['#010101'] },
   instagram: { bg: '#E5601C', stops: ['#5A32C8', '#A3219B', '#D3225F', '#E5601C'], head: '#6A1B8E', c: '#A3219B', b: '#F9DFF1', a: TK.yellow, bar: '#C9267E', logo: ['#8134AF', '#DD2A7B', '#F58529'] },
   youtube: { bg: '#E00000', head: '#8E0000', c: '#B80000', b: '#FFDEDC', a: TK.yellow, bar: '#E00000', logo: ['#FF0000'] },
 };
@@ -78,7 +84,7 @@ const tkPlat = it => [it.link, it.name, it.service].map(s => platformOf(String(s
 const vn = n => Math.round(Number(n) || 0).toLocaleString('vi-VN').replace(/,/g, '.'), money = v => vn(v) + 'đ';
 const time = t => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }).formatToParts(new Date(Number(t))).map(x => [x.type, x.value])); return `${p.hour}:${p.minute} ${p.day}/${p.month}/${p.year}`; };
 
-async function ticket({ shop, face, items, tag, code, label, big, hello, main, stub }) {
+async function ticket({ shop, face, items, tag, code, label, big, hello, who, steps, main, stub }) {
   const { ttf, glyphs: G } = await loadKit(), th = tkTheme(items), out = [];
   const W = 720, M = 32, L = M + 40, R = W - L;
   const esc = t => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -87,7 +93,7 @@ async function ticket({ shop, face, items, tag, code, label, big, hello, main, s
   const width = (t, w, sz) => [...clean(t, w)].reduce((s, c) => s + G[w].get(c.codePointAt(0)), 0) * sz;
   const fit = (t, maxW, w, sz) => { let a = [...clean(t, w)]; if (width(a.join(''), w, sz) <= maxW) return a.join(''); while (a.length > 1 && width(a.join('') + '…', w, sz) > maxW) a.pop(); return a.join('') + '…'; };
   const text = (t, x, y, col, w, sz, al = 'left') => { t = clean(t, w); out.push(`<text x="${x}" y="${y}" fill="${col}" font-weight="${w}" font-size="${sz}"${al === 'left' ? '' : ` text-anchor="${al === 'right' ? 'end' : 'middle'}"`}>${esc(t)}</text>`); return width(t, w, sz); };
-  const whole = (t, x, y, col, w, sz, maxW) => { while (sz > 12 && width(t, w, sz) > maxW) sz--; return text(t, x, y, col, w, sz); };
+  const whole = (t, x, y, col, w, sz, maxW, al) => { while (sz > 12 && width(t, w, sz) > maxW) sz--; return text(t, x, y, col, w, sz, al); };
   const wrap = (t, maxW, w, sz) => { const r = ['']; for (const x of clean(t, w).split(' ')) { const n = r.at(-1) ? r.at(-1) + ' ' + x : x; if (r.at(-1) && width(n, w, sz) > maxW) r.push(x); else r[r.length - 1] = n; } return r; };
   const box = (x, y, w, h, r, fill, stroke, lw = 4) => out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill || 'none'}"${stroke ? ` stroke="${stroke}" stroke-width="${lw}"` : ''}/>`);
   const icon = (k, x, y, s, col, more = '') => { if (k) out.push(`<path d="${TKI[k]}" transform="${more}translate(${x} ${y}) scale(${s / 24})" fill="${col}" fill-rule="evenodd"/>`); };
@@ -99,8 +105,25 @@ async function ticket({ shop, face, items, tag, code, label, big, hello, main, s
     if (!pl) { box(L, y, 64, 64, 17, TKP[pl].b); icon(k, L + 13, y + 13, 38, c); return L + 94; }
     mark(pl, L, y, 64); if (k) { box(L + 40, y + 34, 36, 36, 18, '#fff'); icon(k, L + 45, y + 39, 26, c); } return L + 94; };
   const pill = (t, rx, y, col, bg, sz = 22) => { const w = width(t, 800, sz) + 32; box(rx - w, y - sz - 5, w, sz + 18, 20, bg); text(t, rx - w / 2, y, col, 800, sz, 'center'); return w; };
-  const row = (k, v, y) => { const w = text(k, L, y, TK.gray, 600, 24); text(fit(v, R - L - w - 20, 800, 24), R, y, TK.ink, 800, 24, 'right'); return y; };
-  const p = { th, L, R, out, width, fit, text, whole, wrap, box, icon, badge, pill, row };
+  // Các hàm dưới giống bản PC: đoạn chữ nhiều màu, tiêu đề mục, nhãn số lượng, ô số, các bước của đơn, lời cảm ơn.
+  const rich = (segs, tx, ty, w, sz, maxW, gap) => { const sp = width('a a', w, sz) - width('aa', w, sz); let cx = tx;
+    for (const [t, col] of segs) { let run = '', rx = cx; const put = () => { if (run) text(run, rx, ty, col, w, sz); run = ''; };
+      for (const k of String(t).split(/(\s+)/)) { if (!k.trim()) { if (k && cx > tx) { cx += sp; if (run) run += ' '; else rx = cx; } continue; } if (!clean(k, w)) continue;
+        const kw = width(k, w, sz); if (cx > tx && cx + kw > tx + maxW) { put(); cx = rx = tx; ty += gap; } run += k; cx += kw; }
+      put(); } return ty; };
+  const sect = (t, y, col) => { box(L, y + 14, 8, 26, 4, col); text(t, L + 20, y + 35, col, 800, 22); return y + 44; };
+  const chip = (t, rx, y, col) => pill(t, rx, y, col, col + '1A', 20);
+  const cells = (list, y) => { const g = 12, w = (R - L - g * (list.length - 1)) / list.length;
+    list.forEach(([k, v, col], i) => { const bx = L + i * (w + g); box(bx, y, w, 88, 16, col + '14'); text(k, bx + w / 2, y + 32, col, 700, 20, 'center'); whole(v, bx + w / 2, y + 70, col, 800, 32, w - 16, 'center'); }); return y + 88; };
+  const drawSteps = ([names, at], y) => { box(L, y, R - L, 104, 18, '#F6F8FE'); const n = names.length, a = L + 66, d = (R - L - 132) / (n - 1), cols = n === 4 ? TKB : [TKB[0], TKB[2], TKB[3]];
+    names.forEach((t, i) => { const cx = a + i * d, on = i <= at; if (i) box(cx - d + 26, y + 36, d - 52, 5, 2.5, on ? cols[i] : '#D5DCEC');
+      if (i === at) box(cx - 27, y + 11, 54, 54, 27, cols[i] + '33'); box(cx - 20, y + 18, 40, 40, 20, on ? cols[i] : '#E3E8F4');
+      if (i < at) out.push(`<path d="M${cx - 9} ${y + 39}l6 6l12 -13" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`);
+      else text(String(i + 1), cx, y + 46, on ? '#fff' : TK.gray, 800, 22, 'center');
+      text(t, cx, y + 88, on ? cols[i] : TK.gray, i === at ? 800 : 600, 18, 'center'); }); return y + 104; };
+  const bye = (t, y) => { icon('tim', L, y + 13, 23, TK.hot); return rich([[t, TK.pink]], L + 34, y + 32, 700, 22, R - L - 34, 30); };
+  const row = (k, v, y, col = TK.ink) => { const w = text(k, L, y, TK.gray, 600, 24); text(fit(v, R - L - w - 20, 800, 24), R, y, col, 800, 24, 'right'); return y; };
+  const p = { th, L, R, out, width, fit, text, whole, wrap, box, icon, badge, pill, row, rich, sect, chip, cells, bye };
   // Đầu vé: ảnh đại diện Page (không có thì chữ cái đầu của tên), logo nền tảng bên phải dòng dưới
   out.push(`<path d="M${M} ${M + 254}V${M + 28}a28 28 0 0 1 28 -28H${W - M - 28}a28 28 0 0 1 28 28V${M + 254}Z" fill="${th.head}"/>`);
   if (th.logos.length && th.icon) { out.push('<g clip-path="url(#head)" opacity=".24">'); icon(th.icon, -125, -125, 250, '#fff', `translate(${W - M - 107} ${M + 163}) rotate(-10) `); out.push('</g>'); }
@@ -108,6 +131,7 @@ async function ticket({ shop, face, items, tag, code, label, big, hello, main, s
   if (face) out.push(`<image x="${L}" y="${M + 20}" width="60" height="60" preserveAspectRatio="xMidYMid slice" clip-path="url(#face)" xlink:href="${face}"/>`);
   else text([...shop][0].toUpperCase(), L + 30, M + 61, th.c, 800, 32, 'center');
   box(L, M + 20, 60, 60, 30, '', '#fff', 3);
+  for (const [dx, dy, dr, dc] of TKD) box(dx - dr, dy - dr, dr * 2, dr * 2, dr, dc);
   const lx = R + 8 - th.logos.length * 48; th.logos.forEach((pl, i) => mark(pl, lx + i * 48, M + 93, 40));
   const sx = L + 76, tw = pill(tag, R, M + 59, th.c, '#fff', 24);
   // Tên Page dài: thu nhỏ một chút, vẫn không vừa thì viết hai dòng (không cắt mất tên).
@@ -115,15 +139,18 @@ async function ticket({ shop, face, items, tag, code, label, big, hello, main, s
   if (width(shop, 800, ns) <= room) text(shop, sx, M + 60, '#fff', 800, ns);
   else { ns = 22; let nl = wrap(shop, room, 800, ns); while (nl.length > 2 && ns > 15) nl = wrap(shop, room, 800, --ns);
     [nl[0], nl.slice(1).join(' ')].filter(Boolean).forEach((t, i, a) => text(fit(t, room, 800, ns), sx, M + (a.length > 1 ? 46 + i * (ns + 5) : 60), '#fff', 800, ns)); }
-  const lw = text(label, L, M + 122, '#fff', 600, 24); if (code) { text('·', L + lw + 8, M + 122, '#fff', 600, 24); whole(code, L + lw + 24, M + 122, '#fff', 600, 24, lx - L - lw - 40); }
-  whole(big, L, M + 212, th.a, 800, 84, R - L);
+  const lw = text(label, L, M + 122, '#fff', 600, 24); if (code) { text('·', L + lw + 8, M + 122, '#fff', 600, 24); whole(code, L + lw + 24, M + 122, th.a, 800, 24, lx - L - lw - 40); }
+  whole(big, L, M + 212, 'url(#gold)', 800, 84, R - L);
   let y = M + 254 + 20;
-  for (const l of wrap(hello, R - L, 700, 26)) { y += 36; text(l, L, y, TK.ink, 700, 26); }
+  const hi = who ? hello.indexOf(who) : -1, he = hi < 0 ? 0 : hi + who.length + (/[,!]/.test(hello[hi + who.length] || '') ? 1 : 0);
+  y = rich(hi < 0 ? [[hello, TK.ink]] : [[hello.slice(0, hi), TK.ink], [hello.slice(hi, he), TK.hot], [hello.slice(he), TK.ink]], L, y + 36, 700, 26, R - L, 36);
+  if (steps) y = drawSteps(steps, y + 20);
   y = main(p, y + 14) + 14;
   const bg = th.stops ? 'url(#bg)' : th.bg;
   out.push(`<path d="M${M + 44} ${y + 24}H${W - M - 44}" stroke="${th.c}" stroke-width="4" stroke-dasharray="12 8" opacity=".35"/>`, ...[M, W - M].map(x => `<circle cx="${x}" cy="${y + 24}" r="24" fill="${bg}"/>`));
   const H = Math.ceil(stub(p, y + 60) + 34), stops = a => a.map((k, i) => `<stop offset="${i / (a.length - 1)}" stop-color="${k}"/>`).join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H + M}" font-family="Be Vietnam Pro"><defs><clipPath id="head"><rect x="${M}" y="${M}" width="${W - M * 2}" height="254"/></clipPath><clipPath id="face"><circle cx="${L + 30}" cy="${M + 50}" r="30"/></clipPath>`
+    + `<linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="${L}" y1="0" x2="${L + 380}" y2="0"><stop offset="0" stop-color="${th.a}"/><stop offset="1" stop-color="${th.a2 || '#FF9F43'}"/></linearGradient>`
     + `<linearGradient id="logo" x1="1" y1="0" x2="0" y2="1">${stops(TKP.instagram.logo)}</linearGradient>${th.stops ? `<linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${H + M}">${stops(th.stops)}</linearGradient>` : ''}</defs>`
     + `<rect width="${W}" height="${H + M}" fill="${bg}"/><rect x="${M}" y="${M}" width="${W - M * 2}" height="${H - M}" rx="28" fill="#fff"/>${out.join('')}</svg>`;
   const r = new Resvg(svg, { fitTo: { mode: 'zoom', value: 1.5 }, font: { fontBuffers: ttf, defaultFontFamily: 'Be Vietnam Pro' } });
@@ -140,27 +167,30 @@ export async function quoteTicket(q, inv, note = '', paid = null) {
   if (pay) { const b = await get(`https://img.vietqr.io/image/${inv.bin}-${encodeURIComponent(inv.acc)}-qr_only.png?amount=${Math.round(q.sell)}&addInfo=${encodeURIComponent(q.payCode)}&accountName=${encodeURIComponent(inv.holder || '')}`);
     if (b[0] !== 0x89 || b[1] !== 0x50) throw new Error('VietQR không trả ảnh PNG');
     qr = b64(b); }
-  return ticket({ shop: q.pageName || inv.shop, face: q.face, items, tag: paid ? 'Đã nhận tiền' : 'Báo giá', code: paid ? paid.code : '#' + q.payCode, label: paid ? 'Đã thanh toán' : 'Tổng cần thanh toán', big: money(q.sell),
+  return ticket({ shop: q.pageName || inv.shop, face: q.face, items, tag: paid ? 'Đã nhận tiền' : 'Báo giá', code: paid ? paid.code : '#' + q.payCode, label: paid ? 'Đã thanh toán' : 'Tổng cần thanh toán', big: money(q.sell), who,
+    steps: [['Báo giá', 'Thanh toán', ...(lines.every(vip) ? ['Kích hoạt', 'Bài mới tự lên'] : ['Đang chạy', 'Hoàn thành'])], paid ? 2 : 1],
     hello: paid ? `Shop nhận được tiền rồi nha ${who}, ${lines.every(vip) ? 'gói đang được kích hoạt' : 'đơn đang chạy'}!` : `Chào ${who}, shop gửi bạn báo giá nè!`,
-    main: ({ th, L, R, text, wrap, fit, box, badge }, y) => {
-      lines.slice(0, 12).forEach((l, i) => { const tx = badge(items[i], y + 16); y += 46; const pw = text(money(l.sell), R, y, TK.ink, 800, 28, 'right');
-        wrap(l.displayName || 'Dịch vụ', R - tx - pw - 20, 800, 28).forEach((t, j) => { if (j) y += 34; text(t, tx, y, TK.ink, 800, 28); });
-        y += 34; const qw = text(vip(l) ? `${vn(l.qty)} ${/comment|cmt|bình luận/i.test(l.displayName) ? 'bình luận' : 'like'} / bài mới` : 'SL ' + vn(l.qty), R, y, TK.gray, 600, 22, 'right'); if (l.link) text(fit(shortLink(l.link), R - tx - qw - 20, 600, 22), tx, y, th.c, 600, 22);
-        y += 18; box(L, y, R - L, 2, 0, TK.line); });
+    main: ({ th, L, R, text, wrap, width, fit, box, badge, sect, chip, row }, y) => { y = sect(lines.length > 1 ? `${lines.length} DỊCH VỤ` : 'DỊCH VỤ', y, th.c);
+      lines.slice(0, 12).forEach((l, i) => { const tx = badge(items[i], y + 16), col = TKC[tkIcon(items[i])] || TK.ink; y += 46; const pw = text(money(l.sell), R, y, TK.hot, 800, 28, 'right');
+        wrap(l.displayName || 'Dịch vụ', R - tx - pw - 20, 800, 28).forEach((t, j) => { if (j) y += 34; text(t, tx, y, col, 800, 28); });
+        const unit = LABEL[metricOf(l.displayName || '')], qty = vip(l) ? `${vn(l.qty)} ${/comment|cmt|bình luận/i.test(l.displayName) ? 'bình luận' : 'like'} / bài mới` : unit ? `${vn(l.qty)} ${unit}` : 'SL ' + vn(l.qty);
+        y += 36; if (l.link && text(fit(shortLink(l.link), R - tx, 600, 22), tx, y, th.c, 600, 22) > R - tx - width(qty, 800, 20) - 52) y += 38; // link dài: số lượng xuống dòng, không cắt link
+        chip(qty, R, y, col === TK.ink ? TK.navy : col); y += 22; box(L, y, R - L, 2, 0, TK.line); });
       if (lines.length > 12) text(`… và ${lines.length - 12} dịch vụ khác (xem trong tin nhắn nha)`, L, y += 38, TK.gray, 600, 22);
-      return y; },
-    stub: ({ th, L, R, out, text, whole, wrap, width, box, row }, y) => {
-      if (pay) { const rx = L + 282, rows = [['Ngân hàng', (BANKS.find(b => b[0] === String(inv.bin)) || [, String(inv.bin)])[1]], ['Số tài khoản', String(inv.acc)], inv.holder ? ['Chủ tài khoản', inv.holder] : null, ['Nội dung chuyển khoản', q.payCode]].filter(Boolean);
-        const bh = Math.max(252, rows.length * 64), qy = y + (bh - 252) / 2;
+      return lines.length > 1 ? row(`Tổng ${lines.length} dịch vụ`, money(q.sell), y + 42, TK.hot) : y; },
+    stub: ({ th, L, R, out, text, whole, wrap, width, box, row, rich, sect, bye }, y) => {
+      if (pay) { y = sect('QUÉT MÃ ĐỂ CHUYỂN KHOẢN', y - 14, TK.green) + 12; const rx = L + 270, tx = rx + 16;
+        const rows = [['Ngân hàng', (BANKS.find(b => b[0] === String(inv.bin)) || [, String(inv.bin)])[1], TK.navy], ['Số tài khoản', String(inv.acc), TK.hot], inv.holder ? ['Chủ tài khoản', inv.holder, TK.purple] : null, ['Số tiền', money(q.sell), TK.green], ['Nội dung chuyển khoản', q.payCode, TK.orange]].filter(Boolean);
+        const bh = Math.max(300, rows.length * 64), qy = y + (bh - 300) / 2;
         box(L + 2, qy + 2, 248, 248, 20, '#fff', th.c); out.push(`<image x="${L + 16}" y="${qy + 16}" width="220" height="220" xlink:href="data:image/png;base64,${qr}"/>`);
-        rows.forEach(([k, v], i) => { const ry = y + i * 64 + (bh - rows.length * 64) / 2, last = i === rows.length - 1; text(k, rx, ry + 20, TK.gray, 600, 20);
-          if (last) box(rx, ry + 26, Math.min(R - rx, width(v, 800, 26) + 24), 36, 8, TK.yellow);
-          whole(v, last ? rx + 12 : rx, ry + 52, TK.ink, 800, 26, R - rx - (last ? 24 : 0)); });
+        text('Quét bằng app ngân hàng', L + 126, qy + 284, TK.green, 700, 19, 'center');
+        rows.forEach(([k, v, col], i) => { const ry = y + i * 64 + (bh - rows.length * 64) / 2, last = i === rows.length - 1; box(rx, ry + 4, 5, 52, 2.5, col); text(k, tx, ry + 20, TK.gray, 600, 20);
+          if (last) box(tx, ry + 26, Math.min(R - tx, width(v, 800, 26) + 24), 36, 8, TK.yellow);
+          whole(v, last ? tx + 12 : tx, ry + 52, last ? TK.ink : col, 800, 26, R - tx - (last ? 24 : 0)); });
         y += bh + 10; }
-      y = row(paid ? 'Lên đơn lúc' : 'Hạn thanh toán', time(paid ? paid.at : q.expiresAt), y + 28) + 12;
-      if (note) { const nl = wrap('Lưu ý: ' + note, R - L - 36, 600, 20); y += 10; box(L, y, R - L, nl.length * 28 + 24, 14, '#FFF3C4'); nl.forEach((l, i) => text(l, L + 18, y + 33 + i * 28, TK.ink, 600, 20)); y += nl.length * 28 + 28; }
-      for (const l of wrap(paid ? `Cảm ơn ${who} đã ủng hộ shop` : 'Chuyển khoản xong nhắn shop một tiếng nha', R - L, 700, 22)) text(l, L, y += 32, th.c, 700, 22);
-      return y; } });
+      y = row(paid ? 'Lên đơn lúc' : 'Hạn thanh toán', time(paid ? paid.at : q.expiresAt), y + 28, paid ? TK.navy : TK.hot) + 12;
+      if (note) { const nl = wrap('Lưu ý: ' + note, R - L - 36, 600, 20); y += 10; box(L, y, R - L, nl.length * 28 + 24, 14, '#FFF3C4'); rich([['Lưu ý:', TK.orange], [' ' + note, TK.ink]], L + 18, y + 33, 600, 20, R - L - 36, 28); y += nl.length * 28 + 28; }
+      return bye(paid ? `Cảm ơn ${who} đã ủng hộ shop` : 'Chuyển khoản xong nhắn shop một tiếng nha', y); } });
 }
 
 // Báo hoàn thành. orders: [{ name, link, service, qty, got (đã lên), start, id, at (lúc xong) }]; đơn chạy một phần (got < qty) hiện đúng số đã lên, không ghi 100%.
@@ -168,24 +198,23 @@ export async function doneTicket({ shop, face, who = 'bạn', orders }) {
   const all = orders.map(o => ({ ...o, pct: o.qty ? Math.floor(o.got / o.qty * 100) : 100, full: o.got >= o.qty })), one = all.length === 1, full = all.every(m => m.full);
   const ids = [...new Set(all.map(o => o.id).filter(Boolean))], shown = all.slice(0, 12);
   return ticket({ shop, face, items: all, tag: 'Hoàn thành', code: ids.slice(0, 4).map(i => '#' + i).join(', ') + (ids.length > 4 ? ` +${ids.length - 4}` : ''), label: full ? 'Đã chạy đủ' : 'Đã chạy được',
-    big: Math.floor(all.reduce((t, m) => t + m.pct, 0) / all.length) + '%', hello: `Đơn của ${who} chạy xong rồi nha!`,
-    main: ({ th, L, R, out, text, wrap, fit, box, icon, badge, pill }, y) => {
+    big: Math.floor(all.reduce((t, m) => t + m.pct, 0) / all.length) + '%', hello: `Đơn của ${who} chạy xong rồi nha!`, who, steps: full ? [['Nhận đơn', 'Đang chạy', 'Hoàn thành'], 3] : null,
+    main: ({ th, L, R, out, text, wrap, fit, box, icon, badge, pill, sect, cells }, y) => { y = sect(one ? 'DỊCH VỤ' : `${all.length} DỊCH VỤ`, y, th.c);
       for (const m of shown) { const mt = tkPlat(m) ? TKP[tkPlat(m)] : th, sz = one ? 32 : 26, tx = one ? L : badge(m, y + 12);
         const sw = one ? 0 : pill(m.full ? 'Hoàn thành' : 'Một phần', R, y + 34, m.full ? '#fff' : TK.ink, m.full ? th.c : TK.yellow, 20) + 16;
-        for (const t of wrap(m.name, R - tx - sw, 800, sz)) text(t, tx, y += 36, TK.ink, 800, sz);
+        for (const t of wrap(m.name, R - tx - sw, 800, sz)) text(t, tx, y += 36, TKC[tkIcon(m)] || TK.ink, 800, sz);
         if (m.link) text(fit(shortLink(m.link), R - tx, 600, 22), tx, y += 32, th.c, 600, 22);
         y += 22; const w = R - L - 28, cx = L + 14 + w * m.pct / 100, k = tkIcon(m);
         box(L + 14, y + 27, w, 10, 5, mt.b); if (m.pct) box(L + 14, y + 27, w * m.pct / 100, 10, 5, mt.bar); box(cx - 32, y, 64, 64, 32, mt.a);
         if (k) icon(k, cx - 18, y + 14, 36, TK.ink); else out.push(`<path d="M${cx - 13} ${y + 33}l9 9l17 -19" fill="none" stroke="${TK.ink}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>`);
         y += 60;
-        if (!one) { y += 30; text(`${vn(m.got)} / ${vn(m.qty)}`, L, y, TK.ink, 800, 24); text(m.pct + '%', R, y, th.c, 800, 24, 'right'); y += 22; continue; }
-        if (m.start != null) { for (const [k2, v, x, al] of [['Ban đầu', m.start, L, 'left'], ['Hiện tại', m.start + m.got, 360, 'center'], ['Mục tiêu', m.start + m.qty, R, 'right']]) { text(k2, x, y + 36, TK.gray, 600, 22, al); text(vn(v), x, y + 74, TK.ink, 800, 32, al); } y += 84; }
+        if (!one) { y += 30; const dw = text(vn(m.got), L, y, TK.green, 800, 24); text(`/ ${vn(m.qty)}`, L + dw + 7, y, TK.gray, 800, 24); text(m.pct + '%', R, y, th.c, 800, 24, 'right'); y += 22; continue; }
+        if (m.start != null) y = cells([['Ban đầu', vn(m.start), TK.orange], ['Hiện tại', vn(m.start + m.got), TK.green], ['Mục tiêu', vn(m.start + m.qty), TK.purple]], y + 12) + 6;
       }
       if (all.length > shown.length) text(`… và ${all.length - shown.length} dịch vụ khác (xem trong tin nhắn nha)`, L, y += 38, TK.gray, 600, 22);
       return y; },
-    stub: ({ th, L, R, text, wrap, row }, y) => { const m = all[0];
-      if (one) y = row('Đã lên', `${vn(m.got)} / ${vn(m.qty)} ${LABEL[metricOf(m.name)] || ''}`, y + 26) + 18;
-      y = row('Xong lúc', time(Math.max(...all.map(o => o.at))), y + 28) + 18;
-      for (const l of wrap(`Cảm ơn ${who}, cần thêm cứ nhắn shop nha`, R - L, 700, 22)) text(l, L, y += 30, th.c, 700, 22);
-      return y; } });
+    stub: ({ row, bye }, y) => { const m = all[0];
+      if (one) y = row('Đã lên', `${vn(m.got)} / ${vn(m.qty)} ${LABEL[metricOf(m.name)] || ''}`, y + 26, TK.green) + 18;
+      y = row('Xong lúc', time(Math.max(...all.map(o => o.at))), y + 28, TK.navy) + 14;
+      return bye(`Cảm ơn ${who}, cần thêm cứ nhắn shop nha`, y); } });
 }
