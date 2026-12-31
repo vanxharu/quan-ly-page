@@ -1,0 +1,4 @@
+SỬA LỖI
+• Nhắn khách trạng thái đơn VIP like: **báo đúng tình trạng gói**
+Trước: tin chỉ nhắc lại gói đã mua, khách không biết bài nào đã lên like.
+Sau: tin ghi hạn gói còn bao nhiêu ngày, đã có mấy bài mới, mấy bài đủ like, kèm số like và link từng bài. App đo lại like trước khi soạn tin nên có thể chờ vài giây.
