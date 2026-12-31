@@ -56,7 +56,7 @@ const promoImageRules =
 const promoImageDayRules =
     ' Nhìn vào phải nhận ra ngay dịp {dịp}: ý tưởng chính dùng {gợi ý} ở tỉ lệ hoặc tình huống bất ngờ.';
 const everydayRule =
-    'Đây là bài thường ngày: chia sẻ điều hữu ích hoặc chuyện nghề, không rao bán, không nhắc giá hay khuyến mãi, trừ khi yêu cầu ở trên hoặc chủ đề nói khác. Bám vào một tình huống cụ thể, đời thường và chỉ ra ít nhất một cách làm áp dụng được ngay, không nói chung chung. Câu cuối trước hashtag là một lời mời nhắn tin cho Page thật nhẹ, gắn với chuyện vừa viết (mời kể trường hợp của mình, hỏi thêm hoặc nhờ góp ý), mỗi bài một cách nói; không kết bằng câu hỏi suông, không tự ghi link hay số điện thoại.';
+    'Đây là bài thường ngày: chia sẻ điều hữu ích hoặc chuyện nghề, không rao bán, không nhắc giá hay khuyến mãi, trừ khi yêu cầu ở trên hoặc chủ đề nói khác. Bám vào một tình huống cụ thể, đời thường và chỉ ra ít nhất một cách làm áp dụng được ngay, không nói chung chung. Riêng câu cuối trước hashtag phải là lời mời khách nhắn tin cho Page để tham khảo dịch vụ, nối tự nhiên từ chuyện vừa viết, mỗi bài một cách nói (ý mẫu: "Bạn cần tham khảo dịch vụ bên mình thì cứ nhắn tin cho Page nhé"). Trong câu đó chỉ gọi chung là "dịch vụ" hoặc "dịch vụ bên mình", không kể tên hay đoán Page có dịch vụ gì. Không thay bằng câu hỏi suông hay lời mời nhắn tin kể chuyện, tâm sự; không tự ghi link hay số điện thoại.';
 
 typedef PromoDay = ({String name, DateTime start, DateTime end});
 
