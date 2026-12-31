@@ -196,6 +196,25 @@ void main() {
     });
   });
 
+  test('báo giá: một tin có nút copy; dài quá 640 ký tự thì để link trong tin chữ', () async {
+    final msgs = <Map>[];
+    client = MockClient((r) async {
+      msgs.add((jsonDecode(r.body) as Map)['message']);
+      return http.Response('{"message_id":"m"}', 200);
+    });
+    final c = Conversation(page, '', '', '99', 'Lan', DateTime.now(), 0);
+    await sendQuoteText(c, quote({'paidAmount': 7500}));
+    final p = msgs.single['attachment']['payload'], b = p['buttons'].single;
+    expect(p['text'], contains('BẮT BUỘC ghi đúng: DVABC234'));
+    expect('${b['title']}'.length, lessThanOrEqualTo(20));
+    expect(Uri.parse(b['url']).queryParameters, {'b': 'MBBank', 'n': 'NGUYEN VAN A', 'a': '19012345678901234567', 'm': '30000', 'c': 'DVABC234'});
+    await sendQuoteText(c, quote({'lines': [for (var i = 0; i < 20; i++) l('Theo dõi trang cá nhân $i', 1000, 25000)]}));
+    expect(msgs.last['text'], contains('copy.html?'));
+    Cloud.data = {};
+    await sendQuoteText(c, quote());
+    expect(msgs.last['text'], isNot(contains('copy.html')));
+  });
+
   test('điền sẵn tài khoản từ kịch bản mẫu, chưa Lưu thì báo giá không dùng', () {
     expect(bankInText('Chuyển khoản:\nMBBank · STK 0123456 · TRAN THI B\nGhi đúng mã'), {'bin': '970422', 'acc': '0123456', 'holder': 'TRAN THI B'});
     expect(bankInText('không có'), isEmpty);

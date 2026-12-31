@@ -36,7 +36,7 @@ const quote=async()=>{sent=[];uploads=[];logs=[];conv.flow={order:{cart:[{pkg:'a
   // Phông tải không được: gửi ảnh QR trơn như trước, có ghi nhật ký.
   site=false;await quote();assert.match(sent[1].attachment.payload.url,/compact2\.png/);assert.equal(logs[0].detail.where,'quote_image');
   site=true;await quote();
-  assert.deepEqual(sent.map(m=>m.attachment?.payload.attachment_id||m.attachment?.type||'text'),['text','T1','template'],'chữ, ảnh vé, nút');
+  assert.deepEqual(sent.map(m=>m.attachment?.payload.attachment_id||m.attachment?.type||'text'),['template','T1','template'],'chữ có nút copy, ảnh vé, nút');
   assert.match(qrUrl,/amount=70000&addInfo=DV\w{6}&/,'QR đúng số tiền và mã');
   isPng(uploads[0].png);out('bao-gia',uploads[0].png);
   assert.match(faces.at(-1),/\/1\/picture\?width=200&access_token=pt$/,'ảnh đại diện đúng Page');

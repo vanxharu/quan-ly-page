@@ -4,7 +4,7 @@ const src=fs.readFileSync(__dirname+'/../../js/services.js','utf8').replace('App
 global.window={};global.MetaAIProtocol={};require('../../js/lib/pure.js');
 let drawn=[];
 const pen=()=>new Proxy({font:''},{get:(t,k)=>k in t?t[k]:k==='measureText'?s=>({width:String(s).length*Number(/ (\d+)px/.exec(t.font)[1])*.6}):k==='createLinearGradient'?()=>({addColorStop(){}}):k==='fillText'?s=>drawn.push(String(s)):()=>{},set:(t,k,v)=>(t[k]=v,true)});
-const ctx=vm.createContext({Path2D:class{},DB:{get:async(k,f)=>k==='shopOrdersV1'?[{id:'a',providerOrderId:'501'},{id:'b',warrantyFor:'a',providerOrderId:'900'}]:f,set:async()=>{}},App:{tab:()=>{},tabs:{},current:()=>'',pageById:()=>null,pageAvatarUrl:()=>''},Pure:window.Pure,window:{},setInterval:()=>{},setTimeout:()=>{},
+const ctx=vm.createContext({Path2D:class{},DB:{get:async(k,f)=>k==='shopOrdersV1'?[{id:'a',providerOrderId:'501'},{id:'b',warrantyFor:'a',providerOrderId:'900'}]:f,set:async()=>{}},App:{tab:()=>{},tabs:{},current:()=>'',pageById:()=>null,pageAvatarUrl:()=>''},Pure:window.Pure,window:{},setInterval:()=>{},setTimeout:()=>{},URLSearchParams,
   fetch:async()=>({ok:false}),money:v=>Math.round(v).toLocaleString('vi-VN')+'đ',fmtTime:()=>'05:52 23/12/2026',
   document:{fonts:{load:async()=>[]},createElement:()=>({getContext:pen,toDataURL:()=>'data:image/png;base64,'})},URL});
 vm.runInContext(src,ctx);
@@ -14,6 +14,9 @@ const draw=async(o,kind,inv={})=>{drawn=[];const r=await ctx.App.image({customer
   for(const s of [acc,'NGUYEN VAN A','DV1234','Còn phải trả','73.456.789đ','123.456.789đ'])assert.ok(q.t.has(s),'quote shows '+s);
   assert.equal(q.r.qrMissing,true,'QR load failure is reported');
   assert.ok(!(await draw({displayName:'Follow',qty:1,sell:5000},'paid',{bin:'970422',acc})).t.has(acc),'no bank details once paid');
+  // Link copy cho khách: chỉ khi còn phải thu tiền và đã có tài khoản; số tiền là phần còn thiếu.
+  {const o={payCode:'DV1234',displayName:'Follow',qty:1,sell:5000,paidAmount:2000,customer:{name:'Lan'}},inv={bin:'970422',acc:' 0123 ',holder:'A B'};
+  for(const f of ctx.App.text.slice(0,2)){assert.match(f(o,inv,'quote'),/copy\.html\?b=\w+&n=A\+B&a=0123&m=3000&c=DV1234(\n|$)/);assert.doesNotMatch(f(o,inv,'paid'),/copy\.html/);assert.doesNotMatch(f(o,{},'quote'),/copy\.html/);}}
   const ln=(remains,status)=>({displayName:'Like',qty:1000,order:{qty:1000,startCount:0,remains,status}});
   assert.ok((await draw({lines:[ln(0,'done'),ln(1,'shipping')]},'progress')).t.has('99%'),'not 100% while one order still runs');
   assert.ok((await draw({lines:[ln(0,'done'),ln(0,'done')]},'done')).t.has('Đã chạy đủ'));

@@ -1352,6 +1352,28 @@ String? doneNote(Map o) {
   return null;
 }
 
+/// Link trang copy.html: khách bấm là copy đúng số tài khoản, số tiền, nội dung CK (Messenger chỉ cho chép cả tin). '' = chưa có tài khoản.
+/// Cùng tham số với copyUrl ở js/services.js, server/fb-webhook.ts.
+String copyUrl(Map q) {
+  final inv = invoice, acc = '${inv['acc'] ?? ''}'.trim();
+  if (acc.isEmpty) return '';
+  return Uri.https('vanxharu.github.io', '/quan-ly-page/copy.html', {
+    'b': banks['${inv['bin']}'] ?? '', 'n': '${inv['holder'] ?? ''}', 'a': acc, 'm': '${quoteDue(q).round()}', 'c': '${q['payCode']}', //
+  }).toString();
+}
+
+/// Gửi tin báo giá kèm nút copy. Tin có nút tối đa 640 ký tự: báo giá dài hơn thì để link copy ở cuối tin chữ.
+Future<void> sendQuoteText(Conversation c, Map q) async {
+  final text = quoteText(q), url = copyUrl(q);
+  if (url.isEmpty) {
+    await sendTextTo(c, text);
+  } else if (text.length > 640) {
+    await sendTextTo(c, '$text\n📋 Bấm để copy số tài khoản, nội dung: $url');
+  } else {
+    await sendUrlButton(c, text, '📋 Copy STK + mã CK', url);
+  }
+}
+
 String quoteText(Map q) {
   final inv = invoice;
   // PC lưu ô trống là '' (không phải null) → kiểm tra rỗng như PC.
@@ -3404,7 +3426,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       await Cloud.saveList('quotes', upsert: [quote]);
       saved = true;
       _advance();
-      await sendTextTo(cust!, quoteText(quote));
+      await sendQuoteText(cust!, quote);
       _advance();
       await sendQuoteTicket(cust!, quote);
       await _finish();

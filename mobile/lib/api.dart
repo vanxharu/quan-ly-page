@@ -868,6 +868,24 @@ Future<void> sendImageUrl(Conversation c, String url) => fbPost('/${c.page.id}/m
   },
 });
 
+/// Tin chữ có một nút mở trang web ngay dưới tin ([text] ≤ 640 ký tự, [title] ≤ 20 ký tự).
+Future<void> sendUrlButton(Conversation c, String text, String title, String url) => fbPost('/${c.page.id}/messages', c.page.token, {
+  'recipient': {'id': c.customerId},
+  'messaging_type': 'RESPONSE',
+  'message': {
+    'attachment': {
+      'type': 'template',
+      'payload': {
+        'template_type': 'button',
+        'text': text,
+        'buttons': [
+          {'type': 'web_url', 'title': title, 'url': url},
+        ],
+      },
+    },
+  },
+});
+
 /// Gửi tin cho một khách theo PSID (gửi hàng loạt). Chỉ trong 24 giờ kể từ tin cuối của khách.
 /// test: tin "Gửi thử", gắn mã bot để máy chủ không cho bot im lặng 30 phút với chính bạn.
 Future<void> sendToPsid(FbPage page, String psid, String text, {bool test = false}) => _sendParts(page, psid, text, test: test);

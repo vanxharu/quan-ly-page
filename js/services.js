@@ -1522,6 +1522,9 @@
     if (kind !== 'progress') out.push(`• Tổng tiền: ${money(orderSell(o))}`);
     return out;
   }
+  // Link trang copy.html: khách bấm là copy đúng số tài khoản, số tiền, nội dung CK (Messenger chỉ cho chép cả tin). '' = chưa có tài khoản.
+  // Để dạng link vì Business Suite không gửi được tin có nút. Cùng tham số với copyUrl ở mobile/lib/baostar.dart, server/fb-webhook.ts.
+  const copyLine = (o, inv) => '📋 Bấm để copy số tài khoản, nội dung: https://vanxharu.github.io/quan-ly-page/copy.html?' + new URLSearchParams({ b: bankName(inv.bin) || '', n: inv.holder || '', a: String(inv.acc).trim(), m: String(amountDue(o)), c: payCode(o) });
   function invoiceText(o, inv, kind) {
     const q = qtyOf(o), name = o.displayName || o.items?.[0]?.name || 'Dịch vụ';
     const L = [`${kind === 'quote' && o.renewOf ? '🔔 GIA HẠN DỊCH VỤ' : KIND_TITLE[kind] || KIND_TITLE.new} ${docCode(o, kind)}`, HELLO(o, kind) || null,
@@ -1535,7 +1538,7 @@
       L.push(`⏰ Bạn thanh toán trước ${fmtTime(o.expiresAt)} giúp shop nha`);
     } else if (kind === 'paid') L.push(`• Đã thanh toán: ${money(o.paidAmount || orderSell(o))}`, `• Lên đơn lúc: ${fmtTime(o.at)}`, o.vipEnd ? `• Hạn sử dụng đến: ${fmtTime(o.vipEnd)}` : null, multi(o) ? null : `• Trạng thái: ${progressLine(o)}`);
     else L.push(`• Tạo lúc: ${fmtTime(o.at)}`, multi(o) ? null : `• Trạng thái: ${progressLine(o)}`);
-    if (hasPayBlock(kind) && inv.acc) L.push('', `💳 Chuyển khoản ${money(amountDue(o))} vào: ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)} (ghi đúng giúp shop để lên đơn nhanh nha)`);
+    if (hasPayBlock(kind) && inv.acc) L.push('', `💳 Chuyển khoản ${money(amountDue(o))} vào: ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)} (ghi đúng giúp shop để lên đơn nhanh nha)`, copyLine(o, inv));
     if (kind === 'quote') L.push('', '👉 Chuyển khoản xong nhắn shop một tiếng, shop lên đơn liền nha!');
     else if (kind === 'paid' || kind === 'new') L.push('', '💚 Cảm ơn bạn đã ủng hộ shop! Có gì cần cứ nhắn shop nha.');
     if (kind !== 'quote' && kind !== 'done' && allVip(o) && vipLive(o)) L.push('', '👉 Từ giờ ' + VIP_HOW + '.');
@@ -1551,7 +1554,7 @@
       kind === 'paid' ? `✅ Đã thanh toán: ${money(o.paidAmount || orderSell(o))}` : due ? `💰 Còn phải trả: ${money(amountDue(o))}` : `💰 Tổng: ${money(orderSell(o))}`];
     if (!multi(o) && isVipOrder(o)) L.push(`• Gói: ${vipQty(o)}`);
     L.push(...uidRows(o));
-    if (hasPayBlock(kind) && inv.acc) L.push(`💳 ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)}`);
+    if (hasPayBlock(kind) && inv.acc) L.push(`💳 ${bankName(inv.bin) || 'Ngân hàng'} · STK ${inv.acc}${inv.holder ? ' · ' + inv.holder : ''}`, `   Nội dung CK: ${payCode(o)}`, copyLine(o, inv));
     if (kind === 'quote') L.push(`⏰ Hạn: ${fmtTime(o.expiresAt)}`, 'Chuyển khoản xong nhắn shop nha!');
     else L.push(...(allVip(o) ? ['👉 Từ giờ ' + VIP_HOW + '.'] : []), 'Cảm ơn bạn đã ủng hộ shop 💚');
     return L.join('\n');
