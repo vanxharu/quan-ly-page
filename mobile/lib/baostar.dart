@@ -1318,8 +1318,8 @@ const vipHow = 'cứ đăng bài bình thường, bài mới sẽ tự lên ạ 
 /// Đơn Baostar chỉ chạy được một phần rồi dừng (status chung vẫn là 'done').
 bool isPartial(Map o) => '${o['svcStatus'] ?? ''}'.toLowerCase() == 'partial';
 
-/// Tin báo khách trạng thái một đơn.
-String orderStatusMsg(Map o) {
+/// Tin báo khách trạng thái một đơn. [vipPosts] = kết quả từng bài của gói VIP like (vipReport).
+String orderStatusMsg(Map o, {String vipPosts = ''}) {
   final id = o['providerOrderId'] != null ? ' #${o['providerOrderId']}' : '';
   final what = 'Dạ đơn$id (${custLabel(o)}) của mình';
   final uid = uidRows([o]).map((r) => '\n$r').join();
@@ -1330,8 +1330,9 @@ String orderStatusMsg(Map o) {
   }
   if (vipStatus(o) != null) {
     if (vipExpired(o)) return 'Dạ gói$id (${custLabel(o)}) của mình đã hết hạn ạ ⏰ Mình muốn gia hạn cứ nhắn shop nhé ❤️';
-    final run = vipStatus(o) == 'Đang chạy gói';
-    return 'Dạ gói$id (${custLabel(o)}) của mình ${run ? 'đang chạy ạ 🚀' : 'đang chờ kích hoạt ạ ⏳'}\n• Gói: ${vipFull(o)}\n${run ? 'Mình' : 'Kích hoạt xong mình'} $vipHow$uid';
+    final run = vipStatus(o) == 'Đang chạy gói', end = vipEndOf(o);
+    final until = !run || end == 0 ? '' : '\n• Hạn gói: đến ${shortDate(end).split(' ').first} (còn ${((end - now()) / 86400000).ceil()} ngày)';
+    return 'Dạ gói$id (${custLabel(o)}) của mình ${run ? 'đang chạy ạ 🚀' : 'đang chờ kích hoạt ạ ⏳'}\n• Gói: ${vipFull(o)}$until${vipPosts.isEmpty ? '' : '\n$vipPosts'}\n${run ? 'Mình' : 'Kích hoạt xong mình'} $vipHow$uid';
   }
   return switch (o['status']) {
     'done' => '$what đã HOÀN THÀNH rồi ạ ✅ Bạn kiểm tra giúp shop nhé, cần gì thêm cứ nhắn shop ạ ❤️',
