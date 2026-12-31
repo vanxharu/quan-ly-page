@@ -29,6 +29,7 @@ import 'testsend.dart';
 import 'taskbar.dart';
 import 'theme.dart';
 import 'update.dart';
+import 'vipposts.dart' show vipPostsPref;
 import 'watch.dart';
 
 const storage = FlutterSecureStorage();
@@ -221,6 +222,7 @@ bool isAccountPrefKey(String k) =>
     const {'convCache', 'postDraft', 'postDraftMeta', 'postBsSent', 'socialDraft', bankLogKey, 'gptAccount', 'adAccountId', ActivityLog.prefsKey}.contains(k) ||
     k.startsWith('msgs_') ||
     k.startsWith('chatx_') ||
+    k.startsWith(vipPostsPref) ||
     k.startsWith(orderUnsavedKey) ||
     k == Cloud.waitKey ||
     k.startsWith('testTo_');

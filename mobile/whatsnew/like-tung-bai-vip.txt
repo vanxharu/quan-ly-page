@@ -1,0 +1,5 @@
+TÍNH NĂNG MỚI
+• Đơn VIP like: nút **Thống kê like từng bài** trong chi tiết đơn. App đọc các bài khách đăng từ lúc mua gói và ghi từng bài đã lên bao nhiêu like, ví dụ 12/100, bài nào đủ, bài nào thiếu.
+• Bài thiếu like được tích sẵn. Bấm **Gửi Baostar bảo hành** là app mở trang Hỗ trợ của Baostar, soạn sẵn mã đơn, link từng bài và số like. Bạn xem lại rồi bấm gửi trên trang.
+• Lần đầu cần đăng nhập Facebook ngay trong màn này để xem được trang của khách. Page do bạn quản lý thì không cần.
+• Bài đăng chưa tới 3 giờ ghi "Mới đăng, chờ lên", chưa tính là thiếu. Bài vượt số bài mỗi ngày của gói được ghi riêng.
