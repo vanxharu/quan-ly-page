@@ -435,11 +435,12 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
     };
   } else if (kind == TicketKind.warranty) {
     final bu = items.length == 1 ? (o['bu'] ?? 0) as num : 0;
-    tag = 'Bảo hành';
+    final vip = o['vipPost'] != null; // tin tự gửi: không nhắc bảo hành
+    tag = vip ? 'Bù like' : 'Bảo hành';
     code = _codes(items.map((it) => it['providerOrderId']));
-    label = bu > 0 ? 'Shop bù thêm' : 'Đã nhận bảo hành';
-    big = bu > 0 ? '+${count(bu)}' : '${items.length} đơn';
-    hello = 'Shop đã nhận bảo hành đơn cho $who rồi nha!';
+    label = bu > 0 ? 'Shop bù thêm' : vip ? 'Shop bù like' : 'Đã nhận bảo hành';
+    big = bu > 0 ? '+${count(bu)}' : '${items.length} ${vip ? 'bài' : 'đơn'}';
+    hello = vip ? 'Shop đã lên thêm like bù cho $who rồi nha!' : 'Shop đã nhận bảo hành đơn cho $who rồi nha!';
     main = (p, y) {
       for (final it in items.take(12)) {
         final b = (it['bu'] ?? 0) as num, w = p.text(b > 0 ? '+${count(b)}' : 'Bù số tụt', _r, y + 46, _ink, 800, 26, align: 1), x = p.badge(it, y + 16);
@@ -454,7 +455,7 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
       p.text('Trạng thái', _l, y += 28, _gray, 600, 24);
       p.pill('Đang bù', y, _ink, _yellow, 22);
       p.row('Nhận lúc', _time(now()), y += 46);
-      return bye(p, y + 12, 'Bù xong shop báo bạn liền, cảm ơn $who nha');
+      return bye(p, y + 12, vip ? 'Like đang lên dần, cảm ơn $who nha' : 'Bù xong shop báo bạn liền, cảm ơn $who nha');
     };
   } else {
     final done = kind == TicketKind.done, one = items.length == 1;

@@ -1,0 +1,2 @@
+CẢI TIẾN
+• Lên gói lẻ bù cho bài VIP thiếu like: bấm lên đơn và đồng ý là xong, app **tự gửi khách tin báo kèm ảnh** khi đơn bù đã lên, không phải bấm gửi thêm. Bài nào chưa lên được đơn thì không nhắc trong tin.

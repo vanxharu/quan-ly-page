@@ -38,6 +38,7 @@ void main() {
   };
 
   late List<Map> calls;
+  final told = <String>[]; // chữ app nhắn khách
   late Map<String, dynamic> store;
   Future<void> open(WidgetTester t, List<Map> orders, http.Response Function(Map) baostar, {List<VipShort> vip = const []}) async {
     FlutterSecureStorage.setMockInitialValues({'baostarKey': 'k'});
@@ -67,6 +68,7 @@ void main() {
         calls.add(b);
         return baostar(b);
       }
+      if (r.url.path.endsWith('/messages') && (b['message'] as Map?)?['text'] != null) told.add('${b['message']['text']}');
       if (b['action'] == 'vault_set') applyParts(store, b['parts']);
       return http.Response(jsonEncode({'data': store}), 200, headers: head);
     });
@@ -106,9 +108,8 @@ void main() {
     expect([bu['vipPost'], orderSell(bu), isVipOrder(bu), bu['psid']], ['2', 0, false, 'U']);
     final marks = saved().singleWhere((x) => x['id'] == 'o1')['buPosts'] as Map;
     expect([(marks['1'] as num) > 0, marks['2']], [true, 0], reason: 'bài 1 chưa rõ thì vẫn phải cảnh báo dù bài 2 xong');
-    expect(find.textContaining('Bù 150 like'), findsOneWidget);
-    expect(find.textContaining(p1, findRichText: false), findsWidgets);
-    await t.tap(find.text('Không nhắn'));
-    await settle(t);
+    // Tự nhắn khách, chỉ kể bài đã lên đơn được, không nhắc bảo hành.
+    expect(find.text('Gửi khách'), findsNothing);
+    expect(told, [allOf(contains('Bù 150 like'), contains(p2), isNot(contains('30 like')), isNot(contains('bảo hành')))]);
   });
 }
