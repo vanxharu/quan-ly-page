@@ -172,7 +172,12 @@ class _LineEditState extends State<_LineEdit> {
             const Text('Lên lại vẫn dùng mã này và số tiền khách đã trả.', style: TextStyle(color: Bs.text2)),
             if (old.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(old, style: const TextStyle(color: Bs.red, fontSize: 13))),
             gap,
-            TextField(controller: link, keyboardType: TextInputType.url, onChanged: _linkChanged, decoration: const InputDecoration(labelText: 'Link')),
+            TextField(
+              controller: link,
+              keyboardType: TextInputType.url,
+              onChanged: _linkChanged,
+              decoration: InputDecoration(labelText: 'Link', suffixIcon: CopyPaste(link, onChanged: _linkChanged)),
+            ),
             gap,
             TextField(
               controller: uid,
@@ -180,6 +185,7 @@ class _LineEditState extends State<_LineEdit> {
               onChanged: (_) => setState(() => err = ''),
               decoration: InputDecoration(
                 labelText: 'UID',
+                suffixIcon: CopyPaste(uid, onChanged: (_) => setState(() => err = '')),
                 helperText: uid.text.trim().isNotEmpty
                     ? 'Baostar sẽ nhận UID này thay cho link.'
                     : _need

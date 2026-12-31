@@ -1,0 +1,2 @@
+TÍNH NĂNG MỚI
+• Đơn hàng: ô điền link và UID có thêm **nút Chép và nút Dán** ở cuối ô. Có ở Sửa đơn lỗi, tạo đơn mới, tạo đơn bù và hộp hỏi UID. Bấm Dán là thay luôn nội dung cũ; riêng ô nhập nhiều link thì thêm xuống dòng mới.
