@@ -67,7 +67,10 @@ class Cloud {
     return _loading = f;
   }
 
-  static Future<void> _load(String userToken, int gen) async {
+  /// Chỉ đọc bản lưu trên máy, không hỏi máy chủ bot (việc nền không tốn dung lượng Supabase, chạy được cả khi máy chủ khoá).
+  static Future<void> loadLocal(String userToken) => _local(userToken, _gen);
+
+  static Future<void> _local(String userToken, int gen) async {
     if (token != userToken) data = {};
     token = userToken;
     if (data.isEmpty) {
@@ -89,6 +92,11 @@ class Cloud {
     _wait = wait;
     uidWait = jsonDecode(p.getString('$_uidWaitKey:$id') ?? '{}') as Map;
     data = _withWait(data);
+  }
+
+  static Future<void> _load(String userToken, int gen) async {
+    await _local(userToken, gen);
+    if (gen != _gen) return;
     final r = await server('vault_get', {'userToken': userToken, 'have': _have()}, timeout: vaultTimeout);
     _merge(r['data'] as Map? ?? {}, userToken, gen);
     if (gen == _gen) _copyBank();

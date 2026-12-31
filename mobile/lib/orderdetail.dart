@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -100,7 +101,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
   Future<void> _loadVip() async {
     final posts = await savedVipPosts(o).catchError((_) => <VipPost>[]);
-    if (mounted && posts.isNotEmpty) setState(() => vipLine = vipSummary(vipStates(posts, vipPackages(o))));
+    if (mounted && posts.isNotEmpty) setState(() => vipLine = '${vipSummary(vipStates(posts, vipPackages(o)))} (đo ${shortDate(posts.map((p) => p.checkedAt).reduce(max))})');
   }
 
   void snack(String m) {

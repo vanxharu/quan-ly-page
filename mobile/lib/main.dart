@@ -19,7 +19,7 @@ import 'comments.dart';
 import 'goldtime.dart' show resyncPostReminders, syncPromoReminders;
 import 'more.dart';
 import 'assets.dart' show AssetsScreen, orderAskedPost;
-import 'notify.dart' show initNotify, launchData, launchNewPost, onBankTap, onNewPostTap, onPostReminderTap, onPromoTap;
+import 'notify.dart' show initNotify, launchData, launchNewPost, onBankTap, onNewPostTap, onPostReminderTap, onPromoTap, onVipTap;
 import 'post.dart' show PostScreen, loadZaloPhone;
 import 'posts.dart' show PostsScreen, postsKey;
 import 'pricelist.dart';
@@ -29,7 +29,7 @@ import 'testsend.dart';
 import 'taskbar.dart';
 import 'theme.dart';
 import 'update.dart';
-import 'vipposts.dart' show vipPostsPref;
+import 'vipposts.dart' show openVipPosts, scheduleVipNight, vipPostsPref;
 import 'watch.dart';
 
 const storage = FlutterSecureStorage();
@@ -112,7 +112,10 @@ class Session extends ChangeNotifier {
       await seedShopPrices().catchError((_) {});
       notifyListeners();
       checkPackageServers().catchError((_) {});
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      if (token != null) scheduleVipNight().ignore(); // máy chủ bot khoá vẫn hẹn: việc này chạy ngay trên máy
+    }
   }
 
   Future<void> signIn(String shortToken) async {
@@ -270,6 +273,7 @@ void main() {
   Watch.init(() => session.token);
   loadZaloPhone();
   onBankTap = () => navKey.currentState?.push(MaterialPageRoute(builder: (_) => const BankLogScreen()));
+  onVipTap = (d) => openVipPosts(d).ignore();
   onNewPostTap = (d, order) =>
       order ? orderAskedPost(d).catchError((_) {}) : navKey.currentState?.push(MaterialPageRoute(builder: (_) => const AssetsScreen()));
   session.restore().then((_) async {
@@ -277,10 +281,11 @@ void main() {
     // Mở app bằng thông báo nhắc lên bài (khi app đang tắt hẳn).
     try {
       await initNotify();
-      final type = session.token == null ? null : (await launchData())?['type'];
+      final data = session.token == null ? null : await launchData(), type = data?['type'];
       if (type == 'postReminder') onPostReminderTap?.call();
       if (type == 'promo') onPromoTap?.call();
       if (type == 'bankLog') onBankTap?.call();
+      if (type == 'vipShort') onVipTap?.call(data!);
       final np = session.token == null ? null : await launchNewPost();
       if (np != null) onNewPostTap?.call(np.$1, np.$2);
     } catch (_) {}

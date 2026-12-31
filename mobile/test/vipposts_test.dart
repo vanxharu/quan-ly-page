@@ -1,7 +1,7 @@
 // Gói VIP like: xếp loại từng bài theo gói, nội dung gửi Baostar, và cả vòng quét với trang Facebook giả.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:quanlypage/baostar.dart';
+import 'package:quanlypage/cloud.dart';
 import 'package:quanlypage/vipposts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -107,6 +107,38 @@ void main() {
     final old = [VipPost('4', 'L4', s(20) * 1000, likes: 9)];
     await scanVipPosts(FakeReader({home: {}}), uid, [o], old, (_) {}, () => false);
     expect(vipStates(old, [o]).values.single, VipState.unread);
+  });
+
+  test('tự quét 22:00: chỉ gói đang chạy tới lượt, mỗi trang một lần, báo bài thiếu chưa gửi, không quét lại trong cùng lượt', () async {
+    expect(lastTen(DateTime(2027, 1, 1, 9)), DateTime(2026, 12, 31, 22));
+    expect(lastTen(DateTime(2026, 12, 31, 22)), DateTime(2026, 12, 31, 22));
+    final n = DateTime(2026, 12, 31, 22, 1);
+    final o = vip();
+    expect(vipDue([o, vip(at: ms(31, 22, 1)), vip()..['status'] = 'cancelled', vip(at: DateTime(2026, 10, 1).millisecondsSinceEpoch)], {}, n), [o]);
+    expect(vipDue([o], {o['id']: ms(31, 22)}, n), isEmpty);
+    expect(vipDue([o], {o['id']: ms(30, 22, 5)}, n), [o]);
+
+    final old = DateTime.now().subtract(const Duration(days: 3)).millisecondsSinceEpoch;
+    final a = vip(at: old, qty: 60, id: '1'), b = vip(at: old, qty: 40, id: '2');
+    Cloud.data = {
+      'orders': {'at': 1, 'value': {'items': [a, b]}},
+    };
+    addTearDown(() => Cloud.data = {});
+    final r = FakeReader({
+      home: {
+        '1': {'at': DateTime.now().subtract(const Duration(hours: 10)).millisecondsSinceEpoch ~/ 1000, 'link': 'L1', 'likes': 60},
+      },
+      reels: {},
+    });
+    final told = <String>[];
+    Future<void> tell(Map o, int short) async => told.add('${o['id']}:$short');
+    await vipNight(reader: r, alert: tell);
+    expect(r.opened, [home, reels]);
+    expect(told, ['o1:1']);
+    expect((await savedVipPosts(b)).single.likes, 60);
+    await vipNight(reader: r, alert: tell);
+    expect(told.length, 1);
+    expect(r.opened.length, 2);
   });
 
   testWidgets('màn thống kê: chọn sẵn bài thiếu; Facebook chặn thì báo, không đòi đăng nhập', (t) async {
