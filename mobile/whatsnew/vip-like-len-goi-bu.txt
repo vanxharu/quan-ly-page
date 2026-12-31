@@ -1,0 +1,8 @@
+TÍNH NĂNG MỚI
+• Mở hội thoại của khách có gói VIP like là app **tự quét bài mới của khách**. Bài nào thiếu like thì hiện chữ đỏ ngay trên thanh đơn đang chạy, chạm vào để xem từng bài. Muốn quét lại thì bấm nút tải lại bên phải thanh đơn.
+• Thanh đơn VIP like hiện suốt thời hạn gói, không ẩn sau 7 ngày nữa.
+• Màn Like từng bài VIP: thêm nút **Lên gói lẻ bù**. Chọn bài đã gửi Baostar mà vẫn thiếu like, app điền sẵn link bài và số like còn thiếu để lên đơn bù ngay, khách không trả thêm tiền.
+• Lên xong app soạn sẵn tin báo khách kèm ảnh như lúc báo giá, bạn xem lại rồi bấm Gửi khách.
+• Máy chủ like lẻ chỉ cần chọn lần đầu, lần sau app nhớ. Bài đã lên gói bù có ghi mã đơn bù, không bị chọn lại.
+• Bài đã gửi Baostar quá một ngày mà vẫn thiếu thì lượt quét 22:00 nhắc lại.
+• Thẻ đơn VIP like ở đầu khung chat **hiện luôn kết quả các bài đã chạy**, ví dụ "2/2 bài đủ" hoặc "1 thiếu · 4/5 đủ", theo lần quét gần nhất.

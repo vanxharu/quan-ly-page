@@ -21,6 +21,7 @@ import 'taskbar.dart';
 import 'theme.dart';
 import 'push.dart';
 import 'ticket.dart';
+import 'vipposts.dart' show refreshVip;
 import 'warranty.dart';
 import 'watch.dart';
 
@@ -926,7 +927,11 @@ class _ChatScreenState extends State<ChatScreen> {
       } catch (_) {}
     });
     // Tiến độ đơn: hỏi Baostar lúc mở (chờ kho đơn tải xong) rồi mỗi phút khi app đang mở.
-    Future.delayed(const Duration(seconds: 3), () => mounted ? _syncOrders() : null);
+    Future.delayed(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      _syncOrders();
+      refreshVip(trackedOrders(c), () => !mounted).ignore();
+    });
     _orderPoll = Timer.periodic(const Duration(minutes: 1), (_) => appVisible && mounted ? _syncOrders() : null);
   }
 
@@ -939,6 +944,11 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_syncingOrders || session.token == null) return;
     final todo = trackedOrders(c);
     if (todo.isEmpty) return;
+    if (manual) {
+      refreshVip(todo, () => !mounted, force: true).catchError((e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Chưa đọc được bài của khách: ${friendlyError(e)}')));
+      });
+    }
     setState(() => _syncingOrders = true);
     try {
       final n = await syncOrderStatus(todo);
@@ -1734,7 +1744,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 Expanded(child: OrderProgressCard(os.first, onTap: () => open(os.first))),
                 ?toggle,
                 IconButton(
-                  tooltip: 'Cập nhật tiến độ đơn',
+                  tooltip: 'Cập nhật tiến độ đơn và like từng bài VIP',
                   visualDensity: VisualDensity.compact,
                   onPressed: _syncingOrders ? null : () => _syncOrders(manual: true),
                   icon: _syncingOrders

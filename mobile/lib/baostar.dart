@@ -18,6 +18,7 @@ import 'flows.dart' show sampleFlows;
 import 'main.dart';
 import 'taskbar.dart';
 import 'theme.dart';
+import 'vipposts.dart' show VipPostsNote, isVipLike, vipLive;
 import 'notify.dart' show bankAlert;
 import 'orderdetail.dart';
 import 'ticket.dart';
@@ -2341,11 +2342,18 @@ class OrderProgressCard extends StatelessWidget {
                     const SizedBox(height: 5),
                     // Gói VIP không có thanh tiến độ: ghi số like mỗi bài mới và hạn gói.
                     if (vip)
-                      Text(
-                        '${vipQty(o)}${end > 0 ? ' · đến ${shortDate(end).split(' ').first}' : ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Bs.text2),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${vipQty(o)}${end > 0 ? ' · đến ${shortDate(end).split(' ').first}' : ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Bs.text2),
+                            ),
+                          ),
+                          if (isVipLike(o)) VipPostsNote(o),
+                        ],
                       )
                     else Row(
                       children: [
@@ -2385,6 +2393,7 @@ List<Map> trackedOrders(Conversation c, {List<Map>? orders, int? at}) {
   return customerHistory(c.customerId, crmKey(c.page.id, c.customerName), quotes: const [], orders: orders ?? Cloud.items('orders'))
       .where((o) {
         if (o['warrantyFor'] != null) return false;
+        if (vipLive(o)) return true; // gói tháng: còn hạn thì vẫn theo dõi từng bài
         final created = ((o['at'] ?? 0) as num), ended = ((o['completedAt'] ?? 0) as num);
         return ['new', 'shipping'].contains(o['status'] ?? 'new') ? created > week : (ended > 0 ? ended : created) > day;
       })
