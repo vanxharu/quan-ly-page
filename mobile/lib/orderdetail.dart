@@ -33,15 +33,17 @@ Widget _who(Map o, String pic) {
   );
 }
 
-Widget _row(String label, String value, {Widget? trailing}) => Padding(
+Widget _row(String label, String value, {Widget? trailing, IconData? icon, Color color = Bs.blue, Color? ink}) => Padding(
   padding: const EdgeInsets.symmetric(vertical: 4),
   child: Row(
     children: [
-      SizedBox(
-        width: 96,
-        child: Text(label, style: const TextStyle(color: Bs.text2)),
-      ),
-      Expanded(child: SelectableText(value)),
+      if (icon != null) ...[BsIcon(icon, color: color, size: 28), const SizedBox(width: 10)],
+      if (label.isNotEmpty)
+        SizedBox(
+          width: icon == null ? 96 : 90,
+          child: Text(label, style: const TextStyle(color: Bs.text2)),
+        ),
+      Expanded(child: SelectableText(value, style: ink == null ? null : TextStyle(color: ink, fontWeight: FontWeight.w600))),
       ?trailing,
     ],
   ),
@@ -53,21 +55,53 @@ void _copy(BuildContext context, String text) {
 }
 
 Widget _linkRow(BuildContext context, String link) => _row(
-  'Link',
+  '',
   link,
+  icon: Icons.link,
+  ink: Bs.blueDark,
   trailing: Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      IconButton(tooltip: 'Chép link', icon: const Icon(Icons.copy, size: 20), onPressed: () => _copy(context, link)),
+      IconButton(tooltip: 'Chép link', icon: const Icon(Icons.copy, size: 20, color: Bs.blue), onPressed: () => _copy(context, link)),
       if (const {'http', 'https'}.contains(Uri.tryParse(link)?.scheme)) // link do khách gửi: không mở intent:, tel:…
         IconButton(
           tooltip: 'Mở link',
-          icon: const Icon(Icons.open_in_new, size: 20),
+          icon: const Icon(Icons.open_in_new, size: 20, color: Bs.blue),
           onPressed: () => launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication),
         ),
     ],
   ),
 );
+
+/// Nền đầu màn theo màu trạng thái: đủ đậm cho chữ trắng, riêng vàng thì sáng và dùng chữ đậm.
+List<Color> _headGrad(Color status) => switch (status) {
+  Bs.green => Bs.gradMoney,
+  Bs.red => const [Color(0xFFB3152F), Bs.red],
+  Bs.amber => const [Color(0xFFFFD54F), Color(0xFFFFE79A)],
+  _ => const [Bs.blueDark, Bs.blue],
+};
+
+/// Ô tiền có nền màu (bán, gốc, lãi); số dài thì thu nhỏ chữ, không xuống dòng.
+Widget _moneyTile(String label, num v, Color ink, Color bg) => Expanded(
+  child: Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+    decoration: BoxDecoration(color: bg, borderRadius: Bs.radius),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: TextStyle(fontSize: 12, color: ink)),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SelectableText(money(v), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: ink)),
+        ),
+      ],
+    ),
+  ),
+);
+
+/// Nút phụ nền nhạt có màu riêng, để phân biệt các việc trên cùng màn.
+ButtonStyle _tint(Color ink, Color bg) => FilledButton.styleFrom(backgroundColor: bg, foregroundColor: ink);
 
 final refillDone = RegExp(r'^(completed|rejected|canceled|cancelled|error)$', caseSensitive: false);
 String refillVi(String s) => switch (s.toLowerCase()) {
@@ -92,6 +126,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   bool busy = false;
   Map get o => widget.o;
   String vipLine = ''; // kết quả đo like từng bài lần gần nhất
+  bool vipShort = false; // có bài thiếu like: tô đỏ
 
   @override
   void initState() {
@@ -101,7 +136,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
   Future<void> _loadVip() async {
     final posts = await savedVipPosts(o).catchError((_) => <VipPost>[]);
-    if (mounted && posts.isNotEmpty) setState(() => vipLine = '${vipSummary(vipStates(posts, vipPackages(o)))} (đo ${shortDate(posts.map((p) => p.checkedAt).reduce(max))})');
+    if (!mounted || posts.isEmpty) return;
+    final states = vipStates(posts, vipPackages(o));
+    setState(() {
+      vipLine = '${vipSummary(states)} (đo ${shortDate(posts.map((p) => p.checkedAt).reduce(max))})';
+      vipShort = states.containsValue(VipState.short);
+    });
   }
 
   void snack(String m) {
@@ -244,6 +284,65 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
   bool _refillUnsure = false; // lần gửi bảo hành trước mất kết nối, chưa rõ Baostar đã nhận
 
+  /// Đầu màn: khách và trạng thái trên nền màu của trạng thái.
+  Widget _head(Color color, String? vip) {
+    final name = '${o['customer']?['name'] ?? ''}'.isEmpty ? 'Khách' : '${o['customer']['name']}', page = '${o['pageName'] ?? ''}';
+    final light = color == Bs.amber, ink = light ? Bs.text : Colors.white;
+    final grad = _headGrad(color), dur = Motion.off(context) ? Duration.zero : Motion.normal;
+    // Gói VIP: "bắt đầu / còn" của Baostar không có nghĩa, mỗi bài mới tính riêng.
+    final note = vip != null
+        ? const {'Chờ kích hoạt': 'Baostar chưa báo gói đã chạy', 'Đang chạy gói': 'tự tăng khi có bài mới'}[vip] ?? ''
+        : [if (o['startCount'] != null) 'bắt đầu ${o['startCount']}', if (o['remains'] != null) 'còn ${o['remains']}'].join(' · ');
+    // Đổi trạng thái thì màu nền chuyển dần, không nháy.
+    return AnimatedContainer(
+      duration: dur,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(gradient: LinearGradient(colors: grad), borderRadius: BorderRadius.circular(12)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(2),
+                decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                child: avatar(widget.pic, name, r: 26),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: ink)),
+                    if (page.isNotEmpty) Text('Chốt ở $page', style: TextStyle(fontSize: 13, color: ink)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                child: AnimatedDefaultTextStyle(
+                  duration: dur,
+                  style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: light ? Bs.amberDark : grad.first, fontWeight: FontWeight.w700),
+                  child: Text(orderStatusVi(o)),
+                ),
+              ),
+              if (note.isNotEmpty) Text(note, style: TextStyle(color: ink)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final st = '${o['svcStatus'] ?? o['status'] ?? ''}', color = statusColor(st), sell = orderSell(o), cost = orderCost(o);
@@ -260,64 +359,84 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
-          _who(o, widget.pic),
-          Row(
+          _head(color, vip),
+          const SizedBox(height: 12),
+          BsGroup(
+            margin: EdgeInsets.zero,
+            padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
             children: [
-              platformLogo('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}', size: 24),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(service, style: const TextStyle(fontWeight: FontWeight.w600)),
+              Row(
+                children: [
+                  platformLogo('$service ${o['serviceName'] ?? ''} ${o['link'] ?? ''}', size: 28),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(service, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                  ),
+                ],
               ),
+              const SizedBox(height: 4),
+              if ('${o['link'] ?? ''}'.isNotEmpty) _linkRow(context, '${o['link']}'),
+              if (isVipOrder(o))
+                _row('Gói', vipFull(o, months: false), icon: Icons.inventory_2_outlined, color: Bs.teal)
+              else
+                _row('Số lượng', count(orderQty(o)), icon: Icons.tag, color: Bs.teal),
+              if (end > 0)
+                _row(
+                  'Hạn gói',
+                  '${shortDate(end)}${days > 0 ? ' · còn $days ngày' : ''}',
+                  icon: Icons.event_outlined,
+                  color: days > 3 ? Bs.green : Bs.red,
+                  ink: days > 3 ? Bs.greenDark : Bs.red,
+                ),
             ],
           ),
-          const SizedBox(height: 8),
-          if ('${o['link'] ?? ''}'.isNotEmpty) _linkRow(context, '${o['link']}'),
-          if (isVipOrder(o)) _row('Gói', vipFull(o, months: false)) else _row('Số lượng', count(orderQty(o))),
-          if (end > 0) _row('Hạn gói', '${shortDate(end)}${days > 0 ? ' · còn $days ngày' : ''}'),
-          if (isOwnOrder(o))
-            _row('Tiền gốc', '${money(cost)} · tài sản của tôi')
-          else ...[
-            _row('Bán / gốc', '${money(sell)} / ${money(cost)}'),
-            _row('Lãi', money(sell - cost)),
-          ],
-          if (hasId)
-            _row(
-              'Mã Baostar',
-              '#${o['providerOrderId']}',
-              trailing: IconButton(icon: const Icon(Icons.copy, size: 20), onPressed: () => _copy(context, '${o['providerOrderId']}')),
-            ),
-          if ('${o['payCode'] ?? ''}'.isNotEmpty) _row('Mã CK', '${o['payCode']}'),
-          _row('Ngày tạo', shortDate(o['at'])),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Row(
             children: [
-              // Đổi trạng thái thì màu nhãn chuyển dần, không nháy.
-              AnimatedContainer(
-                duration: Motion.off(context) ? Duration.zero : Motion.normal,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(12)),
-                child: AnimatedDefaultTextStyle(
-                  duration: Motion.off(context) ? Duration.zero : Motion.normal,
-                  style: TextStyle(color: color, fontWeight: FontWeight.w700),
-                  child: Text(orderStatusVi(o)),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  // Gói VIP: "bắt đầu / còn" của Baostar không có nghĩa, mỗi bài mới tính riêng.
-                  vip != null
-                      ? const {'Chờ kích hoạt': 'Baostar chưa báo gói đã chạy', 'Đang chạy gói': 'tự tăng khi có bài mới'}[vip] ?? ''
-                      : [if (o['startCount'] != null) 'bắt đầu ${o['startCount']}', if (o['remains'] != null) 'còn ${o['remains']}'].join(' · '),
-                  style: const TextStyle(color: Bs.text2),
-                ),
-              ),
+              if (isOwnOrder(o))
+                _moneyTile('Tiền gốc · tài sản của tôi', cost, Bs.amberDark, Bs.amberSoft)
+              else ...[
+                _moneyTile('Bán', sell, Bs.blueDark, Bs.blueSoft),
+                const SizedBox(width: 8),
+                _moneyTile('Gốc', cost, Bs.amberDark, Bs.amberSoft),
+                const SizedBox(width: 8),
+                _moneyTile('Lãi', sell - cost, sell < cost ? Bs.red : Bs.greenDark, sell < cost ? Bs.redSoft : Bs.greenSoft),
+              ],
             ],
           ),
-          if (doneNote(o) != null) _row('Báo khách', doneNote(o)!),
-          for (final r in refills) _row('Bảo hành', 'Mã ${r['id']} · ${refillVi('${r['status'] ?? ''}')} · ${shortDate(r['at'])}'),
-          if (o['supportAt'] != null) _row('Hỗ trợ', 'Đã gửi Baostar lúc ${shortDate(o['supportAt'])}'),
-          if (vipLine.isNotEmpty) _row('Like từng bài', vipLine),
+          const SizedBox(height: 12),
+          BsGroup(
+            margin: EdgeInsets.zero,
+            padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+            children: [
+              if (hasId)
+                _row(
+                  'Mã Baostar',
+                  '#${o['providerOrderId']}',
+                  icon: Icons.receipt_long_outlined,
+                  trailing: IconButton(
+                    tooltip: 'Chép mã',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.copy, size: 20, color: Bs.blue),
+                    onPressed: () => _copy(context, '${o['providerOrderId']}'),
+                  ),
+                ),
+              if ('${o['payCode'] ?? ''}'.isNotEmpty) _row('Mã CK', '${o['payCode']}', icon: Icons.payments_outlined, color: Bs.green),
+              _row('Ngày tạo', shortDate(o['at']), icon: Icons.schedule, color: Bs.teal),
+              if (doneNote(o) != null) _row('Báo khách', doneNote(o)!, icon: Icons.mark_chat_read_outlined, color: Bs.green),
+              for (final r in refills)
+                _row('Bảo hành', 'Mã ${r['id']} · ${refillVi('${r['status'] ?? ''}')} · ${shortDate(r['at'])}', icon: Icons.shield_outlined, color: Bs.green),
+              if (o['supportAt'] != null) _row('Hỗ trợ', 'Đã gửi Baostar lúc ${shortDate(o['supportAt'])}', icon: Icons.support_agent, color: Bs.amberDark),
+              if (vipLine.isNotEmpty)
+                _row(
+                  'Like từng bài',
+                  vipLine,
+                  icon: Icons.thumb_up_outlined,
+                  color: vipShort ? Bs.red : Bs.green,
+                  ink: vipShort ? Bs.red : Bs.greenDark,
+                ),
+            ],
+          ),
           const SizedBox(height: 16),
           if (hasId && vip != null && isVipLike(o)) ...[
             FilledButton.icon(
@@ -329,16 +448,23 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           ],
           if (hasId)
             FilledButton.tonalIcon(
+              style: _tint(Bs.blueDark, const Color(0xFFD6E6FF)),
               onPressed: busy ? null : () => run(updateStatus).then((_) => mounted ? setState(() {}) : null),
               icon: const Icon(Icons.sync),
               label: const Text('Cập nhật trạng thái'),
             ),
           const SizedBox(height: 8),
-          FilledButton.icon(onPressed: busy || conv == null ? null : tell, icon: const Icon(Icons.send), label: const Text('Nhắn khách trạng thái đơn')),
+          FilledButton.icon(
+            style: _tint(Colors.white, Bs.greenDark),
+            onPressed: busy || conv == null ? null : tell,
+            icon: const Icon(Icons.send),
+            label: const Text('Nhắn khách trạng thái đơn'),
+          ),
           if (conv == null) const Text('Đơn không có khách Messenger (tạo ở PC hoặc khách lẻ).', style: TextStyle(fontSize: 12, color: Bs.text2)),
           if (hasId && o['status'] != 'cancelled') ...[
             const SizedBox(height: 8),
-            OutlinedButton.icon(
+            FilledButton.icon(
+              style: _tint(Bs.amberDark, const Color(0xFFFFEBA8)),
               onPressed: busy
                   ? null
                   : () => askSupport(context, [o])
@@ -350,7 +476,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           ],
           if (hasId && o['refillable'] == true && o['status'] != 'cancelled') ...[
             const SizedBox(height: 8),
-            OutlinedButton.icon(onPressed: busy ? null : refill, icon: const Icon(Icons.shield_outlined), label: const Text('Bảo hành (refill)')),
+            FilledButton.icon(
+              style: _tint(Bs.greenDark, const Color(0xFFCDEBD5)),
+              onPressed: busy ? null : refill,
+              icon: const Icon(Icons.shield_outlined),
+              label: const Text('Bảo hành (refill)'),
+            ),
           ],
         ],
       ),
