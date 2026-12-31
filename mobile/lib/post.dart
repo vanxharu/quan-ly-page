@@ -647,8 +647,9 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   }
 
   /// Đặt ảnh mới (ChatGPT; null = bỏ hết ảnh) và lưu nháp. Thay toàn bộ ảnh đang chọn bằng ảnh này.
-  void setImage(Uint8List? img, [String name = 'bai-viet.jpg']) {
-    setState(() => images = img == null ? [] : [(bytes: img, name: name)]);
+  /// [rest]: các ảnh giữ lại sau ảnh mới (Tạo lại ảnh chỉ thay ảnh đầu).
+  void setImage(Uint8List? img, [String name = 'bai-viet.jpg', List<PostImage> rest = const []]) {
+    setState(() => images = img == null ? [] : [(bytes: img, name: name), ...rest]);
     saveDraftSoon();
   }
 
@@ -700,13 +701,15 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   String get pageName => session.pages.where((p) => chosen.contains(p.id)).map((p) => p.name).firstOrNull ?? '';
 
   /// [what]: "text" viết bài, "image" tạo ảnh cho bài đang có, "both" viết bài rồi tạo ảnh.
-  Future<void> runGpt(String what) async {
+  /// [keepRest]: ảnh mới chỉ thay ảnh đầu, giữ các ảnh còn lại.
+  Future<void> runGpt(String what, {bool keepRest = false}) async {
     if (gptBusy.isNotEmpty || busy) return;
     if (gpt.useApi && gpt.apiKey.trim().isEmpty && !(what == 'image' && gpt.cloudImage)) {
       await openGptSettings(needKey: true);
       if (!mounted || gpt.useApi && gpt.apiKey.trim().isEmpty) return;
     }
     if (promo.missing case final m?) return toast(m);
+    final rest = keepRest ? images.skip(1).toList() : const <PostImage>[];
     final offer = promo.take(); // chụp trước: cài đặt AI có thể được nạp lại trong lúc đang tạo
     if (what == 'image' && text.text.trim().isEmpty) return toast('Viết hoặc tạo bài trước, ảnh sẽ vẽ theo nội dung bài.');
     if (what != 'image' && text.text.trim().isNotEmpty) {
@@ -741,9 +744,9 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       await refreshAccount();
       if (r == null) return;
       if (r.text != null) await rememberAiPost(r.text!);
-      if (!mounted) return _stash(r.text, r.image);
+      if (!mounted) return _stash(r.text, r.image, rest);
       if (r.text != null) applyGptText(r.text!);
-      if (r.image != null) setImage(r.image, 'chatgpt.jpg');
+      if (r.image != null) setImage(r.image, 'chatgpt.jpg', rest);
       setState(() {});
       // Ảnh vẽ bằng Cloudflare: ChatGPT chỉ viết bài, xong thì vẽ tiếp ngay tại đây.
       if (what == 'both' && gpt.cloudImage && r.text != null) return runGpt('image');
@@ -781,9 +784,9 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         await GptWebScreenBg.update('Đang tạo ảnh…');
         final img = await gptMakeImage(gpt..promo = offer, body);
         if (mounted) {
-          setImage(img, isPng(img) ? 'chatgpt.png' : 'chatgpt.jpg');
+          setImage(img, isPng(img) ? 'chatgpt.png' : 'chatgpt.jpg', rest);
         } else {
-          await _stash(null, img);
+          await _stash(null, img, rest);
         }
       }
       done = what == 'both'
@@ -802,6 +805,42 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Tạo lại riêng bài ("text") hoặc riêng ảnh ("image") của bài đang soạn; xong thì cho lấy lại bản cũ.
+  Future<void> redo(String what) async {
+    final oldText = _editing, oldBy = by == null ? null : {...by!}, oldCur = cur, oldImages = images;
+    await runGpt(what, keepRest: true);
+    if (!mounted) return;
+    final newText = text.text != oldText.post, newImage = !identical(images, oldImages);
+    if (!newText && !newImage) return; // huỷ hoặc lỗi: bản cũ còn nguyên
+    if (newImage && oldImages.isEmpty) return; // ảnh đầu tiên, không có bản cũ để lấy lại
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 15),
+          persist: false,
+          content: Text(newText ? 'Đã có bài mới.${images.isEmpty ? '' : ' Ảnh vẫn theo bài cũ, bấm Tạo lại ảnh nếu cần.'}' : 'Đã có ảnh mới.'),
+          action: SnackBarAction(
+            label: newText ? 'Lấy lại bài cũ' : 'Lấy lại ảnh cũ',
+            onPressed: () {
+              if (!mounted || busy || gptBusy.isNotEmpty) return;
+              setState(() {
+                if (newText) {
+                  by = oldBy;
+                  cur = oldCur;
+                  text.text = oldText.post;
+                  setComments(oldText.comments);
+                } else {
+                  images = oldImages;
+                }
+              });
+              saveDraftSoon();
+            },
+          ),
+        ),
+      );
+  }
+
   static Future<void> _editMeta(SharedPreferences p, Map change) async {
     Map m = {};
     try {
@@ -811,7 +850,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
   }
 
   /// Đã rời màn hình khi ChatGPT làm xong: cất bài / ảnh vào nháp, mở lại Đăng bài là thấy.
-  Future<void> _stash(String? t, Uint8List? img) async {
+  Future<void> _stash(String? t, Uint8List? img, [List<PostImage> rest = const []]) async {
     if (t != null) {
       final p = await SharedPreferences.getInstance();
       final r = _readAnswer(t);
@@ -821,7 +860,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         ..._byMeta(r.by, nets.firstOrNull ?? 'facebook'),
       });
     }
-    if (img != null) await writeDraftImages(await _draftDir(), [img]);
+    if (img != null) await writeDraftImages(await _draftDir(), [img, for (final i in rest) i.bytes]);
   }
 
   /// [needKey]: mở vì bấm tạo bài mà thiếu khoá OpenAI, nói rõ ngay khi mở.
@@ -1662,6 +1701,18 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     ),
   );
 
+  /// Thanh tiến trình: "Bài + ảnh" chia đôi (viết bài nửa đầu, vẽ ảnh nửa sau).
+  Widget gptProgress() => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: TimedProgress(
+      key: ValueKey(gptBusy),
+      from: gptBusy == 'image' && gptWhat == 'both' ? 0.5 : 0,
+      to: gptWhat == 'both' && gptBusy != 'image' ? 0.5 : 1,
+      typical: gptBusy == 'image' ? const Duration(seconds: 60) : const Duration(seconds: 20),
+      label: gptBusy == 'image' ? (gpt.cloudImage ? 'Đang vẽ ảnh (có thể tới 2 phút)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : '${gpt.cloudText ? 'Cloudflare' : 'ChatGPT'} đang viết bài…',
+    ),
+  );
+
   /// Ô ý tưởng + nút to để ChatGPT viết bài và vẽ ảnh.
   List<Widget> ideaBox(bool lock) => [
     PromoPicker(promo, lock: lock),
@@ -1698,17 +1749,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
         ],
       )
     else
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        // Thanh tiến trình: "Bài + ảnh" chia đôi (viết bài nửa đầu, vẽ ảnh nửa sau).
-        child: TimedProgress(
-          key: ValueKey(gptBusy),
-          from: gptBusy == 'image' && gptWhat == 'both' ? 0.5 : 0,
-          to: gptWhat == 'both' && gptBusy != 'image' ? 0.5 : 1,
-          typical: gptBusy == 'image' ? const Duration(seconds: 60) : const Duration(seconds: 20),
-          label: gptBusy == 'image' ? (gpt.cloudImage ? 'Đang vẽ ảnh (có thể tới 2 phút)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : '${gpt.cloudText ? 'Cloudflare' : 'ChatGPT'} đang viết bài…',
-        ),
-      ),
+      gptProgress(),
     const CfLivePanel(),
   ];
 
@@ -1957,6 +1998,20 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
           ),
           const SizedBox(height: 8),
           imageStrip(lock),
+          if (gptBusy.isNotEmpty)
+            gptProgress() // đang cuộn ở dưới vẫn thấy AI đang làm
+          else if (text.text.trim().isNotEmpty)
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton.icon(onPressed: lock ? null : () => redo('text'), icon: const Icon(Icons.refresh, size: 20), label: const Text('Tạo lại bài')),
+                TextButton.icon(
+                  onPressed: lock ? null : () => redo('image'),
+                  icon: const Icon(Icons.image_outlined, size: 20),
+                  label: Text(images.isEmpty ? 'Tạo ảnh cho bài' : images.length > 1 ? 'Tạo lại ảnh đầu' : 'Tạo lại ảnh'),
+                ),
+              ],
+            ),
           if (viaBs && images.length > 1)
             const Padding(
               padding: EdgeInsets.only(top: 4),

@@ -62,8 +62,8 @@ void main() {
 
     await t.runAsync(
       () => writeDraftDir(Directory('${dir.path}/bulk-draft'), [
-        (page: '111', text: 'Bài một', image: null, at: null, want: false, unsure: false),
-        (page: '222', text: 'Bài hai', image: null, at: null, want: false, unsure: false),
+        (page: '111', text: 'Bài một', image: null, at: null, want: false, unsure: false, topic: ''),
+        (page: '222', text: 'Bài hai', image: null, at: null, want: false, unsure: false, topic: ''),
       ]),
     );
     var instant = false;

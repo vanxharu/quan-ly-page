@@ -1,0 +1,4 @@
+TÍNH NĂNG MỚI
+• Đăng bài: dưới ô ảnh có nút **Tạo lại bài** và **Tạo lại ảnh**. Bài không ưng thì viết lại riêng bài, ảnh không ưng thì vẽ lại riêng ảnh. Có nhiều ảnh thì chỉ thay ảnh đầu, các ảnh khác giữ nguyên.
+• Tạo nhiều bài: **mỗi bài có nút tạo lại riêng**, theo đúng chủ đề đã giao cho bài đó, các bài khác không đổi.
+• Tạo lại xong có nút **Lấy lại bài cũ** / **Lấy lại ảnh cũ** hiện trong 15 giây. Tạo lại bị lỗi thì bài và ảnh cũ vẫn còn nguyên.

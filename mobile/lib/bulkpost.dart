@@ -34,6 +34,7 @@ class BulkItem {
   String error = '';
   // Bài tạo khi bật "Tạo ảnh": chưa có ảnh (tạo ảnh lỗi) thì không cho hẹn, tránh lên bài thiếu ảnh.
   bool wantImage = false;
+  String topic = ''; // chủ đề đã giao cho AI, dùng lại khi bấm Tạo lại bài
   bool unsure = false; // lần đăng trước rớt mạng, bài có thể đã lên: hỏi kỹ trước khi đăng lại
   BulkItem(this.page, String t, {this.image, this.at}) : text = TextEditingController(text: t);
 }
@@ -324,7 +325,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
 
   Future<void> saveDraft() {
     if (!_draftLoaded) return bulkDraftSaving;
-    final snap = <DraftRow>[for (final i in items) (page: i.page.id, text: i.text.text, image: i.image, at: i.at, want: i.wantImage, unsure: i.unsure), ..._otherPages];
+    final snap = <DraftRow>[for (final i in items) (page: i.page.id, text: i.text.text, image: i.image, at: i.at, want: i.wantImage, unsure: i.unsure, topic: i.topic), ..._otherPages];
     return bulkDraftSaving = bulkDraftSaving.then((_) async => writeDraftDir(await _dir(), snap, keep: session.token != null));
   }
 
@@ -352,7 +353,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         if (page == null) {
           _otherPages.add(r);
         } else {
-          out.add(BulkItem(page, r.text, image: r.image, at: r.at)..wantImage = r.want..unsure = r.unsure);
+          out.add(BulkItem(page, r.text, image: r.image, at: r.at)..wantImage = r.want..unsure = r.unsure..topic = r.topic);
         }
       }
       if (mounted && out.isNotEmpty) setState(() => items.insertAll(0, out));
@@ -480,7 +481,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         if (text == null || text.trim().isEmpty) continue;
         if (!mounted) {
           // Đã rời màn khi bài đang tạo xong: cất bài (chữ + ảnh) vào nháp, mở lại Tạo nhiều bài là thấy; không tạo bài kế tiếp.
-          final row = (page: job.page.id, text: text.trim(), image: image, at: nextFreeSlot(job.page.id), want: withImage, unsure: false);
+          final row = (page: job.page.id, text: text.trim(), image: image, at: nextFreeSlot(job.page.id), want: withImage, unsure: false, topic: topic);
           made++;
           await (bulkDraftSaving = bulkDraftSaving.then((_) async {
             final d = await _dir();
@@ -490,7 +491,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
         }
         made++;
         final at = nextFreeSlot(job.page.id);
-        final item = BulkItem(job.page, text.trim(), image: image, at: at)..wantImage = withImage;
+        final item = BulkItem(job.page, text.trim(), image: image, at: at)..wantImage = withImage..topic = topic;
         if (withImage && image == null) item.error = 'Chưa có ảnh (tạo ảnh lỗi): bấm Thêm ảnh, hoặc Bỏ ảnh nếu muốn đăng không ảnh.';
         setState(() => items.add(item));
         saveDraft();
@@ -503,6 +504,112 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
     }
     if (mounted) setState(() => working = '');
     if (mounted && made > 0) toast('Đã tạo $made bài, xếp sẵn vào giờ vàng. Xem lại rồi bấm Đăng ngay hoặc Hẹn tất cả.');
+  }
+
+  BulkItem? _redoing; // bài đang tạo lại (hiện tiến trình ngay trong thẻ bài đó)
+
+  /// Tạo lại riêng bài hoặc ([image]) riêng ảnh của [i]; bản cũ giữ nguyên tới khi có bản mới, xong thì cho lấy lại.
+  Future<void> redo(BulkItem i, {required bool image}) async {
+    final oldText = i.text.text, oldImage = i.image, oldWant = i.wantImage, oldError = i.error, page = i.page, topic = i.topic;
+    if (working.isNotEmpty) return;
+    if (image && oldText.trim().isEmpty) return toast('Viết hoặc tạo bài trước, ảnh sẽ vẽ theo nội dung bài.');
+    final byWeb = image ? !gpt.useApi && !gpt.cloudImage : !gpt.useApi && !gpt.cloudText;
+    if (gpt.useApi && !(image && gpt.cloudImage) && gpt.apiKey.trim().isEmpty) return toast('Chưa có khoá OpenAI: vào Đăng bài › ⚙, dán khoá hoặc chọn "ChatGPT" / "Cloudflare".');
+    if (promo.missing case final m?) return toast(m);
+    final offer = promo.take();
+    stop = false;
+    cfLive.value = [];
+    setState(() {
+      _redoing = i;
+      working = image ? 'Đang vẽ lại ảnh…' : 'Đang viết lại bài…';
+    });
+    final run = Completer<void>();
+    _generating = run.future;
+    String? newText;
+    Uint8List? newImage;
+    var done = '';
+    try {
+      await GptWebScreenBg.start(working);
+      if (byWeb) {
+        final prompt = image ? null : await freshPrompt(postMessages(gpt..promo = offer, topic, page.name), vary: offer == null);
+        if (!mounted) return;
+        final r = await Navigator.push<GptWebResult>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => GptWebScreen(settings: gpt..promo = offer, postPrompt: prompt, makeImage: image, imageFor: image ? oldText.trim() : null),
+          ),
+        );
+        newText = image ? null : r?.text?.trim();
+        newImage = image ? r?.image : null;
+        if (newText?.isNotEmpty ?? false) await rememberAiPost(newText!);
+      } else if (image) {
+        newImage = await gptMakeImage(gpt..promo = offer, oldText.trim());
+      } else {
+        newText = (await gptWritePost(gpt..promo = offer, topic: topic, pageName: page.name, vary: offer == null)).trim();
+      }
+      if (newText?.isEmpty ?? false) newText = null;
+      if (newText == null && newImage == null) return;
+      done = image ? 'Đã vẽ lại ảnh. Bấm để mở app.' : 'Đã viết lại bài. Bấm để mở app.';
+      if (!mounted) {
+        // Đã rời màn: thay ngay trong nháp, mở lại Tạo nhiều bài là thấy.
+        await (bulkDraftSaving = bulkDraftSaving.then((_) async {
+          final d = await _dir(), rows = await readDraftDir(d);
+          final at = rows.indexWhere((r) => r.page == page.id && r.text == oldText);
+          if (at < 0) return;
+          final r = rows[at];
+          rows[at] = (page: r.page, text: newText ?? r.text, image: newImage ?? r.image, at: r.at, want: r.want, unsure: r.unsure, topic: r.topic);
+          await writeDraftDir(d, rows, keep: session.token != null);
+        }));
+        return;
+      }
+      setState(() {
+        if (newText != null) i.text.text = newText;
+        if (newImage != null) {
+          i.image = newImage;
+          i.error = '';
+        }
+      });
+      saveDraft();
+      if (newImage != null && oldImage == null) return;
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 15),
+            persist: false,
+            content: Text(image ? 'Đã có ảnh mới.' : 'Đã có bài mới.${i.image == null ? '' : ' Ảnh vẫn theo bài cũ, bấm Tạo lại ảnh nếu cần.'}'),
+            action: SnackBarAction(
+              label: image ? 'Lấy lại ảnh cũ' : 'Lấy lại bài cũ',
+              onPressed: () {
+                if (!mounted || working.isNotEmpty || !items.contains(i)) return;
+                setState(() {
+                  if (image) {
+                    i.image = oldImage;
+                    i.wantImage = oldWant;
+                    i.error = oldError;
+                  } else {
+                    i.text.text = oldText;
+                  }
+                });
+                saveDraft();
+              },
+            ),
+          ),
+        );
+    } catch (e) {
+      if (mounted) toast(friendlyError(e));
+      done = 'Tạo lại bị lỗi. Bấm để mở app xem.';
+    } finally {
+      _generating = null;
+      run.complete();
+      if (mounted) {
+        setState(() {
+          _redoing = null;
+          working = '';
+        });
+      }
+      await GptWebScreenBg.stop(done);
+    }
   }
 
   void addManual() {
@@ -846,6 +953,22 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
                   ),
               ],
             ),
+            if (_redoing == i)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(0, 6, 8, 0),
+                child: TimedProgress(typical: Duration(seconds: working.contains('ảnh') ? 60 : 20), label: working),
+              )
+            else
+              Wrap(
+                children: [
+                  TextButton.icon(onPressed: lock ? null : () => redo(i, image: false), icon: const Icon(Icons.refresh, size: 18), label: const Text('Tạo lại bài')),
+                  TextButton.icon(
+                    onPressed: lock ? null : () => redo(i, image: true),
+                    icon: const Icon(Icons.auto_awesome, size: 18),
+                    label: Text(i.image == null ? 'Tạo ảnh AI' : 'Tạo lại ảnh'),
+                  ),
+                ],
+              ),
             if (i.error.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4, right: 8),
@@ -952,7 +1075,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             icon: const Icon(Icons.auto_awesome),
             label: Text('Tạo ${sel * perPage} bài bằng AI'),
           ),
-          if (lock)
+          if (lock && _redoing == null)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Row(
@@ -1022,7 +1145,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
 }
 
 /// want: bài bật "Tạo ảnh" (chưa có ảnh thì chưa cho hẹn). unsure: lần đăng trước rớt mạng, có thể đã lên.
-typedef DraftRow = ({String page, String text, Uint8List? image, DateTime? at, bool want, bool unsure});
+typedef DraftRow = ({String page, String text, Uint8List? image, DateTime? at, bool want, bool unsure, String topic});
 
 /// Ghi bản nháp an toàn khi app bị tắt giữa chừng: ghi hết vào thư mục tạm rồi mới đổi tên thay bản cũ
 /// (lúc nào trên máy cũng còn một bản đầy đủ). [keep] = false (đã đăng xuất) hoặc danh sách rỗng → xoá nháp.
@@ -1040,7 +1163,7 @@ Future<void> writeDraftDir(Directory dir, List<DraftRow> snap, {bool keep = true
     final list = [];
     for (final (n, i) in snap.indexed) {
       if (i.image != null) await File('${tmp.path}/$n.img').writeAsBytes(i.image!);
-      list.add({'page': i.page, 'text': i.text, 'img': i.image != null, 'want': i.want, 'unsure': i.unsure, 'at': i.at?.millisecondsSinceEpoch});
+      list.add({'page': i.page, 'text': i.text, 'img': i.image != null, 'want': i.want, 'unsure': i.unsure, 'topic': i.topic, 'at': i.at?.millisecondsSinceEpoch});
     }
     await File('${tmp.path}/items.json').writeAsString(jsonEncode(list), flush: true);
     if (await old.exists()) await old.delete(recursive: true);
@@ -1066,7 +1189,7 @@ Future<List<DraftRow>> readDraftDir(Directory dir) async {
     if (j is! Map) continue;
     final img = j['img'] == true ? await File('${d.path}/$n.img').readAsBytes() : null;
     final at = j['at'] is int ? DateTime.fromMillisecondsSinceEpoch(j['at']) : null;
-    out.add((page: '${j['page']}', text: '${j['text'] ?? ''}', image: img, at: at, want: j['want'] == true, unsure: j['unsure'] == true));
+    out.add((page: '${j['page']}', text: '${j['text'] ?? ''}', image: img, at: at, want: j['want'] == true, unsure: j['unsure'] == true, topic: '${j['topic'] ?? ''}'));
   }
   return out;
 }
