@@ -1,0 +1,3 @@
+CẢI TIẾN
+• Thống kê like từng bài của gói VIP: **không cần đăng nhập Facebook** nữa. App đọc trang công khai của khách, lấy bài mới nhất và các reel gần đây kèm số like và giờ đăng.
+• Bài đã thấy một lần thì app giữ lại và đo tiếp ở lần quét sau. Bài ảnh, bài chữ chỉ thấy được khi đang là bài mới nhất, nên gói đang chạy thì nên quét mỗi khi khách đăng bài.
