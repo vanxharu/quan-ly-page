@@ -36,6 +36,9 @@ void Function()? onPromoTap;
 /// Bấm thông báo tiền vào chưa khớp: app mở Lịch sử nhận tiền để gán. Gán trong main.dart.
 void Function()? onBankTap;
 
+/// Bấm thông báo bài VIP thiếu like: app mở thống kê của đơn đó. Gán trong main.dart.
+void Function(Map<String, dynamic> data)? onVipTap;
+
 /// Thông báo bài mới của Page: [order] = bấm Đồng ý (tạo đơn luôn), không thì mở Tài sản của tôi. Gán trong main.dart.
 void Function(Map<String, dynamic> data, bool order)? onNewPostTap;
 
@@ -237,6 +240,7 @@ void _onResponse(NotificationResponse r) {
   if (d['type'] == 'promo') return onPromoTap?.call();
   if (d['type'] == 'postReminder') return onPostReminderTap?.call();
   if (d['type'] == 'bankLog') return onBankTap?.call();
+  if (d['type'] == 'vipShort') return onVipTap?.call(d);
   if (d['type'] == 'newPost') {
     if (r.actionId != 'own_skip') onNewPostTap?.call(d, r.actionId == 'own_order');
     return;

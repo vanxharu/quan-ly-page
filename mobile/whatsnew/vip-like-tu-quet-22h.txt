@@ -1,0 +1,4 @@
+TÍNH NĂNG MỚI
+• Gói VIP like: app **tự quét trang khách mỗi ngày lúc khoảng 22:00**, kể cả khi app đang đóng. Trang nào có bài chưa đủ like thì điện thoại báo một thông báo, bấm vào là mở danh sách từng bài để gửi Baostar bảo hành.
+• Lượt quét chạy ngay trên điện thoại nên máy chủ bot đang khoá vẫn quét được. Lỡ lượt vì tắt máy hoặc mất mạng thì app quét bù khi có mạng hoặc khi mở app.
+• Chi tiết đơn VIP like ghi thêm giờ đo like gần nhất.

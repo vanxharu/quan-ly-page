@@ -84,6 +84,8 @@
         <service android:name=".WatchService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Báo tin nhắn khách khi máy chủ đẩy thông báo ngừng hoạt động" />
         </service>
+        <!-- Mỗi ngày 22:00: đọc trang công khai của khách VIP, báo bài thiếu like. -->
+        <service android:name=".VipScanService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Tự nhận chuyển khoản: đọc thông báo biến động số dư (người dùng bật trong Cài đặt > Quyền đọc thông báo). -->
         <service
             android:name=".BankListener"

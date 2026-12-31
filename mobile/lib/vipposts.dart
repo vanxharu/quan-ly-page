@@ -2,10 +2,14 @@
 // API Baostar chỉ có một số chung cho cả gói, không có từng bài, nên số like đọc trên chính Facebook, KHÔNG đăng nhập (Văn chốt 31/12/2026):
 // Page mình quản lý thì hỏi Graph; trang của khách thì mở trang công khai như người lạ xem. Facebook chỉ cho người lạ thấy bài mới nhất
 // và các reel gần đây, nên bài ảnh / chữ chỉ bắt được khi đang là bài mới nhất lúc quét; đã thấy rồi thì giữ lại và đo tiếp.
+// Tự quét mỗi ngày lúc 22:00 ngay trên điện thoại, và mỗi khi mở màn thống kê.
 import 'dart:convert';
 import 'dart:math';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -15,6 +19,7 @@ import 'baostar.dart';
 import 'cloud.dart';
 import 'fbuid.dart';
 import 'main.dart';
+import 'notify.dart' show plainAlert, savedPage;
 import 'theme.dart';
 
 /// Gói VIP tính theo like (gói bình luận không đo ở đây).
@@ -164,7 +169,7 @@ class FbReader {
     return v;
   }
 
-  /// Mở [url] và đọc bài trong đó. null = Facebook đòi đăng nhập mới cho xem, hoặc quá 30 giây chưa tải xong.
+  /// Mở [url] và đọc bài trong đó. null = Facebook đòi đăng nhập mới cho xem, mất mạng, hoặc quá 30 giây chưa tải xong.
   Future<Map?> read(String url) async {
     await _js('(window.qlpOld = 1)').catchError((_) => 0);
     await c.loadRequest(Uri.parse(url));
@@ -172,7 +177,7 @@ class FbReader {
       await wait(const Duration(seconds: 1));
       try {
         final s = await _js(_readyJs) as Map;
-        if (RegExp(r'facebook\.com/(login|checkpoint)').hasMatch('${s['url']}')) return null;
+        if (RegExp(r'facebook\.com/(login|checkpoint)|^chrome-error:').hasMatch('${s['url']}')) return null;
         if (s['ok'] == true) return await _js(pageDataJs) as Map;
       } catch (_) {} // trang đang chuyển
     }
@@ -210,13 +215,14 @@ Future<int> scanVipPosts(FbReader r, String uid, List<Map> packs, List<VipPost> 
   final reels = await r.read('https://www.facebook.com/profile.php?id=$uid&sk=reels_tab');
   if (reels != null) merge(reels);
   if (home == null && reels == null) {
-    throw ApiError('Facebook không cho xem trang này khi chưa đăng nhập (trang riêng tư, bị giới hạn, hoặc Facebook đang chặn tạm). Thử lại sau, hoặc bấm "Xem trang" để xem.');
+    throw ApiError('Facebook không cho xem trang này khi chưa đăng nhập (trang riêng tư, bị giới hạn, hoặc Facebook đang chặn tạm), hoặc mạng đang lỗi. Thử lại sau, hoặc bấm "Xem trang" để xem.');
   }
   List<VipPost> todo() => [
     for (final p in posts)
       if (p.checkedAt < t0 && vipNeed(packs, p.at) > (p.likes ?? 0)) p,
   ];
-  final list = todo().take(maxOpen).toList();
+  // Bài lâu chưa đo nhất đo trước: bài thiếu mãi không chiếm hết lượt của bài khác.
+  final list = (todo()..sort((a, b) => a.checkedAt.compareTo(b.checkedAt))).take(maxOpen).toList();
   for (final (i, p) in list.indexed) {
     if (stopped()) break;
     tell('Đang đo bài ${i + 1}/${list.length}…');
@@ -251,12 +257,128 @@ Future<List<VipPost>> graphVipPosts(FbPage page) async {
 /// Kết quả đo lần gần nhất, giữ trên máy theo đơn (xoá khi đăng xuất).
 const vipPostsPref = 'vipPosts_';
 Future<List<VipPost>> savedVipPosts(Map o) async {
-  final s = (await SharedPreferences.getInstance()).getString('$vipPostsPref${o['id']}');
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload(); // lượt quét 22:00 ghi từ luồng khác
+  final s = prefs.getString('$vipPostsPref${o['id']}');
   return s == null ? [] : [for (final j in jsonDecode(s) as List) VipPost.fromJson(j as Map)];
 }
 
 Future<void> _save(Map o, List<VipPost> posts) async =>
     (await SharedPreferences.getInstance()).setString('$vipPostsPref${o['id']}', jsonEncode([for (final p in posts) p.toJson()]));
+
+/// Đọc bài của trang trong đơn [o]: Page mình ([own]) hỏi Graph, trang khách thì mở trang công khai bằng [reader]. Trả danh sách mới và số bài chưa đo xong.
+Future<(List<VipPost>, int)> readVipPosts(Map o, List<Map> packs, List<VipPost> posts, FbPage? own, FbReader Function() reader, void Function(String) tell, bool Function() stopped) async {
+  final link = '${o['link'] ?? ''}';
+  final viaGraph = own == null ? null : await graphVipPosts(own).then<List<VipPost>?>((v) => v).catchError((_) => null);
+  if (viaGraph != null) {
+    final reported = {for (final p in posts) p.id: p.reportedAt};
+    return ([for (final p in viaGraph) p..reportedAt = reported[p.id] ?? 0], 0);
+  }
+  final r = reader(), uid = await fetchUid(link);
+  if (uid.isEmpty) throw ApiError('Chưa lấy được UID của trang này, nên chưa quét được.');
+  return (posts, await scanVipPosts(r, uid, packs, posts, tell, stopped));
+}
+
+// ── Tự quét mỗi ngày lúc 22:00 (Văn chốt 31/12/2026) ──
+// Chạy trên điện thoại bằng việc hẹn giờ của Android (VipScanService), không qua máy chủ bot: không tốn dung lượng Supabase.
+
+/// 22:00 gần nhất đã qua.
+DateTime lastTen(DateTime n) => DateTime(n.year, n.month, n.hour < 22 ? n.day - 1 : n.day, 22);
+
+/// { mã đơn: lúc tự quét } của lượt gần nhất.
+const _nightKey = '${vipPostsPref}night';
+Future<Map> _nightMarks() async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload();
+  return jsonDecode(prefs.getString(_nightKey) ?? '{}') as Map;
+}
+
+/// Gói đang chạy, có từ trước 22:00 gần nhất mà chưa được quét cho lượt đó.
+List<Map> vipDue(List<Map> orders, Map marks, DateTime n) {
+  final ten = lastTen(n).millisecondsSinceEpoch;
+  return [
+    for (final o in orders)
+      if (isVipLike(o) && o['status'] != 'cancelled' && '${o['providerOrderId'] ?? ''}'.isNotEmpty && !vipExpired(o))
+        if (isFbLink('${o['link'] ?? ''}') && _start(o) < ten && ((marks['${o['id']}'] ?? 0) as num) < ten) o,
+  ];
+}
+
+/// Quét các gói tới lượt, mỗi trang một lần, và báo trang nào có bài thiếu chưa gửi Baostar.
+Future<void> vipNight({FbReader? reader, Future<void> Function(Map o, int short)? alert}) async {
+  final orders = Cloud.items('orders'), seen = <String>{};
+  final list = vipDue(orders, await _nightMarks(), DateTime.now());
+  try {
+    for (final o in list) {
+      if (!seen.add('${o['link']}')) continue; // gói tách cảm xúc: đã quét cùng đơn đầu
+      final packs = vipPackages(o, orders);
+      var posts = await savedVipPosts(o).catchError((_) => <VipPost>[]);
+      final own = await savedPage(linkUid('${o['link']}'));
+      try {
+        (posts, _) = await readVipPosts(o, packs, posts, own, () => reader ??= FbReader(), (_) {}, () => false);
+      } catch (e) {
+        debugPrint('vipNight: ${friendlyError(e)}'); // trang này không đọc được: tối mai quét lại
+      }
+      final states = vipStates(posts, packs), short = posts.where((p) => states[p] == VipState.short && p.reportedAt == 0).length;
+      final prefs = await SharedPreferences.getInstance(), marks = await _nightMarks(), n = now();
+      final same = list.where((x) => x['link'] == o['link']).toList();
+      for (final x in same) {
+        await _save(x, posts);
+      }
+      // Ghi từng trang một: Android dừng việc nền giữa chừng thì lần chạy sau làm tiếp, không quét lại từ đầu.
+      final live = {for (final x in orders) '${x['id']}'};
+      await prefs.setString(_nightKey, jsonEncode({for (final e in marks.entries) if (live.contains(e.key)) e.key: e.value, for (final x in same) '${x['id']}': n}));
+      if (short > 0) await (alert ?? _nightAlert)(o, short);
+    }
+  } finally {
+    reader?.close();
+  }
+}
+
+Future<void> _nightAlert(Map o, int short) => plainAlert(
+  '$short bài VIP chưa đủ like',
+  '${o['customer']?['name'] ?? 'Khách'} · đơn #${o['providerOrderId']}. Bấm để xem từng bài và gửi Baostar bảo hành.',
+  channel: 'vip',
+  channelName: 'Bài VIP thiếu like',
+  payload: jsonEncode({'type': 'vipShort', 'orderId': o['id']}),
+);
+
+/// Bấm thông báo: mở thống kê của đơn. App vừa mở thì đơn đọc từ bản lưu trên máy.
+Future<void> openVipPosts(Map<String, dynamic> d) async {
+  if (session.token == null) return;
+  if (Cloud.data.isEmpty) await Cloud.loadLocal(session.token!);
+  final o = Cloud.items('orders').where((o) => '${o['id']}' == '${d['orderId']}').firstOrNull;
+  if (o != null) await navKey.currentState?.push(MaterialPageRoute(builder: (_) => VipPostsScreen(o)));
+}
+
+int _toTen() {
+  final n = DateTime.now(), t = lastTen(n);
+  return DateTime(t.year, t.month, t.day + 1, 22).difference(n).inMilliseconds;
+}
+
+/// Hẹn lượt quét: còn gói lỡ lượt 22:00 (máy tắt, app bị buộc dừng) thì chạy ngay, không thì chờ tới 22:00.
+Future<void> scheduleVipNight() async {
+  final due = vipDue(Cloud.items('orders'), await _nightMarks(), DateTime.now()).isNotEmpty;
+  await const MethodChannel('quanlypage/update').invokeMethod('vipSchedule', due ? 0 : _toTen()).catchError((_) => null);
+}
+
+/// Điểm vào của VipScanService (VipScanService.kt gọi theo tên). Trả số ms tới lượt sau; -1 = đã đăng xuất, thôi hẹn.
+@pragma('vm:entry-point')
+Future<void> vipNightMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
+  var signedIn = true;
+  try {
+    final token = await const FlutterSecureStorage().read(key: 'fbToken');
+    signedIn = token != null;
+    if (token != null) {
+      await Cloud.loadLocal(token);
+      await vipNight();
+    }
+  } catch (e) {
+    debugPrint('vipNight: ${friendlyError(e)}');
+  }
+  await const MethodChannel('quanlypage/vip').invokeMethod('done', signedIn ? _toTen() : -1);
+}
 
 class VipPostsScreen extends StatefulWidget {
   final Map o;
@@ -309,17 +431,12 @@ class _VipPostsScreenState extends State<VipPostsScreen> {
     var msg = '';
     try {
       final own = session.pageById(linkUid(link));
-      final viaGraph = own == null ? null : await graphVipPosts(own).then<List<VipPost>?>((v) => v).catchError((_) => null);
-      if (viaGraph != null) {
-        final reported = {for (final p in posts) p.id: p.reportedAt};
-        posts = [for (final p in viaGraph) p..reportedAt = reported[p.id] ?? 0];
-      } else {
-        if (reader == null) setState(() => reader = widget.reader ?? FbReader());
-        final uid = await fetchUid(link);
-        if (uid.isEmpty) throw ApiError('Chưa lấy được UID của trang này, nên chưa quét được.');
-        final left = await scanVipPosts(reader!, uid, packs, posts, (m) => mounted ? setState(() => note = m) : null, () => closed);
-        if (left > 0) msg = 'Còn $left bài chưa đo xong. Bấm Quét lại để đo tiếp.';
-      }
+      final (list, left) = await readVipPosts(widget.o, packs, posts, own, () {
+        if (reader == null && mounted) setState(() => reader = widget.reader ?? FbReader());
+        return reader ?? FbReader();
+      }, (m) => mounted ? setState(() => note = m) : null, () => closed);
+      posts = list;
+      if (left > 0) msg = 'Còn $left bài chưa đo xong. Bấm Quét lại để đo tiếp.';
     } catch (e) {
       msg = friendlyError(e);
     }

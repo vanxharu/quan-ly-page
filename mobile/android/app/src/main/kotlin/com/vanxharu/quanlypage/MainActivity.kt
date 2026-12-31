@@ -191,6 +191,11 @@ class MainActivity : FlutterActivity() {
                     result.success(false)
                 }
                 "watchStop" -> result.success(stopService(Intent(this, WatchService::class.java)))
+                // Tự quét like từng bài VIP lúc 22:00.
+                "vipSchedule" -> {
+                    if (!VipScanService.running) VipScanService.schedule(this, (call.arguments as Number).toLong())
+                    result.success(true)
+                }
                 // Tạo bài bằng ChatGPT: giữ app chạy khi thoát ra ngoài (dịch vụ nền + thông báo "Đang tạo bài…").
                 "bgStart" -> try {
                     val i = Intent(this, KeepAliveService::class.java).putExtra("text", call.argument<String>("text") ?: "Đang tạo bài…")
