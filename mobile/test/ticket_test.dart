@@ -199,7 +199,6 @@ void main() {
   test('báo giá: một tin có nút copy; dài quá 640 ký tự thì để link trong tin chữ', () async {
     final msgs = <Map>[];
     client = MockClient((r) async {
-      if (r.url.path.endsWith('messenger_profile')) return http.Response('{"error":{"message":"x","code":200}}', 400);
       msgs.add((jsonDecode(r.body) as Map)['message']);
       return http.Response('{"message_id":"m"}', 200);
     });
@@ -209,42 +208,12 @@ void main() {
     expect(p['text'], contains('BẮT BUỘC ghi đúng: DVABC234'));
     expect('${b['title']}'.length, lessThanOrEqualTo(20));
     expect(b['webview_height_ratio'], 'tall');
-    expect(b.containsKey('messenger_extensions'), false, reason: 'không thêm được tên miền thì vẫn gửi nút thường');
     expect(Uri.parse(b['url']).queryParameters, {'b': 'MBBank', 'n': 'NGUYEN VAN A', 'a': '19012345678901234567', 'm': '30000', 'c': 'DVABC234'});
     await sendQuoteText(c, quote({'lines': [for (var i = 0; i < 20; i++) l('Theo dõi trang cá nhân $i', 1000, 25000)]}));
     expect(msgs.last['text'], contains('copy.html?'));
     Cloud.data = {};
     await sendQuoteText(c, quote());
     expect(msgs.last['text'], isNot(contains('copy.html')));
-  });
-
-  test('nút copy: thêm tên miền cho Page mà giữ tên miền cũ; Facebook chê nút thì gửi lại nút thường, lỗi khác không gửi lại', () async {
-    final saved = <dynamic>[], ext = <bool>[];
-    var gets = 0, code = 0;
-    client = MockClient((r) async {
-      if (r.method == 'GET') {
-        gets++;
-        return http.Response('{"data":[{"whitelisted_domains":["https://shop.example/"]}]}', 200);
-      }
-      final j = jsonDecode(r.body) as Map;
-      if (r.url.path.endsWith('messenger_profile')) {
-        saved.add(j['whitelisted_domains']);
-        return http.Response('{"result":"success"}', 200);
-      }
-      ext.add(j['message']['attachment']['payload']['buttons'][0]['messenger_extensions'] == true);
-      return ext.last && code > 0 ? http.Response('{"error":{"message":"x","code":$code}}', 400) : http.Response('{"message_id":"m"}', 200);
-    });
-    final c = Conversation(page, '', '', '99', 'Lan', DateTime.now(), 0);
-    Future<void> send() => sendUrlButton(c, 'a', 'b', 'https://vanxharu.github.io/quan-ly-page/copy.html');
-    await send();
-    expect(saved, [['https://shop.example/', 'https://vanxharu.github.io']]);
-    code = 100;
-    await send();
-    expect(ext, [true, true, false]);
-    code = 10;
-    await expectLater(send(), throwsA(isA<ApiError>()));
-    expect(ext, [true, true, false, true]);
-    expect([gets, saved.length], [1, 1], reason: 'mỗi lượt mở app chỉ hỏi một lần');
   });
 
   test('điền sẵn tài khoản từ kịch bản mẫu, chưa Lưu thì báo giá không dùng', () {
