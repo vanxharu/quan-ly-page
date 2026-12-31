@@ -56,7 +56,7 @@ const MetaAIProtocol = (() => {
   const PROMO_ANYDAY='những chi tiết ai nghe cũng nhận ra đúng dịp này';
   const PROMO_IMAGE='Ảnh cho bài khuyến mãi, không khí rực rỡ, vui, như vừa nhận được món quà bất ngờ.';
   const PROMO_IMAGE_DAY=' Nhìn vào phải nhận ra ngay dịp {dịp}: ý tưởng chính dùng {gợi ý} ở tỉ lệ hoặc tình huống bất ngờ.';
-  const EVERYDAY='Đây là bài thường ngày: chia sẻ điều hữu ích hoặc chuyện nghề, không rao bán, không nhắc giá hay khuyến mãi, trừ khi yêu cầu ở trên hoặc chủ đề nói khác.';
+  const EVERYDAY='Đây là bài thường ngày: chia sẻ điều hữu ích hoặc chuyện nghề, không rao bán, không nhắc giá hay khuyến mãi, trừ khi yêu cầu ở trên hoặc chủ đề nói khác. Bám vào một tình huống cụ thể, đời thường và chỉ ra ít nhất một cách làm áp dụng được ngay, không nói chung chung. Câu cuối trước hashtag là một lời mời nhắn tin cho Page thật nhẹ, gắn với chuyện vừa viết (mời kể trường hợp của mình, hỏi thêm hoặc nhờ góp ý), mỗi bài một cách nói; không kết bằng câu hỏi suông, không tự ghi link hay số điện thoại.';
   function promoDays(now){
     const today=new Date(now.getFullYear(),now.getMonth(),now.getDate()),out=[];
     const add=(name,end,lead=3)=>{if(end>=today)out.push({name,start:new Date(end.getFullYear(),end.getMonth(),end.getDate()-lead),end});};

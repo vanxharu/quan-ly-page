@@ -1,0 +1,4 @@
+CẢI TIẾN
+• Bài AI viết: bài thường ngày nay **bám vào tình huống cụ thể** và kết bằng **một câu mời nhắn tin nhẹ nhàng**.
+Trước: bài hay nói chung chung và kết bằng một câu hỏi, khách đọc xong không biết làm gì tiếp.
+Sau: bài nêu ít nhất một cách làm áp dụng được ngay, câu cuối mời khách nhắn tin cho Page, mỗi bài một cách nói.
