@@ -27,7 +27,7 @@ const qwenUrl = 'https://chat.qwen.ai/';
 /// Trả về { text } hoặc { image: data URL JPEG ≤ ~600KB } hoặc { url } (không tải được ảnh trong trang: app tự tải).
 /// Mỗi bước ghi một dòng vào window.__qlpQ.log: app đọc dần để hiện bước đang làm và đưa vào "Chép chẩn đoán".
 /// Mọi lần gọi mạng đều có hạn chờ ([wait] ms), luồng trả lời im quá [idle] ms thì dừng: không bao giờ đứng im mãi.
-const qwenRun = r'''(async (prompt, kind, { wait = 45000, idle = 90000 } = {}) => {
+const qwenRun = r'''(async (prompt, kind, { wait = 45000, idle = kind === 't2i' ? 180000 : 90000, tick = 8000 } = {}) => {
   const Q = window.__qlpQ || (window.__qlpQ = { log: [] }), t0 = Date.now();
   const note = s => { if (Q.log.length < 400) Q.log.push(((Date.now() - t0) / 1000).toFixed(1) + 's ' + String(s).replace(/\s+/g, ' ').slice(0, 220)); }; // không cắt bớt: app đọc theo số thứ tự dòng
   note('bắt đầu ' + kind + ', lời nhắc ' + prompt.length + ' chữ');
@@ -52,8 +52,8 @@ const qwenRun = r'''(async (prompt, kind, { wait = 45000, idle = 90000 } = {}) =
   const json = t => { try { return JSON.parse(t); } catch (_) { return null; } };
   const within = (p, ms, what) => { let t; return Promise.race([p, new Promise((_, no) => t = setTimeout(() => no(Error('Qwen không phản hồi sau ' + Math.round(ms / 1000) + ' giây (' + what + ')')), ms))]).finally(() => clearTimeout(t)); };
   // fetch có hạn chờ; hết hạn thì huỷ hẳn yêu cầu. r.stop() huỷ luồng đang đọc.
-  const call = async (url, opt, what, ms = wait) => { const ac = new AbortController();
-    try { const r = await within(fetch(url, { credentials: 'include', ...opt, signal: ac.signal }), ms, what); r.stop = () => ac.abort(); note(what + ': HTTP ' + r.status + ' ' + (r.headers.get('content-type') || '')); return r; }
+  const call = async (url, opt, what, ms = wait, quiet = false) => { const ac = new AbortController();
+    try { const r = await within(fetch(url, { credentials: 'include', ...opt, signal: ac.signal }), ms, what); r.stop = () => ac.abort(); if (!quiet) note(what + ': HTTP ' + r.status + ' ' + (r.headers.get('content-type') || '')); return r; }
     catch (e) { ac.abort(); note(what + ' lỗi: ' + (e && e.message || e)); throw /Qwen không phản hồi/.test(e && e.message) ? e : Error('Lỗi mạng khi gọi Qwen (' + what + '): ' + (e && e.message || e)); } };
   const body = (r, what) => within(r.text(), wait, what);
   let model = '';
@@ -80,9 +80,24 @@ const qwenRun = r'''(async (prompt, kind, { wait = 45000, idle = 90000 } = {}) =
   if (b && kind === 't2i' && /size|ratio/i.test(b.t)) { r = await send(''); b = await bad(); }
   if (b && !(b.j && b.j.choices)) fail(r.status, b.j, b.t);
   const rd = b ? null : r.body.getReader(), dec = new TextDecoder();
-  let buf = '', text = '', img = '', err = '', n = 0, was = '', bytes = 0;
+  let buf = '', text = '', img = '', err = '', n = 0, was = '', bytes = 0, task = '', polls = 0;
+  // Địa chỉ ảnh Qwen vẽ (…/t2i/…png?key=…), tìm trong chữ bất kỳ (sự kiện, đoạn chat, trạng thái việc vẽ).
+  const look = t => { const u = String(t).replace(/\\u0026/g, '&').match(/https:\/\/[^"'\s\\)\]]+\/t2i\/[^"'\s\\)\]]+/); return u ? u[0] : ''; };
+  const taskOf = t => { const m = String(t).match(/"task_?id"\s*:\s*"([\w-]{6,})"/i); return m ? m[1] : ''; };
+  // Luồng im mà ảnh vẫn có thể đang vẽ (Qwen làm ngầm): cứ vài giây hỏi đoạn chat / việc vẽ xem ảnh xong chưa.
+  const poll = async () => { polls++;
+    try { const t = await body(await call('/api/v2/chats/' + chat, { headers: head() }, 'xem đoạn chat', 15000, polls > 1), 'xem đoạn chat'), u = look(t);
+      if (polls === 1 || u) note('xem đoạn chat lần ' + polls + ': ' + (u ? 'có ảnh' : t.slice(0, 160)));
+      if (u) return u;
+      if (!task && (task = taskOf(t))) note('có mã việc vẽ ' + task);
+      if (task) { const tt = await body(await call('/api/v1/tasks/status/' + task, { headers: head() }, 'trạng thái việc vẽ', 15000, polls > 2), 'trạng thái việc vẽ'), u2 = look(tt);
+        if (polls <= 2 || u2) note('trạng thái việc vẽ: ' + (u2 ? 'có ảnh' : tt.slice(0, 160)));
+        if (u2) return u2; }
+    } catch (_) {} // lỗi đã ghi trong nhật ký; lần sau hỏi lại
+    return ''; };
   const eat = line => { const raw = line.replace(/^data:\s*/, '').trim(), e = json(raw); if (!e) { if (raw && n < 3) note('dòng lạ: ' + raw.slice(0, 120)); return; }
     n++;
+    if (kind === 't2i') { if (!task && (task = taskOf(raw))) note('có mã việc vẽ ' + task); if (!img && look(raw)) img = look(raw); }
     if (e.error || e.success === false) { err = String(why(e) || 'lỗi không rõ'); note('sự kiện #' + n + ' báo lỗi: ' + raw.slice(0, 200)); return; }
     const c = e.choices && e.choices[0], d = c && (c.delta || c.message);
     // Ghi sự kiện đầu, mỗi lần đổi giai đoạn và lúc xong, không ghi từng mẩu chữ.
@@ -91,11 +106,20 @@ const qwenRun = r'''(async (prompt, kind, { wait = 45000, idle = 90000 } = {}) =
     was = tag; if (!d) return;
     if (d.phase === 'image_gen') { const u = String(d.content || '').match(/https:\/\/[^\s)"'\]]+/); if (!img && u) img = u[0]; }
     else if (!d.phase || d.phase === 'answer') text += d.content || ''; };
-  for (; !b;) {
-    let x; try { x = await within(rd.read(), idle, 'đang chờ ' + (kind === 't2i' ? 'ảnh' : 'chữ') + ', đã nhận ' + n + ' sự kiện'); } catch (e) { r.stop(); note(e.message); throw e; }
+  for (let pending = null, at = Date.now(); !b;) {
+    pending = pending || rd.read();
+    let tm; const x = await Promise.race([pending, new Promise(ok => tm = setTimeout(() => ok(null), kind === 't2i' ? tick : idle))]).finally(() => clearTimeout(tm));
+    if (!x) { // chưa có dữ liệu mới
+      if (kind === 't2i' && (img = await poll())) { r.stop(); note('lấy ảnh từ đoạn chat (luồng im)'); break; }
+      if (Date.now() - at >= idle) { r.stop(); const e = Error('Qwen không phản hồi sau ' + Math.round(idle / 1000) + ' giây (đang chờ ' + (kind === 't2i' ? 'ảnh' : 'chữ') + ', đã nhận ' + n + ' sự kiện)'); note(e.message); throw e; }
+      continue;
+    }
+    pending = null; at = Date.now();
     if (x.done) break; bytes += x.value.length; buf += dec.decode(x.value, { stream: true }); const lines = buf.split('\n'); buf = lines.pop(); lines.forEach(eat); }
   if (b) eat(b.t); else eat(buf);
   note('xong luồng: ' + n + ' sự kiện, ' + bytes + ' byte, ' + text.length + ' chữ' + (img ? ', có ảnh' : ', không có ảnh'));
+  // Luồng đóng mà ảnh chưa có (Qwen vẽ ngầm, có khi kèm mã việc vẽ): hỏi tiếp tới hết hạn chờ. Qwen đã trả lời bằng chữ (từ chối…) thì thôi.
+  for (const end = Date.now() + idle; kind === 't2i' && !img && !err && (task || !text.trim()) && Date.now() < end;) { await new Promise(ok => setTimeout(ok, tick)); if ((img = await poll())) note('lấy ảnh từ đoạn chat (sau khi luồng đóng)'); }
   if (kind !== 't2i') { drop(); if (text.trim()) return { text }; fail(200, null, err || 'Qwen không trả về bài viết'); }
   if (!img) { drop(); fail(200, null, err || text.trim() || 'Qwen không trả về ảnh'); }
   try { // tải ảnh ngay trong trang rồi nén JPEG như ảnh ChatGPT; không được (chặn CORS) thì đưa địa chỉ cho app tự tải
@@ -1020,7 +1044,7 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
 
   // Thanh tiến trình: ước lượng theo bước đang làm và thời gian đã chờ ở bước đó (ChatGPT không cho biết đã viết tới đâu).
   String _phase = 'text'; // "text" đang viết bài | "image" đang tạo ảnh
-  DateTime _stepAt = DateTime.now();
+  DateTime _stepAt = DateTime.now(), _runAt = DateTime.now();
   double _shown = 0; // không cho thanh chạy lùi
   Timer? _tick;
 
@@ -1059,6 +1083,7 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
     _wentAway = !_foreground;
     _retryOnBack = false;
     _phase = widget.postPrompt != null && text == null ? 'text' : 'image';
+    _runAt = DateTime.now();
     _shown = 0;
     _stepAt = DateTime.now();
     _tick?.cancel();
@@ -1274,16 +1299,6 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
                   );
                 },
               ),
-            if (web.qwen && running && !login)
-              Container(
-                width: double.infinity,
-                color: Bs.surface,
-                padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
-                child: const Text(
-                  'App gửi lệnh cho Qwen ở chế độ chạy ngầm, nên trang Qwen bên dưới đứng yên là bình thường. Dòng xanh phía trên cho biết bước đang làm.',
-                  style: TextStyle(fontSize: 12, color: Bs.text2),
-                ),
-              ),
             if (!widget.loginOnly && (running || error.isNotEmpty))
               Container(
                 color: Bs.surface,
@@ -1297,7 +1312,39 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
                   ],
                 ),
               ),
-            Expanded(child: WebViewWidget(controller: web.c)),
+            Expanded(
+              child: Stack(
+                children: [
+                  WebViewWidget(controller: web.c),
+                  // Qwen làm ngầm qua trang, lời nhắc không hiện trên trang: che trang đi cho khỏi tưởng app đứng im.
+                  // Trang vẫn chạy bên dưới; lỗi hay cần đăng nhập thì trang hiện lại.
+                  if (web.qwen && running && !login)
+                    Positioned.fill(
+                      child: ColoredBox(
+                        color: Bs.surface,
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              spacing: 12,
+                              children: [
+                                const Icon(Icons.auto_awesome, size: 40, color: Bs.blue),
+                                Text('Qwen đang làm việc · ${DateTime.now().difference(_runAt).inSeconds} giây', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                                const Text(
+                                  'App gửi lời nhắc thẳng cho Qwen nên lời nhắc không hiện trên trang Qwen. Vẽ ảnh thường mất 30 giây đến 2 phút, quá lâu app sẽ tự báo lỗi.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: Bs.text2, fontSize: 13),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ],
         ),
       ),
