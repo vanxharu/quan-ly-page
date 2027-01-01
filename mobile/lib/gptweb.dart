@@ -681,7 +681,7 @@ class GptWeb {
       step('Đang tải ảnh về…');
       final res = await http.get(url).timeout(const Duration(seconds: 60));
       if (res.statusCode >= 400) throw Exception('Tải ảnh Qwen lỗi ${res.statusCode}');
-      if (res.bodyBytes.length <= 600000) return res.bodyBytes;
+      if (res.bodyBytes.length <= 600000 || res.bodyBytes.length > 8000000) return res.bodyBytes; // quá lớn thì không đẩy qua trang (WebView có thể treo)
       // Ảnh gốc của Qwen (PNG vài MB): nén JPEG trong trang như ảnh ChatGPT, ảnh từ data URL không bị chặn vẽ lên canvas.
       try {
         final d = await js(
