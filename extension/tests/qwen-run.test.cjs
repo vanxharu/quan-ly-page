@@ -68,5 +68,10 @@ async function more() {
   // khách hết lượt, Qwen mời đăng nhập: mở màn đăng nhập thay cho báo lỗi
   setup(sse([{ success: false, data: { code: 'Forbidden', details: 'Guest quota used up. Log in to continue.' } }]));
   await assert.rejects(run('a', 't2i'), /^Error: QWEN_LOGIN/);
+  // luồng bị cắt giữa dòng, giữa chữ tiếng Việt nhiều byte, xuống dòng kiểu CRLF, không có dòng trống cuối
+  const raw = Buffer.from(['data: ' + JSON.stringify({ choices: [{ delta: { content: 'Tiếng ', phase: 'answer' } }] }), 'data: ' + JSON.stringify({ choices: [{ delta: { content: 'Việt đủ dấu', phase: 'answer' } }] })].join('\r\n\r\n'));
+  const pieces = []; for (let i = 0; i < raw.length; i += 7) pieces.push(raw.subarray(i, i + 7));
+  setup({ ok: true, status: 200, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({ read: async () => pieces.length ? { done: false, value: pieces.shift() } : { done: true } }) } });
+  assert.deepStrictEqual(await run('a', 't2t'), { text: 'Tiếng Việt đủ dấu' });
   console.log('ok 2');
 }
