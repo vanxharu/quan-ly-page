@@ -62,5 +62,8 @@ async function more() {
   await assert.rejects(run('a', 't2t'), /Qwen đang bắt xác minh/);
   setup(null, { chatResp: { ok: false, status: 502, headers: { get: () => 'text/html' }, text: async () => '<html><body>Bad gateway</body></html>' } });
   await assert.rejects(run('a', 't2t'), /^Error: Qwen báo lỗi: HTTP 502$/);
+  // khách hết lượt, Qwen mời đăng nhập: mở màn đăng nhập thay cho báo lỗi
+  setup(sse([{ success: false, data: { code: 'Forbidden', details: 'Guest quota used up. Log in to continue.' } }]));
+  await assert.rejects(run('a', 't2i'), /^Error: QWEN_LOGIN/);
   console.log('ok 2');
 }

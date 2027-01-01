@@ -39,7 +39,7 @@ const qwenRun = r'''(async (prompt, kind) => {
     // Trang chống bot của Alibaba (kéo thanh trượt / xác minh): người dùng tự làm trên trang Qwen hiện bên dưới.
     if (/punish|x5sec|captcha|FAIL_SYS_USER_VALIDATE|滑块|验证码/i.test(t + JSON.stringify(j || ''))) throw Error('Qwen đang bắt xác minh. Làm xác minh trên trang Qwen bên dưới (nếu có) rồi bấm Thử lại.');
     const m = String(why(j) || (/^\s*</.test(t) ? '' : t) || 'HTTP ' + status).replace(/\s+/g, ' ').slice(0, 300); // trang lỗi HTML: chỉ báo mã lỗi
-    throw Error((status === 401 || status === 403 && /login|auth/i.test(m) || /not.?log|please log|sign in|unauthori|登录/i.test(m) ? 'QWEN_LOGIN ' : 'Qwen báo lỗi: ') + m); };
+    throw Error((status === 401 || /log ?in|sign ?in|unauthori|登录|登入/i.test(m) ? 'QWEN_LOGIN ' : 'Qwen báo lỗi: ') + m); };
   const json = t => { try { return JSON.parse(t); } catch (_) { return null; } };
   let model = '';
   try { const l = ((await (await fetch('/api/models', { headers: head(), credentials: 'include' })).json()) || {}).data || [];
