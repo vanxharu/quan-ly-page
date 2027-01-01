@@ -746,7 +746,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       if (r.text != null) await rememberAiPost(r.text!);
       if (!mounted) return _stash(r.text, r.image, rest);
       if (r.text != null) applyGptText(r.text!);
-      if (r.image != null) setImage(r.image, 'chatgpt.jpg', rest);
+      if (r.image != null) setImage(r.image, isPng(r.image!) ? 'chatgpt.png' : 'chatgpt.jpg', rest);
       setState(() {});
       // Ảnh vẽ bằng Cloudflare: ChatGPT chỉ viết bài, xong thì vẽ tiếp ngay tại đây.
       if (what == 'both' && gpt.cloudImage && r.text != null) return runGpt('image');
@@ -958,7 +958,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                 ] else if (tab == 'qwen') ...[
                   const Text(
                     'Dùng Qwen Chat (chat.qwen.ai) mở ngay trong app, miễn phí, không cần mã API. Qwen viết bài và vẽ ảnh giống ChatGPT. '
-                    'Không đăng nhập vẫn dùng được ở chế độ khách; đăng nhập (email hoặc Google) khi Qwen báo hết lượt. '
+                    'Không đăng nhập vẫn dùng được ở chế độ khách; đăng nhập (nên dùng email; Google có thể chặn đăng nhập trong app) khi Qwen báo hết lượt. '
                     'App gửi lời nhắc và bài viết tới máy chủ của Alibaba.',
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),

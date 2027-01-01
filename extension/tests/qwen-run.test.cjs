@@ -33,4 +33,28 @@ function setup(stream, { token = '', chatResp } = {}) {
   setup(sse([{ success: false, data: { code: 'RateLimited', details: 'Bạn đã dùng hết lượt' } }]));
   await assert.rejects(run('a', 't2i'), /Qwen báo lỗi: Bạn đã dùng hết lượt/);
   console.log('ok');
+  await more();
 })().catch(e => { console.error(e); process.exit(1); });
+async function more() {
+  // model: ưu tiên model làm được việc này
+  let calls = setup(sse([{ choices: [{ delta: { content: 'ok', phase: 'answer' } }] }]));
+  global.fetch = (f => async (u, o) => u === '/api/models' ? jres({ data: [{ id: 'coder', info: { meta: { chat_type: ['t2t'] } } }, { id: 'draw', info: { meta: { chat_type: ['t2t', 't2i'] } } }] }) : f(u, o))(global.fetch);
+  const s2 = sse([{ choices: [{ delta: { content: '![ảnh](https://cdn.qwenlm.ai/b.png?key=2)', phase: 'image_gen' } }] }]);
+  calls = setup(s2); global.fetch = (f => async (u, o) => u === '/api/models' ? jres({ data: [{ id: 'coder', info: { meta: { chat_type: ['t2t'] } } }, { id: 'draw', info: { meta: { chat_type: ['t2t', 't2i'] } } }] }) : f(u, o))(global.fetch);
+  assert.deepStrictEqual(await run('vẽ', 't2i'), { url: 'https://cdn.qwenlm.ai/b.png?key=2' }); // địa chỉ ảnh bọc trong Markdown
+  assert.strictEqual(JSON.parse(calls.find(c => c[0] === '/api/v2/chats/new')[1].body).models[0], 'draw');
+  // trả JSON báo lỗi (HTTP 200) thay cho luồng
+  setup(jres({ success: false, data: { code: 'RateLimited', details: 'Hết lượt hôm nay' } }));
+  await assert.rejects(run('a', 't2t'), /Qwen báo lỗi: Hết lượt hôm nay/);
+  // khổ ảnh không nhận: gửi lại không kèm khổ
+  let n = 0; calls = setup(null);
+  global.fetch = (f => async (u, o) => u.startsWith('/api/v2/chat/completions') ? (calls.push([u, o]), n++ ? sse([{ choices: [{ delta: { content: 'https://cdn.qwenlm.ai/c.png', phase: 'image_gen' } }] }]) : jres({ success: false, data: { details: 'invalid size' } }, 400)) : f(u, o))(global.fetch);
+  assert.deepStrictEqual(await run('vẽ', 't2i'), { url: 'https://cdn.qwenlm.ai/c.png' });
+  const sent = calls.filter(c => c[0].startsWith('/api/v2/chat/completions')).map(c => JSON.parse(c[1].body).size);
+  assert.deepStrictEqual(sent, ['4:3', undefined]);
+  // luồng với content-type lạ vẫn đọc được; trả JSON không luồng (choices.message) cũng đọc được
+  const odd = sse([{ choices: [{ delta: { content: 'chữ', phase: 'answer' } }] }]); odd.headers = { get: () => 'text/plain' };
+  setup(odd); assert.deepStrictEqual(await run('a', 't2t'), { text: 'chữ' });
+  setup(jres({ choices: [{ message: { content: 'một lần' } }] })); assert.deepStrictEqual(await run('a', 't2t'), { text: 'một lần' });
+  console.log('ok 2');
+}

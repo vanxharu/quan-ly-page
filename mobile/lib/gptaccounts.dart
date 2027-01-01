@@ -160,7 +160,7 @@ class _GptAccountsBoxState extends State<GptAccountsBox> {
     await load();
   }
 
-  Future<void> openLogin() => Navigator.push(context, MaterialPageRoute(builder: (_) => GptWebScreen(settings: widget.settings)));
+  Future<void> openLogin() => Navigator.push(context, MaterialPageRoute(builder: (_) => GptWebScreen(settings: GptSettings()))); // luôn mở ChatGPT, kể cả khi đang chọn Qwen viết bài
 
   @override
   Widget build(BuildContext context) {

@@ -39,7 +39,10 @@ const qwenRun = r'''(async (prompt, kind) => {
     throw Error((status === 401 || status === 403 && /login|auth/i.test(m) || /not.?log|please log|sign in|unauthori|登录/i.test(m) ? 'QWEN_LOGIN ' : 'Qwen báo lỗi: ') + m); };
   const json = t => { try { return JSON.parse(t); } catch (_) { return null; } };
   let model = '';
-  try { const j = await (await fetch('/api/models', { headers: head(), credentials: 'include' })).json(); model = ((j && j.data) || [])[0]?.id || ''; } catch (_) {}
+  try { const l = ((await (await fetch('/api/models', { headers: head(), credentials: 'include' })).json()) || {}).data || [];
+    // Ưu tiên model ghi rõ làm được việc này (vẽ ảnh / viết chữ); không ghi thì lấy model đầu danh sách (model chính của Qwen).
+    const can = m => JSON.stringify(((m.info || {}).meta || {}).chat_type || []).includes(kind);
+    model = (l.find(can) || l[0] || {}).id || ''; } catch (_) {}
   model = model || 'qwen3.7-plus';
   let r = await fetch('/api/v2/chats/new', { method: 'POST', headers: head(), credentials: 'include',
     body: JSON.stringify({ title: 'Quản lý Page', models: [model], chat_mode: mode, chat_type: kind, timestamp: Date.now(), project_id: '' }) });
@@ -49,18 +52,23 @@ const qwenRun = r'''(async (prompt, kind) => {
   const drop = () => fetch('/api/v2/chats/' + chat, { method: 'DELETE', headers: head(), credentials: 'include' }).catch(() => {}); // không để lại trong lịch sử Qwen
   const msg = { fid: id(), parentId: null, childrenIds: [id()], role: 'user', content: prompt, user_action: 'chat', files: [], timestamp: now, models: [model], chat_type: kind,
     feature_config: { thinking_enabled: false, output_schema: 'phase', auto_thinking: false, thinking_mode: 'Disabled' }, extra: { meta: { subChatType: kind } }, sub_chat_type: kind, parent_id: null };
-  r = await fetch('/api/v2/chat/completions?chat_id=' + chat, { method: 'POST', headers: head({ accept: 'text/event-stream' }), credentials: 'include',
-    body: JSON.stringify({ stream: true, version: '2.1', incremental_output: true, chat_id: chat, chat_mode: mode, model, parent_id: null, messages: [msg], timestamp: now, ...(kind === 't2i' ? { size: '4:3' } : {}) }) });
-  if (!r.ok || !r.body || !/event-stream/.test(r.headers.get('content-type') || '')) { t = await r.text(); fail(r.status, json(t), t); }
-  const rd = r.body.getReader(), dec = new TextDecoder();
+  const send = size => fetch('/api/v2/chat/completions?chat_id=' + chat, { method: 'POST', headers: head({ accept: 'text/event-stream' }), credentials: 'include',
+    body: JSON.stringify({ stream: true, version: '2.1', incremental_output: true, chat_id: chat, chat_mode: mode, model, parent_id: null, messages: [msg], timestamp: now, ...(size ? { size } : {}) }) });
+  r = await send(kind === 't2i' ? '4:3' : ''); // 4:3 gần khổ 5:4 của ảnh bài đăng nhất
+  // Trả JSON thay cho luồng = báo lỗi (hết lượt, cần đăng nhập…). Lỗi vì khổ ảnh thì gửi lại không kèm khổ.
+  const bad = async () => { if (r.ok && r.body && !/json/.test(r.headers.get('content-type') || '')) return null; const t = await r.text(); return { t, j: json(t) }; };
+  let b = await bad();
+  if (b && kind === 't2i' && /size|ratio/i.test(b.t)) { r = await send(''); b = await bad(); }
+  if (b && !(b.j && b.j.choices)) fail(r.status, b.j, b.t);
+  const rd = b ? null : r.body.getReader(), dec = new TextDecoder();
   let buf = '', text = '', img = '', err = '';
   const eat = line => { const e = json(line.replace(/^data:\s*/, '').trim()); if (!e) return;
     if (e.error || e.success === false) { err = String(why(e) || 'lỗi không rõ'); return; }
-    const d = e.choices && e.choices[0] && e.choices[0].delta; if (!d) return;
-    if (d.phase === 'image_gen') { const u = String(d.content || '').trim(); if (!img && /^https:\/\//.test(u)) img = u; }
+    const c = e.choices && e.choices[0], d = c && (c.delta || c.message); if (!d) return;
+    if (d.phase === 'image_gen') { const u = String(d.content || '').match(/https:\/\/[^\s)"'\]]+/); if (!img && u) img = u[0]; }
     else if (!d.phase || d.phase === 'answer') text += d.content || ''; };
-  for (;;) { const { done, value } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); const lines = buf.split('\n'); buf = lines.pop(); lines.forEach(eat); }
-  eat(buf);
+  for (; !b;) { const { done, value } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); const lines = buf.split('\n'); buf = lines.pop(); lines.forEach(eat); }
+  if (b) eat(b.t); else eat(buf);
   if (kind !== 't2i') { drop(); if (text.trim()) return { text }; fail(200, null, err || 'Qwen không trả về bài viết'); }
   if (!img) { drop(); fail(200, null, err || text.trim() || 'Qwen không trả về ảnh'); }
   try { // tải ảnh ngay trong trang rồi nén JPEG như ảnh ChatGPT; không được (chặn CORS) thì đưa địa chỉ cho app tự tải
@@ -149,6 +157,10 @@ class LoginNeeded implements Exception {
 }
 
 /// Lấy câu trả lời giữa mã đầu [a] và mã cuối [b] (lần cuối xuất hiện), không có thì trả "".
+/// Qwen hay trả lời kèm Markdown (**đậm**, # tiêu đề) dù lời nhắc đã dặn không dùng: Facebook hiện nguyên dấu, nên bỏ đi.
+/// Hashtag (#ChữLiền) giữ nguyên: chỉ bỏ # đứng đầu dòng và có khoảng trắng theo sau.
+String qwenClean(String s) => s.replaceAll('**', '').replaceAll('__', '').replaceAll(RegExp(r'^[ \t]*#{1,6}[ \t]+', multiLine: true), '').trim();
+
 String between(String page, String a, String b) {
   final ia = page.lastIndexOf(a), ib = page.lastIndexOf(b);
   return ia >= 0 && ib > ia ? page.substring(ia + a.length, ib).trim() : '';
@@ -532,7 +544,7 @@ class GptWeb {
   /// Hỏi chữ: trả về câu trả lời của ChatGPT.
   /// Chỉ xong khi thấy mã cuối (dòng cuối câu trả lời): chưa thấy thì chưa làm bước tiếp (tạo ảnh).
   Future<String> ask(String prompt, void Function(String) step, {Duration timeout = const Duration(minutes: 6)}) async {
-    if (qwen) return '${(await _qwenAsk(prompt, 't2t', step, timeout))['text'] ?? ''}';
+    if (qwen) return qwenClean('${(await _qwenAsk(prompt, 't2t', step, timeout))['text'] ?? ''}');
     await ready(step);
     var n = 1000 + Random.secure().nextInt(9000);
     manual = null;
@@ -669,6 +681,19 @@ class GptWeb {
       step('Đang tải ảnh về…');
       final res = await http.get(url).timeout(const Duration(seconds: 60));
       if (res.statusCode >= 400) throw Exception('Tải ảnh Qwen lỗi ${res.statusCode}');
+      if (res.bodyBytes.length <= 600000) return res.bodyBytes;
+      // Ảnh gốc của Qwen (PNG vài MB): nén JPEG trong trang như ảnh ChatGPT, ảnh từ data URL không bị chặn vẽ lên canvas.
+      try {
+        final d = await js(
+          '''(async src => { const bmp = await createImageBitmap(await (await fetch(src)).blob()), k = Math.min(1, 1350 / Math.max(bmp.width, bmp.height));
+          const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+          c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+          for (const q of [.9, .84, .78, .7, .6]) { const d = c.toDataURL('image/jpeg', q); if (d.length <= 600000 || q === .6) return d; } })(${jsonEncode('data:image/png;base64,${base64Encode(res.bodyBytes)}')})''',
+          timeout: const Duration(seconds: 60),
+        );
+        final j = RegExp(r'^data:image/jpeg;base64,(.+)$').firstMatch('$d');
+        if (j != null) return base64Decode(j.group(1)!);
+      } catch (_) {}
       return res.bodyBytes;
     }
     await ready(step);
@@ -1120,8 +1145,8 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
         ? (signed
               ? '✓ Đã đăng nhập Qwen: $account. ${widget.loginOnly ? 'Bấm Xong để quay lại.' : 'Bấm Tiếp tục.'}'
               : login
-              ? 'Qwen cần đăng nhập mới cho dùng tiếp. Đăng nhập bên dưới (email hoặc Google), xong bấm Tiếp tục.'
-              : 'Không đăng nhập vẫn dùng được Qwen ở chế độ khách. Đăng nhập (email hoặc Google) nếu Qwen báo hết lượt.')
+              ? 'Qwen cần đăng nhập mới cho dùng tiếp. Đăng nhập bên dưới (nên dùng email; Google có thể chặn đăng nhập trong app), xong bấm Tiếp tục.'
+              : 'Không đăng nhập vẫn dùng được Qwen ở chế độ khách. Đăng nhập (nên dùng email; Google có thể chặn đăng nhập trong app) nếu Qwen báo hết lượt.')
         : (widget.loginOnly || login) && signed
         ? '✓ Đã đăng nhập ChatGPT: $account. ${widget.loginOnly ? 'Bấm Xong để quay lại.' : 'Bấm Tiếp tục.'}'
         : widget.loginOnly
