@@ -1849,7 +1849,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       'week' => today.subtract(const Duration(days: 6)),
       _ => DateTime(t.year, t.month),
     }.millisecondsSinceEpoch;
-    final (count, sell, cost) = orderSums(orders, from);
+    final (nOrders, sell, cost) = orderSums(orders, from);
     final groups = dayGroups(shown), days = groups.keys.toList();
     const dayColors = [Bs.blue, Bs.teal, Bs.amber, Bs.green, Bs.cyan];
     const white = TextStyle(color: Colors.white);
@@ -1916,7 +1916,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             spacing: 8,
             runSpacing: 6,
             children: [
-              pill('$count đơn', Colors.white.withValues(alpha: .22), Colors.white),
+              pill('$nOrders đơn', Colors.white.withValues(alpha: .22), Colors.white),
               pill('lãi ${money(sell - cost)}', Colors.white, colors.first),
             ],
           ),
