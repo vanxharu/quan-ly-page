@@ -229,6 +229,12 @@ class GptWeb {
   late final WebViewController c = WebViewController()
     ..setJavaScriptMode(JavaScriptMode.unrestricted)
     ..setUserAgent(_ua)
+    ..setNavigationDelegate(
+      NavigationDelegate(
+        // Trang Qwen trên điện thoại có thể mời mở app Qwen (intent://, qwen://): chặn để trang không bị thay bằng trang lỗi.
+        onNavigationRequest: (r) => !qwen || RegExp(r'^(https?|about|data|blob):').hasMatch(r.url) ? NavigationDecision.navigate : NavigationDecision.prevent,
+      ),
+    )
     ..addJavaScriptChannel(
       'QLP',
       onMessageReceived: (m) {
