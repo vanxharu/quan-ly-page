@@ -1,4 +1,0 @@
-SỬA LỖI
-• Qwen vẽ ảnh: đứng ở "sự kiện #1 response.created"
-Trước: Qwen nhận lệnh vẽ ảnh rồi im, app đứng ở dòng "sự kiện #1", trang Qwen bên dưới trống nên trông như app chưa điền lệnh.
-Sau: khi Qwen im, app tự hỏi Qwen vài giây một lần xem ảnh đã vẽ xong chưa và lấy ảnh về. Trong lúc chờ, trang Qwen được che bằng màn "Qwen đang làm việc" có đếm giây, ghi rõ lời nhắc không hiện trên trang là bình thường.

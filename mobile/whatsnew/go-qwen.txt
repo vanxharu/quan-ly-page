@@ -1,0 +1,2 @@
+CẢI TIẾN
+• **Bỏ Qwen:** Cài đặt AI không còn lựa chọn Qwen, vì ảnh Qwen vẽ bị lỗi font chữ tiếng Việt. Ai đang chọn Qwen viết bài sẽ tự về ChatGPT; vẫn chọn được OpenAI, Cloudflare, Agnes hay ModelScope như trước.

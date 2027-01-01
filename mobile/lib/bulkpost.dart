@@ -1108,7 +1108,7 @@ class _BulkPostScreenState extends State<BulkPostScreen> {
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 16),
               child: Text(
-                'Chưa có bài. Bấm Tạo bài bằng AI hoặc Soạn tay.',
+                'Chưa có bài. Bấm Tạo bằng ChatGPT hoặc Soạn tay.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Bs.text3),
               ),
