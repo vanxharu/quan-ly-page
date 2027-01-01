@@ -390,15 +390,23 @@ void main() {
     final scripts = <String>[];
     var login = false;
     final jpeg = base64Encode([0xFF, 0xD8, 1, 2, 3]);
+    var kind = '', polls = 0;
     final web = GptWeb(
       runner: (e) async {
         scripts.add(e);
         if (e.contains('host: location.hostname')) return {'host': 'chat.qwen.ai', 'st': 'complete', 'bx': true};
-        if (e.contains('"t2t")')) {
-          if (login) throw Exception('QWEN_LOGIN Please login');
-          return {'text': '**Bài viết** hay #shop'};
+        // Bắt đầu chạy ngầm trong trang, rồi app đọc dần nhật ký, xong mới lấy kết quả.
+        if (e.contains('window.__qlpQ = { log: [] }')) {
+          kind = e.contains('"t2i")') ? 't2i' : 't2t';
+          polls = 0;
+          return true;
         }
-        if (e.contains('"t2i")')) return {'image': 'data:image/jpeg;base64,$jpeg'};
+        if (e.contains('q.log.slice')) {
+          polls++;
+          if (polls < 2) return {'n': 1, 'log': ['0.1s bắt đầu $kind'], 'done': false, 'err': ''};
+          return {'n': 2, 'log': ['3.0s xong luồng'], 'done': !login, 'err': login ? 'QWEN_LOGIN Please login' : ''};
+        }
+        if (e == 'window.__qlpQ.done') return kind == 't2i' ? {'image': 'data:image/jpeg;base64,$jpeg'} : {'text': '**Bài viết** hay #shop'};
         if (e.contains("localStorage.getItem('token')")) return '';
         return true;
       },
@@ -412,6 +420,7 @@ void main() {
     login = true;
     await expectLater(web.ask('Viết bài', (_) {}), throwsA(isA<LoginNeeded>()));
     expect(scripts.any((s) => s.contains('chatgpt.com') || s.contains('prompt-textarea')), isFalse); // không đụng trang ChatGPT
+    expect(web.diag.any((l) => l.contains('Qwen 0.1s bắt đầu t2i')), isTrue); // nhật ký từng bước vào Chép chẩn đoán
     final node = Process.runSync('which', ['node']).stdout.toString().trim();
     if (node.isEmpty) return;
     for (final s in {...scripts}) {
@@ -419,5 +428,18 @@ void main() {
       final r = Process.runSync(node, ['--check', f.path]);
       expect(r.exitCode, 0, reason: '${r.stderr}\n$s');
     }
+  });
+
+  test('qwen: Qwen đứng im thì báo lỗi kèm bước cuối, không chờ mãi', () async {
+    final web = GptWeb(
+      runner: (e) async {
+        if (e.contains('host: location.hostname')) return {'host': 'chat.qwen.ai', 'st': 'complete', 'bx': true};
+        if (e.contains('q.log.slice')) return {'n': 1, 'log': e.contains('slice(0)') ? ['5.0s gửi lời nhắc: HTTP 200'] : [], 'done': false, 'err': ''};
+        return true;
+      },
+    )
+      ..qwen = true
+      ..pace = 0;
+    await expectLater(web.image('Vẽ', (_) {}, timeout: const Duration(milliseconds: 300)), throwsA(predicate((e) => '$e'.contains('gửi lời nhắc: HTTP 200'))));
   });
 }
