@@ -18,6 +18,7 @@ function setup(stream, { token = '', chatResp } = {}) {
   assert.deepStrictEqual(await run('hi', 't2t'), { text: 'Xin chào' });
   const body = JSON.parse(calls[2][1].body); assert.strictEqual(body.chat_mode, 'guest'); assert.strictEqual(body.model, 'qwen-x'); assert.strictEqual(body.messages[0].content, 'hi');
   assert.ok(!calls[2][1].headers.authorization);
+  assert.ok(calls[2][1].headers.version && /^[\x20-\x7E]+$/.test(calls[2][1].headers.timezone));
   await new Promise(r => setTimeout(r, 0)); assert.strictEqual(calls.at(-1)[1].method, 'DELETE');
   // logged in
   calls = setup(sse([{ choices: [{ delta: { content: 'ok' } }] }]), { token: 'T' });

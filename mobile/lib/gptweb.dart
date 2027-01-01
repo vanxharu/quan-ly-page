@@ -30,7 +30,9 @@ const qwenRun = r'''(async (prompt, kind) => {
   const id = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16)), // WebView cũ chưa có randomUUID
     now = Math.floor(Date.now() / 1000);
   const token = localStorage.getItem('token') || '', mode = token ? 'normal' : 'guest';
-  const head = extra => { const h = { 'content-type': 'application/json', accept: 'application/json', source: 'web', 'x-request-id': id(), ...extra };
+  // Giống đầu yêu cầu của chính trang Qwen (bản web 0.3.x, tháng 12/2026): thiếu version / timezone có thể bị từ chối.
+  const head = extra => { const h = { 'content-type': 'application/json', accept: 'application/json', source: 'web', version: '0.3.19',
+      timezone: new Date().toString().replace(/[^\x20-\x7E]/g, '').replace(/\s+/g, ' ').trim(), 'x-request-id': id(), ...extra };
     if (token) h.authorization = 'Bearer ' + token;
     try { const fm = window.__baxia__ && window.__baxia__.getFYModule; // mã chống bot của trang Qwen
       if (fm) { h['bx-ua'] = String(fm.getFYToken()); h['bx-umidtoken'] = String(fm.getUidToken()); if (fm.fyObj && fm.fyObj.ver) h['bx-v'] = String(fm.fyObj.ver); } } catch (_) {}
@@ -49,7 +51,7 @@ const qwenRun = r'''(async (prompt, kind) => {
     model = (l.find(can) || l[0] || {}).id || ''; } catch (_) {}
   model = model || 'qwen3.7-plus';
   let r = await fetch('/api/v2/chats/new', { method: 'POST', headers: head(), credentials: 'include',
-    body: JSON.stringify({ title: 'Quản lý Page', models: [model], chat_mode: mode, chat_type: kind, timestamp: Date.now(), project_id: '' }) });
+    body: JSON.stringify({ chatId: '', title: 'Quản lý Page', models: [model], chat_mode: mode, chat_type: kind, timestamp: Date.now(), project_id: '' }) });
   let t = await r.text(), j = json(t);
   const chat = j && j.data && j.data.id;
   if (!r.ok || !chat) fail(r.status, j, t);
