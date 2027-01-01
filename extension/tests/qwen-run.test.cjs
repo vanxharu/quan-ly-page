@@ -56,5 +56,10 @@ async function more() {
   const odd = sse([{ choices: [{ delta: { content: 'chữ', phase: 'answer' } }] }]); odd.headers = { get: () => 'text/plain' };
   setup(odd); assert.deepStrictEqual(await run('a', 't2t'), { text: 'chữ' });
   setup(jres({ choices: [{ message: { content: 'một lần' } }] })); assert.deepStrictEqual(await run('a', 't2t'), { text: 'một lần' });
+  // trang chống bot / trang lỗi HTML
+  setup(jres({ ret: ['FAIL_SYS_USER_VALIDATE::Hệ thống bận'], data: { url: 'https://x/punish?x5secdata=1' } }));
+  await assert.rejects(run('a', 't2t'), /Qwen đang bắt xác minh/);
+  setup(null, { chatResp: { ok: false, status: 502, headers: { get: () => 'text/html' }, text: async () => '<html><body>Bad gateway</body></html>' } });
+  await assert.rejects(run('a', 't2t'), /^Error: Qwen báo lỗi: HTTP 502$/);
   console.log('ok 2');
 }
