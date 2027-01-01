@@ -381,4 +381,43 @@ void main() {
     await expectLater(web.ask('Viết bài', (_) {}), throwsA(isA<GptSendFailed>()));
     expect(redo, greaterThan(5));
   });
+
+  test('qwenClean: bỏ Markdown, giữ hashtag', () {
+    expect(qwenClean('## Mẹo hay\n**Đậm** và __gạch__\n#KinhDoanh #MẹoFanpage'), 'Mẹo hay\nĐậm và gạch\n#KinhDoanh #MẹoFanpage');
+  });
+
+  test('qwen: viết bài, vẽ ảnh, báo cần đăng nhập; mọi đoạn JS đúng cú pháp', () async {
+    final scripts = <String>[];
+    var login = false;
+    final jpeg = base64Encode([0xFF, 0xD8, 1, 2, 3]);
+    final web = GptWeb(
+      runner: (e) async {
+        scripts.add(e);
+        if (e.contains('host: location.hostname')) return {'host': 'chat.qwen.ai', 'st': 'complete', 'bx': true};
+        if (e.contains('"t2t")')) {
+          if (login) throw Exception('QWEN_LOGIN Please login');
+          return {'text': '**Bài viết** hay #shop'};
+        }
+        if (e.contains('"t2i")')) return {'image': 'data:image/jpeg;base64,$jpeg'};
+        if (e.contains("localStorage.getItem('token')")) return '';
+        return true;
+      },
+    )
+      ..qwen = true
+      ..pace = 0;
+    expect(web.name, 'Qwen');
+    expect(await web.ask('Viết bài', (_) {}), 'Bài viết hay #shop');
+    expect(await web.image('Vẽ ảnh', (_) {}), [0xFF, 0xD8, 1, 2, 3]);
+    expect(await web.account(), '');
+    login = true;
+    await expectLater(web.ask('Viết bài', (_) {}), throwsA(isA<LoginNeeded>()));
+    expect(scripts.any((s) => s.contains('chatgpt.com') || s.contains('prompt-textarea')), isFalse); // không đụng trang ChatGPT
+    final node = Process.runSync('which', ['node']).stdout.toString().trim();
+    if (node.isEmpty) return;
+    for (final s in {...scripts}) {
+      final f = File('${Directory.systemTemp.path}/qlp_check.js')..writeAsStringSync('(async () => { return ($s); });');
+      final r = Process.runSync(node, ['--check', f.path]);
+      expect(r.exitCode, 0, reason: '${r.stderr}\n$s');
+    }
+  });
 }

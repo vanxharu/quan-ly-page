@@ -56,8 +56,10 @@ class GptSettings {
   bool cloudText; // viết bài bằng Cloudflare; khi bật thì ảnh cũng vẽ bằng Cloudflare
   bool cloudImage; // vẽ ảnh bằng Cloudflare (miễn phí) thay cho ChatGPT, dù bài viết bằng nguồn nào
   bool useApi; // false: tài khoản ChatGPT đăng nhập trong app (mặc định)
+  bool qwen; // viết bài (và vẽ ảnh khi không chọn hãng vẽ khác) bằng Qwen Chat mở trong app thay cho ChatGPT
   GptSettings({
     this.useApi = false,
+    this.qwen = false,
     this.apiKey = '',
     this.textModel = 'gpt-5-mini',
     this.imageModel = 'gpt-image-2',
@@ -72,6 +74,9 @@ class GptSettings {
     this.msKey = '',
   }) : cloudImage = cloudImage || cloudText;
 
+  /// Tên AI mở trong app để viết bài (khi không dùng khoá API / Cloudflare).
+  String get webName => qwen ? 'Qwen' : 'ChatGPT';
+
   static const _secure = FlutterSecureStorage();
 
   static Future<GptSettings> load() async {
@@ -79,6 +84,7 @@ class GptSettings {
     String s(String k, String d) => (p.getString(k) ?? '').trim().isEmpty ? d : p.getString(k)!.trim();
     return GptSettings(
       useApi: p.getBool('gptUseApi') ?? false,
+      qwen: p.getBool('qwenOn') ?? false,
       apiKey: (await _secure.read(key: 'openaiKey')) ?? '',
       textModel: s('gptTextModel', 'gpt-5-mini'),
       imageModel: s('gptImageModel', 'gpt-image-2'),
@@ -124,6 +130,7 @@ class GptSettings {
     await p.setString('cfAccount', cfAccount.trim());
     await p.setString('cfImageModel', cfImageModel);
     await p.setBool('gptUseApi', useApi);
+    await p.setBool('qwenOn', qwen && !useApi && !cloudText);
     await p.setString('gptTextModel', textModel.trim());
     await p.setString('gptImageModel', imageModel.trim());
     await p.setString('gptPostPrompt', postPrompt.trim());

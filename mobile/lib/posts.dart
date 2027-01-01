@@ -255,7 +255,7 @@ class PostsScreenState extends State<PostsScreen> with SingleTickerProviderState
             ListTile(
               leading: const BsIcon(Icons.library_add_outlined, color: Bs.blue),
               title: const Text('Tạo nhiều bài'),
-              subtitle: const Text('Nhiều bài cho nhiều Page bằng ChatGPT, đăng ngay hoặc hẹn giờ vàng'),
+              subtitle: const Text('Nhiều bài cho nhiều Page bằng AI, đăng ngay hoặc hẹn giờ vàng'),
               onTap: () => Navigator.pop(c, 1),
             ),
             ListTile(
