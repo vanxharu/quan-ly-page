@@ -40,7 +40,7 @@ const qwenRun = r'''(async (prompt, kind) => {
   const why = j => j && typeof j === 'object' ? (j.data && (j.data.details || j.data.message || j.data.code)) || (j.error && (j.error.message || j.error)) || j.message || j.msg || j.detail || j.code : '';
   const fail = (status, j, t) => { t = String(t || '');
     // Trang chống bot của Alibaba (kéo thanh trượt / xác minh): người dùng tự làm trên trang Qwen hiện bên dưới.
-    if (/punish|x5sec|captcha|FAIL_SYS_USER_VALIDATE|滑块|验证码/i.test(t + JSON.stringify(j || ''))) throw Error('Qwen đang bắt xác minh. Làm xác minh trên trang Qwen bên dưới (nếu có) rồi bấm Thử lại.');
+    if (/punish|x5sec|captcha|FAIL_SYS_USER_VALIDATE|RGV587|滑块|验证码/i.test(t + JSON.stringify(j || ''))) throw Error('Qwen đang chặn tạm vì nghi là máy tự động. Làm xác minh trên trang Qwen bên dưới nếu có, không thì đợi ít phút rồi bấm Thử lại (bấm liên tục dễ bị chặn lâu hơn).');
     const m = String(why(j) || (/^\s*</.test(t) ? '' : t) || 'HTTP ' + status).replace(/\s+/g, ' ').slice(0, 300); // trang lỗi HTML: chỉ báo mã lỗi
     throw Error((status === 401 || /log ?in|sign ?in|unauthori|登录|登入/i.test(m) ? 'QWEN_LOGIN ' : 'Qwen báo lỗi: ') + m); };
   const json = t => { try { return JSON.parse(t); } catch (_) { return null; } };
