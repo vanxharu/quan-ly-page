@@ -20,6 +20,7 @@ import 'taskbar.dart';
 import 'theme.dart';
 import 'vipposts.dart' show VipPostsNote, isVipLike, vipLive;
 import 'notify.dart' show bankAlert;
+import 'inbox.dart' show dayLabel;
 import 'orderdetail.dart';
 import 'ticket.dart';
 import 'topup.dart';
@@ -1394,16 +1395,46 @@ String quoteText(Map q) {
 /// Tab Đơn hàng: số liệu hôm nay/tháng, báo giá chờ thanh toán, đơn gần đây (chung với PC).
 final _cancelled = RegExp('cancel|refund', caseSensitive: false);
 
+/// Như PC: đơn huỷ / hoàn tiền không tính doanh thu, lãi. Đơn tài sản của mình cũng không tính (chỉ là tiền gốc đã chi).
+bool countsRevenue(Map o) => o['status'] != 'cancelled' && !_cancelled.hasMatch('${o['svcStatus']}') && !isOwnOrder(o);
+
+/// Số đơn tính doanh thu, tiền khách trả và tiền gốc của các đơn từ mốc [from] (ms).
+(int, num, num) orderSums(Iterable<Map> orders, int from) {
+  final os = orders.where((o) => ((o['at'] ?? 0) as num) >= from && countsRevenue(o)).toList();
+  return (os.length, os.fold<num>(0, (s, o) => s + orderSell(o)), os.fold<num>(0, (s, o) => s + orderCost(o)));
+}
+
+/// Nhãn ngày của đơn: "Hôm nay", "Hôm qua", "T2 14/12".
+String orderDay(Map o, [DateTime? today]) => dayLabel(DateTime.fromMillisecondsSinceEpoch(((o['at'] ?? 0) as num).toInt()), today);
+
+/// Đơn chia theo ngày (tab Đơn hàng): nhãn ngày → (số đơn, doanh thu ngày đó), theo thứ tự đơn.
+Map<String, (int, num)> dayGroups(Iterable<Map> orders, [DateTime? today]) {
+  final m = <String, (int, num)>{};
+  for (final o in orders) {
+    final k = orderDay(o, today);
+    final (n, sum) = m[k] ?? (0, 0);
+    m[k] = (n + 1, sum + (countsRevenue(o) ? orderSell(o) : 0));
+  }
+  return m;
+}
+
+/// Khoảng xem doanh thu ở đầu tab Đơn hàng: tên và màu ô tiền.
+const periods = {'day': 'Hôm nay', 'week': '7 ngày', 'month': 'Tháng này'};
+const periodColors = {'day': Bs.gradGreen, 'week': Bs.gradTeal, 'month': Bs.gradMoney};
+
 /// Báo giá đã thu đủ tiền (bản sao: lưu lỗi thì báo giá đang hiện không bị đổi thành "đã thu" trong khi máy chủ chưa biết).
 Map<String, dynamic> paidQuote(Map q) => {...q, 'state': 'paid', 'paidAmount': q['sell'], 'paidAt': now()};
+
+/// "29 đơn, 22 báo giá" đang giữ trên máy này; '' = không có.
+String waitingWhat() => [
+  for (final (k, name) in const [('orders', 'đơn'), ('quotes', 'báo giá')])
+    if (Cloud.waiting(k) case final n when n > 0) '$n $name',
+].join(', ');
 
 /// Đơn / báo giá đang giữ trên máy này, chưa lên máy chủ (máy tính chưa thấy). '' = đã đồng bộ hết.
 String waitingText() {
   if (Cloud.ownerUnknown) return Cloud.ownerMsg;
-  final what = [
-    for (final (k, name) in const [('orders', 'đơn'), ('quotes', 'báo giá')])
-      if (Cloud.waiting(k) case final n when n > 0) '$n $name',
-  ].join(', ');
+  final what = waitingWhat();
   return what.isEmpty ? '' : 'Đang giữ trên máy này: $what chưa đồng bộ. Đừng xoá dữ liệu app hay gỡ app; máy chủ mở lại thì tự gửi lên.';
 }
 
@@ -1420,7 +1451,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   int _cardIndex = 0; // thứ tự thẻ trong lần vẽ này (hiện lần lượt)
   final busy = <String>{};
   final prog = <String, (int, int)>{}; // báo giá đang tạo đơn → (đã xong, tổng)
-  String filter = 'all', search = '';
+  String filter = 'all', search = '', period = 'month';
   Map<String, String> pics = {}; // ảnh khách theo psid và theo crmKey, lấy từ hộp thư đã lưu trên máy
   Map<String, String> psids = {}; // PSID theo crmKey (báo giá tạo ở PC không có PSID)
 
@@ -1812,54 +1843,171 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final quotes = allQuotes.where((q) => inFilter(q, filter, quote: true) && orderMatches(q, search)).toList();
     final stuck = needSupport(orders);
     final shown = orders.where((o) => inFilter(o, filter, quote: false) && orderMatches(o, search)).toList();
-    final t = DateTime.now(), day = DateTime(t.year, t.month, t.day).millisecondsSinceEpoch, month = DateTime(t.year, t.month).millisecondsSinceEpoch;
-    Widget stat(IconData icon, String label, int from, List<Color> colors) {
-      // Như PC: đơn huỷ / hoàn tiền không tính doanh thu, lãi. Đơn tài sản của mình cũng không tính (chỉ là tiền gốc đã chi).
-      final os = orders.where(
-        (o) => ((o['at'] ?? 0) as num) >= from && o['status'] != 'cancelled' && !_cancelled.hasMatch('${o['svcStatus']}') && !isOwnOrder(o),
-      );
-      final sell = os.fold<num>(0, (s, o) => s + orderSell(o)), cost = os.fold<num>(0, (s, o) => s + orderCost(o));
-      const white = TextStyle(color: Colors.white);
-      return Expanded(
-        child: Container(
-          margin: const EdgeInsets.all(4),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight),
-            borderRadius: BorderRadius.circular(12),
-            boxShadow: [BoxShadow(color: colors.first.withValues(alpha: .25), blurRadius: 10, offset: const Offset(0, 4))],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(5),
-                    decoration: BoxDecoration(color: Colors.white.withValues(alpha: .22), borderRadius: BorderRadius.circular(8)),
-                    child: Icon(icon, size: 16, color: Colors.white),
+    final t = DateTime.now(), today = DateTime(t.year, t.month, t.day);
+    final from = switch (period) {
+      'day' => today,
+      'week' => today.subtract(const Duration(days: 6)),
+      _ => DateTime(t.year, t.month),
+    }.millisecondsSinceEpoch;
+    final (count, sell, cost) = orderSums(orders, from);
+    final groups = dayGroups(shown), days = groups.keys.toList();
+    const dayColors = [Bs.blue, Bs.teal, Bs.amber, Bs.green, Bs.cyan];
+    const white = TextStyle(color: Colors.white);
+    BoxDecoration grad(List<Color> c) => BoxDecoration(
+      gradient: LinearGradient(colors: c, begin: Alignment.topLeft, end: Alignment.bottomRight),
+      borderRadius: BorderRadius.circular(16),
+      boxShadow: [BoxShadow(color: c.first.withValues(alpha: .3), blurRadius: 12, offset: const Offset(0, 5))],
+    );
+    Widget pill(String s, Color bg, Color fg) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+      child: Text(s, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: fg)),
+    );
+    final colors = periodColors[period]!;
+    // Ô tiền: chọn Hôm nay / 7 ngày / Tháng này, mỗi khoảng một màu; doanh thu to, số đơn và lãi thành nhãn nổi.
+    final hero = Container(
+      margin: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(14),
+      decoration: grad(colors),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(color: Colors.white.withValues(alpha: .18), borderRadius: BorderRadius.circular(12)),
+            child: Row(
+              children: [
+                for (final e in periods.entries)
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      selected: period == e.key,
+                      child: Material(
+                        color: period == e.key ? Colors.white : Colors.transparent,
+                        borderRadius: BorderRadius.circular(10),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => setState(() => period = e.key),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            child: Center(
+                              child: Text(
+                                e.value,
+                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: period == e.key ? colors.first : Colors.white),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                  const SizedBox(width: 8),
-                  Text(label, style: white.copyWith(fontSize: 13, fontWeight: FontWeight.w600)),
-                ],
-              ),
-              const SizedBox(height: 10),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: CountUp(
-                  sell,
-                  format: money,
-                  style: white.copyWith(fontSize: 22, fontWeight: FontWeight.w700),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text('${os.length} đơn · lãi ${money(sell - cost)}', style: white.copyWith(fontSize: 12, color: Colors.white.withValues(alpha: .9))),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text('Doanh thu ${periods[period]!.toLowerCase()}', style: white.copyWith(fontSize: 13, color: Colors.white.withValues(alpha: .9))),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: CountUp(sell, format: money, style: white.copyWith(fontSize: 32, fontWeight: FontWeight.w800)),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              pill('$count đơn', Colors.white.withValues(alpha: .22), Colors.white),
+              pill('lãi ${money(sell - cost)}', Colors.white, colors.first),
             ],
           ),
-        ),
-      );
-    }
+        ],
+      ),
+    );
+    final wallet = Container(
+      margin: const EdgeInsets.all(4),
+      padding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
+      decoration: grad(Bs.gradBlue),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(color: Colors.white.withValues(alpha: .22), borderRadius: BorderRadius.circular(10)),
+            child: const Icon(Icons.account_balance_wallet_outlined, color: Colors.white, size: 20),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Số dư Baostar', style: white.copyWith(fontSize: 12, color: Colors.white.withValues(alpha: .9))),
+                // Lỗi (chưa nhập API key…) dài: chữ nhỏ xuống dòng, không ép số dư thành cột chữ dọc.
+                balance.length > 24
+                    ? Text(balance, style: white.copyWith(fontSize: 12))
+                    : Text(balance, style: white.copyWith(fontSize: 20, fontWeight: FontWeight.w800)),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Nạp tiền Baostar',
+            color: Colors.white,
+            icon: const Icon(Icons.add_card),
+            onPressed: () => openBaostarTopup(context).then((_) => loadBalance()),
+          ),
+          IconButton(
+            tooltip: 'Tải lại số dư',
+            color: Colors.white,
+            onPressed: balLoading ? null : loadBalance,
+            icon: balLoading
+                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+    );
+    final waiting = waitingText(), what = waitingWhat();
+    // Máy chủ khoá / đơn giữ trên máy: gọn một dòng, bấm Xem đọc đủ (cảnh báo đừng gỡ app vẫn nằm trong đó).
+    final alert = error.isEmpty && waiting.isEmpty
+        ? null
+        : Padding(
+            padding: const EdgeInsets.all(4),
+            child: Material(
+              color: Bs.amberSoft,
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => bsDialog<void>(
+                  context: context,
+                  builder: (c) => AlertDialog(
+                    content: Text([error, waiting].where((x) => x.isNotEmpty).join('\n\n')),
+                    actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Đã hiểu'))],
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  child: Row(
+                    children: [
+                      Icon(serverLocked.value ? Icons.lock_outline : Icons.warning_amber_rounded, size: 20, color: Bs.amberDark),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          [
+                            if (error.isNotEmpty) serverLocked.value ? 'Máy chủ đang khoá' : 'Chưa đọc được dữ liệu chung',
+                            if (what.isNotEmpty) 'đang giữ $what trên máy này',
+                            if (error.isEmpty && what.isEmpty) waiting,
+                          ].join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13, color: Bs.amberDark),
+                        ),
+                      ),
+                      const Text('Xem', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Bs.amberDark)),
+                      const Icon(Icons.chevron_right, size: 18, color: Bs.amberDark),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
 
     return Scaffold(
       appBar: AppBar(
@@ -1869,22 +2017,22 @@ class _OrdersScreenState extends State<OrdersScreen> {
         ],
         bottom: loadingBar(loading || syncing),
       ),
-      floatingActionButton: Pressable(scale: .93, child: FloatingActionButton.extended(
-        heroTag: null, // màn chính giữ nhiều tab cùng lúc, trùng thẻ hiệu ứng
-        onPressed: () async {
-          final r = await Navigator.push<OrderResult>(context, MaterialPageRoute(builder: (_) => const NewOrderScreen()));
-          if (r?.error != null) {
-            snack(r!.error!);
-          } else if (r?.orderId != null) {
-            snack('Đã tạo đơn ${r!.orderId}');
-          } else if (r?.note != null) {
-            snack(r!.note!);
-          }
-          reload();
-        },
-        icon: const Icon(Icons.add),
-        label: const Text('Tạo đơn'),
-      )),
+      // Tạo đơn nằm sát thanh dưới, không đè lên thẻ đơn như nút nổi.
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+          child: Pressable(
+            scale: .97,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+              onPressed: _newOrder,
+              icon: const Icon(Icons.add),
+              label: const Text('Tạo đơn', style: TextStyle(fontSize: 16)),
+            ),
+          ),
+        ),
+      ),
       body: RefreshIndicator(
         onRefresh: reload,
         // Phần đầu (số liệu, ô tìm, bộ lọc) dựng luôn; thẻ báo giá / đơn dựng dần theo chỗ cuộn tới,
@@ -1897,48 +2045,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(
-                      children: [
-                        stat(Icons.today_outlined, 'Hôm nay', day, Bs.gradGreen),
-                        stat(Icons.calendar_month_outlined, 'Tháng này', month, Bs.gradMoney),
-                      ],
-                    ),
-                    BsGroup(
-                      margin: const EdgeInsets.all(4),
-                      children: [
-                        ListTile(
-                          dense: true,
-                          leading: const BsIcon(Icons.account_balance_wallet_outlined, color: Bs.green, size: 32),
-                          title: const Text('Số dư Baostar'),
-                          // Lỗi (chưa nhập API key…) dài: xuống dòng dưới tiêu đề, không ép tiêu đề thành cột chữ dọc.
-                          subtitle: balance.length > 24 ? Text(balance, style: const TextStyle(color: Bs.amber)) : null,
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (balance.length <= 24)
-                                Text(
-                                  balance,
-                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Bs.green),
-                                ),
-                              IconButton(
-                                tooltip: 'Nạp tiền Baostar',
-                                icon: const Icon(Icons.add_card),
-                                onPressed: () => openBaostarTopup(context).then((_) => loadBalance()),
-                              ),
-                              IconButton(
-                                tooltip: 'Tải lại số dư',
-                                onPressed: balLoading ? null : loadBalance,
-                                icon: balLoading
-                                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                                    : const Icon(Icons.refresh),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (error.isNotEmpty) errorBanner(error, margin: const EdgeInsets.all(4)),
-                    if (waitingText() case final w when w.isNotEmpty) errorBanner(w, color: Bs.blue, margin: const EdgeInsets.all(4)),
+                    hero,
+                    wallet,
+                    ?alert,
                     Padding(
                       padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
                       child: SearchBar(
@@ -1967,7 +2076,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
               ),
             ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 88),
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
               sliver: _lazy([
                 if (quotes.isNotEmpty) () => _header('Chờ thanh toán (${quotes.length})', Bs.amber),
                 if (failedQuotes.isNotEmpty)
@@ -2038,12 +2147,29 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       label: Text('${stuck.length} đơn chờ lâu chưa chạy · Gửi hỗ trợ Baostar'),
                     ),
                   ),
-                if (filter != 'quote') () => _header('Đơn gần đây', Bs.blue),
                 if (filter != 'quote' && shown.isEmpty)
                   () => loading && orders.isEmpty
                       ? const SkeletonList(count: 4, card: true)
                       : const EmptyState(icon: Icons.receipt_long_outlined, text: 'Không có đơn.'),
-                for (final o in shown.take(maxShown))
+                for (final (i, o) in shown.take(maxShown).indexed) ...[
+                  // Đơn chia theo ngày: đầu mỗi ngày ghi số đơn và doanh thu ngày đó.
+                  if (i == 0 || orderDay(shown[i - 1]) != orderDay(o))
+                    () => _header(
+                      orderDay(o),
+                      dayColors[days.indexOf(orderDay(o)) % dayColors.length],
+                      trailing: Text.rich(
+                        TextSpan(
+                          text: '${groups[orderDay(o)]!.$1} đơn · ',
+                          style: const TextStyle(fontSize: 13, color: Bs.text2),
+                          children: [
+                            TextSpan(
+                              text: money(groups[orderDay(o)]!.$2),
+                              style: const TextStyle(fontWeight: FontWeight.w700, color: Bs.greenDark),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   () => _card(
                     o,
                     // Đơn tài sản của mình: không bán, hiện tiền gốc đã chi thay cho tiền khách trả / lãi.
@@ -2057,6 +2183,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       if (mounted) setState(() {});
                     },
                   ),
+                ],
                 if (shown.length > maxShown)
                   () => TextButton(onPressed: () => setState(() => maxShown += 100), child: Text('Xem thêm (${shown.length - maxShown} đơn cũ hơn)')),
               ]),
@@ -2069,7 +2196,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   static Widget _lazy(List<Widget Function()> rows) => SliverList.builder(itemCount: rows.length, itemBuilder: (_, i) => rows[i]());
 
-  Widget _header(String s, Color c) => Padding(
+  Widget _header(String s, Color c, {Widget? trailing}) => Padding(
     padding: const EdgeInsets.fromLTRB(8, 16, 8, 4),
     child: Row(
       children: [
@@ -2079,10 +2206,23 @@ class _OrdersScreenState extends State<OrdersScreen> {
           decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(2)),
         ),
         const SizedBox(width: 8),
-        Text(s, style: Theme.of(context).textTheme.titleMedium),
+        Expanded(child: Text(s, style: Theme.of(context).textTheme.titleMedium)),
+        ?trailing,
       ],
     ),
   );
+
+  Future<void> _newOrder() async {
+    final r = await Navigator.push<OrderResult>(context, MaterialPageRoute(builder: (_) => const NewOrderScreen()));
+    if (r?.error != null) {
+      snack(r!.error!);
+    } else if (r?.orderId != null) {
+      snack('Đã tạo đơn ${r!.orderId}');
+    } else if (r?.note != null) {
+      snack(r!.note!);
+    }
+    reload();
+  }
 }
 
 /// Trạng thái đơn Baostar → chữ Việt + màu.

@@ -1,0 +1,10 @@
+CẢI TIẾN
+• Tab Đơn hàng có giao diện mới: **ô tiền nổi bật** có màu, chọn xem Hôm nay, 7 ngày hoặc Tháng này (doanh thu, số đơn, lãi).
+• Số dư Baostar thành ô màu xanh riêng, nút nạp tiền và tải lại nằm ngay trong ô.
+• Đơn **chia theo từng ngày**, đầu mỗi ngày ghi số đơn và doanh thu ngày đó.
+• Hai khung vàng báo máy chủ khoá và đơn giữ trên máy gộp thành một dòng gọn, bấm Xem để đọc đủ.
+
+SỬA LỖI
+• Đơn hàng: nút Tạo đơn che chữ
+Trước: Nút Tạo đơn nổi đè lên thẻ đơn, che mã đơn và tên Page chốt đơn.
+Sau: Nút Tạo đơn nằm sát thanh dưới, không che thẻ đơn nào.
