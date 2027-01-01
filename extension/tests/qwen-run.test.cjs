@@ -73,5 +73,7 @@ async function more() {
   const pieces = []; for (let i = 0; i < raw.length; i += 7) pieces.push(raw.subarray(i, i + 7));
   setup({ ok: true, status: 200, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({ read: async () => pieces.length ? { done: false, value: pieces.shift() } : { done: true } }) } });
   assert.deepStrictEqual(await run('a', 't2t'), { text: 'Tiếng Việt đủ dấu' });
+  setup(jres({ success: false, error: { code: 'X1' } }));
+  await assert.rejects(run('a', 't2t'), /Qwen báo lỗi: \{"code":"X1"\}/);
   console.log('ok 2');
 }

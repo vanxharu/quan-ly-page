@@ -37,7 +37,8 @@ const qwenRun = r'''(async (prompt, kind) => {
     try { const fm = window.__baxia__ && window.__baxia__.getFYModule; // mã chống bot của trang Qwen
       if (fm) { h['bx-ua'] = String(fm.getFYToken()); h['bx-umidtoken'] = String(fm.getUidToken()); if (fm.fyObj && fm.fyObj.ver) h['bx-v'] = String(fm.fyObj.ver); } } catch (_) {}
     return h; };
-  const why = j => j && typeof j === 'object' ? (j.data && (j.data.details || j.data.message || j.data.code)) || (j.error && (j.error.message || j.error)) || j.message || j.msg || j.detail || j.code : '';
+  const why = j => { const w = j && typeof j === 'object' ? (j.data && (j.data.details || j.data.message || j.data.code)) || (j.error && (j.error.message || j.error)) || j.message || j.msg || j.detail || j.code : '';
+    return w && typeof w === 'object' ? JSON.stringify(w) : w; }; // lỗi dạng object: không hiện "[object Object]"
   const fail = (status, j, t) => { t = String(t || '');
     // Trang chống bot của Alibaba (kéo thanh trượt / xác minh): người dùng tự làm trên trang Qwen hiện bên dưới.
     if (/punish|x5sec|captcha|FAIL_SYS_USER_VALIDATE|RGV587|滑块|验证码/i.test(t + JSON.stringify(j || ''))) throw Error('Qwen đang chặn tạm vì nghi là máy tự động. Làm xác minh trên trang Qwen bên dưới nếu có, không thì đợi ít phút rồi bấm Thử lại (bấm liên tục dễ bị chặn lâu hơn).');
