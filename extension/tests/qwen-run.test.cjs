@@ -26,6 +26,7 @@ function setup(stream, { token = '', chatResp } = {}) {
   calls = setup(sse([{ choices: [{ delta: { content: 'https://cdn.qwenlm.ai/a.png?key=1', phase: 'image_gen' } }] }]));
   assert.deepStrictEqual(await run('vẽ', 't2i'), { url: 'https://cdn.qwenlm.ai/a.png?key=1' });
   assert.strictEqual(JSON.parse(calls[2][1].body).size, '4:3');
+  assert.strictEqual(JSON.parse(calls[2][1].body).messages[0].size, '4:3');
   // login error
   setup(null, { chatResp: jres({ success: false, data: { code: 'Unauthorized', details: 'Please login first' } }, 401) });
   await assert.rejects(run('a', 't2t'), /^Error: QWEN_LOGIN/);

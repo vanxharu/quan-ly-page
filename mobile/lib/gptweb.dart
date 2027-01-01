@@ -56,7 +56,7 @@ const qwenRun = r'''(async (prompt, kind) => {
   const msg = { fid: id(), parentId: null, childrenIds: [id()], role: 'user', content: prompt, user_action: 'chat', files: [], timestamp: now, models: [model], chat_type: kind,
     feature_config: { thinking_enabled: false, output_schema: 'phase', auto_thinking: false, thinking_mode: 'Disabled' }, extra: { meta: { subChatType: kind } }, sub_chat_type: kind, parent_id: null };
   const send = size => fetch('/api/v2/chat/completions?chat_id=' + chat, { method: 'POST', headers: head({ accept: 'text/event-stream' }), credentials: 'include',
-    body: JSON.stringify({ stream: true, version: '2.1', incremental_output: true, chat_id: chat, chat_mode: mode, model, parent_id: null, messages: [msg], timestamp: now, ...(size ? { size } : {}) }) });
+    body: JSON.stringify({ stream: true, version: '2.1', incremental_output: true, chat_id: chat, chat_mode: mode, model, parent_id: null, messages: [{ ...msg, ...(size ? { size } : {}) }], timestamp: now, ...(size ? { size } : {}) }) }); // khổ ảnh: Qwen đọc ở cả tin nhắn lẫn ngoài cùng
   r = await send(kind === 't2i' ? '4:3' : ''); // 4:3 gần khổ 5:4 của ảnh bài đăng nhất
   // Trả JSON thay cho luồng = báo lỗi (hết lượt, cần đăng nhập…). Lỗi vì khổ ảnh thì gửi lại không kèm khổ.
   const bad = async () => { if (r.ok && r.body && !/json/.test(r.headers.get('content-type') || '')) return null; const t = await r.text(); return { t, j: json(t) }; };
@@ -1225,7 +1225,7 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
                 child: Wrap(
                   spacing: 4,
                   children: [
-                    if (widget.postPrompt != null && text == null)
+                    if (widget.postPrompt != null && text == null && !web.qwen) // chép tay chỉ cần khi app không đọc được trang ChatGPT
                       TextButton.icon(onPressed: useCopied, icon: const Icon(Icons.content_paste, size: 18), label: const Text('Dùng bài vừa chép')),
                     TextButton.icon(onPressed: copyDiag, icon: const Icon(Icons.bug_report_outlined, size: 18), label: const Text('Chép chẩn đoán')),
                   ],
