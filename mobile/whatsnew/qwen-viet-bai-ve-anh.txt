@@ -1,0 +1,4 @@
+TÍNH NĂNG MỚI
+• **Qwen viết bài và vẽ ảnh:** vào Đăng bài › ⚙ Cài đặt AI, ở ô Ai viết bài chọn **Qwen**. Qwen mở ngay trong app, tự viết bài rồi vẽ ảnh giống ChatGPT, miễn phí, không cần mã API.
+• Không đăng nhập vẫn dùng được Qwen ở chế độ khách. Khi Qwen báo hết lượt, bấm "Mở Qwen để đăng nhập" trong tab Qwen rồi đăng nhập bằng email hoặc Google.
+• Vẫn chọn được Cloudflare hay Agnes ở ô Ai vẽ ảnh nếu chỉ muốn Qwen viết bài.

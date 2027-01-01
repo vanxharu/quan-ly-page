@@ -752,10 +752,10 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       if (what == 'both' && gpt.cloudImage && r.text != null) return runGpt('image');
       toast(
         r.image != null
-            ? 'Đã có ${r.text != null ? 'bài + ' : ''}ảnh từ ChatGPT. Xem lại rồi đăng.'
+            ? 'Đã có ${r.text != null ? 'bài + ' : ''}ảnh từ ${gpt.webName}. Xem lại rồi đăng.'
             : r.text != null
-            ? (what == 'both' ? 'Đã có bài, chưa có ảnh: bấm Chỉ tạo ảnh để thử lại.' : 'Đã có bài từ ChatGPT.')
-            : 'ChatGPT chưa trả về gì.',
+            ? (what == 'both' ? 'Đã có bài, chưa có ảnh: bấm Chỉ tạo ảnh để thử lại.' : 'Đã có bài từ ${gpt.webName}.')
+            : '${gpt.webName} chưa trả về gì.',
       );
       return;
     }
@@ -876,9 +876,9 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
     final models = {for (final k in const ['cf', 'agnes', 'ms']) k: cfImageModels.where((m) => painterOf(m.$1) == k).toList()};
     final now = cfModel(gpt.cfImageModel), picked = {for (final e in models.entries) e.key: e.value.contains(now) ? now : e.value.first};
     // writer: ai viết bài; painter: ai vẽ ảnh ('' = cùng ChatGPT / OpenAI đang viết bài); tab: đang xem cài đặt của hãng nào, không đổi hãng đang dùng.
-    var show = false, writer = gpt.cloudText ? 'cf' : gpt.useApi ? 'api' : 'gpt', painter = !gpt.cloudImage ? '' : painterOf(now.$1);
+    var show = false, writer = gpt.cloudText ? 'cf' : gpt.useApi ? 'api' : gpt.qwen ? 'qwen' : 'gpt', painter = !gpt.cloudImage ? '' : painterOf(now.$1);
     var tab = needKey ? 'api' : painter.isEmpty ? writer : painter;
-    const names = {'gpt': 'ChatGPT', 'api': 'OpenAI', 'cf': 'Cloudflare', 'agnes': 'Agnes', 'ms': 'ModelScope'};
+    const names = {'gpt': 'ChatGPT', 'qwen': 'Qwen', 'api': 'OpenAI', 'cf': 'Cloudflare', 'agnes': 'Agnes', 'ms': 'ModelScope'};
     const noKey = 'Đang chọn OpenAI viết bài nhưng chưa có khoá OpenAI. Dán khoá ở tab OpenAI, hoặc chọn ChatGPT hay Cloudflare viết bài (miễn phí).';
     String? error = needKey ? noKey : null;
     final saved = await bsDialog<bool>(
@@ -907,7 +907,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                         initialValue: writer,
                         isExpanded: true,
                         decoration: const InputDecoration(labelText: 'Ai viết bài'),
-                        items: [for (final k in const ['gpt', 'api', 'cf']) DropdownMenuItem(value: k, child: Text(names[k]!))],
+                        items: [for (final k in const ['gpt', 'qwen', 'api', 'cf']) DropdownMenuItem(value: k, child: Text(names[k]!))],
                         onChanged: (v) => set(() {
                           tab = writer = v!;
                           if (writer == 'cf' && painter.isEmpty) painter = 'cf'; // Cloudflare viết thì ảnh không qua ChatGPT được
@@ -955,6 +955,21 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
                     style: TextStyle(color: Bs.text2, fontSize: 13),
                   ),
                   GptAccountsBox(settings: gpt, onChanged: () => refreshAccount().then((_) => set(() {}))),
+                ] else if (tab == 'qwen') ...[
+                  const Text(
+                    'Dùng Qwen Chat (chat.qwen.ai) mở ngay trong app, miễn phí, không cần mã API. Qwen viết bài và vẽ ảnh giống ChatGPT. '
+                    'Không đăng nhập vẫn dùng được ở chế độ khách; đăng nhập (email hoặc Google) khi Qwen báo hết lượt. '
+                    'App gửi lời nhắc và bài viết tới máy chủ của Alibaba.',
+                    style: TextStyle(color: Bs.text2, fontSize: 13),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => Navigator.push(c, MaterialPageRoute(builder: (_) => GptWebScreen(settings: GptSettings(qwen: true)))),
+                      icon: const Icon(Icons.login, size: 18),
+                      label: const Text('Mở Qwen để đăng nhập (không bắt buộc)'),
+                    ),
+                  ),
                 ] else if (tab == 'api') ...[
                   const Text(
                     'Dùng khoá API của tài khoản OpenAI (platform.openai.com › API keys, cần nạp tiền). Khoá chỉ lưu trên máy này.',
@@ -1108,7 +1123,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       ),
     );
     if (saved == true) {
-      final g = GptSettings(cloudText: writer == 'cf', cloudImage: painter.isNotEmpty, cfAccount: cfAcc.text, cfToken: cfTok.text, cfImageModel: (picked[painter] ?? picked['cf']!).$1, agnesKey: agKey.text, msKey: msKey.text, useApi: writer == 'api', apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
+      final g = GptSettings(cloudText: writer == 'cf', cloudImage: painter.isNotEmpty, cfAccount: cfAcc.text, cfToken: cfTok.text, cfImageModel: (picked[painter] ?? picked['cf']!).$1, agnesKey: agKey.text, msKey: msKey.text, useApi: writer == 'api', qwen: writer == 'qwen', apiKey: key.text.trim(), textModel: tm.text, imageModel: im.text, postPrompt: pp.text, imagePrompt: ip.text);
       await g.save();
       final fresh = await GptSettings.load();
       if (mounted) setState(() => gpt = fresh);
@@ -1709,7 +1724,7 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
       from: gptBusy == 'image' && gptWhat == 'both' ? 0.5 : 0,
       to: gptWhat == 'both' && gptBusy != 'image' ? 0.5 : 1,
       typical: gptBusy == 'image' ? const Duration(seconds: 60) : const Duration(seconds: 20),
-      label: gptBusy == 'image' ? (gpt.cloudImage ? 'Đang vẽ ảnh (có thể tới 2 phút)…' : 'ChatGPT đang vẽ ảnh (thường 30 giây – 2 phút)…') : '${gpt.cloudText ? 'Cloudflare' : 'ChatGPT'} đang viết bài…',
+      label: gptBusy == 'image' ? (gpt.cloudImage ? 'Đang vẽ ảnh (có thể tới 2 phút)…' : '${gpt.webName} đang vẽ ảnh (thường 30 giây – 2 phút)…') : '${gpt.cloudText ? 'Cloudflare' : gpt.webName} đang viết bài…',
     ),
   );
 
@@ -1728,6 +1743,8 @@ class _PostScreenState extends State<PostScreen> with WidgetsBindingObserver {
             ? 'Cloudflare viết bài · ${cfPainter(gpt.cfImageModel)} vẽ ảnh'
             : gpt.useApi
             ? 'OpenAI: dùng khoá API'
+            : gpt.qwen
+            ? 'Qwen viết bài · ${gpt.cloudImage ? cfPainter(gpt.cfImageModel) : 'Qwen'} vẽ ảnh'
             : gptAccount.isEmpty
             ? 'ChatGPT: chưa đăng nhập'
             : 'ChatGPT: $gptAccount',
