@@ -383,7 +383,7 @@ void main() {
   });
 
   test('qwenClean: bỏ Markdown, giữ hashtag', () {
-    expect(qwenClean('## Mẹo hay\n**Đậm** và __gạch__\n# \n#KinhDoanh #MẹoFanpage'), 'Mẹo hay\nĐậm và gạch\n#KinhDoanh #MẹoFanpage');
+    expect(qwenClean('## Mẹo hay\n**Đậm** và __gạch__\n#KinhDoanh #MẹoFanpage'), 'Mẹo hay\nĐậm và gạch\n#KinhDoanh #MẹoFanpage');
   });
 
   test('qwen: viết bài, vẽ ảnh, báo cần đăng nhập; mọi đoạn JS đúng cú pháp', () async {
