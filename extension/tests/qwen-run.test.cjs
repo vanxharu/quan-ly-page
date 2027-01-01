@@ -80,7 +80,7 @@ async function more() {
   global.window = {};
   calls = setup({ ok: true, status: 200, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({ read: () => new Promise(() => {}) }) } });
   const f0 = global.fetch; global.fetch = async (u, o) => { const r = await f0(u, o); if (o && o.signal) o.signal.addEventListener('abort', () => { stopped = true; }); return r; };
-  await assert.rejects(run('vẽ', 't2i', { idle: 50 }), /Qwen không phản hồi sau 0 giây \(đang chờ ảnh, đã nhận 0 sự kiện\)/);
+  await assert.rejects(run('vẽ', 't2i', { idle: 50, tick: 10 }), /Qwen không phản hồi sau 0 giây \(đang chờ ảnh, đã nhận 0 sự kiện\)/);
   assert.ok(stopped, 'huỷ yêu cầu khi hết hạn chờ');
   // máy chủ không trả lời khi tạo đoạn chat
   setup(null, { chatResp: new Promise(() => {}) });
@@ -93,5 +93,23 @@ async function more() {
   const log = global.window.__qlpQ.log.join('\n');
   for (const want of ['bắt đầu t2i', 'chế độ guest', 'chọn qwen-x', 'tạo đoạn chat: HTTP 200', 'gửi lời nhắc (khổ 4:3): HTTP 200', 'sự kiện #2 image_gen/typing', 'xong luồng: 3 sự kiện', 'có ảnh', 'app tự tải'])
     assert.ok(log.includes(want), 'nhật ký thiếu "' + want + '":\n' + log);
+  // luồng chỉ có sự kiện đầu rồi im (như trên máy Văn): app tự hỏi đoạn chat và lấy ảnh ở đó
+  const silent = () => { const first = [Buffer.from('data: ' + JSON.stringify({ 'response.created': { chat_id: 'c1' } }) + '\n\n')];
+    return { ok: true, status: 200, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({ read: () => first.length ? Promise.resolve({ done: false, value: first.shift() }) : new Promise(() => {}) }) } }; };
+  let asked = 0; calls = setup(silent());
+  global.fetch = (f => async (u, o) => u === '/api/v2/chats/c1' && (!o.method || o.method === 'GET') ? (++asked < 2 ? jres({ data: { chat: { history: {} } } }) : { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{"data":{"content":"https:\\/\\/x\\u0026","url":"https://cdn.qwenlm.ai/output/u/t2i/r/1.png?key=a\\u0026b=1"}}' }) : f(u, o))(global.fetch);
+  assert.deepStrictEqual(await run('vẽ', 't2i', { tick: 10 }), { url: 'https://cdn.qwenlm.ai/output/u/t2i/r/1.png?key=a&b=1' });
+  assert.ok(global.window.__qlpQ.log.join('\n').includes('lấy ảnh từ đoạn chat'));
+  // Qwen giao việc vẽ kèm mã việc: hỏi trạng thái việc vẽ
+  calls = setup(sse([{ 'response.created': {} }, { choices: [{ delta: { content: '', phase: 'image_gen', status: 'typing', extra: { wanx: { task_id: 'task-12345' } } } }] }]));
+  let st = 0;
+  global.fetch = (f => async (u, o) => u === '/api/v2/chats/c1' && (!o.method || o.method === 'GET') ? jres({ data: {} }) : u === '/api/v1/tasks/status/task-12345' ? jres(++st < 2 ? { data: { task_status: 'RUNNING' } } : { data: { task_status: 'SUCCEEDED', content: 'https://cdn.qwenlm.ai/output/u/t2i/r/2.png?key=z' } }) : f(u, o))(global.fetch);
+  // luồng kết thúc mà chưa có ảnh nhưng có mã việc: vẫn chờ việc vẽ xong
+  assert.deepStrictEqual(await run('vẽ', 't2i', { tick: 10 }), { url: 'https://cdn.qwenlm.ai/output/u/t2i/r/2.png?key=z' });
+  assert.ok(global.window.__qlpQ.log.join('\n').includes('có mã việc vẽ task-12345'));
+  // luồng đóng, không ảnh, không gì để chờ: báo lỗi sau hạn chờ chứ không treo
+  setup(sse([{ choices: [{ delta: { content: 'Mình không vẽ được', phase: 'answer' } }] }]));
+  global.fetch = (f => async (u, o) => u === '/api/v2/chats/c1' && (!o.method || o.method === 'GET') ? jres({ data: {} }) : f(u, o))(global.fetch);
+  await assert.rejects(run('vẽ', 't2i', { tick: 10 }), /Mình không vẽ được/); // không chờ 3 phút
   console.log('ok 2');
 }
