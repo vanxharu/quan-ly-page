@@ -27,7 +27,8 @@ const qwenUrl = 'https://chat.qwen.ai/';
 /// Trả về { text } hoặc { image: data URL JPEG ≤ ~600KB } hoặc { url } (không tải được ảnh trong trang: app tự tải).
 const qwenRun = r'''(async (prompt, kind) => {
   if (location.hostname !== 'chat.qwen.ai') throw Error('Trang Qwen chưa mở xong');
-  const id = () => crypto.randomUUID(), now = Math.floor(Date.now() / 1000);
+  const id = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16)), // WebView cũ chưa có randomUUID
+    now = Math.floor(Date.now() / 1000);
   const token = localStorage.getItem('token') || '', mode = token ? 'normal' : 'guest';
   const head = extra => { const h = { 'content-type': 'application/json', accept: 'application/json', source: 'web', 'x-request-id': id(), ...extra };
     if (token) h.authorization = 'Bearer ' + token;
