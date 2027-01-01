@@ -25,7 +25,12 @@ const qwenUrl = 'https://chat.qwen.ai/';
 /// Không bấm giao diện như ChatGPT: gọi đúng các địa chỉ mà chính trang Qwen gọi, nên đổi giao diện không làm hỏng.
 /// Chưa đăng nhập thì dùng chế độ khách của Qwen. kind: 't2t' viết chữ, 't2i' vẽ ảnh.
 /// Trả về { text } hoặc { image: data URL JPEG ≤ ~600KB } hoặc { url } (không tải được ảnh trong trang: app tự tải).
-const qwenRun = r'''(async (prompt, kind) => {
+/// Mỗi bước ghi một dòng vào window.__qlpQ.log: app đọc dần để hiện bước đang làm và đưa vào "Chép chẩn đoán".
+/// Mọi lần gọi mạng đều có hạn chờ ([wait] ms), luồng trả lời im quá [idle] ms thì dừng: không bao giờ đứng im mãi.
+const qwenRun = r'''(async (prompt, kind, { wait = 45000, idle = 90000 } = {}) => {
+  const Q = window.__qlpQ || (window.__qlpQ = { log: [] }), t0 = Date.now();
+  const note = s => { if (Q.log.length < 400) Q.log.push(((Date.now() - t0) / 1000).toFixed(1) + 's ' + String(s).replace(/\s+/g, ' ').slice(0, 220)); }; // không cắt bớt: app đọc theo số thứ tự dòng
+  note('bắt đầu ' + kind + ', lời nhắc ' + prompt.length + ' chữ');
   if (location.hostname !== 'chat.qwen.ai') throw Error('Trang Qwen chưa mở xong');
   const id = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16)), // WebView cũ chưa có randomUUID
     now = Math.floor(Date.now() / 1000);
@@ -45,47 +50,62 @@ const qwenRun = r'''(async (prompt, kind) => {
     const m = String(why(j) || (/^\s*</.test(t) ? '' : t) || 'HTTP ' + status).replace(/\s+/g, ' ').slice(0, 300); // trang lỗi HTML: chỉ báo mã lỗi
     throw Error((status === 401 || /log ?in|sign ?in|unauthori|登录|登入/i.test(m) ? 'QWEN_LOGIN ' : 'Qwen báo lỗi: ') + m); };
   const json = t => { try { return JSON.parse(t); } catch (_) { return null; } };
+  const within = (p, ms, what) => { let t; return Promise.race([p, new Promise((_, no) => t = setTimeout(() => no(Error('Qwen không phản hồi sau ' + Math.round(ms / 1000) + ' giây (' + what + ')')), ms))]).finally(() => clearTimeout(t)); };
+  // fetch có hạn chờ; hết hạn thì huỷ hẳn yêu cầu. r.stop() huỷ luồng đang đọc.
+  const call = async (url, opt, what, ms = wait) => { const ac = new AbortController();
+    try { const r = await within(fetch(url, { credentials: 'include', ...opt, signal: ac.signal }), ms, what); r.stop = () => ac.abort(); note(what + ': HTTP ' + r.status + ' ' + (r.headers.get('content-type') || '')); return r; }
+    catch (e) { ac.abort(); note(what + ' lỗi: ' + (e && e.message || e)); throw /Qwen không phản hồi/.test(e && e.message) ? e : Error('Lỗi mạng khi gọi Qwen (' + what + '): ' + (e && e.message || e)); } };
+  const body = (r, what) => within(r.text(), wait, what);
   let model = '';
-  try { const l = ((await (await fetch('/api/models', { headers: head(), credentials: 'include' })).json()) || {}).data || [];
+  note('chế độ ' + mode + ', mã chống bot ' + (window.__baxia__ && window.__baxia__.getFYModule ? 'có' : 'không có'));
+  try { const l = (json(await body(await call('/api/models', { headers: head() }, 'danh sách model', 20000), 'danh sách model')) || {}).data || [];
     // Ưu tiên model ghi rõ làm được việc này (vẽ ảnh / viết chữ); không ghi thì lấy model đầu danh sách (model chính của Qwen).
     const can = m => JSON.stringify(((m.info || {}).meta || {}).chat_type || []).includes(kind);
-    model = (l.find(can) || l[0] || {}).id || ''; } catch (_) {}
+    model = (l.find(can) || l[0] || {}).id || ''; note(l.length + ' model, chọn ' + model); } catch (_) {}
   model = model || 'qwen3.7-plus';
-  let r = await fetch('/api/v2/chats/new', { method: 'POST', headers: head(), credentials: 'include',
-    body: JSON.stringify({ chatId: '', title: 'Quản lý Page', models: [model], chat_mode: mode, chat_type: kind, timestamp: Date.now(), project_id: '' }) });
-  let t = await r.text(), j = json(t);
+  let r = await call('/api/v2/chats/new', { method: 'POST', headers: head(),
+    body: JSON.stringify({ chatId: '', title: 'Quản lý Page', models: [model], chat_mode: mode, chat_type: kind, timestamp: Date.now(), project_id: '' }) }, 'tạo đoạn chat');
+  let t = await body(r, 'tạo đoạn chat'), j = json(t);
   const chat = j && j.data && j.data.id;
-  if (!r.ok || !chat) fail(r.status, j, t);
+  if (!r.ok || !chat) { note('tạo đoạn chat không được: ' + t.slice(0, 200)); fail(r.status, j, t); }
   const drop = () => fetch('/api/v2/chats/' + chat, { method: 'DELETE', headers: head(), credentials: 'include' }).catch(() => {}); // không để lại trong lịch sử Qwen
   const msg = { fid: id(), parentId: null, childrenIds: [id()], role: 'user', content: prompt, user_action: 'chat', files: [], timestamp: now, models: [model], chat_type: kind,
     feature_config: { thinking_enabled: false, output_schema: 'phase', auto_thinking: false, thinking_mode: 'Disabled' }, extra: { meta: { subChatType: kind } }, sub_chat_type: kind, parent_id: null };
-  const send = size => fetch('/api/v2/chat/completions?chat_id=' + chat, { method: 'POST', headers: head({ accept: 'text/event-stream' }), credentials: 'include',
-    body: JSON.stringify({ stream: true, version: '2.1', incremental_output: true, chat_id: chat, chat_mode: mode, model, parent_id: null, messages: [{ ...msg, ...(size ? { size } : {}) }], timestamp: now, ...(size ? { size } : {}) }) }); // khổ ảnh: Qwen đọc ở cả tin nhắn lẫn ngoài cùng
+  const send = size => call('/api/v2/chat/completions?chat_id=' + chat, { method: 'POST', headers: head({ accept: 'text/event-stream' }),
+    body: JSON.stringify({ stream: true, version: '2.1', incremental_output: true, chat_id: chat, chat_mode: mode, model, parent_id: null, messages: [{ ...msg, ...(size ? { size } : {}) }], timestamp: now, ...(size ? { size } : {}) }) }, 'gửi lời nhắc' + (size ? ' (khổ ' + size + ')' : ''), 90000); // khổ ảnh: Qwen đọc ở cả tin nhắn lẫn ngoài cùng
   r = await send(kind === 't2i' ? '4:3' : ''); // 4:3 gần khổ 5:4 của ảnh bài đăng nhất
   // Trả JSON thay cho luồng = báo lỗi (hết lượt, cần đăng nhập…). Lỗi vì khổ ảnh thì gửi lại không kèm khổ.
-  const bad = async () => { if (r.ok && r.body && !/json/.test(r.headers.get('content-type') || '')) return null; const t = await r.text(); return { t, j: json(t) }; };
+  const bad = async () => { if (r.ok && r.body && !/json/.test(r.headers.get('content-type') || '')) return null; const t = await body(r, 'đọc trả lời'); note('trả lời không phải luồng: ' + t.slice(0, 200)); return { t, j: json(t) }; };
   let b = await bad();
   if (b && kind === 't2i' && /size|ratio/i.test(b.t)) { r = await send(''); b = await bad(); }
   if (b && !(b.j && b.j.choices)) fail(r.status, b.j, b.t);
   const rd = b ? null : r.body.getReader(), dec = new TextDecoder();
-  let buf = '', text = '', img = '', err = '';
-  const eat = line => { const e = json(line.replace(/^data:\s*/, '').trim()); if (!e) return;
-    if (e.error || e.success === false) { err = String(why(e) || 'lỗi không rõ'); return; }
-    const c = e.choices && e.choices[0], d = c && (c.delta || c.message); if (!d) return;
+  let buf = '', text = '', img = '', err = '', n = 0, was = '', bytes = 0;
+  const eat = line => { const raw = line.replace(/^data:\s*/, '').trim(), e = json(raw); if (!e) { if (raw && n < 3) note('dòng lạ: ' + raw.slice(0, 120)); return; }
+    n++;
+    if (e.error || e.success === false) { err = String(why(e) || 'lỗi không rõ'); note('sự kiện #' + n + ' báo lỗi: ' + raw.slice(0, 200)); return; }
+    const c = e.choices && e.choices[0], d = c && (c.delta || c.message);
+    // Ghi sự kiện đầu, mỗi lần đổi giai đoạn và lúc xong, không ghi từng mẩu chữ.
+    const tag = d ? (d.phase || '-') + '/' + (d.status || '-') : Object.keys(e).join(',');
+    if (n <= 2 || tag !== was || (d && d.status === 'finished')) note('sự kiện #' + n + ' ' + tag + (d && d.phase === 'image_gen' || n <= 2 ? ': ' + raw.slice(0, 160) : ''));
+    was = tag; if (!d) return;
     if (d.phase === 'image_gen') { const u = String(d.content || '').match(/https:\/\/[^\s)"'\]]+/); if (!img && u) img = u[0]; }
     else if (!d.phase || d.phase === 'answer') text += d.content || ''; };
-  for (; !b;) { const { done, value } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); const lines = buf.split('\n'); buf = lines.pop(); lines.forEach(eat); }
+  for (; !b;) {
+    let x; try { x = await within(rd.read(), idle, 'đang chờ ' + (kind === 't2i' ? 'ảnh' : 'chữ') + ', đã nhận ' + n + ' sự kiện'); } catch (e) { r.stop(); note(e.message); throw e; }
+    if (x.done) break; bytes += x.value.length; buf += dec.decode(x.value, { stream: true }); const lines = buf.split('\n'); buf = lines.pop(); lines.forEach(eat); }
   if (b) eat(b.t); else eat(buf);
+  note('xong luồng: ' + n + ' sự kiện, ' + bytes + ' byte, ' + text.length + ' chữ' + (img ? ', có ảnh' : ', không có ảnh'));
   if (kind !== 't2i') { drop(); if (text.trim()) return { text }; fail(200, null, err || 'Qwen không trả về bài viết'); }
   if (!img) { drop(); fail(200, null, err || text.trim() || 'Qwen không trả về ảnh'); }
   try { // tải ảnh ngay trong trang rồi nén JPEG như ảnh ChatGPT; không được (chặn CORS) thì đưa địa chỉ cho app tự tải
-    const res = await fetch(img); if (!res.ok) throw 0;
-    const bmp = await createImageBitmap(await res.blob()), k = Math.min(1, 1350 / Math.max(bmp.width, bmp.height));
+    const res = await call(img, { credentials: 'omit' }, 'tải ảnh trong trang', 30000); if (!res.ok) throw Error('HTTP ' + res.status);
+    const bmp = await createImageBitmap(await within(res.blob(), 30000, 'tải ảnh trong trang')), k = Math.min(1, 1350 / Math.max(bmp.width, bmp.height));
     const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
     c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
     let d = ''; for (const q of [.9, .84, .78, .7, .6]) { d = c.toDataURL('image/jpeg', q); if (d.length <= 600000) break; }
-    drop(); return { image: d };
-  } catch (_) { return { url: img }; } // chưa xoá đoạn chat: xoá có thể làm hỏng địa chỉ ảnh trước khi app tải
+    drop(); note('đã nén ảnh ' + c.width + 'x' + c.height + ', ' + d.length + ' chữ'); return { image: d };
+  } catch (e) { note('không tải được ảnh trong trang (' + (e && e.message || e) + '), app tự tải'); return { url: img }; } // chưa xoá đoạn chat: xoá có thể làm hỏng địa chỉ ảnh trước khi app tải
 })''';
 
 /// Trình duyệt Chrome Android thường (bỏ dấu "; wv" của WebView) để trang đăng nhập không chặn.
@@ -401,11 +421,37 @@ class GptWeb {
   /// Gửi lời nhắc cho Qwen, trả về kết quả của [qwenRun]. Lỗi đăng nhập → [LoginNeeded].
   Future<Map> _qwenAsk(String prompt, String kind, void Function(String) step, Duration timeout) async {
     await ready(step);
-    step(kind == 't2i' ? 'Qwen đang vẽ ảnh (thường 30 giây – 2 phút)…' : 'Qwen đang viết bài…');
+    final head = kind == 't2i' ? 'Qwen đang vẽ ảnh (thường 30 giây – 2 phút)…' : 'Qwen đang viết bài…';
+    step(head);
     try {
-      final r = await js('$qwenRun(${jsonEncode(prompt)}, ${jsonEncode(kind)})', timeout: timeout);
-      if (r is! Map) throw Exception('Qwen không trả lời, thử lại.');
-      return r;
+      // Chạy ngầm trong trang rồi đọc dần nhật ký: thấy được bước đang làm, và biết bước nào hỏng nếu Qwen đứng im.
+      await js('(() => { const q = window.__qlpQ = { log: [] }; ($qwenRun)(${jsonEncode(prompt)}, ${jsonEncode(kind)}).then(v => { q.done = v; }, '
+          'e => { q.err = String((e && e.message) || e); }); return true; })()');
+      final end = DateTime.now().add(timeout);
+      var seen = 0, dead = 0, last = '';
+      while (DateTime.now().isBefore(end)) {
+        await _sleep(1500);
+        final r = await _try('(q => q ? { n: q.log.length, log: q.log.slice($seen), done: !!q.done, err: q.err || \'\' } : null)(window.__qlpQ)');
+        if (r is! Map) {
+          // Trang tải lại giữa chừng (mất việc đang chạy) hoặc trang treo.
+          if (++dead >= 4) throw GptSendFailed('Trang Qwen không còn chạy việc vừa gửi (trang tải lại hoặc bị treo). Bấm Thử lại.');
+          continue;
+        }
+        dead = 0;
+        for (final l in (r['log'] as List? ?? const [])) {
+          _log('Qwen $l');
+          last = '$l';
+        }
+        seen = (r['n'] as num?)?.toInt() ?? seen;
+        if (last.isNotEmpty) step('$head ${last.replaceFirst(RegExp(r'^[\d.]+s '), '').split(': ').first}'); // chi tiết thô chỉ để trong nhật ký
+        if ('${r['err']}'.isNotEmpty) throw Exception('${r['err']}');
+        if (r['done'] == true) {
+          final v = await js('window.__qlpQ.done', timeout: const Duration(seconds: 60));
+          if (v is! Map) throw Exception('Qwen không trả lời, thử lại.');
+          return v;
+        }
+      }
+      throw Exception('Qwen chưa xong sau ${timeout.inMinutes} phút (bước cuối: ${last.isEmpty ? 'chưa có' : last}). Bấm Chép chẩn đoán gửi Claude, hoặc bấm Thử lại.');
     } catch (e) {
       final m = '$e'.replaceFirst('Exception: ', '');
       _log('Qwen: ${m.substring(0, min(200, m.length))}');
@@ -1227,6 +1273,16 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
                     ),
                   );
                 },
+              ),
+            if (web.qwen && running && !login)
+              Container(
+                width: double.infinity,
+                color: Bs.surface,
+                padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
+                child: const Text(
+                  'App gửi lệnh cho Qwen ở chế độ chạy ngầm, nên trang Qwen bên dưới đứng yên là bình thường. Dòng xanh phía trên cho biết bước đang làm.',
+                  style: TextStyle(fontSize: 12, color: Bs.text2),
+                ),
               ),
             if (!widget.loginOnly && (running || error.isNotEmpty))
               Container(

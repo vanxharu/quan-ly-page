@@ -75,5 +75,23 @@ async function more() {
   assert.deepStrictEqual(await run('a', 't2t'), { text: 'Tiếng Việt đủ dấu' });
   setup(jres({ success: false, error: { code: 'X1' } }));
   await assert.rejects(run('a', 't2t'), /Qwen báo lỗi: \{"code":"X1"\}/);
+  // luồng im lặng quá lâu: dừng, báo rõ đang chờ gì, không đứng mãi
+  let stopped = false;
+  global.window = {};
+  calls = setup({ ok: true, status: 200, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({ read: () => new Promise(() => {}) }) } });
+  const f0 = global.fetch; global.fetch = async (u, o) => { const r = await f0(u, o); if (o && o.signal) o.signal.addEventListener('abort', () => { stopped = true; }); return r; };
+  await assert.rejects(run('vẽ', 't2i', { idle: 50 }), /Qwen không phản hồi sau 0 giây \(đang chờ ảnh, đã nhận 0 sự kiện\)/);
+  assert.ok(stopped, 'huỷ yêu cầu khi hết hạn chờ');
+  // máy chủ không trả lời khi tạo đoạn chat
+  setup(null, { chatResp: new Promise(() => {}) });
+  global.fetch = (f => async (u, o) => u === '/api/v2/chats/new' ? new Promise(() => {}) : f(u, o))(global.fetch);
+  await assert.rejects(run('a', 't2t', { wait: 50 }), /Qwen không phản hồi sau 0 giây \(tạo đoạn chat\)/);
+  // nhật ký từng bước
+  global.window = {};
+  setup(sse([{ 'response.created': { chat_id: 'c1' } }, { choices: [{ delta: { content: 'https://cdn.qwenlm.ai/d.png', phase: 'image_gen', status: 'typing' } }] }, { choices: [{ delta: { content: '', phase: 'image_gen', status: 'finished' } }] }]));
+  await run('vẽ', 't2i');
+  const log = global.window.__qlpQ.log.join('\n');
+  for (const want of ['bắt đầu t2i', 'chế độ guest', 'chọn qwen-x', 'tạo đoạn chat: HTTP 200', 'gửi lời nhắc (khổ 4:3): HTTP 200', 'sự kiện #2 image_gen/typing', 'xong luồng: 3 sự kiện', 'có ảnh', 'app tự tải'])
+    assert.ok(log.includes(want), 'nhật ký thiếu "' + want + '":\n' + log);
   console.log('ok 2');
 }
