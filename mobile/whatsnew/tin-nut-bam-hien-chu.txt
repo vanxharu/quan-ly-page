@@ -1,0 +1,2 @@
+SỬA LỖI
+• Khung chat: tin báo giá có nút "📋 Copy STK + mã CK" bạn gửi khách không còn chỉ hiện "Tin có nút bấm / thẻ". App nhớ chữ và nút của tin lúc gửi nên hiện đủ như khách thấy, kể cả khi máy chủ bot đang bị khoá. Tin đã gửi trước bản này vẫn hiện nhãn cũ (Facebook không trả chữ của tin có nút).

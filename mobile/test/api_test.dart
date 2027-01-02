@@ -316,6 +316,23 @@ void main() {
     expect(out.map((m) => m.text), ['Dạ chào', '🃏 FB\n[Xem]', '', '', '👇 Chọn tiếp nhé\n[Đặt đơn] [Gặp nhân viên]']);
     expect(out[1].id, 'm2');
   });
+  test('SentBot: tin có nút app tự gửi hiện lại chữ + nút khi tải từ Facebook (không cần máy chủ bot), khớp theo mã tin', () async {
+    client = MockClient((r) async {
+      if (r.url.path.endsWith('messenger_profile')) return http.Response('{"error":{"message":"x","code":200}}', 400);
+      return http.Response('{"message_id":"m_9"}', 200);
+    });
+    final c = Conversation(FbPage('P', 'Shop', 't', ''), '', '', 'U1', 'Lan', DateTime.now(), 0);
+    final other = Conversation(FbPage('P', 'Shop', 't', ''), '', '', 'U2', 'Minh', DateTime.now(), 0);
+    await sendUrlButton(c, 'Báo giá DVABC', '📋 Copy STK', 'https://vanxharu.github.io/quan-ly-page/copy.html');
+    expect(SentBot.of(other), isEmpty, reason: 'mỗi khách một danh sách');
+    // Facebook trả tin rỗng; giờ trên Facebook lệch 5 phút so với điện thoại vẫn khớp nhờ mã tin.
+    final graph = [Message('', 'P', DateTime.now().add(const Duration(minutes: 5)), const [], id: 'm_9')];
+    final out = withBotText(graph, SentBot.of(c), 'P');
+    expect(out.single.text, 'Báo giá DVABC\n[📋 Copy STK]');
+    expect(out.single.id, 'm_9');
+    final b = botParts(out.single.text);
+    expect([b.text, b.buttons], ['Báo giá DVABC', ['📋 Copy STK']]);
+  });
   test('botParts: tách nút / thẻ của tin bot, chữ thường giữ nguyên', () {
     expect(botParts('Dạ chào').text, 'Dạ chào');
     final b = botParts('👇 Chọn tiếp nhé\n[Đặt đơn] [Xem nền tảng khác] [Gặp nhân viên]');

@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 const graph = 'https://graph.facebook.com/v25.0';
 const fbAdmin = 'https://kpzkokyndacmzuvyaxsc.supabase.co/functions/v1/fb-admin';
@@ -374,9 +375,11 @@ List<Message> withBotText(List<Message> graph, List<Message> server, String page
       if (m.fromId == pageId && m.images.isEmpty)
         () {
           // Tin có nút: Facebook trả chữ nhưng không có nút → dùng bản máy chủ (cùng chữ + dòng [nút]).
+          // Bản lưu cùng mã tin (app tự gửi) khớp chắc chắn, kể cả khi giờ điện thoại lệch.
+          bool same(Message s) => s.id.isNotEmpty && s.id == m.id;
           final hit = pool
-              .where((s) => s.at.difference(m.at).abs() < const Duration(minutes: 2) && (m.text.isEmpty || s.text.startsWith('${m.text}\n[')))
-              .fold<Message?>(null, (b, s) => b == null || s.at.difference(m.at).abs() < b.at.difference(m.at).abs() ? s : b);
+              .where((s) => same(s) || (s.at.difference(m.at).abs() < const Duration(minutes: 2) && (m.text.isEmpty || s.text.startsWith('${m.text}\n['))))
+              .fold<Message?>(null, (b, s) => b == null || same(s) || (!same(b) && s.at.difference(m.at).abs() < b.at.difference(m.at).abs()) ? s : b);
           if (hit == null) return m;
           pool.remove(hit);
           return Message(hit.text, m.fromId, m.at, m.images, id: m.id, replyText: m.replyText);
@@ -384,6 +387,34 @@ List<Message> withBotText(List<Message> graph, List<Message> server, String page
       else
         m,
   ];
+}
+
+/// Tin có nút app tự gửi (báo giá kèm nút copy): Facebook không trả chữ của tin này, còn bản máy chủ bot lưu (tin vọng lại) thì
+/// không có khi máy chủ bị khoá / Page chưa kết nối → nhớ chữ + nút trên máy để khung chat hiện như khách thấy.
+class SentBot {
+  static const prefsKey = 'sent_bot_v1';
+  static final all = <String, List<Message>>{};
+  static Future<void>? _loading;
+
+  static Future<void> load() => _loading ??= () async {
+    try {
+      final m = jsonDecode((await SharedPreferences.getInstance()).getString(prefsKey) ?? '{}') as Map;
+      m.forEach((k, v) => all.putIfAbsent('$k', () => [for (final j in v as List) Message.fromJson(j as Map)]));
+    } catch (_) {}
+  }();
+
+  static List<Message> of(Conversation c) => all[c.key] ?? const [];
+
+  /// [mid]: mã tin Facebook trả khi gửi (trùng mã tin khi tải lại hội thoại), khớp đúng tin kể cả khi giờ máy lệch.
+  static Future<void> add(Conversation c, String text, String mid) async {
+    await load();
+    final cut = DateTime.now().subtract(const Duration(days: 30)), keep = of(c).where((m) => m.at.isAfter(cut)).toList();
+    all[c.key] = [...keep.skip(max(0, keep.length - 19)), Message(text, c.page.id, DateTime.now(), const [], id: mid)];
+    all.removeWhere((_, l) => l.every((m) => m.at.isBefore(cut)));
+    try {
+      await (await SharedPreferences.getInstance()).setString(prefsKey, jsonEncode(all.map((k, v) => MapEntry(k, [for (final m in v) m.toJson()]))));
+    } catch (_) {}
+  }
 }
 
 final _btnLine = RegExp(r'^\[[^\[\]\n]+\](?: \[[^\[\]\n]+\])*$'), _btnTitle = RegExp(r'\[([^\[\]]+)\]');
@@ -891,7 +922,7 @@ Future<bool> _allowSite(FbPage page, String site) async {
 
 /// Tin chữ có một nút mở trang web ngay dưới tin ([text] ≤ 640 ký tự, [title] ≤ 20 ký tự).
 Future<void> sendUrlButton(Conversation c, String text, String title, String url) async {
-  Future<void> send(bool ext) => fbPost('/${c.page.id}/messages', c.page.token, {
+  Future<Map<String, dynamic>> send(bool ext) => fbPost('/${c.page.id}/messages', c.page.token, {
     'recipient': {'id': c.customerId},
     'messaging_type': 'RESPONSE',
     'message': {
@@ -912,13 +943,15 @@ Future<void> sendUrlButton(Conversation c, String text, String title, String url
     },
   });
   final ext = await _allowSite(c.page, Uri.parse(url).origin);
+  Map<String, dynamic> r;
   try {
-    await send(ext);
+    r = await send(ext);
   } on ApiError catch (e) {
     // Mã 100 = Facebook từ chối nội dung nút, tin chắc chắn chưa đi. Lỗi khác (mạng, 24 giờ) không gửi lại kẻo trùng tin.
     if (!ext || e.code != 100) rethrow;
-    await send(false);
+    r = await send(false);
   }
+  await SentBot.add(c, '$text\n[$title]', '${r['message_id'] ?? ''}');
 }
 
 /// Gửi tin cho một khách theo PSID (gửi hàng loạt). Chỉ trong 24 giờ kể từ tin cuối của khách.
