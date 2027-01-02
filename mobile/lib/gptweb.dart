@@ -735,8 +735,15 @@ class GptWebScreenBg {
 
   static var _depth = 0, _last = '';
 
+  /// Tắt hẳn dịch vụ muộn một chút sau lần [stop] cuối: bước sau bật lại ngay (vd ChatGPT viết xong rồi Cloudflare / Agnes vẽ ảnh)
+  /// thì dùng tiếp dịch vụ đang chạy. Tắt rồi bật lại lúc app đang ở nền thì Android 12+ không cho bật, bước sau bị dừng.
+  static Duration grace = const Duration(seconds: 5);
+  static Timer? _off;
+
   /// Bật (hoặc đổi chữ thông báo). Gọi lồng nhau được (vd "Tạo nhiều bài" bọc cả vòng lặp, mỗi bài lại gọi): chỉ tắt ở lần [stop] cuối.
   static Future<void> start(String text, {bool nest = true}) {
+    _off?.cancel();
+    _off = null;
     if (nest) _depth++;
     _last = text;
     return call('bgStart', {'text': text});
@@ -750,7 +757,13 @@ class GptWebScreenBg {
     if (_depth > 0) _depth--;
     if (_depth > 0) return Future.value();
     _last = '';
-    return call('bgStop', {'done': done});
+    if (grace == Duration.zero) return call('bgStop', {'done': done});
+    _off?.cancel();
+    _off = Timer(grace, () {
+      _off = null;
+      call('bgStop', {'done': done});
+    });
+    return Future.value();
   }
 }
 
@@ -768,6 +781,7 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
   bool _wentAway = false, _retryOnBack = false;
   int _autoRetries = 0;
   bool _resent = false; // đã tự mở lại trang và gửi lại sau lỗi gửi lệnh
+  bool _keep = false; // đang tự làm lại (đổi tài khoản / gửi lại): giữ dịch vụ nền, lần chạy sau không bật thêm
   bool get _foreground => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   @override
@@ -808,6 +822,8 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     _watch?.cancel();
     _tick?.cancel();
+    if (_keep) GptWebScreenBg.stop(''); // đóng màn hình giữa lúc tự làm lại
+    _keep = false;
     web.close();
     super.dispose();
   }
@@ -865,7 +881,8 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
     _stepAt = DateTime.now();
     _tick?.cancel();
     _tick = Timer.periodic(const Duration(milliseconds: 500), (_) => mounted && running ? setState(() {}) : null);
-    await GptWebScreenBg.start(step.isEmpty ? 'Đang tạo bài…' : step);
+    await GptWebScreenBg.start(step.isEmpty ? 'Đang tạo bài…' : step, nest: !_keep);
+    _keep = false;
     var done = '';
     String? switchTo;
     var resend = false;
@@ -939,7 +956,9 @@ class _GptWebScreenState extends State<GptWebScreen> with WidgetsBindingObserver
     } finally {
       _tick?.cancel();
       if (mounted) setState(() => running = false);
-      await GptWebScreenBg.stop(done);
+      // Sắp tự làm lại: giữ dịch vụ nền qua lúc tải lại trang (có thể lâu hơn [GptWebScreenBg.grace]).
+      _keep = mounted && (switchTo != null || resend);
+      if (!_keep) await GptWebScreenBg.stop(done);
     }
     // Đã chuyển sang tài khoản khác (tài khoản cũ hết hạn mức): mở lại ChatGPT bằng tài khoản mới và làm tiếp.
     if (switchTo != null && mounted) {
