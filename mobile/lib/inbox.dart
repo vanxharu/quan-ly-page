@@ -888,6 +888,7 @@ class _ChatScreenState extends State<ChatScreen> {
     ChatOpen.changed.addListener(_onUnsent);
     _syncUnsent();
     ChatUnsent.load().then((_) => _onUnsent()); // mở từ thông báo: hộp thư chưa kịp đọc tin lỗi lưu trên máy
+    SentBot.load(); // đọc trước, thường xong trước khi Facebook trả tin (chờ ở load() làm chậm lượt tải đầu)
     _fromCache();
     load();
     // Mở từ thông báo / bình luận, hoặc khách mới mà hộp thư chưa kịp hỏi ảnh: tự hỏi Graph, không để đầu khung chat chỉ có chữ cái.
@@ -1154,7 +1155,7 @@ class _ChatScreenState extends State<ChatScreen> {
             }
             srv = r.messages;
             setState(() {
-              if (fromGraph) msgs = withBotText(msgs, srv, c.page.id);
+              if (fromGraph) msgs = withBotText(msgs, [...srv, ...SentBot.of(c)], c.page.id);
               if (!fromGraph && r.messages.isNotEmpty) {
                 msgs = r.messages;
                 loaded = true;
@@ -1168,7 +1169,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     try {
       final (page, next) = await loadMessages(c);
-      final m = withBotText(page, srv, c.page.id);
+      final m = withBotText(page, [...srv, ...SentBot.of(c)], c.page.id);
       if (gen < _graphApplied) return; // đã áp kết quả của lần tải mới hơn
       _graphApplied = gen;
       _tries = 0;
@@ -1202,7 +1203,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!mounted) return;
       final have = {for (final m in [...older, ...msgs]) if (m.id.isNotEmpty) m.id};
       setState(() {
-        older = [...withBotText(page, srv, c.page.id).where((m) => !have.contains(m.id)), ...older];
+        older = [...withBotText(page, [...srv, ...SentBot.of(c)], c.page.id).where((m) => !have.contains(m.id)), ...older];
         _olderNext = more;
       });
     } catch (e) {
