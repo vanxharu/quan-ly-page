@@ -1364,8 +1364,8 @@ String copyUrl(Map q) {
 }
 
 /// Gửi tin báo giá kèm nút copy. Tin có nút tối đa 640 ký tự: báo giá dài hơn thì để link copy ở cuối tin chữ.
-Future<void> sendQuoteText(Conversation c, Map q) async {
-  final text = quoteText(q), url = copyUrl(q);
+Future<void> sendQuoteText(Conversation c, Map q, {String head = ''}) async {
+  final text = '$head${quoteText(q)}', url = copyUrl(q);
   if (url.isEmpty) {
     await sendTextTo(c, text);
   } else if (text.length > 640) {
@@ -2790,6 +2790,102 @@ Future<int> tellDoneOrders(List<Map> orders, {Map<String, String> psids = const 
       o['doneWaitAt'] = 0;
       n++;
     }
+  }
+  return n;
+}
+
+// ── Nhắc khách gia hạn gói VIP (Văn chọn 02/01/2027: trước hạn 1 ngày), kèm báo giá + ảnh QR như Tạo đơn. ──
+const renewBefore = Duration(days: 1), renewGiveUp = Duration(days: 7); // khách im quá 7 ngày sau hạn: thôi nhắc
+
+/// Khách đã mua gói VIP mới cùng link sau gói này (đã gia hạn rồi, không nhắc nữa).
+bool vipRenewed(Map o, List<Map> orders) => orders.any(
+  (x) =>
+      !identical(x, o) &&
+      x['id'] != o['id'] &&
+      '${x['psid'] ?? ''}' == '${o['psid'] ?? ''}' &&
+      '${x['link'] ?? ''}' == '${o['link'] ?? ''}' &&
+      isVipOrder(x) &&
+      x['status'] != 'cancelled' &&
+      ((x['at'] ?? 0) as num) > ((o['at'] ?? 0) as num),
+);
+
+/// Gói VIP tới lúc nhắc gia hạn ([at], mặc định bây giờ), gộp theo khách + lần mua (đơn tách cảm xúc chung mã CK).
+List<List<Map>> vipRenewDue(List<Map> orders, {int? at}) {
+  final t = at ?? now(), groups = <String, List<Map>>{};
+  for (final o in orders) {
+    final end = vipEndOf(o), psid = '${o['psid'] ?? ''}';
+    if (!isVipOrder(o) || o['status'] == 'cancelled' || isOwnOrder(o) || o['warrantyFor'] != null || psid.isEmpty || end == 0) continue;
+    if (((o['renewAskAt'] ?? 0) as num) > 0 || t < end - renewBefore.inMilliseconds || t > end + renewGiveUp.inMilliseconds) continue;
+    if (vipRenewed(o, orders)) continue;
+    groups.putIfAbsent('${o['pageKey']}|$psid|${'${o['payCode'] ?? ''}'.isEmpty ? o['id'] : o['payCode']}', () => []).add(o);
+  }
+  return groups.values.toList();
+}
+
+/// Báo giá gia hạn: đúng dịch vụ, số lượng, link, giá bán của gói trước.
+Map<String, dynamic> renewQuote(List<Map> g, FbPage page) {
+  final o = g.first;
+  final lines = [
+    for (final (i, x) in g.indexed)
+      {
+        'id': 'l${i + 1}',
+        'serviceId': x['serviceId'],
+        'serviceName': x['serviceName'],
+        'displayName': x['displayName'],
+        'qty': orderQty(x),
+        'sell': orderSell(x),
+        'cost': orderCost(x),
+        'link': x['link'],
+        'comments': x['comments'] ?? '',
+      },
+  ];
+  final c = Conversation(page, '', '', '${o['psid']}', '${(o['customer'] as Map?)?['name'] ?? ''}', DateTime.now(), 0);
+  return newQuote(lines, c)..['renewOf'] = [for (final x in g) x['id']];
+}
+
+/// Câu mở đầu tin nhắc, đứng trước báo giá.
+String renewHead(List<Map> g, {int? at}) {
+  final o = g.first, end = vipEndOf(o), m = vipMonths(o), day = shortDate(end).split(' ').first;
+  final when = end < (at ?? now()) ? 'đã hết hạn ngày $day' : 'sẽ hết hạn ngày $day';
+  final link = '${o['link'] ?? ''}'.isEmpty ? '' : '\n🔗 ${o['link']}';
+  return 'Dạ gói ${custLabel(o)} của mình $when ạ ⏰$link\n'
+      'Mình muốn gia hạn thêm${m > 0 ? ' $m tháng' : ''} thì chuyển khoản theo báo giá dưới đây nhé ❤️\n\n';
+}
+
+/// Gửi khách tin nhắc gia hạn + báo giá + ảnh QR, lưu báo giá (chuyển khoản là tự lên gói mới) và ghi renewAskAt lên các đơn.
+/// Lỗi gửi (quá 24 giờ…) thì bỏ báo giá, ném lỗi: lần sau khách nhắn lại thì gửi.
+Future<Map> sendVipRenew(Conversation c, List<Map> g) async {
+  final q = renewQuote(g, c.page)..['sentAt'] = now();
+  await Cloud.saveList('quotes', upsert: [q]); // lưu trước: khách chuyển ngay thì vẫn khớp được mã CK
+  try {
+    await sendQuoteText(c, q, head: renewHead(g));
+  } catch (_) {
+    await Cloud.saveList('quotes', remove: ['${q['id']}']).catchError((_) {});
+    rethrow;
+  }
+  final t = now();
+  for (final o in g) {
+    o['renewAskAt'] = t;
+  }
+  await Cloud.saveList('orders', upsert: g).catchError((_) {});
+  try {
+    await sendQuoteTicket(c, q); // tin chữ đã có đủ STK + mã CK: ảnh lỗi thì thôi
+  } catch (_) {}
+  return q;
+}
+
+/// Tự nhắc các gói tới hạn (app đang mở). [conv] tìm hội thoại của khách; khách im quá 24 giờ thì chờ khách nhắn lại.
+/// Trả số khách đã nhắc.
+Future<int> autoVipRenew(List<Map> orders, Conversation? Function(String pageKey, String psid) conv, {int? at}) async {
+  if ('${invoice['acc'] ?? ''}'.isEmpty) return 0; // chưa có tài khoản ngân hàng: không có QR
+  var n = 0;
+  for (final g in vipRenewDue(orders, at: at)) {
+    final c = conv('${g.first['pageKey']}', '${g.first['psid']}'), last = c?.lastCustomer;
+    if (c == null || last == null || (at ?? now()) - last.millisecondsSinceEpoch > 23 * 3600000) continue;
+    try {
+      await sendVipRenew(c, g);
+      n++;
+    } catch (_) {}
   }
   return n;
 }
