@@ -198,8 +198,17 @@ class MainActivity : FlutterActivity() {
                 }
                 // Tạo bài bằng ChatGPT: giữ app chạy khi thoát ra ngoài (dịch vụ nền + thông báo "Đang tạo bài…").
                 "bgStart" -> try {
-                    val i = Intent(this, KeepAliveService::class.java).putExtra("text", call.argument<String>("text") ?: "Đang tạo bài…")
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
+                    val text = call.argument<String>("text") ?: "Đang tạo bài…"
+                    if (bgActive) {
+                        // Dịch vụ đang chạy: chỉ đổi chữ thông báo. Bật lại dịch vụ lúc app đang ở nền (Android 12+) bị máy từ chối.
+                        try {
+                            NotificationManagerCompat.from(this).notify(KeepAliveService.ID, KeepAliveService.notice(this, text))
+                        } catch (e: SecurityException) {
+                        }
+                    } else {
+                        val i = Intent(this, KeepAliveService::class.java).putExtra("text", text)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
+                    }
                     bgActive = true
                     // Không để màn hình tự tắt trong lúc tạo: tắt màn hình thì máy dễ cho trang ChatGPT / mạng ngủ, tạo bài lỗi.
                     // Chỉ chặn tự tắt theo thời gian chờ; bấm nút nguồn vẫn tắt được (khi đó dịch vụ nền vẫn cố chạy tiếp).

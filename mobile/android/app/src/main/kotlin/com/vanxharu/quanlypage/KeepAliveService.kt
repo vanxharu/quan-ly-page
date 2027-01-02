@@ -1,5 +1,6 @@
 package com.vanxharu.quanlypage
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -35,6 +36,16 @@ class KeepAliveService : Service() {
             Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+        /// Thông báo "Đang tạo / đăng bài…" của dịch vụ; đổi chữ khi đang chạy thì gửi lại cùng ID, không cần bật lại dịch vụ.
+        fun notice(ctx: Context, text: String): Notification = NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Đang tạo / đăng bài")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openApp(ctx))
+            .build()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -71,14 +82,7 @@ class KeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         channel(this)
-        val n = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Đang tạo / đăng bài")
-            .setContentText(intent?.getStringExtra("text") ?: "Đang tạo bài…")
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(openApp(this))
-            .build()
+        val n = notice(this, intent?.getStringExtra("text") ?: "Đang tạo bài…")
         try {
             ServiceCompat.startForeground(
                 this, ID, n,

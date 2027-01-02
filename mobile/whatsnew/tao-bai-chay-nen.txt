@@ -1,0 +1,4 @@
+SỬA LỖI
+• Tạo bài và ảnh khi ra ngoài app / tắt màn hình: **không còn bị dừng giữa chừng**
+Trước: Bấm tạo bài + ảnh rồi qua app khác hoặc tắt màn hình, ChatGPT viết xong bài nhưng ảnh (Cloudflare, Agnes, ModelScope) không được vẽ; ChatGPT hết hạn mức tự đổi tài khoản hoặc tự gửi lại lệnh cũng có thể bị dừng.
+Sau: Cả lượt chạy tiếp ở nền với một thông báo "Đang tạo / đăng bài…", xong thì báo **Đã tạo xong**, bấm vào là mở app.
