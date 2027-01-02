@@ -112,9 +112,12 @@ async function tellPsid(token, psid, text) {
 }
 // Ảnh vé gửi sau tin chữ. Vẽ tốn khoảng 0,3 giây CPU một ảnh, máy chủ chỉ cho 2 giây mỗi lượt: tối đa 3 ảnh một lượt và vẽ sau cùng,
 // khi mọi thứ đã ghi xong (máy chủ có dừng giữa chừng cũng không nhắn trùng, không lên đơn trùng). Ảnh lỗi thì thôi, khách đã có tin chữ.
-const PIC_MAX = 3, pics = [];
+// Ảnh cảm ơn + nhờ giới thiệu (sau ảnh hoàn thành) chỉ dùng chỗ còn trống, không giành lượt của ảnh hoàn thành / đã nhận tiền.
+// shortcut: hết chỗ thì bỏ ảnh cảm ơn của lượt đó (không gửi bù), khách vẫn có ảnh hoàn thành; cần chắc có thì xếp hàng trong kho.
+const PIC_MAX = 3, pics = [], thanks = [];
 async function sendPics() {
-  for (const [pid, token, psid, draw] of pics.splice(0)) try {
+  const extra = thanks.splice(0).slice(0, Math.max(0, PIC_MAX - pics.length));
+  for (const [pid, token, psid, draw] of [...pics.splice(0), ...extra]) try {
     const T = await import('./ticket.ts'), png = await draw(T, await T.pageFace(pid, token)), form = new FormData();
     form.append('access_token', token); form.append('recipient', JSON.stringify({ id: psid })); form.append('messaging_type', 'RESPONSE');
     form.append('message', JSON.stringify({ attachment: { type: 'image', payload: {} }, metadata: 'mabot' }));
@@ -127,6 +130,10 @@ const picName = o => noWarranty(svcName(o)) || 'Dịch vụ', picPlat = o => `${
 const drawDone = (shop, who, group) => (T, face) => T.doneTicket({ shop, face, who: who || 'bạn', orders: group.filter(o => o.status === 'done').map(o => {
   const qty = qtyOfOrder(o), rem = /^partial$/i.test(o.svcStatus || '') ? Math.min(qty, Math.max(0, Number(o.remains) || 0)) : 0, start = o.startCount != null && o.startCount !== '' ? Number(o.startCount) : NaN;
   return { name: picName(o), link: o.link, service: picPlat(o), qty, got: qty - rem, start: Number.isFinite(start) ? start : null, id: o.providerOrderId, at: Number(o.completedAt) || Date.now() }; }) });
+// Ảnh cảm ơn + nhờ giới thiệu gửi ngay sau ảnh hoàn thành, số liệu tính trên mọi đơn đã xong của khách này (cùng Page + PSID).
+const drawThanks = (shop, who, group, items) => (T, face) => { const mine = items.filter(o => o.status === 'done' && !o.own && String(o.pageKey) === String(group[0].pageKey) && o.psid && o.psid === group[0].psid), all = mine.length ? mine : group, o = group.at(-1);
+  return T.thanksTicket({ shop, face, who: who || 'bạn', last: { name: picName(o), link: o.link, service: picPlat(o), qty: qtyOfOrder(o), id: o.providerOrderId },
+    n: all.length, qty: all.reduce((t, x) => t + qtyOfOrder(x), 0), paid: all.reduce((t, x) => t + (Number(x.paidAmount) || 0), 0), since: Math.min(...all.map(x => Number(x.at) || Date.now())) }); };
 const drawPlaced = (q, made, now) => (T, face) => T.quoteTicket({ pageName: q.pageName, face, customer: q.customer, sell: Number(q.paidAmount) > 0 ? Number(q.paidAmount) : Number(q.sell || 0),
   lines: made.map(o => ({ displayName: picName(o), serviceName: picPlat(o), link: o.link, qty: qtyOfOrder(o), sell: (o.items?.[0]?.price || 0) * qtyOfOrder(o) })) }, {}, '', { code: made.map(o => '#' + o.providerOrderId).join(', '), at: now });
 async function fb(path, token, body, method = body ? 'POST' : 'GET') {
@@ -490,6 +497,7 @@ async function orderWatch(now = Date.now(), rows = null) {
           await db('messages', { method: 'POST', prefer: 'resolution=ignore-duplicates', body: { page_id: pid, psid: conv.psid, from_page: true, by_bot: true, mid: res.message_id || null, text: msg, payload: { orderDone: true, mabot: true } } }).catch(() => {});
           for (const x of group) patch(x, { doneSentAt: now, doneWaitAt: 0 });
           out.notified++; pics.push([pid, token, conv.psid, drawDone(o.pageName, conv.name || name, group)]);
+          thanks.push([pid, token, conv.psid, drawThanks(o.pageName, conv.name || name, group.map(x => ({ ...x, psid: x.psid || conv.psid })), items)]);
         } catch (e) {
           by(now); // gửi lỗi: lượt sau thử lại
           await db(`app_config?key=eq.${encodeURIComponent('od:' + ref)}`, { method: 'DELETE' }).catch(() => {});

@@ -1,0 +1,3 @@
+TÍNH NĂNG MỚI
+• Ảnh **cảm ơn + nhờ giới thiệu**: đơn chạy xong, sau ảnh Hoàn thành app tự gửi thêm một ảnh cảm ơn khách và nhờ giới thiệu bạn bè (chọn ngẫu nhiên 1 trong 8 mẫu). Ảnh ghi ưu đãi: bạn bè nhắn shop và nhắc tên khách thì **cả hai được tặng thêm 10% số lượng cho một đơn**. Máy chủ bot tự báo đơn xong cũng gửi kèm ảnh này.
+• Trong khung chat có thêm nút **Cảm ơn** (cạnh nút Bảo hành) để gửi tay ảnh cảm ơn cho khách bất cứ lúc nào.

@@ -84,8 +84,8 @@ const tkPlat = it => [it.link, it.name, it.service].map(s => platformOf(String(s
 const vn = n => Math.round(Number(n) || 0).toLocaleString('vi-VN').replace(/,/g, '.'), money = v => vn(v) + 'đ';
 const time = t => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }).formatToParts(new Date(Number(t))).map(x => [x.type, x.value])); return `${p.hour}:${p.minute} ${p.day}/${p.month}/${p.year}`; };
 
-async function ticket({ shop, face, items, tag, code, label, big, hello, who, steps, main, stub }) {
-  const { ttf, glyphs: G } = await loadKit(), th = tkTheme(items), out = [];
+async function ticket({ shop, face, items, tag, code, label, big, hello, who, steps, main, stub, theme }) {
+  const { ttf, glyphs: G } = await loadKit(), th = theme ? { ...theme, logos: [], icon: '' } : tkTheme(items), out = [];
   const W = 720, M = 32, L = M + 40, R = W - L;
   const esc = t => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   // Chữ kiểu lạ (𝓛𝓪𝓷) đổi về chữ thường; biểu tượng phông không có thì bỏ, không để ô vuông.
@@ -217,4 +217,102 @@ export async function doneTicket({ shop, face, who = 'bạn', orders }) {
       if (one) y = row('Đã lên', `${vn(m.got)} / ${vn(m.qty)} ${LABEL[metricOf(m.name)] || ''}`, y + 26, TK.green) + 18;
       y = row('Xong lúc', time(Math.max(...all.map(o => o.at))), y + 28, TK.navy) + 14;
       return bye(`Cảm ơn ${who}, cần thêm cứ nhắn shop nha`, y); } });
+}
+
+// ── Ảnh cảm ơn + nhờ giới thiệu (Văn chọn cả 8 mẫu 02/01/2027, gửi ngẫu nhiên), cùng mẫu với mobile/lib/ticket.dart thanksPng. ──
+// t = { shop, face, who, last: đơn vừa xong { name, link, service, qty, id } | null, n: số đơn đã xong, qty: tổng lượt, paid: tổng tiền, since: lúc đơn đầu }.
+export const OFFER = 'Cả hai được tặng thêm 10% số lượng cho một đơn';
+export const refCode = who => String(who || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 8) || 'BANBE';
+const day = t => time(t).split(' ')[1];
+const THANKS_THEMES = [null, { bg: '#E11D48', head: '#9F1239', c: '#BE123C', b: '#FFE4E6', a: TK.yellow, bar: '#E11D48' },
+  { bg: '#1B2A5C', head: '#101A3D', c: '#1B2A5C', b: '#E3E8F7', a: TK.yellow, bar: '#1B2A5C' }, { bg: '#15803D', head: '#14532D', c: '#15803D', b: '#DCFCE7', a: TK.yellow, bar: '#15803D' }];
+
+// Mẫu tự do (5–8): khung 720 rộng, draw vẽ rồi trả chiều cao.
+async function freeCard(bg, defs, draw) {
+  const { ttf, glyphs: G } = await loadKit(), o = [], W = 720;
+  const esc = t => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const clean = (t, w) => { const has = c => G[w].has(c.codePointAt(0)); return [...String(t ?? '').normalize('NFC')].map(c => has(c) ? c : [...c.normalize('NFKC')].filter(has).join('')).join('').replace(/\s+/g, ' ').trim(); };
+  const width = (t, w, sz) => [...clean(t, w)].reduce((s, c) => s + G[w].get(c.codePointAt(0)), 0) * sz;
+  const text = (t, x, y, col, w, sz, al = 'left') => { t = clean(t, w); o.push(`<text x="${x}" y="${y}" fill="${col}" font-weight="${w}" font-size="${sz}"${al === 'left' ? '' : ` text-anchor="${al === 'right' ? 'end' : 'middle'}"`}>${esc(t)}</text>`); return width(t, w, sz); };
+  const whole = (t, x, y, col, w, sz, maxW, al) => { while (sz > 12 && width(t, w, sz) > maxW) sz--; return text(t, x, y, col, w, sz, al); };
+  const lines = (t, maxW, w, sz) => { const r = ['']; for (const x of clean(t, w).split(' ')) { const n = r.at(-1) ? r.at(-1) + ' ' + x : x; if (r.at(-1) && width(n, w, sz) > maxW) r.push(x); else r[r.length - 1] = n; } return r; };
+  // y = chân dòng đầu; trả chân dòng cuối.
+  const para = (t, x, y, col, w, sz, maxW, gap, al) => { const ls = lines(t, maxW, w, sz); ls.forEach((s, i) => text(s, x, y + i * gap, col, w, sz, al)); return y + (ls.length - 1) * gap; };
+  const box = (x, y, w, h, r, fill, stroke, lw = 4) => o.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}"${stroke ? ` stroke="${stroke}" stroke-width="${lw}"` : ''}/>`);
+  const circ = (x, y, r, fill, stroke) => o.push(`<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}"${stroke ? ` stroke="${stroke}" stroke-width="4"` : ''}/>`);
+  const icon = (k, x, y, s, col, op = 1) => o.push(`<path d="${TKI[k]}" transform="translate(${x} ${y}) scale(${s / 24})" fill="${col}" fill-rule="evenodd"${op < 1 ? ` opacity="${op}"` : ''}/>`);
+  const raw = t => o.push(t), under = t => o.unshift(t), first = t => [...clean(t, 800)][0]?.toUpperCase() || '?';
+  const H = Math.ceil(draw({ W, width, text, whole, lines, para, box, circ, icon, raw, under, first }));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="Be Vietnam Pro"><defs>${defs}</defs><rect width="${W}" height="${H}" fill="${bg}"/>${o.join('')}</svg>`;
+  const r = new Resvg(svg, { fitTo: { mode: 'zoom', value: 1.5 }, font: { fontBuffers: ttf, defaultFontFamily: 'Be Vietnam Pro' } });
+  try { const im = r.render(); try { return im.asPng(); } finally { im.free(); } } finally { r.free(); }
+}
+const grad = (a, b, x2 = 0, y2 = 1) => `<linearGradient id="g" x1="0" y1="0" x2="${x2}" y2="${y2}"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
+
+// pick: 0–7 (mặc định ngẫu nhiên).
+export async function thanksTicket({ shop, face, who = 'bạn', last = null, n = 1, qty = 0, paid = 0, since = Date.now() }, pick = Math.floor(Math.random() * 8)) {
+  shop = String(shop || '').trim() || 'Cửa hàng'; who = String(who || '').trim() || 'bạn';
+  const code = last?.id ? '#' + last.id : '', ref = refCode(who), unit = last ? LABEL[metricOf(last.name || '')] || 'lượt' : '';
+  const steps = (p, y, list, cols) => { list.forEach((t, i) => { y += 18; p.box(p.L, y, 48, 48, 24, cols[i]); p.text(String(i + 1), p.L + 24, y + 34, '#fff', 800, 24, 'center');
+    const ls = p.wrap(t, p.R - p.L - 68, 700, 24); ls.forEach((s, j) => p.text(s, p.L + 68, y + 33 + j * 32, TK.ink, 700, 24)); y += Math.max(48, 14 + ls.length * 32); }); return y; };
+  const shopBox = (p, y, col, bg) => { const ls = p.wrap(shop, p.R - p.L - 48, 800, 24); p.box(p.L, y, p.R - p.L, 66 + ls.length * 32, 18, bg); p.text('Tìm shop trên Facebook', p.L + 24, y + 38, TK.gray, 600, 20);
+    ls.forEach((t, i) => p.text(t, p.L + 24, y + 74 + i * 32, col, 800, 24)); return y + 66 + ls.length * 32; };
+  const note = (p, y, t, col, bg, bar) => { const ls = p.wrap(t, p.R - p.L - 60, 600, 22); p.box(p.L, y, p.R - p.L, ls.length * 32 + 36, 18, bg); p.box(p.L, y, 8, ls.length * 32 + 36, 4, bar);
+    ls.forEach((s, i) => p.text(s, p.L + 32, y + 42 + i * 32, col, 600, 22)); return y + ls.length * 32 + 36; };
+  const vé = a => ticket({ shop, face, who, items: [{ name: 'tim', link: last?.link }], theme: THANKS_THEMES[pick], ...a });
+  switch (pick) {
+    case 0: return vé({ tag: 'Cảm ơn', label: 'Đơn đã xong', code, big: 'Cảm ơn bạn!', hello: `Cảm ơn ${who} đã tin tưởng shop!`,
+      main: (p, y) => steps(p, p.sect('NHỜ BẠN MỘT VIỆC NHỎ', y, p.th.c), ['Gửi tên shop cho bạn bè đang cần tăng like, follow', 'Bạn bè nhắn shop và nhắc tên bạn', OFFER], [TK.navy, TK.purple, TK.green]),
+      stub: (p, y) => p.bye('Giới thiệu giúp shop nha, shop cảm ơn nhiều!', shopBox(p, y - 20, p.th.c, p.th.b) + 18) });
+    case 1: return vé({ tag: 'Cảm ơn', label: code ? 'Đơn ' + code : 'Đơn của bạn', code: 'xong rồi', big: 'Thương lắm!', hello: `${who} ơi, cảm ơn bạn đã chọn shop nha!`,
+      main: (p, y) => { if (last) { y = p.sect('ĐƠN CỦA BẠN', y, p.th.c) + 44; const cw = p.chip(`${vn(last.qty)} ${unit}`, p.R, y, TK.green); p.text(p.fit(last.name || 'Dịch vụ', p.R - p.L - cw - 16, 800, 28), p.L, y, TK.navy, 800, 28); y += 30; }
+        y = note(p, p.sect('GỬI BẠN BÈ GIÚP SHOP', y + 10, p.th.c) + 12, `Mình hay dùng dịch vụ ở page "${shop}", làm nhanh, giá rẻ. Cần thì nhắn page, nhắc tên ${who} nha!`, TK.ink, '#FFF1F2', p.th.c);
+        return note(p, y + 16, 'Bạn bè nhắc tên bạn khi đặt: ' + OFFER.toLowerCase(), TK.ink, '#FFF3C4', TK.orange); },
+      stub: (p, y) => { p.text('Chép tin trên gửi bạn bè là được nè', p.L, y + 4, TK.gray, 600, 22); return p.bye('Có bạn giới thiệu là shop vui cả ngày!', y + 24); } });
+    case 2: return vé({ tag: 'Khách quen', label: 'Mã giới thiệu của bạn', code: '', big: ref, hello: `Cảm ơn ${who} đã ủng hộ shop!`,
+      main: (p, y) => steps(p, p.sect('CÁCH DÙNG MÃ', y, p.th.c), [`Gửi mã ${ref} cho bạn bè`, 'Bạn bè nhắn shop kèm mã khi đặt đơn', OFFER], [TK.orange, TK.purple, TK.green]),
+      stub: (p, y) => p.bye('Cảm ơn bạn đã giới thiệu shop!', code ? p.row('Đơn vừa xong', code, y + 4, TK.navy) + 14 : y - 20) });
+    case 3: return vé({ tag: 'Cảm ơn', label: 'Cùng shop', code: 'từ ' + day(since), big: `${vn(n)} đơn xong`, hello: `${who} ơi, shop cảm ơn bạn nhiều nha!`,
+      main: (p, y) => { y = p.cells([['Đơn đã xong', vn(n), TK.navy], ['Lượt đã lên', vn(qty), TK.green], ['Đã ủng hộ', money(paid), TK.purple]], y + 20) + 20;
+        const ls = p.wrap('Giới thiệu shop, bạn bè nhắc tên bạn: ' + OFFER.toLowerCase(), p.R - p.L - 48, 700, 24); p.box(p.L, y, p.R - p.L, 84 + ls.length * 34, 18, '#FFF3C4');
+        p.text('Bạn bè cần tăng tương tác?', p.L + 24, y + 44, TK.orange, 800, 26); ls.forEach((t, i) => p.text(t, p.L + 24, y + 86 + i * 34, TK.ink, 700, 24)); return y + 84 + ls.length * 34; },
+      stub: (p, y) => p.bye('Mỗi lời giới thiệu là một món quà cho shop', shopBox(p, y - 20, p.th.c, p.th.b) + 18) });
+    case 4: return freeCard('url(#g)', grad('#FFE27A', '#FFB347'), p => {
+      [[90, 120, 46, .9], [620, 90, 30, .6], [650, 300, 54, .8], [70, 420, 26, .5], [600, 560, 22, .5]].forEach(([x, y, s, op]) => p.icon('tim', x - s / 2, y - s / 2, s, TK.hot, op));
+      p.text('CẢM ƠN', 360, 250, TK.ink, 800, 132, 'middle'); p.text('bạn nhiều lắm!', 360, 330, TK.hot, 800, 52, 'middle');
+      p.circ(360, 440, 52, TK.blue, '#fff'); p.text(p.first(who), 360, 459, '#fff', 800, 52, 'middle'); p.whole(who, 360, 540, TK.ink, 800, 34, 600, 'middle');
+      const ls = p.lines('Giới thiệu shop cho bạn bè giúp mình nha. Bạn bè nhắn page, nhắc tên bạn: ' + OFFER.toLowerCase() + '!', 520, 700, 24), sl = p.lines(shop, 540, 800, 19), h = 110 + ls.length * 34 + sl.length * 26 + 30;
+      p.box(60, 584, 600, h, 30, '#fff'); p.text('Thấy shop làm ổn?', 360, 644, TK.blue, 800, 34, 'middle'); let y = p.para(ls.join(' '), 360, 694, TK.ink, 700, 24, 520, 34, 'middle');
+      p.box(80, y + 22, 560, sl.length * 26 + 18, 20, '#FFE9A8'); p.para(shop, 360, y + 50, TK.orange, 800, 19, 540, 26, 'middle'); return 584 + h + 56; });
+    case 5: return freeCard('#EEF3FF', grad('#0866FF', '#6B3CF5', 1, 1), p => {
+      p.box(0, 0, 720, 200, 0, 'url(#g)'); p.text('Chia sẻ shop cho bạn bè', 360, 90, '#fff', 800, 44, 'middle'); p.whole(`Cảm ơn ${who} đã tin tưởng shop!`, 360, 144, TK.yellow, 700, 26, 640, 'middle');
+      p.text('Bạn gửi bạn bè tin như này nè:', 60, 260, TK.gray, 700, 22);
+      const bl = p.lines(`Ê, cần tăng like, follow thì nhắn page này nè, nhớ nhắc tên ${who} nha!`, 480, 700, 24); p.box(120, 290, 540, 56 + bl.length * 34, 30, '#0084FF'); p.para(bl.join(' '), 150, 340, '#fff', 700, 24, 480, 34);
+      let y = 290 + 56 + bl.length * 34; p.circ(84, y - 24, 24, TK.yellow); p.text(p.first(who), 84, y - 15, TK.ink, 800, 24, 'middle');
+      const sl = p.lines(shop, 370, 800, 22), top = y + 22, ch = Math.max(92, sl.length * 29 + 56); p.box(120, top, 540, ch + 100, 30, '#fff', '#D6E0F5', 2);
+      p.circ(200, top + 30 + ch / 2 - 10, 46, TK.blue); p.text(p.first(shop), 200, top + 46 + ch / 2 - 10, '#fff', 800, 46, 'middle');
+      p.para(shop, 266, top + 52, TK.ink, 800, 22, 370, 29); p.text('Trang Facebook · Tăng tương tác', 266, top + 52 + sl.length * 29 + 4, TK.gray, 600, 18);
+      y = top + ch + 24; p.box(150, y, 480, 56, 16, '#E7F0FF'); p.icon('cmt', 284, y + 14, 28, '#0866FF'); p.text('Nhắn tin', 384, y + 38, '#0866FF', 800, 24, 'middle');
+      y += 100; const ol = p.lines(OFFER + '. Shop chăm đơn của bạn bè chu đáo như đơn của bạn.', 540, 600, 22); p.box(60, y, 600, 104 + ol.length * 32, 26, '#fff');
+      p.icon('tim', 90, y + 30, 34, TK.hot); p.text('Bạn bè nhắn page nhớ nhắc tên bạn', 138, y + 56, TK.hot, 800, 24); p.para(ol.join(' '), 90, y + 110, TK.ink, 600, 22, 540, 32);
+      return y + 104 + ol.length * 32 + 40; });
+    case 6: return freeCard('#F4EFE6', '', p => {
+      p.text('Thư cảm ơn', 90, 150, TK.blue, 800, 56); p.box(90, 176, 90, 6, 3, '#FFB020'); p.circ(600, 150, 44, '#FFE4E6'); p.icon('tim', 578, 128, 44, TK.hot);
+      p.whole(`Gửi ${who},`, 90, 246, TK.ink, 700, 28, 540);
+      let y = p.para(`${code ? `Đơn ${code} đã chạy xong. ` : ''}Shop cảm ơn bạn đã chọn shop giữa rất nhiều nơi khác.`, 90, 300, '#2B3654', 600, 25, 540, 38);
+      y = p.para('Nếu thấy shop làm tốt, bạn giới thiệu giúp shop cho bạn bè, người quen đang cần tăng tương tác nha. Bạn bè nhắn shop và nhắc tên bạn thì ' + OFFER.toLowerCase() + '.', 90, y + 60, '#2B3654', 600, 25, 540, 38);
+      p.text('Thương mến,', 90, y + 80, TK.ink, 700, 26); y = p.para(shop, 90, y + 124, TK.blue, 800, 24, 540, 32);
+      p.box(90, y + 50, 540, 60, 30, TK.blue); p.icon('tim', 132, y + 65, 30, TK.yellow); p.text('Giới thiệu shop giúp mình nha', 376, y + 90, '#fff', 800, 24, 'middle');
+      const H = y + 150; p.under(`<rect x="40" y="40" width="640" height="${H - 80}" rx="24" fill="#FFFDF8" stroke="#E7DCC8" stroke-width="3"/><rect x="40" y="40" width="640" height="14" rx="7" fill="${TK.blue}"/>`);
+      return H; });
+    default: return freeCard('url(#g)', grad('#6D28D9', '#DB2777', 1, 1), p => {
+      [[80, 80, 6], [640, 120, 8], [110, 300, 5], [620, 380, 6], [360, 60, 4], [660, 260, 4]].forEach(([x, y, r]) => p.circ(x, y, r, TK.yellow));
+      p.circ(360, 230, 130, TK.yellow); p.circ(360, 230, 106, TK.purple); p.raw('<path d="M360 160l19 42 46 5-34 31 10 45-41-23-41 23 10-45-34-31 46-5z" fill="#FFD23F"/>');
+      p.box(230, 340, 260, 52, 26, TK.hot); p.text('KHÁCH QUÝ', 360, 376, '#fff', 800, 26, 'middle');
+      p.whole('Cảm ơn ' + who, 360, 470, '#fff', 800, 34, 620, 'middle'); p.text('đã đồng hành cùng shop!', 360, 516, '#E9D5FF', 700, 28, 'middle');
+      const sl = p.lines(shop, 560, 800, 19); p.box(60, 570, 600, 290 + sl.length * 26, 30, '#fff'); p.text('Nhờ bạn một chút nha', 360, 630, TK.purple, 800, 30, 'middle');
+      [['share', 'Giới thiệu shop cho bạn bè', TK.teal], ['cmt', 'Bạn bè nhắn page, nhắc tên bạn', TK.navy], ['tim', 'Cả hai được tặng thêm 10% số lượng', TK.hot]].forEach(([k, t, c], i) => {
+        const y = 666 + i * 64; p.circ(120, y + 18, 26, c + '22'); p.icon(k, 104, y + 2, 32, c); p.whole(t, 164, y + 28, TK.ink, 700, 25, 480); });
+      p.para(shop, 360, 880, TK.purple, 800, 19, 560, 26, 'middle'); return 570 + 290 + sl.length * 26 + 50; });
+  }
 }

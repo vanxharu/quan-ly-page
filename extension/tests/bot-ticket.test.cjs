@@ -44,12 +44,16 @@ const quote=async()=>{sent=[];uploads=[];logs=[];conv.flow={order:{cart:[{pkg:'a
   face=false;await quote();assert.equal(sent[1].attachment.payload.attachment_id,'T1');isPng(uploads[0].png);out('khong-avatar',uploads[0].png);face=true;
   // Đơn xong: tin chữ trước, ảnh sau; mỗi khách một ảnh.
   sent=[];uploads=[];logs=[];const r=await ad.orderWatch(now);assert.equal(r.notified,1);assert.match(sent[0].text,/HOÀN THÀNH/);assert.equal(uploads.length,0,'ảnh vẽ sau cùng');await ad.sendPics();
-  assert.equal(uploads.length,1);assert.equal(uploads[0].to,'{"id":"9"}');assert.equal(uploads[0].message.metadata,'mabot','bot nhận ra tin của mình, không tự tạm dừng');isPng(uploads[0].png);out('hoan-thanh',uploads[0].png);
+  assert.equal(uploads.length,2,'ảnh hoàn thành rồi ảnh cảm ơn');assert.equal(uploads[0].to,'{"id":"9"}');assert.equal(uploads[1].to,'{"id":"9"}');assert.equal(uploads[0].message.metadata,'mabot','bot nhận ra tin của mình, không tự tạm dừng');isPng(uploads[0].png);isPng(uploads[1].png);out('hoan-thanh',uploads[0].png);out('cam-on',uploads[1].png);
   // Ảnh lỗi: khách vẫn có tin chữ, không nhắn lại. Quá 3 khách: còn lại báo ở lượt sau.
   const f=global.fetch;global.fetch=async(u,o)=>o?.body instanceof FormData?{json:async()=>({error:{message:'x'}})}:f(u,o);
   vault.orders.value.items=[1,2,3,4].map(i=>({...base,id:'p'+i,providerOrderId:'60'+i,svcStatus:'Completed',displayName:'Like',qty:10}));
   sent=[];logs=[];assert.equal((await ad.orderWatch(now)).notified,3);await ad.sendPics();assert.equal(logs.filter(l=>l.detail.where==='ticket_image').length,3);
-  assert.equal((await ad.orderWatch(now)).notified,1);assert.equal(sent.length,4);global.fetch=f;
+  assert.equal((await ad.orderWatch(now)).notified,1);assert.equal(sent.length,4);logs=[];await ad.sendPics();assert.equal(logs.filter(l=>l.detail.where==='ticket_image').length,2,'lượt vắng: ảnh hoàn thành + ảnh cảm ơn');global.fetch=f;
+  // Cả 8 mẫu ảnh cảm ơn vẽ được, kể cả không có đơn / tên lạ; mã giới thiệu bỏ dấu.
+  {const {thanksTicket,refCode}=await import('../../server/ticket.ts');assert.equal(refCode('Tuấn Khoa Nguyễn'),'TUANKHOA');assert.equal(refCode('Đạt'),'DAT');assert.equal(refCode('🌸'),'BANBE');
+    const t={shop:'Tăng Tương Tác,Tăng Follow,Tăng Like FanPage giá Rẻ',who:'Tuan Khoa Nguyen',last:{name:'Tăng like bài viết',link:'https://facebook.com/1/posts/2',qty:300,id:'19249459'},n:3,qty:900,paid:60000,since:now};
+    for(let i=0;i<8;i++){out('cam-on-'+(i+1),isPng(Buffer.from(await thanksTicket(t,i))));isPng(Buffer.from(await thanksTicket({shop:'',who:'Lan 𝓐𝓷𝓱 🌸'},i)));}}
   // Đơn hẹn giờ vừa lên: ảnh "Đã nhận tiền", không hiện tài khoản, không tải QR.
   qrUrl='';const placed=await ad.drawPlaced({pageName:'Shop',customer:{name:'Lan'},sell:70000,paidAmount:70000},[{displayName:'Follow',link:'https://tiktok.com/@a',providerOrderId:'77',items:[{qty:1000,price:70}]}],now)(await import('../../server/ticket.ts'));
   isPng(Buffer.from(placed));assert.equal(qrUrl,'');out('da-nhan',placed);
