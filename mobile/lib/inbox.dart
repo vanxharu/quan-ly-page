@@ -273,6 +273,7 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
   /// Một lượt hỏi định kỳ: máy chủ bot trước; máy chủ khoá / lỗi thì hỏi thẳng Facebook 30 giây một lần (tốn hạn mức nên thưa hơn).
   Future<void> _tick() async {
     final n = ++_polls;
+    if (n % 20 == 1) _renewVip().ignore();
     // Đang khoá: 5 phút mới thử lại máy chủ một lần.
     if (!serverLocked.value || n % 20 == 0) {
       try {
@@ -281,6 +282,20 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
     }
     // Lượt thường chỉ hỏi 10 hội thoại mới nhất cho nhẹ (đỡ chạm giới hạn của Facebook), 5 phút một lần hỏi đủ.
     if (n.isEven) await _direct(limit: n % 20 == 0 ? 25 : 10);
+  }
+
+  bool _renewing = false;
+
+  /// Nhắc khách gia hạn gói VIP tới hạn (lượt đầu rồi 5 phút một lần khi mở app), chỉ khách còn trong 24 giờ Facebook cho nhắn.
+  Future<void> _renewVip() async {
+    if (_renewing || Cloud.token == null) return;
+    _renewing = true;
+    try {
+      await autoVipRenew(Cloud.items('orders'), (page, psid) => convs.where((c) => c.page.id == page && c.customerId == psid).firstOrNull);
+    } catch (_) {
+    } finally {
+      _renewing = false;
+    }
   }
 
   bool _asking = false;
@@ -1881,7 +1896,36 @@ class _ChatScreenState extends State<ChatScreen> {
     if (mounted) setState(() {});
   }
 
-  bool _marking = false, _thanking = false;
+  bool _marking = false, _thanking = false, _renewing = false;
+
+  /// Gói VIP gần nhất của khách này (các đơn cùng lần mua), chưa huỷ và chưa mua gói mới thay. [] = không có.
+  List<Map> _vipOf() {
+    final all = Cloud.items('orders');
+    final mine = all.where((o) => '${o['pageKey']}' == c.page.id && '${o['psid'] ?? ''}' == c.customerId && isVipOrder(o) && o['status'] != 'cancelled' && !vipRenewed(o, all)).toList();
+    if (mine.isEmpty) return [];
+    final last = mine.reduce((a, b) => ((a['at'] ?? 0) as num) >= ((b['at'] ?? 0) as num) ? a : b), code = '${last['payCode'] ?? ''}';
+    return code.isEmpty ? [last] : mine.where((o) => '${o['payCode'] ?? ''}' == code).toList();
+  }
+
+  /// Bấm tay: gửi khách tin nhắc gia hạn + báo giá + QR cho gói VIP gần nhất (không chờ tới hạn).
+  Future<void> renewVip() async {
+    final g = _vipOf(), m = ScaffoldMessenger.of(context);
+    if (g.isEmpty) return;
+    if (!await ensureBank(context) || !mounted) return;
+    final sum = g.fold<num>(0, (s, o) => s + orderSell(o));
+    if (!await confirm(context, 'Gửi nhắc gia hạn cho ${c.customerName}?', '${g.map((o) => '• ${custLabel(o)} · ${vipFull(o)}').join('\n')}\n\nBáo giá + QR ${money(sum)}, khách chuyển khoản là tự lên gói mới.') || !mounted) return;
+    setState(() => _renewing = true);
+    try {
+      final q = await sendVipRenew(c, g);
+      m.showSnackBar(SnackBar(content: Text('Đã gửi nhắc gia hạn + QR ${money(quoteDue(q))}')));
+      if (mounted) await load();
+    } catch (e) {
+      m.showSnackBar(SnackBar(content: Text('Chưa gửi được nhắc gia hạn: ${friendlyError(e)}')));
+    } finally {
+      _renewing = false;
+      if (mounted) setState(() {});
+    }
+  }
 
   /// Gửi ảnh cảm ơn + nhờ giới thiệu (mẫu ngẫu nhiên trong 8 mẫu), số liệu lấy từ các đơn đã xong của khách này.
   Future<void> thanks() async {
@@ -1958,6 +2002,7 @@ class _ChatScreenState extends State<ChatScreen> {
           chip(Icons.receipt_long_rounded, 'Tạo đơn đặt hàng', () => createOrder()),
           chip(Icons.shield_outlined, 'Bảo hành', warranty),
           chip(Icons.favorite_border_rounded, 'Cảm ơn', _thanking ? null : thanks),
+          if (_vipOf().isNotEmpty) chip(Icons.autorenew_rounded, 'Gia hạn VIP', _renewing ? null : renewVip),
           marked
               ? chip(Icons.how_to_reg_rounded, 'Khách hàng', _marking ? null : () => markCustomer(false), on: true)
               : chip(Icons.badge_outlined, 'Đánh dấu là khách hàng', _marking ? null : () => markCustomer(true)),

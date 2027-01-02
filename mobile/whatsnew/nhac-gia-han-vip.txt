@@ -1,0 +1,4 @@
+TÍNH NĂNG MỚI
+• **Nhắc khách gia hạn gói VIP**: trước ngày hết hạn 1 ngày, app tự gửi khách tin nhắc kèm báo giá và ảnh QR chuyển khoản, giá bằng gói trước. Khách chuyển khoản là tự lên gói mới như báo giá thường.
+• Facebook chỉ cho nhắn trong 24 giờ từ tin cuối của khách: khách im lâu thì app chờ, khách nhắn lại là gửi ngay (trong 7 ngày sau hạn). App phải đang mở.
+• Trong khung chat khách VIP có thêm nút **Gia hạn VIP** để gửi tay bất cứ lúc nào.
