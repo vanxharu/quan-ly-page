@@ -269,6 +269,28 @@ class _Pen {
     return y + max(0, n - 1) * gap;
   }
 
+  /// Chia chữ thành các dòng vừa [maxW] (để đo trước khi vẽ khung, hoặc canh giữa từng dòng).
+  List<String> lines(String t, int w, double size, double maxW) {
+    final r = [''];
+    for (final x in t.trim().split(RegExp(r'\s+'))) {
+      final n = r.last.isEmpty ? x : '${r.last} $x';
+      if (r.last.isNotEmpty && _tp(n, _ink, w, size).width > maxW) {
+        r.add(x);
+      } else {
+        r.last = n;
+      }
+    }
+    return r;
+  }
+
+  /// Vẽ các dòng của [lines]; [y] là chân dòng đầu, trả chân dòng cuối.
+  double para(List<String> ls, double x, double y, Color c, int w, double size, double gap, {double align = 0}) {
+    for (final (i, t) in ls.indexed) {
+      text(t, x, y + i * gap, c, w, size, align: align);
+    }
+    return y + (ls.length - 1) * gap;
+  }
+
   void box(double x, double y, double w, double h, double r, Color c, {Color? stroke}) {
     final rr = RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h), Radius.circular(r));
     canvas?.drawRRect(rr, Paint()..color = c);
@@ -341,6 +363,12 @@ Paint _fill(List<Color> cs, Rect r, Alignment from, Alignment to) =>
     cs.length == 1 ? (Paint()..color = cs.first) : (Paint()..shader = LinearGradient(begin: from, end: to, colors: cs).createShader(r));
 
 typedef _Part = double Function(_Pen p, double y);
+
+/// Lời cảm ơn cuối vé, có trái tim.
+double _bye(_Pen p, double y, String t) {
+  p.icon('tim', _l, y + 13, 23, _hot);
+  return p.rich([(t, _pink)], _l + 34, y + 32, 700, 22, _r - _l - 34, 30);
+}
 
 double _draw(_Pen p, Paint bg, String? mark, ui.Image? logo, String shop, String tag, String code, String label, String big, String hello, String who, (List<String>, int)? steps, _Part main, _Part stub) {
   final head = RRect.fromRectAndCorners(const Rect.fromLTWH(_m, _m, _w - _m * 2, 254), topLeft: const Radius.circular(28), topRight: const Radius.circular(28));
@@ -456,11 +484,6 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
   final String tag, code, label, big, hello;
   final _Part main, stub;
   (List<String>, int)? steps;
-  double bye(_Pen p, double y, String t) {
-    p.icon('tim', _l, y + 13, 23, _hot);
-    return p.rich([(t, _pink)], _l + 34, y + 32, 700, 22, _r - _l - 34, 30);
-  }
-
   if (quote || kind == TicketKind.paid) {
     final ls = linesOf(o), renew = o['renewOf'] != null, due = quote && n('paidAmount') > 0, vipQ = allVip(o);
     tag = quote ? (renew ? 'Gia hạn' : 'Báo giá') : 'Đã nhận tiền';
@@ -542,7 +565,7 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
         p.rich([('Lưu ý:', _orange), (' $note', _ink)], _l + 18, y + 43, 600, 20, _r - _l - 36, 28);
         y = end + 22;
       }
-      return bye(p, y, quote ? 'Chuyển khoản xong nhắn shop một tiếng nha' : 'Cảm ơn $who đã ủng hộ shop');
+      return _bye(p, y, quote ? 'Chuyển khoản xong nhắn shop một tiếng nha' : 'Cảm ơn $who đã ủng hộ shop');
     };
   } else if (kind == TicketKind.warranty) {
     final bu = items.length == 1 ? (o['bu'] ?? 0) as num : 0;
@@ -566,7 +589,7 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
       p.text('Trạng thái', _l, y += 28, _gray, 600, 24);
       p.pill('Đang bù', y, _ink, _yellow, 22);
       p.row('Nhận lúc', _time(now()), y += 46, _navy);
-      return bye(p, y + 12, vip ? 'Like đang lên dần, cảm ơn $who nha' : 'Bù xong shop báo bạn liền, cảm ơn $who nha');
+      return _bye(p, y + 12, vip ? 'Like đang lên dần, cảm ơn $who nha' : 'Bù xong shop báo bạn liền, cảm ơn $who nha');
     };
   } else {
     final done = kind == TicketKind.done, one = items.length == 1;
@@ -639,7 +662,7 @@ Future<Uint8List?> ticketPng(TicketKind kind, List<Map> items, {FbPage? page, Li
       }
       final at = done ? items.map((it) => (it['completedAt'] ?? 0) as num).reduce(max) : 0;
       p.row(at > 0 ? 'Xong lúc' : 'Cập nhật lúc', _time(at), y += 28, _navy);
-      return bye(p, y + 14, done ? 'Cảm ơn $who, cần thêm cứ nhắn shop nha' : 'Chạy xong shop báo bạn liền');
+      return _bye(p, y + 14, done ? 'Cảm ơn $who, cần thêm cứ nhắn shop nha' : 'Chạy xong shop báo bạn liền');
     };
   }
 
@@ -671,5 +694,244 @@ Future<void> sendOrderTicket(FbPage? page, String psid, TicketKind kind, List<Ma
   try {
     final png = await ticketPng(kind, items, page: page, ids: ids);
     if (png != null) await sendImageTo(page, psid, png, 'don-hang.png');
+    // Văn chọn 02/01/2027: sau ảnh hoàn thành tự gửi thêm ảnh cảm ơn + nhờ giới thiệu.
+    if (kind == TicketKind.done) await sendThanks(page, psid, '${items.first['customer']?['name'] ?? ''}', doneOf(page.id, psid, items));
   } catch (_) {}
+}
+
+// ── Ảnh cảm ơn + nhờ giới thiệu (Văn chọn cả 8 mẫu 02/01/2027, gửi ngẫu nhiên), cùng mẫu với thanksTicket của server/ticket.ts. ──
+const thanksOffer = 'Cả hai được tặng thêm 10% số lượng cho một đơn';
+const _blue = Color(0xFF1240AB);
+
+/// Mã giới thiệu: tên khách bỏ dấu, 8 chữ đầu viết hoa ("Tuấn Khoa" → TUANKHOA).
+String refCode(String who) {
+  final s = foldVi(who).replaceAll(RegExp('[^a-z0-9]'), '').toUpperCase();
+  return s.isEmpty ? 'BANBE' : s.substring(0, min(8, s.length));
+}
+
+/// Các đơn đã xong của khách (cùng Page + PSID, cũ trước mới sau), không tính đơn cho tài sản của mình. Không có thì dùng [fallback].
+List<Map> doneOf(String pageId, String psid, [List<Map> fallback = const []]) {
+  final all = [
+    for (final o in Cloud.items('orders'))
+      if (o['status'] == 'done' && o['own'] != true && '${o['pageKey']}' == pageId && '${o['psid'] ?? ''}' == psid) o,
+  ]..sort((a, b) => ((a['at'] ?? 0) as num).compareTo((b['at'] ?? 0) as num));
+  return all.isEmpty ? fallback : all;
+}
+
+/// Gửi ảnh cảm ơn (mẫu ngẫu nhiên). Lỗi thì ném ra cho nơi gọi tự quyết.
+Future<void> sendThanks(FbPage page, String psid, String who, List<Map> done) async {
+  final png = await thanksPng(page: page, who: who, done: done);
+  if (png != null) await sendImageTo(page, psid, png, 'cam-on.png');
+}
+
+const _thanksThemes = [
+  null,
+  TicketTheme([Color(0xFFE11D48)], Color(0xFF9F1239), Color(0xFFBE123C), Color(0xFFFFE4E6), Color(0xFFE11D48)),
+  TicketTheme([Color(0xFF1B2A5C)], Color(0xFF101A3D), Color(0xFF1B2A5C), Color(0xFFE3E8F7), Color(0xFF1B2A5C)),
+  TicketTheme([Color(0xFF15803D)], Color(0xFF14532D), Color(0xFF15803D), Color(0xFFDCFCE7), Color(0xFF15803D)),
+];
+
+/// [done]: các đơn đã xong của khách, đơn vừa xong ở cuối (rỗng được: gửi tay lúc chưa có đơn). [pick] 0–7, mặc định ngẫu nhiên.
+Future<Uint8List?> thanksPng({FbPage? page, required String who, List<Map> done = const [], int? pick}) async {
+  final last = done.lastOrNull, name = who.trim().isEmpty ? 'bạn' : who.trim(), ref = refCode(name);
+  // Chưa có đơn nào thì bỏ mẫu số liệu (ghi "0 đơn xong" thì kỳ).
+  final k = pick ?? [for (var i = 0; i < 8; i++) if (done.isNotEmpty || i != 3) i][Random().nextInt(done.isEmpty ? 7 : 8)];
+  final shop = [page?.name, last?['pageName'], invoice['shop']].map((s) => '${s ?? ''}'.trim()).firstWhere((s) => s.isNotEmpty, orElse: () => 'Cửa hàng');
+  final code = '${last?['providerOrderId'] ?? ''}'.isEmpty ? '' : '#${last!['providerOrderId']}';
+  final unit = last == null ? '' : _unit[_kind(last)] ?? 'lượt', lower = thanksOffer.toLowerCase();
+  final logo = await _face(page);
+
+  double steps3(_Pen p, double y, List<String> list, List<Color> cols) {
+    for (final (i, t) in list.indexed) {
+      y += 18;
+      p.dot(_l + 24, y + 24, 24, cols[i]);
+      p.text('${i + 1}', _l + 24, y + 34, _white, 800, 24, align: .5);
+      final ls = p.lines(t, 700, 24, _r - _l - 68);
+      p.para(ls, _l + 68, y + 33, _ink, 700, 24, 32);
+      y += max(48, 14 + ls.length * 32);
+    }
+    return y;
+  }
+
+  double shopBox(_Pen p, double y, Color c, Color bg) {
+    final ls = p.lines(shop, 800, 24, _r - _l - 48);
+    p.box(_l, y, _r - _l, 66.0 + ls.length * 32, 18, bg);
+    p.text('Tìm shop trên Facebook', _l + 24, y + 38, _gray, 600, 20);
+    p.para(ls, _l + 24, y + 74, c, 800, 24, 32);
+    return y + 66 + ls.length * 32;
+  }
+
+  double note(_Pen p, double y, String t, Color bg, Color bar) {
+    final ls = p.lines(t, 600, 22, _r - _l - 60), h = ls.length * 32 + 36.0;
+    p.box(_l, y, _r - _l, h, 18, bg);
+    p.box(_l, y, 8, h, 4, bar);
+    p.para(ls, _l + 32, y + 42, _ink, 600, 22, 32);
+    return y + h;
+  }
+
+  Future<Uint8List?> png(double Function(_Pen p) draw, TicketTheme th, List<String> logos, Paint Function(Rect all) bg, {bool card = true}) async {
+    final h = draw(_Pen(null, th, logos)).ceilToDouble(), all = Rect.fromLTWH(0, 0, _w, card ? h + _m : h), paint = bg(all);
+    final rec = ui.PictureRecorder(), c = Canvas(rec)..scale(2);
+    c.drawRect(all, paint);
+    if (card) c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(_m, _m, _w - _m * 2, h - _m), const Radius.circular(28)), Paint()..color = _white);
+    draw(_Pen(c, th, logos));
+    final img = await rec.endRecording().toImage((_w * 2).toInt(), (all.height * 2).toInt());
+    return (await img.toByteData(format: ui.ImageByteFormat.png))?.buffer.asUint8List();
+  }
+
+  // Mẫu 1–4: khung vé như ảnh hoàn thành.
+  Future<Uint8List?> ve(String tag, String label, String code2, String big, String hello, _Part main, _Part stub) {
+    final (th0, logos, mark) = ticketLook([
+      {'displayName': 'tim', 'link': last?['link'] ?? ''},
+    ]);
+    final th = _thanksThemes[k] ?? th0, lg = _thanksThemes[k] == null ? logos : <String>[];
+    return png(
+      (p) => _draw(p, _fill(th.bg, Rect.fromLTWH(0, 0, _w, 2000), Alignment.topCenter, Alignment.bottomCenter), mark, logo, shop, tag, code2, label, big, hello, name, null, main, stub),
+      th,
+      lg,
+      (all) => _fill(th.bg, all, Alignment.topCenter, Alignment.bottomCenter),
+    );
+  }
+
+  Paint grad(Rect all, int a, int b, {bool diag = false}) => _fill([Color(a), Color(b)], all, Alignment.topLeft, diag ? Alignment.bottomRight : Alignment.bottomLeft);
+  void ring(_Pen p, double x, double y, double r) => p.canvas?.drawCircle(Offset(x, y), r, _stroke(_white, 4));
+  String first(String t) => t.trim().isEmpty ? '?' : t.trim().characters.first.toUpperCase();
+
+  switch (k) {
+    case 0:
+      return ve('Cảm ơn', 'Đơn đã xong', code, 'Cảm ơn bạn!', 'Cảm ơn $name đã tin tưởng shop!', (p, y) => steps3(p, p.sect('NHỜ BẠN MỘT VIỆC NHỎ', y, p.th.c), ['Gửi tên shop cho bạn bè đang cần tăng like, follow', 'Bạn bè nhắn shop và nhắc tên bạn', thanksOffer], [_navy, _purple, _green]), (p, y) => _bye(p, shopBox(p, y - 20, p.th.c, p.th.b) + 18, 'Giới thiệu giúp shop nha, shop cảm ơn nhiều!'));
+    case 1:
+      return ve('Cảm ơn', code.isEmpty ? 'Đơn của bạn' : 'Đơn $code', 'xong rồi', 'Thương lắm!', '$name ơi, cảm ơn bạn đã chọn shop nha!', (p, y) {
+        if (last != null) {
+          y = p.sect('ĐƠN CỦA BẠN', y, p.th.c) + 44;
+          final cw = p.chip('${count(orderQty(last))} $unit', y, _green);
+          p.text(custLabel(last), _l, y, _navy, 800, 28, maxW: _r - _l - cw - 16);
+          y += 30;
+        }
+        y = note(p, p.sect('GỬI BẠN BÈ GIÚP SHOP', y + 10, p.th.c) + 12, 'Mình hay dùng dịch vụ ở page "$shop", làm nhanh, giá rẻ. Cần thì nhắn page, nhắc tên $name nha!', const Color(0xFFFFF1F2), p.th.c);
+        return note(p, y + 16, 'Bạn bè nhắc tên bạn khi đặt: $lower', const Color(0xFFFFF3C4), _orange);
+      }, (p, y) {
+        p.text('Chép tin trên gửi bạn bè là được nè', _l, y + 4, _gray, 600, 22);
+        return _bye(p, y + 24, 'Có bạn giới thiệu là shop vui cả ngày!');
+      });
+    case 2:
+      return ve('Khách quen', 'Mã giới thiệu của bạn', '', ref, 'Cảm ơn $name đã ủng hộ shop!', (p, y) => steps3(p, p.sect('CÁCH DÙNG MÃ', y, p.th.c), ['Gửi mã $ref cho bạn bè', 'Bạn bè nhắn shop kèm mã khi đặt đơn', thanksOffer], [_orange, _purple, _green]), (p, y) {
+        if (code.isNotEmpty) p.row('Đơn vừa xong', code, y + 4, _navy);
+        return _bye(p, code.isEmpty ? y - 20 : y + 18, 'Cảm ơn bạn đã giới thiệu shop!');
+      });
+    case 3:
+      {
+      final since = done.isEmpty ? now() : done.map((o) => (o['at'] ?? now()) as num).reduce(min);
+      final paid = done.fold<num>(0, (t, o) => t + ((o['paidAmount'] ?? 0) as num)), qty = done.fold<num>(0, (t, o) => t + orderQty(o));
+      return ve('Cảm ơn', 'Cùng shop', 'từ ${_time(since).split(' ')[1]}', '${count(done.length)} đơn xong', '$name ơi, shop cảm ơn bạn nhiều nha!', (p, y) {
+        y = p.cells([('Đơn đã xong', count(done.length), _navy), ('Lượt đã lên', count(qty), _green), ('Đã ủng hộ', money(paid), _purple)], y + 20) + 20;
+        final ls = p.lines('Giới thiệu shop, bạn bè nhắc tên bạn: $lower', 700, 24, _r - _l - 48);
+        p.box(_l, y, _r - _l, 84.0 + ls.length * 34, 18, const Color(0xFFFFF3C4));
+        p.text('Bạn bè cần tăng tương tác?', _l + 24, y + 44, _orange, 800, 26);
+        p.para(ls, _l + 24, y + 86, _ink, 700, 24, 34);
+        return y + 84 + ls.length * 34;
+      }, (p, y) => _bye(p, shopBox(p, y - 20, p.th.c, p.th.b) + 18, 'Mỗi lời giới thiệu là một món quà cho shop'));
+      }
+    case 4:
+      return png((p) {
+        for (final (x, y, s, op) in [(90.0, 120.0, 46.0, .9), (620.0, 90.0, 30.0, .6), (650.0, 300.0, 54.0, .8), (70.0, 420.0, 26.0, .5), (600.0, 560.0, 22.0, .5)]) {
+          p.icon('tim', x - s / 2, y - s / 2, s, _hot.withValues(alpha: op));
+        }
+        p.text('CẢM ƠN', 360, 250, _ink, 800, 132, align: .5);
+        p.text('bạn nhiều lắm!', 360, 330, _hot, 800, 52, align: .5);
+        p.dot(360, 440, 52, _blue);
+        ring(p, 360, 440, 52);
+        p.text(first(name), 360, 459, _white, 800, 52, align: .5);
+        p.whole(name, 360, 540, _ink, 800, 34, 600, align: .5);
+        final ls = p.lines('Giới thiệu shop cho bạn bè giúp mình nha. Bạn bè nhắn page, nhắc tên bạn: $lower!', 700, 24, 520), sl = p.lines(shop, 800, 19, 540);
+        final h = 110 + ls.length * 34 + sl.length * 26 + 30.0;
+        p.box(60, 584, 600, h, 30, _white);
+        p.text('Thấy shop làm ổn?', 360, 644, _blue, 800, 34, align: .5);
+        final y = p.para(ls, 360, 694, _ink, 700, 24, 34, align: .5);
+        p.box(80, y + 22, 560, sl.length * 26 + 18.0, 20, const Color(0xFFFFE9A8));
+        p.para(sl, 360, y + 50, _orange, 800, 19, 26, align: .5);
+        return 584 + h + 56;
+      }, _plain, [], (all) => grad(all, 0xFFFFE27A, 0xFFFFB347), card: false);
+    case 5:
+      return png((p) {
+        p.canvas?.drawRect(const Rect.fromLTWH(0, 0, 720, 200), grad(const Rect.fromLTWH(0, 0, 720, 200), 0xFF0866FF, 0xFF6B3CF5, diag: true));
+        p.text('Chia sẻ shop cho bạn bè', 360, 90, _white, 800, 44, align: .5);
+        p.whole('Cảm ơn $name đã tin tưởng shop!', 360, 144, _yellow, 700, 26, 640, align: .5);
+        p.text('Bạn gửi bạn bè tin như này nè:', 60, 260, _gray, 700, 22);
+        final bl = p.lines('Ê, cần tăng like, follow thì nhắn page này nè, nhớ nhắc tên $name nha!', 700, 24, 480);
+        p.box(120, 290, 540, 56.0 + bl.length * 34, 30, const Color(0xFF0084FF));
+        p.para(bl, 150, 340, _white, 700, 24, 34);
+        var y = 290 + 56 + bl.length * 34.0;
+        p.dot(84, y - 24, 24, _yellow);
+        p.text(first(name), 84, y - 15, _ink, 800, 24, align: .5);
+        final sl = p.lines(shop, 800, 22, 370), top = y + 22, ch = max(92.0, sl.length * 29 + 56.0);
+        p.box(120, top, 540, ch + 100, 30, _white, stroke: const Color(0xFFD6E0F5));
+        p.dot(200, top + 20 + ch / 2, 46, _blue);
+        p.text(first(shop), 200, top + 36 + ch / 2, _white, 800, 46, align: .5);
+        p.para(sl, 266, top + 52, _ink, 800, 22, 29);
+        p.text('Trang Facebook · Tăng tương tác', 266, top + 52 + sl.length * 29 + 4, _gray, 600, 18);
+        y = top + ch + 24;
+        p.box(150, y, 480, 56, 16, const Color(0xFFE7F0FF));
+        p.icon('cmt', 284, y + 14, 28, const Color(0xFF0866FF));
+        p.text('Nhắn tin', 384, y + 38, const Color(0xFF0866FF), 800, 24, align: .5);
+        y += 100;
+        final ol = p.lines('$thanksOffer. Shop chăm đơn của bạn bè chu đáo như đơn của bạn.', 600, 22, 540);
+        p.box(60, y, 600, 104.0 + ol.length * 32, 26, _white);
+        p.icon('tim', 90, y + 30, 34, _hot);
+        p.text('Bạn bè nhắn page nhớ nhắc tên bạn', 138, y + 56, _hot, 800, 24);
+        p.para(ol, 90, y + 110, _ink, 600, 22, 32);
+        return y + 104 + ol.length * 32 + 40;
+      }, _plain, [], (all) => Paint()..color = const Color(0xFFEEF3FF), card: false);
+    case 6:
+      return png((p) {
+        const ink2 = Color(0xFF2B3654);
+        // Đo chữ trước để vẽ khung giấy đủ cao rồi mới viết chữ lên.
+        final body = p.lines('${code.isEmpty ? '' : 'Đơn $code đã chạy xong. '}Shop cảm ơn bạn đã chọn shop giữa rất nhiều nơi khác.', 600, 25, 540);
+        final body2 = p.lines('Nếu thấy shop làm tốt, bạn giới thiệu giúp shop cho bạn bè, người quen đang cần tăng tương tác nha. Bạn bè nhắn shop và nhắc tên bạn thì $lower.', 600, 25, 540);
+        final sl = p.lines(shop, 800, 24, 540);
+        final yEnd = 300 + (body.length - 1) * 38 + 60 + (body2.length - 1) * 38 + 124 + (sl.length - 1) * 32.0, h = yEnd + 150;
+        p.box(40, 40, 640, h - 80, 24, const Color(0xFFFFFDF8), stroke: const Color(0xFFE7DCC8));
+        p.box(40, 40, 640, 14, 7, _blue);
+        p.text('Thư cảm ơn', 90, 150, _blue, 800, 56);
+        p.box(90, 176, 90, 6, 3, const Color(0xFFFFB020));
+        p.dot(600, 150, 44, const Color(0xFFFFE4E6));
+        p.icon('tim', 578, 128, 44, _hot);
+        p.whole('Gửi $name,', 90, 246, _ink, 700, 28, 540);
+        var y = p.para(body, 90, 300, ink2, 600, 25, 38);
+        y = p.para(body2, 90, y + 60, ink2, 600, 25, 38);
+        p.text('Thương mến,', 90, y + 80, _ink, 700, 26);
+        y = p.para(sl, 90, y + 124, _blue, 800, 24, 32);
+        p.box(90, y + 50, 540, 60, 30, _blue);
+        p.icon('tim', 132, y + 65, 30, _yellow);
+        p.text('Giới thiệu shop giúp mình nha', 376, y + 90, _white, 800, 24, align: .5);
+        return h;
+      }, _plain, [], (all) => Paint()..color = const Color(0xFFF4EFE6), card: false);
+    default:
+      return png((p) {
+        for (final (x, y, r) in [(80.0, 80.0, 6.0), (640.0, 120.0, 8.0), (110.0, 300.0, 5.0), (620.0, 380.0, 6.0), (360.0, 60.0, 4.0), (660.0, 260.0, 4.0)]) {
+          p.dot(x, y, r, _yellow);
+        }
+        p.dot(360, 230, 130, _yellow);
+        p.dot(360, 230, 106, _purple);
+        p.canvas?.drawPath(
+          Path()..addPolygon(const [Offset(360, 160), Offset(379, 202), Offset(425, 207), Offset(391, 238), Offset(401, 283), Offset(360, 260), Offset(319, 283), Offset(329, 238), Offset(295, 207), Offset(341, 202)], true),
+          Paint()..color = _yellow,
+        );
+        p.box(230, 340, 260, 52, 26, _hot);
+        p.text('KHÁCH QUÝ', 360, 376, _white, 800, 26, align: .5);
+        p.whole('Cảm ơn $name', 360, 470, _white, 800, 34, 620, align: .5);
+        p.text('đã đồng hành cùng shop!', 360, 516, const Color(0xFFE9D5FF), 700, 28, align: .5);
+        final sl = p.lines(shop, 800, 19, 560);
+        p.box(60, 570, 600, 290 + sl.length * 26.0, 30, _white);
+        p.text('Nhờ bạn một chút nha', 360, 630, _purple, 800, 30, align: .5);
+        for (final (i, (ic, t, c)) in [('share', 'Giới thiệu shop cho bạn bè', _teal), ('cmt', 'Bạn bè nhắn page, nhắc tên bạn', _navy), ('tim', 'Cả hai được tặng thêm 10% số lượng', _hot)].indexed) {
+          final y = 666 + i * 64.0;
+          p.dot(120, y + 18, 26, c.withValues(alpha: .13));
+          p.icon(ic, 104, y + 2, 32, c);
+          p.whole(t, 164, y + 28, _ink, 700, 25, 480);
+        }
+        p.para(sl, 360, 880, _purple, 800, 19, 26, align: .5);
+        return 570 + 290 + sl.length * 26 + 50.0;
+      }, _plain, [], (all) => grad(all, 0xFF6D28D9, 0xFFDB2777, diag: true), card: false);
+  }
 }

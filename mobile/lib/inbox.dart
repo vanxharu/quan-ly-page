@@ -1881,7 +1881,23 @@ class _ChatScreenState extends State<ChatScreen> {
     if (mounted) setState(() {});
   }
 
-  bool _marking = false;
+  bool _marking = false, _thanking = false;
+
+  /// Gửi ảnh cảm ơn + nhờ giới thiệu (mẫu ngẫu nhiên trong 8 mẫu), số liệu lấy từ các đơn đã xong của khách này.
+  Future<void> thanks() async {
+    final m = ScaffoldMessenger.of(context);
+    setState(() => _thanking = true);
+    try {
+      await sendThanks(c.page, c.customerId, c.customerName, doneOf(c.page.id, c.customerId));
+      m.showSnackBar(const SnackBar(content: Text('Đã gửi ảnh cảm ơn và nhờ giới thiệu')));
+      if (mounted) await load();
+    } catch (e) {
+      m.showSnackBar(SnackBar(content: Text('Chưa gửi được ảnh cảm ơn: ${friendlyError(e)}')));
+    } finally {
+      _thanking = false;
+      if (mounted) setState(() {});
+    }
+  }
 
   /// [messenger]: bấm Hoàn tác sau khi đã rời khung chat (thanh báo vẫn hiện ở màn trước) thì màn này đã đóng,
   /// không còn context / setState: dùng lại thanh báo cũ và vẫn gỡ / gắn lại nhãn.
@@ -1941,6 +1957,7 @@ class _ChatScreenState extends State<ChatScreen> {
         children: [
           chip(Icons.receipt_long_rounded, 'Tạo đơn đặt hàng', () => createOrder()),
           chip(Icons.shield_outlined, 'Bảo hành', warranty),
+          chip(Icons.favorite_border_rounded, 'Cảm ơn', _thanking ? null : thanks),
           marked
               ? chip(Icons.how_to_reg_rounded, 'Khách hàng', _marking ? null : () => markCustomer(false), on: true)
               : chip(Icons.badge_outlined, 'Đánh dấu là khách hàng', _marking ? null : () => markCustomer(true)),

@@ -163,6 +163,25 @@ void main() {
     });
   });
 
+  testWidgets('ảnh cảm ơn: vẽ được cả 8 mẫu, có đơn hay chưa; đơn xong thì gửi kèm sau ảnh hoàn thành', (t) async {
+    await t.runAsync(() async {
+      expect(refCode('Tuấn Khoa Nguyễn'), 'TUANKHOA');
+      expect(refCode('🌸'), 'BANBE');
+      final done = [order('11', 'done', 1250, 0)];
+      for (var i = 0; i < 8; i++) {
+        for (final (n, d) in [('', done), ('-chua-don', <Map>[])]) {
+          final png = (await thanksPng(page: page, who: i.isEven ? 'Lan' : 'Nguyễn Thị Hoàng Phương Anh Bé Bỏng 🌸', done: d, pick: i))!;
+          expect(ByteData.sublistView(png).getUint32(16), 1440, reason: 'mẫu ${i + 1}$n');
+          final out = Platform.environment['TICKET_OUT'];
+          if (out != null) File('$out/cam-on-${i + 1}$n.png').writeAsBytesSync(png);
+        }
+      }
+      expect((await thanksPng(page: page, who: '', done: const [])), isNotNull, reason: 'ngẫu nhiên, chưa có tên / đơn');
+      await sendOrderTicket(page, '99', TicketKind.done, done);
+      expect(sent, ['png', 'png'], reason: 'ảnh hoàn thành rồi ảnh cảm ơn');
+    });
+  });
+
   test('nền, logo theo nền tảng; hình theo dịch vụ', () {
     String look(List<Map> o) {
       final (th, logos, icon) = ticketLook(o);
