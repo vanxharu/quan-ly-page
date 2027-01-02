@@ -888,6 +888,7 @@ class _ChatScreenState extends State<ChatScreen> {
     ChatOpen.changed.addListener(_onUnsent);
     _syncUnsent();
     ChatUnsent.load().then((_) => _onUnsent()); // mở từ thông báo: hộp thư chưa kịp đọc tin lỗi lưu trên máy
+    SentBot.load(); // đọc trước, thường xong trước khi Facebook trả tin (chờ ở load() làm chậm lượt tải đầu)
     _fromCache();
     load();
     // Mở từ thông báo / bình luận, hoặc khách mới mà hộp thư chưa kịp hỏi ảnh: tự hỏi Graph, không để đầu khung chat chỉ có chữ cái.
@@ -1168,7 +1169,6 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     try {
       final (page, next) = await loadMessages(c);
-      await SentBot.load();
       final m = withBotText(page, [...srv, ...SentBot.of(c)], c.page.id);
       if (gen < _graphApplied) return; // đã áp kết quả của lần tải mới hơn
       _graphApplied = gen;
