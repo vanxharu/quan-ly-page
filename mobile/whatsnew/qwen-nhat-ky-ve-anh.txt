@@ -1,7 +1,0 @@
-CẢI TIẾN
-• **Qwen báo từng bước:** khi Qwen viết bài hay vẽ ảnh, dòng xanh trên cùng cho biết app đang ở bước nào (tạo đoạn chat, gửi lệnh, đang chờ ảnh…). Bấm "Chép chẩn đoán" là có đủ các bước để gửi Claude xem.
-
-SỬA LỖI
-• Qwen vẽ ảnh: màn hình đứng ở "Qwen đang vẽ ảnh"
-Trước: Qwen vẽ ảnh thì màn hình chỉ hiện "Qwen đang vẽ ảnh", trang Qwen bên dưới trống trơn, không biết app còn chạy hay đã đứng, nhật ký trống.
-Sau: app ghi lại từng bước, nói rõ trang Qwen đứng yên là bình thường, và Qwen im quá lâu thì app dừng rồi báo lỗi kèm bước cuối cùng thay vì chờ mãi.
